@@ -249,12 +249,7 @@ impl Layout {
 			let lib = output
 				.get_mut(&c.file("lib.rs"))
 				.expect("used crates have a root");
-			let view = if viewed.contains(k) {
-				"pub mod view;\n"
-			} else {
-				""
-			};
-			*lib = format!("{}\n{view}{lib}", split.prelude.trim_end());
+			*lib = format!("{}\n\n{lib}", split.prelude.trim_end());
 			let siblings = deps
 				.get(k)
 				.into_iter()
@@ -271,22 +266,38 @@ impl Layout {
 			);
 		}
 
-		let mut lib = String::new();
-		for k in &used {
-			let c = &self.crates[*k];
-			match &c.ns {
-				None => lib.push_str(&format!("pub use ::{}::*;\n", c.ident)),
-				Some(ns) => lib.push_str(&format!("pub use ::{} as {ns};\n", c.ident)),
-			}
-		}
+		let sorted = |mut uses: Vec<String>| {
+			uses.sort_by_cached_key(|u| super::imports::use_order(u));
+			uses
+		};
+		let reexports = sorted(
+			used.iter()
+				.map(|k| {
+					let c = &self.crates[*k];
+					match &c.ns {
+						None => format!("pub use ::{}::*;", c.ident),
+						Some(ns) => format!("pub use ::{} as {ns};", c.ident),
+					}
+				})
+				.collect(),
+		);
+		let mut lib: String = reexports.iter().map(|u| format!("{u}\n")).collect();
 		if !viewed.is_empty() {
-			lib.push_str("pub mod view {\n");
-			for k in &viewed {
-				let c = &self.crates[*k];
-				match &c.ns {
-					None => lib.push_str(&format!("pub use ::{}::view::*;\n", c.ident)),
-					Some(ns) => lib.push_str(&format!("pub use ::{}::view as {ns};\n", c.ident)),
-				}
+			let views = sorted(
+				viewed
+					.iter()
+					.map(|k| {
+						let c = &self.crates[*k];
+						match &c.ns {
+							None => format!("pub use ::{}::view::*;", c.ident),
+							Some(ns) => format!("pub use ::{}::view as {ns};", c.ident),
+						}
+					})
+					.collect(),
+			);
+			lib.push_str("\npub mod view {\n");
+			for u in views {
+				lib.push_str(&format!("\t{u}\n"));
 			}
 			lib.push_str("}\n");
 		}

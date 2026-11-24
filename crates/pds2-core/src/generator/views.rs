@@ -60,9 +60,6 @@ impl ViewSet {
 	pub fn same(&self, id: TypeId) -> bool {
 		self.kind(id) == Kind::Same
 	}
-	pub fn borrows(&self, id: TypeId) -> bool {
-		!self.same(id)
-	}
 }
 
 struct Slots<'s>(&'s mut BTreeSet<TypeId>);

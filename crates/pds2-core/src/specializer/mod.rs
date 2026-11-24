@@ -16,6 +16,7 @@ use expr::{Elaborator, ValueModel};
 
 use crate::ast::Ident;
 use crate::definition::{BUILTIN_STATEMENTS, Definition};
+use crate::generator::layout::{self, Layout};
 use crate::hir::{HirSpecializerCtx, TypeId};
 use crate::{hir, mir};
 
@@ -190,6 +191,7 @@ pub struct NativeCodegenCtx<'a, L: Lang> {
 	pub cast_to: &'a [TypeId],
 	pub virtual_used: &'a dyn Fn(&str) -> bool,
 	pub read: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
+	pub operand: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
 	pub lower: &'a dyn Fn(&mir::Expr, bool) -> Result<Tokens<L>>,
 	pub view: bool,
 	pub take: bool,
@@ -237,13 +239,6 @@ impl<L: Lang> NativeCodegenCtx<'_, L> {
 	pub fn runtime(&self, item: &str) -> Tokens<L> {
 		self.names.runtime(item)
 	}
-	/// a full `deserialize(input, args...)` call expression for a type-use,
-	/// threading the use's bound arguments (assumes `input`/`args` in scope)
-	pub fn deserialize_call(&self, u: &mir::Type) -> Tokens<L> {
-		let de = self.names.deserialize(u.target);
-		let pass = (self.pass_args)(u);
-		quote!($de(input, $pass))
-	}
 	/// the declared type of a virtual field, if the variant declares it
 	pub fn virtual_field(&self, name: &str) -> Option<TypeId> {
 		self.native
@@ -251,6 +246,32 @@ impl<L: Lang> NativeCodegenCtx<'_, L> {
 			.iter()
 			.find(|(n, _)| n.as_str() == name)
 			.map(|(_, t)| t.target)
+	}
+}
+
+impl<L: Layout> NativeCodegenCtx<'_, L> {
+	/// a full `deserialize(input, args...)` call expression for a type-use,
+	/// threading the use's bound arguments (assumes `input`/`args` in scope)
+	pub fn deserialize_call(&self, u: &mir::Type) -> Tokens<L> {
+		self.deserialize_from(u, quote!(input))
+	}
+	pub fn deserialize_at(&self, u: &mir::Type, used: usize) -> Tokens<L> {
+		let pass = (self.pass_args)(u);
+		let args = std::iter::once(quote!(input))
+			.chain((!pass.is_empty()).then_some(pass))
+			.collect();
+		layout::call_at(self.names.deserialize(u.target), args, used)
+	}
+	pub fn deserialize_from(&self, u: &mir::Type, input: Tokens<L>) -> Tokens<L> {
+		let pass = (self.pass_args)(u);
+		let args = std::iter::once(input)
+			.chain((!pass.is_empty()).then_some(pass))
+			.collect();
+		layout::call(self.names.deserialize(u.target), args)
+	}
+	pub fn de_params(&self, input: Tokens<L>) -> Tokens<L> {
+		let args = (self.args_param)();
+		quote!(($input$(if !args.is_empty() => , $args)))
 	}
 }
 
@@ -451,15 +472,32 @@ pub fn byte_scalar(types: &mir::TypeMap, value: TypeId) -> Option<&'static str> 
 }
 
 pub fn view_vec(ctx: &NativeCodegenCtx<Rust>, value: TypeId) -> rust::Tokens {
+	let body = layout::chain(
+		quote!(_0),
+		vec![
+			quote!(.iter()),
+			quote!(.map(|e| $(ctx.names.view_fn(value))(e))),
+			quote!(.collect()),
+		],
+		quote!(),
+	);
 	quote! {
 		pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-			_0.iter().map(|e| $(ctx.names.view_fn(value))(e)).collect()
+			$body
 		}
 	}
 }
 
 pub fn into_view_vec(ctx: &NativeCodegenCtx<Rust>, value: TypeId) -> rust::Tokens {
-	ctx.into_view_fn(quote!(_0.iter_mut().map(|e| $(ctx.names.into_view_fn(value))(e)).collect()))
+	ctx.into_view_fn(layout::chain(
+		quote!(_0),
+		vec![
+			quote!(.iter_mut()),
+			quote!(.map(|e| $(ctx.names.into_view_fn(value))(e))),
+			quote!(.collect()),
+		],
+		quote!(),
+	))
 }
 
 pub trait Function {
@@ -617,6 +655,5 @@ pub fn list_items<L: Lang>(cx: &LowerCx<L>, c: &mir::Construction) -> Result<Vec
 }
 
 pub fn construct_vec(cx: &LowerCx<Rust>, c: &mir::Construction) -> Result<rust::Tokens> {
-	let items = list_items(cx, c)?;
-	Ok(quote!(vec![$(for i in items join(, ) => $i)]))
+	Ok(layout::array("vec![", list_items(cx, c)?))
 }

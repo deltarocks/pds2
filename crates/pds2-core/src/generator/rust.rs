@@ -13,6 +13,7 @@ use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, TypeMap, Value
 use super::GeneratorOutput;
 use super::boxing::{self, Boxed};
 use super::common::{self, scalar_of};
+use super::layout::{self, Layout as _, use_as};
 use super::naming::{self, Case, Modules, Scope};
 use super::recursion;
 use super::split::{Layout, Split};
@@ -318,7 +319,7 @@ impl<'a> RustMeta<'a> {
 			if v.same(type_id) {
 				return self.imported(type_id, "Ty");
 			}
-			return quote!($(self.imported(type_id, "Ty"))::<'i>);
+			return quote!($(self.imported(type_id, "Ty"))<'i>);
 		}
 		match self.inline_ty(type_id) {
 			Some(ty) => ty,
@@ -346,6 +347,22 @@ impl<'a> RustMeta<'a> {
 	}
 	fn size_of(&self, type_id: TypeId) -> Tokens {
 		self.imported(type_id, "size_of")
+	}
+	fn boxed_slot(&self, owner: TypeId, slot: &Ident) -> bool {
+		let mut id = owner;
+		loop {
+			if self.boxed.contains(&(id, slot.clone())) {
+				return true;
+			}
+			match &self.types[id].kind {
+				TypeKind::Alias(t) => id = t.target,
+				TypeKind::Native(_) => return false,
+			}
+		}
+	}
+	fn copy(&self, id: TypeId) -> bool {
+		id.is_valid()
+			&& scalar_of(self.types, id).is_some_and(|s| s.is_number() || s == Scalar::Bool)
 	}
 }
 
@@ -553,105 +570,167 @@ impl Names<Rust> for RustMeta<'_> {
 	}
 }
 
-fn generate_read_or_const_reference(
-	types: &RustMeta,
-	from_locals: bool,
-	input: &Expr,
-	target: Option<&Tokens>,
-) -> Tokens {
-	let input = match input {
-		Expr::Field(field) => field,
-		Expr::Const(mir::Value::Signed(n)) => {
-			return quote!(&($(n.to_string())).try_into().expect("constant fits"));
-		}
-		Expr::Const(mir::Value::Unsigned(n)) => {
-			return quote!(&($(n.to_string())).try_into().expect("constant fits"));
-		}
-		Expr::Const(mir::Value::Bool(b)) => return quote!(&$(b.to_string())),
-		Expr::Const(mir::Value::String(s)) => return quote!(&$(quoted(s.as_str())).to_owned()),
-		Expr::Const(v) => unreachable!("untyped constant {v:?} as an argument"),
-		e => {
-			let value = lower(types, e, from_locals).expect("validated before codegen");
-			return quote!(&($value));
-		}
-	};
-	generate_read_reference(types, from_locals, input, target)
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Prec {
+	Compare,
+	Sum,
+	Product,
+	Cast,
+	Unary,
+	Postfix,
 }
-fn generate_read_reference(
-	types: &RustMeta,
-	from_locals: bool,
-	input: &Field,
-	target: Option<&Tokens>,
-) -> Tokens {
-	let mut indexing = vec![];
-	let computed = input
-		.0
-		.iter()
-		.any(|f| matches!(f.segment, FieldRefSegment::Virtual(_)));
-	let mut owned = false;
-	for (i, field) in input.0.iter().enumerate() {
-		let from = field.from.get();
-		let from_local = i == 0 && from_locals;
-		if let Some(v) = types.view() {
-			let read_through = !from_local && !matches!(field.segment, FieldRefSegment::Arg(_));
-			if read_through && from.is_valid() && !v.borrows(from) {
-				owned = true;
-			}
-		}
-		let to_ty = if owned {
-			types.owned_path(field.to.get(), "Ty")
-		} else {
-			types.ty(field.to.get())
-		};
-		indexing.push(match &field.segment {
-			FieldRefSegment::Arg(name) => {
-				assert_eq!(i, 0);
-				quote! {
-					let _0 = args.$(Names::arg(types, from, name.as_str()));
-				}
-			}
-			FieldRefSegment::Down { to, .. } => {
-				if from_local {
-					// deserialize locals are f_-prefixed to avoid shadowing
-					// `input`/`args`
-					quote!(let _0: &$to_ty = &$(common::local(to));)
-				} else {
-					quote!(let _0: &$to_ty = &_0.$(Names::field(types, from, to.as_str()));)
-				}
-			}
-			FieldRefSegment::Virtual(name) => {
-				let local = format!("__v{i}");
-				quote! {
-					let $(&local): $to_ty = $(types.virt(from, name.clone()))(_0);
-					let _0 = &$(&local);
-				}
-			}
-		})
+
+struct Ex {
+	t: Tokens,
+	p: Prec,
+}
+
+impl Ex {
+	fn new(t: Tokens, p: Prec) -> Self {
+		Self { t, p }
 	}
-	if let Some(target) = target {
-		indexing.push(quote!(Into::<$target>::into(*_0)));
-		quote!({$(for i in indexing => $i)})
-	} else if computed {
-		indexing.push(quote!(_0.clone()));
-		quote!(&{$(for i in indexing => $i)})
-	} else {
-		indexing.push(quote!(_0));
-		quote!({$(for i in indexing => $i)})
+	fn postfix(t: Tokens) -> Self {
+		Self::new(t, Prec::Postfix)
+	}
+	fn at(self, min: Prec) -> Tokens {
+		if self.p < min {
+			quote!(($(self.t)))
+		} else {
+			self.t
+		}
 	}
 }
 
-fn generate_args_passing(types: &RustMeta, input: &Type) -> Tokens {
-	let mut args = vec![];
-	for (name, field) in input.args.iter() {
-		args.push(quote!(
-			$(Names::arg(types, input.target, name.as_str())): $(generate_read_or_const_reference(types, true, field, None))
-		))
-	}
-	quote! {
-		$(types.args(input.target)) {
-			$(for arg in args join(,) => $arg)
+enum Access {
+	Ref(Tokens),
+	Place(Tokens, bool),
+	Value(Ex),
+}
+
+impl Access {
+	fn base(self) -> Tokens {
+		match self {
+			Access::Ref(t) | Access::Place(t, _) => t,
+			Access::Value(e) => e.at(Prec::Postfix),
 		}
 	}
+	fn reference(self) -> Ex {
+		match self {
+			Access::Ref(t) => Ex::postfix(t),
+			Access::Place(t, false) => Ex::new(quote!(&$t), Prec::Unary),
+			Access::Place(t, true) => Ex::new(quote!(&*$t), Prec::Unary),
+			Access::Value(e) => Ex::new(quote!(&$(e.at(Prec::Unary))), Prec::Unary),
+		}
+	}
+	fn operand(self) -> Ex {
+		match self {
+			Access::Ref(t) | Access::Place(t, true) => Ex::new(quote!(*$t), Prec::Unary),
+			Access::Place(t, false) => Ex::postfix(t),
+			Access::Value(e) => e,
+		}
+	}
+	fn owned(self, copy: bool) -> Ex {
+		if copy {
+			return self.operand();
+		}
+		match self {
+			Access::Ref(t) | Access::Place(t, false) => Ex::postfix(quote!($t.clone())),
+			Access::Place(t, true) => Ex::postfix(quote!((*$t).clone())),
+			Access::Value(e) => e,
+		}
+	}
+}
+
+fn read(meta: &RustMeta, from_locals: bool, input: &Field) -> Access {
+	let mut acc = Access::Ref(quote!(_0));
+	for (i, field) in input.0.iter().enumerate() {
+		let from = field.from.get();
+		acc = match &field.segment {
+			FieldRefSegment::Arg(name) => {
+				assert_eq!(i, 0);
+				Access::Ref(quote!(args.$(Names::arg(meta, from, name.as_str()))))
+			}
+			FieldRefSegment::Down { to, .. } if i == 0 && from_locals => {
+				// deserialize locals are f_-prefixed to avoid shadowing
+				// `input`/`args`
+				Access::Place(quote!($(common::local(to))), false)
+			}
+			FieldRefSegment::Down { to, .. } => {
+				let boxed = from.is_valid() && meta.boxed_slot(from, to);
+				let name = Names::field(meta, from, to.as_str());
+				Access::Place(quote!($(acc.base()).$name), boxed)
+			}
+			FieldRefSegment::Virtual(name) => {
+				let f = meta.virt(from, name.clone());
+				Access::Value(Ex::postfix(quote!($f($(acc.reference().t)))))
+			}
+		};
+	}
+	acc
+}
+
+fn read_or_const(
+	meta: &RustMeta,
+	from_locals: bool,
+	input: &Expr,
+	param: Option<TypeId>,
+) -> Tokens {
+	match input {
+		Expr::Field(field) => read(meta, from_locals, field).reference().t,
+		Expr::Const(v @ (Value::Signed(_) | Value::Unsigned(_))) => {
+			let negative = matches!(v, Value::Signed(n) if *n < 0);
+			let n = match v {
+				Value::Signed(n) => n.to_string(),
+				Value::Unsigned(n) => n.to_string(),
+				_ => unreachable!(),
+			};
+			match param {
+				Some(p) if !p.is_valid() => quote!(&$n),
+				Some(p) => match scalar_of(meta.types, p).filter(|s| s.is_number()) {
+					Some(s) => quote!(&$(literal(s, v).expect("an integer is a number literal"))),
+					None if negative => quote!(&($n).try_into().expect("constant fits")),
+					None => quote!(&$n.try_into().expect("constant fits")),
+				},
+				None if negative => quote!(&($n).try_into().expect("constant fits")),
+				None => quote!(&$n.try_into().expect("constant fits")),
+			}
+		}
+		Expr::Const(Value::Bool(b)) => quote!(&$(b.to_string())),
+		Expr::Const(Value::String(s)) => quote!(&$(quoted(s.as_str())).to_owned()),
+		Expr::Const(v) => unreachable!("untyped constant {v:?} as an argument"),
+		e => {
+			lower_access(meta, e, from_locals)
+				.expect("validated before codegen")
+				.reference()
+				.t
+		}
+	}
+}
+
+fn operand(meta: &RustMeta, from_locals: bool, input: &Expr) -> Tokens {
+	match input {
+		Expr::Const(_) => quote!(*$(read_or_const(meta, from_locals, input, None))),
+		e => lower_access(meta, e, from_locals)
+			.expect("validated before codegen")
+			.operand()
+			.at(Prec::Sum),
+	}
+}
+
+fn args_passing(meta: &RustMeta, input: &Type) -> Tokens {
+	let params = &meta.types[input.target].params;
+	let fields = input
+		.args
+		.iter()
+		.map(|(name, value)| {
+			let param = params.iter().find(|(n, _)| n == name).map(|(_, t)| *t);
+			layout::field(
+				&Names::arg(meta, input.target, name.as_str()),
+				read_or_const(meta, true, value, Some(param.unwrap_or_default())),
+			)
+		})
+		.collect();
+	layout::record(meta.args(input.target), fields)
 }
 
 fn literal(s: Scalar, value: &Value) -> Result<Tokens> {
@@ -668,7 +747,12 @@ fn literal(s: Scalar, value: &Value) -> Result<Tokens> {
 		Scalar::F64 => "f64",
 		Scalar::Bool | Scalar::String | Scalar::Bytes => "",
 	};
-	let bytes = |b: &[u8]| quote!(vec![$(for x in b join(, ) => $(format!("{x}_u8")))]);
+	let bytes = |b: &[u8]| {
+		layout::array(
+			"vec![",
+			b.iter().map(|x| quote!($(format!("{x}_u8")))).collect(),
+		)
+	};
 	Ok(match (s, value) {
 		(Scalar::Bool, Value::Bool(b)) => quote!($(b.to_string())),
 		(Scalar::String, Value::String(v)) => quote!(String::from($(quoted(v.as_str())))),
@@ -681,6 +765,14 @@ fn literal(s: Scalar, value: &Value) -> Result<Tokens> {
 		(s, Value::Unsigned(n)) if s.is_number() => quote!($(format!("{n}_{suffix}"))),
 		(s, v) => bail!("{v:?} is not a {s:?} literal"),
 	})
+}
+
+fn literal_prec(value: &Value) -> Prec {
+	match value {
+		Value::Signed(n) if *n < 0 => Prec::Unary,
+		Value::Float(f) if f.is_sign_negative() => Prec::Unary,
+		_ => Prec::Postfix,
+	}
 }
 
 fn native_codegen<'m>(
@@ -702,7 +794,20 @@ fn native_codegen<'m>(
 }
 
 fn lower(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
+	Ok(lower_ex(meta, expr, from_locals)?.t)
+}
+
+fn lower_access(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Access> {
+	Ok(match expr {
+		Expr::Var(name, _) => Access::Ref(quote!($(name.as_str()))),
+		Expr::Field(f) => read(meta, from_locals, f),
+		e => Access::Value(lower_ex(meta, e, from_locals)?),
+	})
+}
+
+fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 	let rec = |e: &Expr| lower(meta, e, from_locals);
+	let sub = |e: &Expr| lower_ex(meta, e, from_locals);
 	let owned = meta.owned_meta();
 	let elab = Elaborator {
 		types: meta.types,
@@ -716,9 +821,10 @@ fn lower(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
 	};
 	let meta_for_values = &owned;
 	Ok(match expr {
-		Expr::Var(name, _) => quote!($(name.as_str()).clone()),
+		Expr::Var(_, ty) => lower_access(meta, expr, from_locals)?.owned(meta.copy(*ty)),
 		Expr::Field(f) => {
-			quote!(($(generate_read_reference(meta, from_locals, f, None))).clone())
+			let ty = expr.ty().unwrap_or_default();
+			read(meta, from_locals, f).owned(meta.copy(ty))
 		}
 		Expr::Const(v) => bail!("untyped constant {v:?}"),
 		Expr::Record(_) => bail!("untyped record"),
@@ -726,38 +832,44 @@ fn lower(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
 		Expr::Typed(..) => bail!("typed expression was not elaborated"),
 		Expr::List(items) => {
 			let items = items.iter().map(rec).collect::<Result<Vec<_>>>()?;
-			quote!(vec![$(for i in items join(, ) => $i)])
+			Ex::postfix(layout::array("vec![", items))
 		}
-		Expr::Construct(id, _) if meta.types.is_void(*id) => quote!(()),
+		Expr::Construct(id, _) if meta.types.is_void(*id) => Ex::postfix(quote!(())),
 		Expr::Construct(id, c) => match (scalar_of(meta.types, *id), c) {
-			(Some(s), Construction::Literal(v)) => literal(s, v)?,
+			(Some(s), Construction::Literal(v)) => Ex::new(literal(s, v)?, literal_prec(v)),
 			_ => {
 				let (n, codegen) = native_codegen(meta_for_values, *id)?;
-				codegen.construct(&cx, *id, n, c)?
+				Ex::postfix(codegen.construct(&cx, *id, n, c)?)
 			}
 		},
 		Expr::Cast(e, to) => {
 			let from = e
 				.ty()
 				.ok_or_else(|| anyhow!("cast of an untyped expression"))?;
-			let from = Elaborator {
-				types: meta.types,
-				reg: meta.reg,
-			}
-			.resolve(from);
+			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).is_some_and(Scalar::is_number);
 			if numeric(from) && numeric(*to) {
-				quote!((($(rec(e)?)) as $(meta.ty(*to))))
+				Ex::new(
+					quote!($(sub(e)?.at(Prec::Cast)) as $(meta.ty(*to))),
+					Prec::Cast,
+				)
 			} else {
 				let (n, codegen) = native_codegen(meta_for_values, from)?;
-				codegen.cast(&cx, from, n, rec(e)?, *to)?
+				let value = lower_access(meta, e, from_locals)?.reference().t;
+				Ex::postfix(codegen.cast(&cx, from, n, value, *to)?)
 			}
 		}
 		Expr::Binary(op, a, b) => {
 			let ty = expr.ty().ok_or_else(|| anyhow!("untyped arithmetic"))?;
-			let (a, b) = (rec(a)?, rec(b)?);
+			let (a, b) = (sub(a)?, sub(b)?);
 			match scalar_of(meta.types, ty) {
-				Some(Scalar::F32 | Scalar::F64) => quote!(($a $(op.symbol()) $b)),
+				Some(Scalar::F32 | Scalar::F64) => {
+					let (left, right) = match op {
+						BinOp::Add | BinOp::Sub => (Prec::Sum, Prec::Product),
+						BinOp::Mul | BinOp::Div => (Prec::Product, Prec::Cast),
+					};
+					Ex::new(quote!($(a.at(left)) $(op.symbol()) $(b.at(right))), left)
+				}
 				Some(Scalar::Bool | Scalar::String | Scalar::Bytes) | None => {
 					bail!("arithmetic on a non-number")
 				}
@@ -768,11 +880,15 @@ fn lower(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
 						BinOp::Mul => "wrapping_mul",
 						BinOp::Div => "wrapping_div",
 					};
-					quote!(($a).$method($b))
+					Ex::postfix(quote!($(a.at(Prec::Postfix)).$method($(b.t))))
 				}
 			}
 		}
-		Expr::Eq(a, b) => quote!(($(rec(a)?) == $(rec(b)?))),
+		Expr::Eq(a, b) => {
+			let a = lower_access(meta, a, from_locals)?.operand().at(Prec::Sum);
+			let b = lower_access(meta, b, from_locals)?.operand().at(Prec::Sum);
+			Ex::new(quote!($a == $b), Prec::Compare)
+		}
 	})
 }
 
@@ -791,9 +907,41 @@ pub fn generate(
 	let meta = RustMeta::new(input, reg, split)?;
 	let mut extras = definition_extras(&meta, reg, definitions)?;
 	let ids: Vec<TypeId> = input.0.keys().copied().collect();
-	emit(&meta, input, reg, &ids, "", &mut extras, output)?;
-	if let Some(namespace) = view {
-		views(&meta, input, reg, namespace, output)?;
+	let plan = view
+		.map(|namespace| view_plan(&meta, input, reg, namespace))
+		.transpose()?;
+	let mut more: BTreeMap<Dir, DirItems> = BTreeMap::new();
+	if let Some((view_meta, view_ids, view_more)) = &plan {
+		let krates: BTreeSet<Option<usize>> = match &meta.layout {
+			None => BTreeSet::from([None]),
+			Some(layout) => view_ids
+				.iter()
+				.map(|id| view_meta.located(*id).0)
+				.chain(view_more.keys().map(|(k, _)| *k))
+				.filter(|k| k.is_some_and(|k| layout.crates[k].module.is_none()))
+				.collect(),
+		};
+		for krate in krates {
+			more.entry((krate, vec![])).or_default().mods.push((
+				"view".to_owned(),
+				quote!(
+					pub mod view;
+				),
+			));
+		}
+	}
+	emit(&meta, input, reg, &ids, "", &mut extras, more, output)?;
+	if let Some((view_meta, view_ids, view_more)) = plan {
+		emit(
+			&view_meta,
+			input,
+			reg,
+			&view_ids,
+			"view/",
+			&mut BTreeMap::new(),
+			view_more,
+			output,
+		)?;
 	}
 	match (split, &meta.layout) {
 		(Some(split), Some(layout)) => layout.finish(split, &meta.deps.borrow(), output),
@@ -803,6 +951,13 @@ pub fn generate(
 
 type Dir = (Option<usize>, Vec<naming::Module>);
 
+#[derive(Default)]
+struct DirItems {
+	mods: Vec<(String, Tokens)>,
+	uses: Vec<Tokens>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn mod_files(
 	meta: &RustMeta,
 	ids: &[TypeId],
@@ -810,6 +965,7 @@ fn mod_files(
 	reexports: &BTreeMap<TypeId, TypeId>,
 	dir: &str,
 	extras: &mut BTreeMap<Dir, Vec<Tokens>>,
+	mut more: BTreeMap<Dir, DirItems>,
 	output: &mut GeneratorOutput,
 ) -> Result<()> {
 	let mut dirs: BTreeMap<Dir, BTreeMap<naming::Module, bool>> = BTreeMap::new();
@@ -817,6 +973,9 @@ fn mod_files(
 		dirs.entry((None, vec![])).or_default();
 	}
 	for key in extras.keys().filter(|(_, path)| path.is_empty()) {
+		dirs.entry(key.clone()).or_default();
+	}
+	for key in more.keys() {
 		dirs.entry(key.clone()).or_default();
 	}
 	for id in ids {
@@ -828,14 +987,14 @@ fn mod_files(
 				.insert(path[i].clone(), i + 1 < path.len());
 		}
 	}
-	let mut uses: BTreeMap<Dir, Vec<Tokens>> = BTreeMap::new();
 	for (id, nominal) in exports {
 		let (krate, path) = meta.located(*id);
 		let (parent, last) = path.split_at(path.len() - 1);
 		let m = &last[0];
 		let ty = m.ty.as_ref().expect("a type module has a type name");
-		uses.entry((krate, parent.to_vec()))
+		more.entry((krate, parent.to_vec()))
 			.or_default()
+			.uses
 			.push(if *nominal {
 				quote!(pub use self::$(&m.ident)::$ty;)
 			} else {
@@ -868,26 +1027,36 @@ fn mod_files(
 			_ => meta.at(loc.view()),
 		};
 		let key = (krate, path);
-		let reexports = uses.remove(&key).unwrap_or_default();
+		let mut items = more.remove(&key).unwrap_or_default();
 		let extra = extras.remove(&key).unwrap_or_default();
-		let decls = children
-			.iter()
-			.map(|(m, is_dir)| {
-				if let Some(target) = aliased.get(&(key.clone(), m.clone())) {
-					ensure!(!is_dir, "alias {:?} has nested modules", m.ident);
-					return Ok(quote!(pub use $(at.rel(&at.home(*target))) as $(&m.ident);));
-				}
-				if !m.needs_path() {
-					return Ok(quote!(pub mod $(&m.ident);));
-				}
+		for (m, is_dir) in &children {
+			if let Some(target) = aliased.get(&(key.clone(), m.clone())) {
+				ensure!(!is_dir, "alias {:?} has nested modules", m.ident);
+				items.uses.push(use_as(at.rel(&at.home(*target)), &m.ident));
+				continue;
+			}
+			let decl = if !m.needs_path() {
+				quote!(pub mod $(&m.ident);)
+			} else {
 				let file = if *is_dir {
 					format!("{}/mod.rs", m.stem)
 				} else {
 					format!("{}.rs", m.stem)
 				};
-				Ok(quote!(#[path = $(quoted(file))] pub mod $(&m.ident);))
-			})
-			.collect::<Result<Vec<_>>>()?;
+				quote! {
+					#[path = $(quoted(file))]
+					pub mod $(&m.ident);
+				}
+			};
+			items.mods.push((m.ident.clone(), decl));
+		}
+		items.mods.sort_by(|a, b| {
+			a.0.trim_start_matches("r#")
+				.cmp(b.0.trim_start_matches("r#"))
+		});
+		items
+			.uses
+			.sort_by_cached_key(|u| super::imports::use_order(&Rust::text(u)));
 		let stems: Vec<&str> = key.1.iter().map(|m| m.stem.as_str()).collect();
 		let file = match (krate, stems.is_empty()) {
 			(Some(k), true) if dir.is_empty() => meta
@@ -899,11 +1068,11 @@ fn mod_files(
 			(_, true) => meta.dir_file(krate, &format!("{dir}mod.rs")),
 			(_, false) => meta.dir_file(krate, &format!("{dir}{}/mod.rs", stems.join("/"))),
 		};
-		let tokens: Tokens = quote! {
-			$(for d in decls join($['\r']) => $d)
-			$(for u in reexports join($['\r']) => $u)
-			$(for e in extra join($['\r']) => $e)
-		};
+		let tokens: Tokens = layout::paragraphs([
+			layout::lines(items.mods.into_iter().map(|(_, d)| d)),
+			layout::lines(items.uses),
+			layout::paragraphs(extra),
+		]);
 		output.insert(
 			file,
 			super::render(&tokens).expect("formatting should succeed"),
@@ -925,22 +1094,31 @@ pub fn view_generator(
 	reg: &Registry,
 	namespace: &str,
 ) -> Result<()> {
-	views(
-		&RustMeta::new(input, reg, None)?,
+	let meta = RustMeta::new(input, reg, None)?;
+	let (view_meta, ids, more) = view_plan(&meta, input, reg, namespace)?;
+	emit(
+		&view_meta,
 		input,
 		reg,
-		namespace,
+		&ids,
+		"view/",
+		&mut BTreeMap::new(),
+		more,
 		output,
-	)
+	)?;
+	output
+		.get_mut(&std::path::PathBuf::from("mod.rs"))
+		.ok_or_else(|| anyhow!("views need the owned modules generated first"))?
+		.push_str("pub mod view;\n");
+	Ok(())
 }
 
-fn views(
-	owned: &RustMeta,
+fn view_plan<'a>(
+	owned: &RustMeta<'a>,
 	input: &mir::TypeMap,
 	reg: &Registry,
 	namespace: &str,
-	output: &mut GeneratorOutput,
-) -> Result<()> {
+) -> Result<(RustMeta<'a>, Vec<TypeId>, BTreeMap<Dir, DirItems>)> {
 	let set = Rc::new(views::analyze(input, reg, &owned.boxed, namespace)?);
 	if let Some(id) = set.included.iter().find(|id| owned.move_only.contains(id)) {
 		bail!(
@@ -963,15 +1141,6 @@ fn views(
 		.copied()
 		.filter(|id| set.emitted(*id))
 		.collect();
-	emit(
-		&meta,
-		input,
-		reg,
-		&ids,
-		"view/",
-		&mut BTreeMap::new(),
-		output,
-	)?;
 	let mut tops: BTreeMap<Option<usize>, BTreeSet<String>> = BTreeMap::new();
 	for id in &ids {
 		let (krate, path) = meta.located(*id);
@@ -979,6 +1148,7 @@ fn views(
 		names.insert(path[0].ident.clone());
 		names.extend(path[0].ty.clone());
 	}
+	let mut more: BTreeMap<Dir, DirItems> = BTreeMap::new();
 	for (name, id) in &set.roots {
 		let alias = Scope::empty(Case::Snake).get(name);
 		let krate = meta.located(*id).0;
@@ -994,18 +1164,12 @@ fn views(
 		} else {
 			root.view_module(*id)
 		};
-		output
-			.entry(meta.dir_file(krate, "view/mod.rs"))
+		more.entry((krate, vec![]))
 			.or_default()
-			.push_str(&format!("pub use {} as {alias};\n", root.rel(&module)));
+			.uses
+			.push(use_as(root.rel(&module), &alias));
 	}
-	if meta.layout.is_none() {
-		output
-			.get_mut(&std::path::PathBuf::from("mod.rs"))
-			.ok_or_else(|| anyhow!("views need the owned modules generated first"))?
-			.push_str("pub mod view;\n");
-	}
-	Ok(())
+	Ok((meta, ids, more))
 }
 
 fn native_view(meta: &RustMeta, id: TypeId) -> Tokens {
@@ -1014,6 +1178,7 @@ fn native_view(meta: &RustMeta, id: TypeId) -> Tokens {
 	}
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit(
 	meta: &RustMeta,
 	input: &mir::TypeMap,
@@ -1021,6 +1186,7 @@ fn emit(
 	ids: &[TypeId],
 	dir: &str,
 	extras: &mut BTreeMap<Dir, Vec<Tokens>>,
+	more: BTreeMap<Dir, DirItems>,
 	output: &mut GeneratorOutput,
 ) -> Result<()> {
 	let virtuals_used = common::virtuals_used(input);
@@ -1087,16 +1253,16 @@ fn emit(
 		let args_param = &if !has_args {
 			quote!()
 		} else if args_lt {
-			quote!(args: Args<'_, 'i>,)
+			quote!(args: Args<'_, 'i>)
 		} else {
-			quote!(args: Args<'_>,)
+			quote!(args: Args<'_>)
 		};
 		// args to pass when referencing `target` from generated code
 		let args_of = |target: TypeId, ty: &Type| -> Tokens {
 			if input[target].params.is_empty() {
 				quote!()
 			} else {
-				quote!($(generate_args_passing(meta, ty)),)
+				args_passing(meta, ty)
 			}
 		};
 		let def = if forward {
@@ -1104,25 +1270,31 @@ fn emit(
 		} else if !ty.kind.is_native() {
 			match &ty.kind {
 				TypeKind::Alias(target) => {
+					let pass = args_of(target.target, target);
+					let de_args = std::iter::once(quote!(input))
+						.chain((!pass.is_empty()).then_some(pass))
+						.collect();
 					quote! {
 						pub type Ty$lt = $(meta.ty(target.target));
+
 						pub fn serialize$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
 							$(meta.serialize(target.target))(_0, output)
 						}
+
 						pub fn deserialize$lt(input: &mut $pinput$lt) -> $presult<Ty$lt> {
-							$(meta.deserialize(target.target))(
-								input,
-								$(args_of(target.target, target))
-							)
+							$(layout::call(meta.deserialize(target.target), de_args))
 						}
+
 						pub fn size_of$lt(_0: &Ty$lt) -> usize {
 							$(meta.size_of(target.target))(_0)
 						}
+
 						$(if view.is_some() =>
 							pub fn view<'i>(_0: &'i $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
 								$(meta.imported(target.target, "view"))(_0)
 							}
 						)
+
 						$(if view.is_some_and(|v| v.moves(*id)) =>
 							pub fn into_view<'i>(_0: &'i mut $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
 								$(meta.into_view_fn(target.target))(_0)
@@ -1155,9 +1327,8 @@ fn emit(
 					let pass_args = |u: &Type| args_of(u.target, u);
 					let virtual_used =
 						|name: &str| virtuals_used.contains(&(*id, Ident::new(name)));
-					let read = |v: &Expr, from_locals| {
-						generate_read_or_const_reference(meta, from_locals, v, None)
-					};
+					let read = |v: &Expr, from_locals| read_or_const(meta, from_locals, v, None);
+					let read_operand = |v: &Expr, from_locals| operand(meta, from_locals, v);
 					let lower_expr = |e: &Expr, from_locals| lower(meta, e, from_locals);
 					let ctx = NativeCodegenCtx {
 						id: *id,
@@ -1175,6 +1346,7 @@ fn emit(
 						cast_to: elaborated.cast_to(*id),
 						virtual_used: &virtual_used,
 						read: &read,
+						operand: &read_operand,
 						lower: &lower_expr,
 						view: view.is_some(),
 						take,
@@ -1197,7 +1369,7 @@ fn emit(
 							Some(v) if v.moves(*id) => {
 								let into = into_view()
 									.with_context(|| format!("into_view for {:?}", ty.name))?;
-								quote!($module $['\r'] $into)
+								layout::paragraphs([module, into])
 							}
 							_ => module,
 						}
@@ -1215,7 +1387,9 @@ fn emit(
 			}
 		};
 		let def = match meta.nominal_name(*id) {
-			Some(name) if declared.get() => quote!($def $['\r'] pub type Ty$lt = $name$lt;),
+			Some(name) if declared.get() => {
+				layout::paragraphs([def, quote!(pub type Ty$lt = $name$lt;)])
+			}
 			_ => def,
 		};
 		if !take {
@@ -1223,17 +1397,25 @@ fn emit(
 		}
 		let def = if meta.guarded.contains(id) && !forward && !take {
 			let check = &import("crate::pds::stack", "check").qualified();
-			quote! {
-				$def
-				pub fn serialize_guarded$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
-					$check()?;
-					serialize(_0, output)
-				}
-				pub fn deserialize_guarded$lt(input: &mut $pinput$lt, $args_param) -> $presult<Ty$lt> {
-					$check()?;
-					deserialize(input, $(if has_args => args,))
-				}
-			}
+			let de_params = if has_args {
+				quote!(input: &mut $pinput$lt, $args_param)
+			} else {
+				quote!(input: &mut $pinput$lt)
+			};
+			layout::paragraphs([
+				def,
+				quote! {
+					pub fn serialize_guarded$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
+						$check()?;
+						serialize(_0, output)
+					}
+
+					pub fn deserialize_guarded$lt($de_params) -> $presult<Ty$lt> {
+						$check()?;
+						deserialize(input$(if has_args => , args))
+					}
+				},
+			])
 		} else {
 			def
 		};
@@ -1242,5 +1424,5 @@ fn emit(
 			super::render(&def).expect("formatting should succeed"),
 		);
 	}
-	mod_files(meta, ids, &exports, &reexports, dir, extras, output)
+	mod_files(meta, ids, &exports, &reexports, dir, extras, more, output)
 }
