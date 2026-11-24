@@ -436,7 +436,6 @@ dependencies = [
  "anyhow",
  "clap",
  "pds2-core",
- "serde_json",
  "tracing",
  "tracing-subscriber",
 ]
