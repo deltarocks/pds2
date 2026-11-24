@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result};
 use genco::lang::JavaScript;
 use genco::prelude::*;
 
+use pds2_core::generator::layout::Layout;
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::ts::{
@@ -39,21 +40,29 @@ impl NativeCodegen<JavaScript> for Terminated {
 			.context("terminated array type")?;
 		let (end_ty, end) = terminator(ctx)?;
 		let is_end = if ctx.names.scalar(end_ty).is_some_and(|s| s != Scalar::Bytes) {
-			quote!(($(ctx.names.deserialize(end_ty))(input) === $(&end)))
+			let end = if JavaScript::text(&end).contains(' ') {
+				quote!(($(&end)))
+			} else {
+				quote!($(&end))
+			};
+			quote!($(ctx.names.deserialize(end_ty))(input) === $end)
 		} else {
 			quote!($(pds(ctx.names, "equal"))($(ctx.names.deserialize(end_ty))(input), $(&end)))
 		};
 		let (pinput, poutput) = (&pds(ctx.names, "Input"), &pds(ctx.names, "Output"));
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = $ty;
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				for (const e of _0) {
 					$(ctx.names.serialize(value))(e, output);
 				}
 				$(ctx.names.serialize(end_ty))($(&end), output);
 			}
-			export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 				const out: Array<$(ctx.names.ty(value))> = [];
 				for (;;) {
 					const at = input.offset;
@@ -65,6 +74,7 @@ impl NativeCodegen<JavaScript> for Terminated {
 				}
 				return $(from_list(ctx, value));
 			}
+
 			export function size_of(_0: Ty): number {
 				let n = $(ctx.names.size_of(end_ty))($(&end));
 				for (const e of _0) {

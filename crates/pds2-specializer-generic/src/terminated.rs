@@ -4,6 +4,7 @@ use genco::lang::{Lang, Rust, rust};
 use genco::prelude::*;
 
 use pds2_core::ast::Ident;
+use pds2_core::generator::layout::Layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir;
 use pds2_core::specializer::eval::{Args, Target, Val, const_eq};
@@ -92,35 +93,47 @@ impl NativeCodegen<Rust> for Terminated {
 		let value = value_use.target;
 		let ty = vec_of_value(ctx.native, ctx.names).context("terminated array type")?;
 		let (end_ty, end) = terminator(ctx)?;
+		let end = &if Rust::text(&end).contains(' ') {
+			quote!(($end))
+		} else {
+			end
+		};
 		let (_, poutput, presult) = pds_io();
 		let (poutput, presult) = (&poutput, &presult);
 		let lt = &ctx.lt();
 		let this = &ctx.this();
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type $this = $ty;
+
 			pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 				for e in _0.iter() {
 					$(ctx.names.serialize(value))(e, output)?;
 				}
-				$(ctx.names.serialize(end_ty))(&$(&end), output)
+				$(ctx.names.serialize(end_ty))(&$end, output)
 			}
-			pub fn deserialize$lt(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<$this> {
+
+			pub fn deserialize$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
 				let mut out = Vec::new();
 				loop {
 					let at = input.offset();
-					if $(ctx.names.deserialize(end_ty))(input)? == $(&end) {
+					if $(ctx.names.deserialize(end_ty))(input)? == $end {
 						return Ok(out);
 					}
 					input.rewind(at);
 					out.push($(ctx.deserialize_call(value_use))?);
 				}
 			}
+
 			pub fn size_of$lt(_0: &$this) -> usize {
-				let mut n = $(ctx.names.size_of(end_ty))(&$(&end));
-				for e in _0.iter() { n += $(ctx.names.size_of(value))(e); }
+				let mut n = $(ctx.names.size_of(end_ty))(&$end);
+				for e in _0.iter() {
+					n += $(ctx.names.size_of(value))(e);
+				}
 				n
 			}
+
 			$(if ctx.view => $(view_vec(ctx, value)))
 		})
 	}
