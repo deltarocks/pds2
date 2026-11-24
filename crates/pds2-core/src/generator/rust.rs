@@ -906,7 +906,7 @@ fn mod_files(
 		};
 		output.insert(
 			file,
-			tokens.to_file_string().expect("formatting should succeed"),
+			super::render(&tokens).expect("formatting should succeed"),
 		);
 	}
 	if let Some(((_, path), _)) = extras.iter().next() {
@@ -1239,7 +1239,7 @@ fn emit(
 		};
 		output.insert(
 			meta.file(*id, dir),
-			def.to_file_string().expect("formatting should succeed"),
+			super::render(&def).expect("formatting should succeed"),
 		);
 	}
 	mod_files(meta, ids, &exports, &reexports, dir, extras, output)

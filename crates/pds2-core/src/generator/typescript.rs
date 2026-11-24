@@ -515,7 +515,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		};
 		output.insert(
 			root.modules.file(*id, "ts").into(),
-			body.to_file_string().expect("formatting should succeed"),
+			super::render(&body).expect("formatting should succeed"),
 		);
 	}
 
@@ -537,7 +537,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		};
 		output.insert(
 			file.into(),
-			index.to_file_string().expect("formatting should succeed"),
+			super::render(&index).expect("formatting should succeed"),
 		);
 	}
 	Ok(())
