@@ -4,6 +4,7 @@ use genco::prelude::*;
 
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::scalar_of;
+use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, int_of};
@@ -234,34 +235,41 @@ impl NativeCodegen<Rust> for Enum {
 		let zero = (ctx.lower)(&ctx.elab.build(tag, &Expr::Const(Value::Signed(0)))?, false)?;
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			#[derive(Debug, Clone, PartialEq)]
 			pub enum $(ctx.nominal()) {
 				$(for (n, _) in &e.values join($['\r']) => $(v(n)),)
 				$(&unknown)($(&tag_ty)),
 			}
+
 			impl Default for Ty {
 				fn default() -> Ty {
 					from_number($zero)
 				}
 			}
+
 			pub fn number(_0: &Ty) -> $(&tag_ty) {
 				match _0 {
 					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => Ty::$(v(n)) => $lit,)
-					Ty::$(&unknown)(n) => n.clone(),
+					Ty::$(&unknown)(n) => *n,
 				}
 			}
+
 			pub fn from_number(n: $(&tag_ty)) -> Ty {
 				match n {
 					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => $lit => Ty::$(v(n)),)
 					n => Ty::$(&unknown)(n),
 				}
 			}
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(names.serialize(tag))(&number(_0), output)
 			}
-			pub fn deserialize(input: &mut $pinput, $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				Ok(from_number($(ctx.deserialize_call(e.tag))?))
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				$(names.size_of(tag))(&number(_0))
 			}
@@ -281,7 +289,10 @@ impl NativeCodegen<Rust> for Enum {
 				let [n] = payload.as_slice() else {
 					bail!("unknown enum value without its number");
 				};
-				quote!($ty::$(cx.names.variant(id, e.unknown.as_str()))($((cx.lower)(n)?)))
+				layout::call(
+					quote!($ty::$(cx.names.variant(id, e.unknown.as_str()))),
+					vec![(cx.lower)(n)?],
+				)
 			}
 			Construction::Variant(n, _) => quote!($ty::$(cx.names.variant(id, n.as_str()))),
 			c => bail!("enum is constructed from a value name, got {c:?}"),
@@ -295,7 +306,7 @@ impl NativeCodegen<Rust> for Enum {
 		value: rust::Tokens,
 		_to: TypeId,
 	) -> Result<rust::Tokens> {
-		Ok(quote!($(cx.names.item(id, "number"))(&$value)))
+		Ok(quote!($(cx.names.item(id, "number"))($value)))
 	}
 }
 
@@ -308,30 +319,43 @@ impl NativeCodegen<JavaScript> for Enum {
 		let tag_ty = names.ty(tag);
 		let pinput = &ctx.runtime("Input");
 		let poutput = &ctx.runtime("Output");
-		let pass = (ctx.pass_args)(e.tag);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty =
-				$(for (v, _) in &e.values => | $(quoted(v.as_str())))
+				$(for (v, _) in &e.values => | $(quoted(v.as_str()))$['\r'])
 				| $(&tag_ty);
+
 			export function number(_0: Ty): $(&tag_ty) {
 				switch (_0) {
-					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) => case $(quoted(v.as_str())): return $lit;)
-					default: return _0;
+					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
+						case $(quoted(v.as_str())):
+							return $lit;
+					)
+					default:
+						return _0;
 				}
 			}
+
 			export function from_number(n: $(&tag_ty)): Ty {
 				switch (n) {
-					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) => case $lit: return $(quoted(v.as_str()));)
-					default: return n;
+					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
+						case $lit:
+							return $(quoted(v.as_str()));
+					)
+					default:
+						return n;
 				}
 			}
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				$(names.serialize(tag))(number(_0), output);
 			}
+
 			export function deserialize(input: $pinput): Ty {
-				return from_number($(names.deserialize(tag))(input$(if !pass.is_empty() => , $pass)));
+				return from_number($(ctx.deserialize_call(e.tag)));
 			}
+
 			export function size_of(_0: Ty): number {
 				return $(names.size_of(tag))(number(_0));
 			}
