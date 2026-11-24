@@ -3,6 +3,7 @@ use genco::lang::JavaScript;
 use genco::prelude::*;
 
 use pds2_core::ast::Ident;
+use pds2_core::generator::layout;
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::ts::{
@@ -19,7 +20,7 @@ fn check_count_js(ctx: &Ctx) -> Tokens {
 	quote! {
 		export function check_count(_0: Ty, count: number | bigint): void {
 			if (Number(count) !== _0.length) {
-				throw new $perror("InvalidValue", "length does not match count");
+				throw $(layout::call(quote!(new $perror), vec![quote!("InvalidValue"), quote!("length does not match count")]));
 			}
 		}
 	}
@@ -45,9 +46,9 @@ impl NativeCodegen<JavaScript> for MapP {
 	) -> Result<Tokens> {
 		let pairs = map_pairs(c)?
 			.into_iter()
-			.map(|(k, v)| Ok(quote!([$((cx.lower)(k)?), $((cx.lower)(v)?)])))
+			.map(|(k, v)| Ok(layout::array("[", vec![(cx.lower)(k)?, (cx.lower)(v)?])))
 			.collect::<Result<Vec<_>>>()?;
-		Ok(quote!(new Map([$(for p in pairs join(, ) => $p)])))
+		Ok(quote!(new Map($(layout::array("[", pairs)))))
 	}
 	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
 		let key_use = ctx.specialization_use(KEY).context("map key type")?;
@@ -61,15 +62,18 @@ impl NativeCodegen<JavaScript> for MapP {
 		let perror = &pds(ctx.names, "PdsError");
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = $ty;
+
 			export function serialize(_0: Ty, output: $poutput): void {
-				$(ctx.names.serialize(count))($(int_as(ctx.names, count, quote!(_0.size))), output);
+				$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.size)), quote!(output)]));
 				for (const [k, v] of _0) {
 					$(ctx.names.serialize(key))(k, output);
 					$(ctx.names.serialize(value))(v, output);
 				}
 			}
-			export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
 				const out: Ty = new Map();
 				for (let i = 0; i < count; i++) {
@@ -81,6 +85,7 @@ impl NativeCodegen<JavaScript> for MapP {
 				}
 				return out;
 			}
+
 			export function size_of(_0: Ty): number {
 				let n = $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.size))));
 				for (const [k, v] of _0) {
@@ -125,15 +130,17 @@ impl NativeCodegen<JavaScript> for Array {
 				let count = ctx.specialization("Count").context("array count type")?;
 				quote! {
 					export function serialize(_0: Ty, output: $poutput): void {
-						$(ctx.names.serialize(count))($(int_as(ctx.names, count, quote!(_0.length))), output);
+						$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.length)), quote!(output)]));
 						for (const e of _0) {
 							$(ctx.names.serialize(value))(e, output);
 						}
 					}
-					export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 						$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
 						$(collect(ctx, value, quote!(count), read))
 					}
+
 					export function size_of(_0: Ty): number {
 						let n = $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length))));
 						for (const e of _0) {
@@ -149,15 +156,18 @@ impl NativeCodegen<JavaScript> for Array {
 				}
 				quote! {
 					$(check_count_js(ctx))
+
 					export function serialize(_0: Ty, output: $poutput): void {
 						for (const e of _0) {
 							$(ctx.names.serialize(value))(e, output);
 						}
 					}
-					export function deserialize(input: $pinput, $((ctx.args_param)())): Ty {
+
+					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 						$(read_count(ctx, quote!(args.count)))
 						$(collect(ctx, value, quote!(count), read))
 					}
+
 					export function size_of(_0: Ty): number {
 						let n = 0;
 						for (const e of _0) {
@@ -179,8 +189,11 @@ impl NativeCodegen<JavaScript> for Array {
 		};
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = $ty;
+
 			$main
+
 			$virtual_size
 		})
 	}
@@ -220,16 +233,20 @@ impl NativeCodegen<JavaScript> for OptionP {
 		let (pinput, poutput) = (&pds(ctx.names, "Input"), &pds(ctx.names, "Output"));
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = $ty;
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				$(ctx.names.serialize(boolean))(_0 !== null, output);
 				if (_0 !== null) {
 					$(ctx.names.serialize(value))($(&inner), output);
 				}
 			}
-			export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
-				return $(ctx.names.deserialize(boolean))(input) ? $read : null;
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+				return $(layout::ternary(quote!($(ctx.names.deserialize(boolean))(input)), read, quote!(null), layout::TS_TAB + "return ".len(), quote!(;)))
 			}
+
 			export function size_of(_0: Ty): number {
 				let n = $(ctx.names.size_of(boolean))(_0 !== null);
 				if (_0 !== null) {
@@ -280,13 +297,15 @@ impl NativeCodegen<JavaScript> for Buffer {
 				let count = ctx.specialization("Count").context("buffer count type")?;
 				quote! {
 					export function serialize(_0: Ty, output: $poutput): void {
-						$(ctx.names.serialize(count))($(int_as(ctx.names, count, quote!(_0.length))), output);
+						$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.length)), quote!(output)]));
 						output.write(_0);
 					}
-					export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 						$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
 						return input.read_bytes(count);
 					}
+
 					export function size_of(_0: Ty): number {
 						return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length)))) + _0.length;
 					}
@@ -294,13 +313,16 @@ impl NativeCodegen<JavaScript> for Buffer {
 			}
 			"sized" => quote! {
 				$(check_count_js(ctx))
+
 				export function serialize(_0: Ty, output: $poutput): void {
 					output.write(_0);
 				}
-				export function deserialize(input: $pinput, $((ctx.args_param)())): Ty {
+
+				export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 					$(read_count(ctx, quote!(args.count)))
 					return input.read_bytes(count);
 				}
+
 				export function size_of(_0: Ty): number {
 					return _0.length;
 				}
@@ -317,8 +339,11 @@ impl NativeCodegen<JavaScript> for Buffer {
 		};
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = Uint8Array;
+
 			$main
+
 			$virtual_size
 		})
 	}
@@ -351,16 +376,20 @@ impl NativeCodegen<JavaScript> for PString {
 		);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = string;
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				const bytes = $encode(_0);
-				$(ctx.names.serialize(count))($(int_as(ctx.names, count, quote!(bytes.length))), output);
+				$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(bytes.length)), quote!(output)]));
 				output.write(bytes);
 			}
-			export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
 				return $decode(input.read_bytes(count));
 			}
+
 			export function size_of(_0: Ty): number {
 				const len = $encode(_0).length;
 				return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(len)))) + len;
@@ -414,11 +443,13 @@ impl NativeCodegen<JavaScript> for Bitfield {
 		}
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = {
 				$(for (e, (_, ty)) in entries.iter().zip(ctx.native.fields.iter()) join($['\r']) =>
 					$(e.name.as_str()): $(ctx.names.ty(ty.target));
 				)
 			};
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				let acc = 0n;
 				$(for p in &pack join($['\r']) => $p)
@@ -426,7 +457,8 @@ impl NativeCodegen<JavaScript> for Bitfield {
 					$(ctx.names.serialize(u8id))(Number((acc >> BigInt(i * 8)) & 0xffn), output);
 				}
 			}
-			export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 				let acc = 0n;
 				for (let i = 0; i < $(&bytes); i++) {
 					acc = (acc << 8n) | BigInt($(ctx.names.deserialize(u8id))(input));
@@ -435,6 +467,7 @@ impl NativeCodegen<JavaScript> for Bitfield {
 					$(for u in &unpack join($['\r']) => $u)
 				};
 			}
+
 			export function size_of(_0: Ty): number {
 				return $(&bytes);
 			}
@@ -463,11 +496,13 @@ impl NativeCodegen<JavaScript> for Bitflags {
 		};
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = {
 				$(for (name, ty) in ctx.native.fields.iter() join($['\r']) =>
 					$(name.as_str()): $(ctx.names.ty(ty.target));
 				)
 			};
+
 			function pack(_0: Ty): bigint {
 				let acc = 0n;
 				$(for (i, (name, _)) in ctx.native.fields.iter().enumerate() join($['\r']) =>
@@ -477,10 +512,12 @@ impl NativeCodegen<JavaScript> for Bitflags {
 				)
 				return acc;
 			}
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				$(ctx.names.serialize(value))($(&packed), output);
 			}
-			export function deserialize(input: $pinput$(if !ctx.params.is_empty() => , $((ctx.args_param)()))): Ty {
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
 				const acc = BigInt($(ctx.names.deserialize(value))(input));
 				return {
 					$(for (i, (name, _)) in ctx.native.fields.iter().enumerate() join($['\r']) =>
@@ -488,6 +525,7 @@ impl NativeCodegen<JavaScript> for Bitflags {
 					)
 				};
 			}
+
 			export function size_of(_0: Ty): number {
 				return $(ctx.names.size_of(value))($(&packed));
 			}
