@@ -2,6 +2,18 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.1] 2026-11-24
+
+### Added features
+
+- Disable fmt for codegen outut
+- Prettier codegen
+- Use import type for types
+
+### Other changes
+
+- build: Update dependencies
+
 ## [v0.2.0] 2026-11-24
 
 ### Breaking changes

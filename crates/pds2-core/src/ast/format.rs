@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use std::cell::Cell;
 
 use dprint_core::formatting::condition_helpers;
@@ -7,7 +5,7 @@ use dprint_core::formatting::conditions::{if_true, if_true_or};
 use dprint_core::formatting::ir_helpers::with_indent;
 use dprint_core::formatting::{
 	Condition, ConditionProperties, ConditionReference, ConditionResolver,
-	ConditionResolverContext, Info, LineNumber, PrintItems, PrintOptions, Signal,
+	ConditionResolverContext, Info, IntoPrintItems, LineNumber, PrintItems, PrintOptions, Signal,
 };
 
 use super::{Block, Ident, Item, ItemArgs, Statement, Value};
@@ -70,6 +68,7 @@ impl Statement {
 			}
 			out.push_signal(Signal::NewLine);
 		}
+		let arena = out.arena();
 		let start = LineNumber::new("start");
 		let end = LineNumber::new("end");
 		out.push_info(start);
@@ -83,16 +82,16 @@ impl Statement {
 			out.push_condition(Condition::new(
 				"attributes_multiline",
 				ConditionProperties {
-					condition: Rc::new(move |ctx| {
+					condition: arena.alloc_resolver(move |ctx| {
 						condition_helpers::is_multiple_lines(ctx, start, end)
 					}),
 					true_path: {
-						let mut items = PrintItems::new();
+						let mut items = PrintItems::new(arena);
 						items.push_signal(Signal::NewLine);
 						Some(items)
 					},
 					false_path: {
-						let mut items = PrintItems::new();
+						let mut items = PrintItems::new(arena);
 						items.push_signal(Signal::SpaceOrNewLine);
 						Some(items)
 					},
@@ -111,16 +110,16 @@ impl Statement {
 					out.push_condition(Condition::new(
 						"items multiline",
 						ConditionProperties {
-							condition: Rc::new(move |ctx| {
+							condition: arena.alloc_resolver(move |ctx| {
 								condition_helpers::is_multiple_lines(ctx, start_items, end_items)
 							}),
 							true_path: {
-								let mut items = PrintItems::new();
+								let mut items = PrintItems::new(arena);
 								items.push_signal(Signal::NewLine);
 								Some(items)
 							},
 							false_path: {
-								let mut items = PrintItems::new();
+								let mut items = PrintItems::new(arena);
 								items.push_signal(Signal::SpaceOrNewLine);
 								Some(items)
 							},
@@ -268,18 +267,17 @@ fn print_list<'v>(
 	close: &'static str,
 	entries: impl Iterator<Item = (Option<&'v Ident>, &'v Value)>,
 ) {
+	let arena = out.arena();
 	let entries: Vec<_> = entries.collect();
 	let width = entries_width(&entries, MAX_WIDTH).map(|w| (w + close.len() + 1) as u32);
-	let fits: ConditionResolver = Rc::new(move |ctx: &mut ConditionResolverContext| {
+	let fits: ConditionResolver = arena.alloc_resolver(move |ctx: &mut ConditionResolverContext| {
 		Some(width.is_none_or(|w| ctx.writer_info.column_number + w > MAX_WIDTH as u32))
 	});
-	let body_ref = Rc::new(Cell::new(None::<ConditionReference>));
-	let multi_line: ConditionResolver = {
-		let body_ref = body_ref.clone();
-		Rc::new(move |ctx: &mut ConditionResolverContext| ctx.resolved_condition(&body_ref.get()?))
-	};
+	let body_ref: &Cell<Option<ConditionReference>> = arena.bump().alloc(Cell::new(None));
+	let multi_line: ConditionResolver = arena
+		.alloc_resolver(move |ctx: &mut ConditionResolverContext| ctx.resolved_condition(&body_ref.get()?));
 
-	let mut items = PrintItems::new();
+	let mut items = PrintItems::new(arena);
 	let mut entries = entries.into_iter().peekable();
 	while let Some((k, v)) = entries.next() {
 		if let Some(k) = k {
@@ -291,22 +289,22 @@ fn print_list<'v>(
 			items.push_str_runtime_width_computed(",");
 			items.push_condition(if_true_or(
 				"list separator",
-				multi_line.clone(),
-				Signal::NewLine.into(),
-				" ".into(),
+				multi_line,
+				Signal::NewLine.into_print_items(arena),
+				" ".into_print_items(arena),
 			));
 		} else {
-			items.push_condition(if_true("trailing comma", multi_line.clone(), ",".into()));
+			items.push_condition(if_true("trailing comma", multi_line, ",".into_print_items(arena)));
 		}
 	}
 	let items = items.into_rc_path();
-	let mut indented = PrintItems::new();
+	let mut indented = PrintItems::new(arena);
 	indented.push_signal(Signal::NewLine);
-	indented.extend(items.into());
+	indented.push_optional_path(items);
 	let mut indented = with_indent(indented);
 	indented.push_signal(Signal::NewLine);
 
-	let mut body = if_true_or("list body", fits, indented, items.into());
+	let mut body = if_true_or("list body", fits, indented, items.into_print_items(arena));
 	body_ref.set(Some(body.create_reference()));
 	out.push_str_runtime_width_computed(open);
 	out.push_condition(body);
@@ -415,8 +413,8 @@ impl Item {
 
 fn print_with(print: impl Fn(&mut PrintItems)) -> String {
 	dprint_core::formatting::format(
-		|| {
-			let mut out = PrintItems::new();
+		|arena| {
+			let mut out = PrintItems::new(arena);
 			print(&mut out);
 			out
 		},

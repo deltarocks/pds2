@@ -2,6 +2,16 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.1] 2026-11-24
+
+### Added features
+
+- Disable fmt for codegen outut
+
+### Dependencies
+
+- Updated `pds2-core` to 0.2.1
+
 ## [v0.2.0] 2026-11-24
 
 ### Breaking changes

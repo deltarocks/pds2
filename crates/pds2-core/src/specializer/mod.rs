@@ -183,11 +183,7 @@ pub struct NativeCodegenCtx<'a, L: Lang> {
 	/// the `pub struct Args<'a> { ... }` declaration for this def's params (empty
 	/// tokens when there are none)
 	pub args_struct: &'a dyn Fn() -> Tokens<L>,
-	/// extra `deserialize` parameter (`args: Args<'_>,`) when the def has params
 	pub args_param: &'a dyn Fn() -> Tokens<L>,
-	/// the `Args { ... },` to pass when calling `deserialize` of the given type-use
-	/// (empty tokens when the target takes no params); arg refs resolve against this
-	/// def's own `args`
 	pub pass_args: &'a dyn Fn(&mir::Type) -> Tokens<L>,
 	pub types: &'a mir::TypeMap,
 	pub elab: &'a Elaborator<'a>,
