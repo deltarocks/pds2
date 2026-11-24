@@ -98,16 +98,21 @@ impl NativeCodegen<Rust> for Const {
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = $(names.ty(ty));
+
 			pub fn value() -> Ty {
 				$built
 			}
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(names.serialize(ty))(_0, output)
 			}
-			pub fn deserialize(input: &mut $pinput, $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				$(ctx.deserialize_call(value_use))
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				$(names.size_of(ty))(_0)
 			}
@@ -131,19 +136,23 @@ impl NativeCodegen<JavaScript> for Const {
 		let names = ctx.names;
 		let pinput = &ctx.runtime("Input");
 		let poutput = &ctx.runtime("Output");
-		let pass = (ctx.pass_args)(value_use);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			export type Ty = $(names.ty(ty));
+
 			export function value(): Ty {
 				return $built;
 			}
+
 			export function serialize(_0: Ty, output: $poutput): void {
 				$(names.serialize(ty))(_0, output);
 			}
-			export function deserialize(input: $pinput): Ty {
-				return $(names.deserialize(ty))(input$(if !pass.is_empty() => , $pass));
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+				return $(ctx.deserialize_call(value_use));
 			}
+
 			export function size_of(_0: Ty): number {
 				return $(names.size_of(ty))(_0);
 			}
