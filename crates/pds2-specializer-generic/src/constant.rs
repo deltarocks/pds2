@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow, bail, ensure};
-use genco::lang::{JavaScript, Rust, js, rust};
+use genco::lang::{Rust, rust};
 use genco::prelude::*;
+use pds2_core::lang::{JavaScript, js};
 
 use pds2_core::ast::Ident;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
@@ -134,8 +135,8 @@ impl NativeCodegen<JavaScript> for Const {
 		let (value_use, built) = value_of(ctx)?;
 		let ty = value_use.target;
 		let names = ctx.names;
-		let pinput = &ctx.runtime("Input");
-		let poutput = &ctx.runtime("Output");
+		let pinput = &ctx.runtime_type("Input");
+		let poutput = &ctx.runtime_type("Output");
 		Ok(quote! {
 			$((ctx.args_struct)())
 

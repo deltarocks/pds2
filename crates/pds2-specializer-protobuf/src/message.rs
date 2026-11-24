@@ -1,7 +1,8 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::Tokens;
-use genco::lang::{JavaScript, Rust, js, rust};
+use genco::lang::{Rust, rust};
 use genco::prelude::*;
+use pds2_core::lang::{JavaScript, js};
 
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::scalar_of;
@@ -1202,8 +1203,8 @@ impl NativeCodegen<JavaScript> for Message {
 		let whole = whole(ctx.types, &fields);
 		let names = ctx.names;
 		let pb = &ctx.runtime("protobuf");
-		let pinput = &ctx.runtime("Input");
-		let poutput = &ctx.runtime("Output");
+		let pinput = &ctx.runtime_type("Input");
+		let poutput = &ctx.runtime_type("Output");
 		let perror = &ctx.runtime("PdsError");
 		let has_args = !ctx.params.is_empty();
 		let zero_lit = |i: usize| -> Result<js::Tokens> {
@@ -1309,7 +1310,7 @@ impl NativeCodegen<JavaScript> for Message {
 						});
 					}
 					body.push(
-						quote!(($(pending(i)) ??= new $poutput()).write($pb.len(input).read_rest());),
+						quote!(($(pending(i)) ??= new $(ctx.runtime("Output"))()).write($pb.len(input).read_rest());),
 					);
 				} else {
 					match f.label {
@@ -1402,7 +1403,7 @@ impl NativeCodegen<JavaScript> for Message {
 				};
 				Ok(quote! {
 					if ($(pending(i)) !== undefined) {
-						const sub = new $pinput($(pending(i)).into_inner());
+						const sub = new $(ctx.runtime("Input"))($(pending(i)).into_inner());
 						$apply
 					}
 				})

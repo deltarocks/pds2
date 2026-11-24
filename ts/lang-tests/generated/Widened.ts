@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$array$sized_2 from "./array/sized_2.ts";
 import * as pds$u8 from "./u8.ts";
-import { Input, Output } from "../pds.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	n: pds$u8.Ty;

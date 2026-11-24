@@ -12,6 +12,7 @@ dprint-core.workspace = true
 genco.workspace = true
 heck.workspace = true
 peg.workspace = true
+relative-path.workspace = true
 tracing.workspace = true
 
 [features]

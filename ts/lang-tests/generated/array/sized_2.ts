@@ -2,8 +2,8 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u16 from "../u16.ts";
-import * as pds$u8 from "../u8.ts";
-import { Input, Output, PdsError } from "../../pds.ts";
+import type * as pds$u8 from "../u8.ts";
+import { type Input, type Output, PdsError } from "../../pds.ts";
 
 export type Args = {
 	count: pds$u16.Ty;

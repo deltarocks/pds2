@@ -2,9 +2,10 @@ use std::any::Any;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 
+use crate::lang::JavaScript;
 use anyhow::{Context as _, Result, anyhow, bail};
 use genco::Tokens;
-use genco::lang::{JavaScript, Lang, Rust, rust};
+use genco::lang::{Lang, Rust, rust};
 use genco::prelude::*;
 
 pub mod eval;
@@ -109,6 +110,9 @@ pub trait Names<L: Lang> {
 		self.item(id, "into_view")
 	}
 	fn runtime(&self, item: &str) -> Tokens<L>;
+	fn runtime_type(&self, item: &str) -> Tokens<L> {
+		self.runtime(item)
+	}
 	fn field(&self, _owner: TypeId, name: &str) -> String {
 		name.to_owned()
 	}
@@ -238,6 +242,9 @@ impl<L: Lang> NativeCodegenCtx<'_, L> {
 	}
 	pub fn runtime(&self, item: &str) -> Tokens<L> {
 		self.names.runtime(item)
+	}
+	pub fn runtime_type(&self, item: &str) -> Tokens<L> {
+		self.names.runtime_type(item)
 	}
 	/// the declared type of a virtual field, if the variant declares it
 	pub fn virtual_field(&self, name: &str) -> Option<TypeId> {

@@ -1,6 +1,7 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use genco::lang::{JavaScript, Rust, js, rust};
+use genco::lang::{Rust, rust};
 use genco::prelude::*;
+use pds2_core::lang::{JavaScript, js};
 
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::scalar_of;
@@ -317,8 +318,8 @@ impl NativeCodegen<JavaScript> for Enum {
 		let tag = e.tag.target;
 		let names = ctx.names;
 		let tag_ty = names.ty(tag);
-		let pinput = &ctx.runtime("Input");
-		let poutput = &ctx.runtime("Output");
+		let pinput = &ctx.runtime_type("Input");
+		let poutput = &ctx.runtime_type("Output");
 		Ok(quote! {
 			$((ctx.args_struct)())
 

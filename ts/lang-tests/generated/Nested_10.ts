@@ -2,8 +2,8 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Nested_9 from "./Nested_9.ts";
-import * as pds$u8 from "./u8.ts";
-import { Input, Output } from "../pds.ts";
+import type * as pds$u8 from "./u8.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Args = {
 	k: pds$u8.Ty;

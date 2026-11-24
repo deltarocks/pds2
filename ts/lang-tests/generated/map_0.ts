@@ -4,7 +4,7 @@
 import * as pds$pstring_1 from "./pstring_1.ts";
 import * as pds$u16 from "./u16.ts";
 import * as pds$varint from "./varint.ts";
-import { Input, Output, PdsError } from "../pds.ts";
+import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Map<string, pds$u16.Ty>;
 

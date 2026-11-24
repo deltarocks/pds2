@@ -2,7 +2,7 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$varint from "./varint.ts";
-import { Input, Output, protobuf } from "../pds.ts";
+import { type Input, type Output, protobuf } from "../pds.ts";
 
 export type Ty = {
 	n: pds$varint.Ty;

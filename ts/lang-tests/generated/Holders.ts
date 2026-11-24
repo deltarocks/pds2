@@ -5,7 +5,7 @@ import * as pds$Holders_0 from "./Holders_0.ts";
 import * as pds$Holders_1 from "./Holders_1.ts";
 import * as pds$Holders_2 from "./Holders_2.ts";
 import * as pds$Holders_3 from "./Holders_3.ts";
-import { Input, Output } from "../pds.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	by_id: pds$Holders_0.Ty;

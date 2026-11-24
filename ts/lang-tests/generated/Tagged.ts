@@ -5,8 +5,8 @@ import * as pds$Kind from "./Kind.ts";
 import * as pds$Tagged_14 from "./Tagged_14.ts";
 import * as pds$Tagged_15 from "./Tagged_15.ts";
 import * as pds$option_0 from "./option_0.ts";
-import * as pds$u8 from "./u8.ts";
-import { Input, Output } from "../pds.ts";
+import type * as pds$u8 from "./u8.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	k: pds$Kind.Ty;

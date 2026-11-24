@@ -2,7 +2,7 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u8 from "./u8.ts";
-import { equal, Input, Output, PdsError } from "../pds.ts";
+import { equal, type Input, type Output, PdsError } from "../pds.ts";
 
 export type Args = {
 	o: pds$u8.Ty | null;

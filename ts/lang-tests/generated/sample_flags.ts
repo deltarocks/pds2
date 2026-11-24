@@ -2,8 +2,8 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$array$sized_1 from "./array/sized_1.ts";
-import * as pds$bool from "./bool.ts";
-import { Input, Output } from "../pds.ts";
+import type * as pds$bool from "./bool.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Ty = Array<pds$bool.Ty>;
 

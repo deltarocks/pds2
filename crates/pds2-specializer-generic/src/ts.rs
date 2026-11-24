@@ -1,12 +1,12 @@
 use anyhow::{Context as _, Result};
-use genco::lang::JavaScript;
 use genco::prelude::*;
+use pds2_core::lang::JavaScript;
 
 use pds2_core::generator::layout::Layout;
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::ts::{
-	Ctx, Tokens, array_ty, construct_array, from_list, pds, value_of,
+	Ctx, Tokens, array_ty, construct_array, from_list, pds, pds_type, value_of,
 };
 use pds2_core::specializer::{LowerCx, Names, NativeCodegen, Scalar, VALUE};
 
@@ -49,7 +49,10 @@ impl NativeCodegen<JavaScript> for Terminated {
 		} else {
 			quote!($(pds(ctx.names, "equal"))($(ctx.names.deserialize(end_ty))(input), $(&end)))
 		};
-		let (pinput, poutput) = (&pds(ctx.names, "Input"), &pds(ctx.names, "Output"));
+		let (pinput, poutput) = (
+			&pds_type(ctx.names, "Input"),
+			&pds_type(ctx.names, "Output"),
+		);
 		Ok(quote! {
 			$((ctx.args_struct)())
 

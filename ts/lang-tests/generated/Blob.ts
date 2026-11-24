@@ -6,7 +6,7 @@ import * as pds$buffer$sized from "./buffer/sized.ts";
 import * as pds$bytes from "./bytes.ts";
 import * as pds$pstring_0 from "./pstring_0.ts";
 import * as pds$u8 from "./u8.ts";
-import { Input, Output } from "../pds.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	raw: Uint8Array;
