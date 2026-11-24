@@ -17,6 +17,7 @@ pub mod string;
 pub mod uint32;
 pub mod uint64;
 pub mod void;
+
 pub use self::bool::Ty as Bool;
 pub use self::bytes::Ty as Bytes;
 pub use self::double::Ty as Double;

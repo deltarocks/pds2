@@ -5,33 +5,25 @@ use crate::pds::{Input, Output, Result};
 pub struct Args<'a> {
 	pub k: &'a super::U8,
 }
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Nested10 {
 	pub inner: super::Nested9,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::nested_9::serialize(
-		&_0.inner,
-		output,
-	)?;
+	super::nested_9::serialize(&_0.inner, output)?;
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, args: Args<'_>,) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_inner = super::nested_9::deserialize(
-		input,
-		super::nested_9::Args {
-			k: {let _0 = args.k;_0}
-		},
-	)?;
-	Ok(Ty {
-		inner: f_inner
-	})
+	let f_inner = super::nested_9::deserialize(input, super::nested_9::Args { k: args.k })?;
+	Ok(Ty { inner: f_inner })
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0
-	+ super::nested_9::size_of(
-		&_0.inner
-	)
+	super::nested_9::size_of(&_0.inner)
 }
- pub type Ty = Nested10;
+
+pub type Ty = Nested10;

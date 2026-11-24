@@ -2,6 +2,12 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub fn into_view(_0: &mut super::super::Nested) -> super::super::Nested {
 	super::super::Nested {
-		field: ::core::clone::Clone::clone(&mut _0.field),elements: ::core::mem::take(&mut _0.elements),arm: ::core::clone::Clone::clone(&mut _0.arm),deep: ::core::clone::Clone::clone(&mut _0.deep),forwarded: ::core::clone::Clone::clone(&mut _0.forwarded),choices: ::core::mem::take(&mut _0.choices),wrapped: ::core::clone::Clone::clone(&mut _0.wrapped)
+		field: ::core::clone::Clone::clone(&mut _0.field),
+		elements: ::core::mem::take(&mut _0.elements),
+		arm: ::core::clone::Clone::clone(&mut _0.arm),
+		deep: ::core::clone::Clone::clone(&mut _0.deep),
+		forwarded: ::core::clone::Clone::clone(&mut _0.forwarded),
+		choices: ::core::mem::take(&mut _0.choices),
+		wrapped: ::core::clone::Clone::clone(&mut _0.wrapped),
 	}
 }

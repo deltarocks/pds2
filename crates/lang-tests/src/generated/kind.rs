@@ -8,35 +8,38 @@ pub enum Kind {
 	B(super::U8),
 	Default(super::U8),
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&virtual_tag(_0), output)?;
 	match _0 {
 		Ty::A => Ok(()),
-		Ty::B(__v) => {
-			super::u8::serialize(__v, output)
-		}
+		Ty::B(__v) => super::u8::serialize(__v, output),
 		Ty::Default(_) => Ok(()),
 	}
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let __tagv = super::u8::deserialize(
-		input,
-	)?;
+	let __tagv = super::u8::deserialize(input)?;
 	let __tag = &__tagv;
-	if (__tag.clone() == 1_u8) { return Ok(Ty::A); }
-	if (__tag.clone() == 2_u8) {
-		return Ok(Ty::B(super::u8::deserialize(input, )?));
+	if *__tag == 1_u8 {
+		return Ok(Ty::A);
+	}
+	if *__tag == 2_u8 {
+		return Ok(Ty::B(super::u8::deserialize(input)?));
 	}
 	Ok(Ty::Default(__tagv))
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&virtual_tag(_0)) + match _0 {
-		Ty::A => 0,
-		Ty::B(__v) => super::u8::size_of(__v),
-		Ty::Default(_) => 0,
-	}
+	super::u8::size_of(&virtual_tag(_0))
+		+ match _0 {
+			Ty::A => 0,
+			Ty::B(__v) => super::u8::size_of(__v),
+			Ty::Default(_) => 0,
+		}
 }
+
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::A => "a",
@@ -44,11 +47,13 @@ pub fn name(_0: &Ty) -> &'static str {
 		Ty::Default(..) => "default",
 	}
 }
+
 pub fn virtual_tag(_0: &Ty) -> super::U8 {
 	match _0 {
 		Ty::A => 1_u8,
 		Ty::B(_) => 2_u8,
-		Ty::Default(__t) => __t.clone(),
+		Ty::Default(__t) => *__t,
 	}
 }
- pub type Ty = Kind;
+
+pub type Ty = Kind;

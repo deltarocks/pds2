@@ -9,55 +9,33 @@ pub struct SelectionParameter {
 	pub temporary_offset: super::SelectionParameter1,
 	pub penalty_time: super::SelectionParameter2,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::super::bit::serialize(
-		&_0.cbq,
-		output,
-	)?;
-	super::selection_parameter_0::serialize(
-		&_0.cell_reselect_offset,
-		output,
-	)?;
-	super::selection_parameter_1::serialize(
-		&_0.temporary_offset,
-		output,
-	)?;
-	super::selection_parameter_2::serialize(
-		&_0.penalty_time,
-		output,
-	)?;
+	super::super::bit::serialize(&_0.cbq, output)?;
+	super::selection_parameter_0::serialize(&_0.cell_reselect_offset, output)?;
+	super::selection_parameter_1::serialize(&_0.temporary_offset, output)?;
+	super::selection_parameter_2::serialize(&_0.penalty_time, output)?;
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
-	let f_cbq = super::super::bit::deserialize(
-		input,
-	)?;
-	let f_cell_reselect_offset = super::selection_parameter_0::deserialize(
-		input,
-	)?;
-	let f_temporary_offset = super::selection_parameter_1::deserialize(
-		input,
-	)?;
-	let f_penalty_time = super::selection_parameter_2::deserialize(
-		input,
-	)?;
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	let f_cbq = super::super::bit::deserialize(input)?;
+	let f_cell_reselect_offset = super::selection_parameter_0::deserialize(input)?;
+	let f_temporary_offset = super::selection_parameter_1::deserialize(input)?;
+	let f_penalty_time = super::selection_parameter_2::deserialize(input)?;
 	Ok(Ty {
-		cbq: f_cbq,cell_reselect_offset: f_cell_reselect_offset,temporary_offset: f_temporary_offset,penalty_time: f_penalty_time
+		cbq: f_cbq,
+		cell_reselect_offset: f_cell_reselect_offset,
+		temporary_offset: f_temporary_offset,
+		penalty_time: f_penalty_time,
 	})
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0
-	+ super::super::bit::size_of(
-		&_0.cbq
-	)
-	+ super::selection_parameter_0::size_of(
-		&_0.cell_reselect_offset
-	)
-	+ super::selection_parameter_1::size_of(
-		&_0.temporary_offset
-	)
-	+ super::selection_parameter_2::size_of(
-		&_0.penalty_time
-	)
+	super::super::bit::size_of(&_0.cbq)
+		+ super::selection_parameter_0::size_of(&_0.cell_reselect_offset)
+		+ super::selection_parameter_1::size_of(&_0.temporary_offset)
+		+ super::selection_parameter_2::size_of(&_0.penalty_time)
 }
- pub type Ty = SelectionParameter;
+
+pub type Ty = SelectionParameter;

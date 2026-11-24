@@ -4,9 +4,10 @@
 import * as pds$pstring_1 from "./pstring_1.ts";
 import * as pds$u16 from "./u16.ts";
 import * as pds$varint from "./varint.ts";
-import {Input, Output, PdsError} from "../pds.ts";
+import { Input, Output, PdsError } from "../pds.ts";
 
 export type Ty = Map<string, pds$u16.Ty>;
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$varint.serialize(_0.size, output);
 	for (const [k, v] of _0) {
@@ -14,6 +15,7 @@ export function serialize(_0: Ty, output: Output): void {
 		pds$u16.serialize(v, output);
 	}
 }
+
 export function deserialize(input: Input): Ty {
 	const count = Number(pds$varint.deserialize(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
@@ -21,14 +23,15 @@ export function deserialize(input: Input): Ty {
 	}
 	const out: Ty = new Map();
 	for (let i = 0; i < count; i++) {
-		const k = pds$pstring_1.deserialize(input, );
+		const k = pds$pstring_1.deserialize(input);
 		if (out.has(k)) {
 			throw new PdsError("InvalidValue", "duplicate map key");
 		}
-		out.set(k, pds$u16.deserialize(input, ));
+		out.set(k, pds$u16.deserialize(input));
 	}
 	return out;
 }
+
 export function size_of(_0: Ty): number {
 	let n = pds$varint.size_of(_0.size);
 	for (const [k, v] of _0) {

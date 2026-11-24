@@ -2,18 +2,27 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Branch from "./Branch.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = pds$Branch.Ty;
+
 export function value(): Ty {
-	return { label: new Uint8Array([]), root: { id: 1, tag: 0 }, shade: "SHADE_UNSPECIFIED", weight: 0.0 };
+	return {
+		label: new Uint8Array([]),
+		root: { id: 1, tag: 0 },
+		shade: "SHADE_UNSPECIFIED",
+		weight: 0.0,
+	};
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Branch.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$Branch.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$Branch.size_of(_0);
 }

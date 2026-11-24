@@ -2,5 +2,6 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub mod inline_0;
 pub mod sized;
-pub use self::sized::Ty as Sized;
+
 pub use self::inline_0::Ty as Inline0;
+pub use self::sized::Ty as Sized;

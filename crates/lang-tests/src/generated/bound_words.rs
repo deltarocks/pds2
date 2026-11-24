@@ -3,13 +3,15 @@
 use crate::pds::{Input, Output, Result};
 
 pub type Ty = Vec<super::U16>;
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
 		super::u16::serialize(e, output)?;
 	}
 	super::u16::serialize(&65535_u16, output)
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let mut out = Vec::new();
 	loop {
 		let at = input.offset();
@@ -17,11 +19,14 @@ pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
 			return Ok(out);
 		}
 		input.rewind(at);
-		out.push(super::u16::deserialize(input, )?);
+		out.push(super::u16::deserialize(input)?);
 	}
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	let mut n = super::u16::size_of(&65535_u16);
-	for e in _0.iter() { n += super::u16::size_of(e); }
+	for e in _0.iter() {
+		n += super::u16::size_of(e);
+	}
 	n
 }

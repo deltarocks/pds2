@@ -7,6 +7,7 @@ pub struct Packed {
 	pub x: super::I8,
 	pub y: super::U16,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	let mut acc: u128 = 0;
 	acc = (acc << 4) | ((_0.x as u128) & 0xf);
@@ -16,18 +17,19 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	}
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let mut acc: u128 = 0;
 	for _ in 0..2u32 {
 		acc = (acc << 8) | (super::u8::deserialize(input)? as u128);
 	}
 	let x = (((((acc >> 12) & 0xf) as u8) << 4) as i8) >> 4;
 	let y = ((acc >> 0) & 0xfff) as u16;
-	Ok(Ty {
-		x, y
-	})
+	Ok(Ty { x, y })
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	2
 }
- pub type Ty = Packed;
+
+pub type Ty = Packed;

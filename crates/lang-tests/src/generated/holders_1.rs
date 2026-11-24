@@ -7,6 +7,7 @@ pub enum Holders1 {
 	Id(super::Varint),
 	Inline(super::U16),
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::Id(id) => super::varint::serialize(&(id + 1), output),
@@ -16,18 +17,21 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 		}
 	}
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let n = super::varint::deserialize(input)?;
 	Ok(if n == 0 {
-		Ty::Inline(super::u16::deserialize(input, )?)
+		Ty::Inline(super::u16::deserialize(input)?)
 	} else {
 		Ty::Id(n - 1)
 	})
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	match _0 {
 		Ty::Id(id) => super::varint::size_of(&(id + 1)),
 		Ty::Inline(v) => super::varint::size_of(&0) + super::u16::size_of(v),
 	}
 }
- pub type Ty = Holders1;
+
+pub type Ty = Holders1;

@@ -2,13 +2,15 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u8 from "../u8.ts";
-import {Input, Output, PdsError} from "../../pds.ts";
+import { Input, Output, PdsError } from "../../pds.ts";
 
 export type Ty = Uint8Array;
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$u8.serialize(_0.length, output);
 	output.write(_0);
 }
+
 export function deserialize(input: Input): Ty {
 	const count = Number(pds$u8.deserialize(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
@@ -16,6 +18,7 @@ export function deserialize(input: Input): Ty {
 	}
 	return input.read_bytes(count);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$u8.size_of(_0.length) + _0.length;
 }

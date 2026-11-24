@@ -6,7 +6,7 @@ import * as pds$buffer$sized from "./buffer/sized.ts";
 import * as pds$bytes from "./bytes.ts";
 import * as pds$pstring_0 from "./pstring_0.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	raw: Uint8Array;
@@ -15,6 +15,7 @@ export type Ty = {
 	name: string;
 	rest: pds$bytes.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$buffer$inline_0.serialize(_0.raw, output);
 	pds$u8.serialize(_0.n, output);
@@ -23,20 +24,18 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$pstring_0.serialize(_0.name, output);
 	pds$bytes.serialize(_0.rest, output);
 }
+
 export function deserialize(input: Input): Ty {
 	const f_raw = pds$buffer$inline_0.deserialize(input);
 	const f_n = pds$u8.deserialize(input);
 	const f_fixed = pds$buffer$sized.deserialize(input, { count: f_n });
 	const f_name = pds$pstring_0.deserialize(input);
 	const f_rest = pds$bytes.deserialize(input);
-	return {
-		raw: f_raw,
-		n: f_n,
-		fixed: f_fixed,
-		name: f_name,
-		rest: f_rest,
-	};
+	return { raw: f_raw, n: f_n, fixed: f_fixed, name: f_name, rest: f_rest };
 }
+
 export function size_of(_0: Ty): number {
-	return 0 + pds$buffer$inline_0.size_of(_0.raw) + pds$u8.size_of(_0.n) + pds$buffer$sized.size_of(_0.fixed) + pds$pstring_0.size_of(_0.name) + pds$bytes.size_of(_0.rest);
+	return pds$buffer$inline_0.size_of(_0.raw) + pds$u8.size_of(_0.n) +
+		pds$buffer$sized.size_of(_0.fixed) + pds$pstring_0.size_of(_0.name) +
+		pds$bytes.size_of(_0.rest);
 }

@@ -2,18 +2,22 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Words from "./Words.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = Uint16Array;
+
 export function value(): Ty {
 	return new Uint16Array([1, 65280]);
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Words.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$Words.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$Words.size_of(_0);
 }

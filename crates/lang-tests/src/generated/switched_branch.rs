@@ -3,15 +3,29 @@
 use crate::pds::{Input, Output, Result};
 
 pub type Ty = super::Branch;
+
 pub fn value() -> Ty {
-	super::Branch { side: Some(super::branch::Side::Middle(super::Twig { m: Some(5_i32), ..Default::default() })),root: super::Leaf { id: 1_i32, ..Default::default() }, ..Default::default() }
+	super::Branch {
+		side: Some(super::branch::Side::Middle(super::Twig {
+			m: Some(5_i32),
+			..Default::default()
+		})),
+		root: super::Leaf {
+			id: 1_i32,
+			..Default::default()
+		},
+		..Default::default()
+	}
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::branch::serialize(_0, output)
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
-	super::branch::deserialize(input, )
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	super::branch::deserialize(input)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	super::branch::size_of(_0)
 }

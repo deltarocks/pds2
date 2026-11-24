@@ -3,13 +3,16 @@
 use crate::pds::{Input, Output, Result};
 
 pub type Ty = bool;
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	output.write(u64::from(*_0), 1);
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(input.read(1)? == 1)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	1
 }

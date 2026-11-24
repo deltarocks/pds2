@@ -2,14 +2,16 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u16 from "./u16.ts";
-import {Input, Output, PdsError, utf8_decode, utf8_encode} from "../pds.ts";
+import { Input, Output, PdsError, utf8_decode, utf8_encode } from "../pds.ts";
 
 export type Ty = string;
+
 export function serialize(_0: Ty, output: Output): void {
 	const bytes = utf8_encode(_0);
 	pds$u16.serialize(bytes.length, output);
 	output.write(bytes);
 }
+
 export function deserialize(input: Input): Ty {
 	const count = Number(pds$u16.deserialize(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
@@ -17,6 +19,7 @@ export function deserialize(input: Input): Ty {
 	}
 	return utf8_decode(input.read_bytes(count));
 }
+
 export function size_of(_0: Ty): number {
 	const len = utf8_encode(_0).length;
 	return pds$u16.size_of(len) + len;

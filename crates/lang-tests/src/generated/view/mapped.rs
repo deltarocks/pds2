@@ -2,6 +2,6 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub fn into_view(_0: &mut super::super::Mapped) -> super::super::Mapped {
 	super::super::Mapped {
-		entries: ::core::mem::take(&mut _0.entries)
+		entries: ::core::mem::take(&mut _0.entries),
 	}
 }

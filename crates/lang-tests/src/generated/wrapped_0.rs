@@ -5,44 +5,31 @@ use crate::pds::{Input, Output, Result};
 pub struct Args<'a> {
 	pub k: &'a super::U8,
 }
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wrapped0 {
 	pub choice: super::Choice,
 	pub value: super::U8,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::choice::serialize(
-		&_0.choice,
-		output,
-	)?;
-	super::u8::serialize(
-		&_0.value,
-		output,
-	)?;
+	super::choice::serialize(&_0.choice, output)?;
+	super::u8::serialize(&_0.value, output)?;
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, args: Args<'_>,) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(2)?;
-	let f_choice = super::choice::deserialize(
-		input,
-		super::choice::Args {
-			k: {let _0 = args.k;_0}
-		},
-	)?;
-	let f_value = super::u8::deserialize(
-		input,
-	)?;
+	let f_choice = super::choice::deserialize(input, super::choice::Args { k: args.k })?;
+	let f_value = super::u8::deserialize(input)?;
 	Ok(Ty {
-		choice: f_choice,value: f_value
+		choice: f_choice,
+		value: f_value,
 	})
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0
-	+ super::choice::size_of(
-		&_0.choice
-	)
-	+ super::u8::size_of(
-		&_0.value
-	)
+	super::choice::size_of(&_0.choice) + super::u8::size_of(&_0.value)
 }
- pub type Ty = Wrapped0;
+
+pub type Ty = Wrapped0;

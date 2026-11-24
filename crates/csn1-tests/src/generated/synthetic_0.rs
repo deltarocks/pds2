@@ -3,6 +3,7 @@
 use crate::pds::{Error, Input, Output, Result};
 
 pub type Ty = u8;
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	if !(0..=7).contains(&(*_0 as i128)) {
 		return Err(Error::InvalidValue);
@@ -10,9 +11,11 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	output.write(*_0 as u64, 3);
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(input.read(3)? as u8)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	3
 }

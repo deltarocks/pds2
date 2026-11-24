@@ -7,7 +7,7 @@ import * as pds$Twig from "./Twig.ts";
 import * as pds$bytes from "./bytes.ts";
 import * as pds$double from "./double.ts";
 import * as pds$varint from "./varint.ts";
-import {Input, Output, PdsError, protobuf} from "../pds.ts";
+import { Input, Output, PdsError, protobuf } from "../pds.ts";
 
 export type Ty = {
 	root: pds$Leaf.Ty;
@@ -20,16 +20,45 @@ export type Ty = {
 		| { kind: "right"; value: pds$varint.Ty }
 		| { kind: "middle"; value: pds$Twig.Ty };
 };
+
 export function serialize(_0: Ty, output: Output): void {
-	{ const v = _0.root; protobuf.writeKey(output, 1, 2); protobuf.writeLen(output, pds$Leaf.size_of(v)); pds$Leaf.serialize(v, output); }
-	if (_0.leaf !== undefined) { const v = _0.leaf; protobuf.writeKey(output, 2, 2); protobuf.writeLen(output, pds$Leaf.size_of(v)); pds$Leaf.serialize(v, output); }
-	{ const v = _0.weight; if (!Object.is(v, 0)) { protobuf.writeKey(output, 3, 1); pds$double.serialize(v, output); } }
-	{ const v = _0.label; if (v.length !== 0) { protobuf.writeKey(output, 4, 2); protobuf.writeLen(output, pds$bytes.size_of(v)); pds$bytes.serialize(v, output); } }
-	{ const v = _0.shade; if (pds$Shade.number(v) !== 0) { protobuf.writeKey(output, 5, 0); pds$Shade.serialize(v, output); } }
-	if (_0.side?.kind === "left") { const v = _0.side.value; protobuf.writeKey(output, 6, 2); protobuf.writeLen(output, pds$Leaf.size_of(v)); pds$Leaf.serialize(v, output); }
-	if (_0.side?.kind === "right") { const v = _0.side.value; protobuf.writeKey(output, 7, 0); pds$varint.serialize(v, output); }
-	if (_0.side?.kind === "middle") { const v = _0.side.value; protobuf.writeKey(output, 8, 2); protobuf.writeLen(output, pds$Twig.size_of(v)); pds$Twig.serialize(v, output); }
+	protobuf.writeKey(output, 1, 2);
+	protobuf.writeLen(output, pds$Leaf.size_of(_0.root));
+	pds$Leaf.serialize(_0.root, output);
+	if (_0.leaf !== undefined) {
+		protobuf.writeKey(output, 2, 2);
+		protobuf.writeLen(output, pds$Leaf.size_of(_0.leaf));
+		pds$Leaf.serialize(_0.leaf, output);
+	}
+	if (!Object.is(_0.weight, 0)) {
+		protobuf.writeKey(output, 3, 1);
+		pds$double.serialize(_0.weight, output);
+	}
+	if (_0.label.length !== 0) {
+		protobuf.writeKey(output, 4, 2);
+		protobuf.writeLen(output, pds$bytes.size_of(_0.label));
+		pds$bytes.serialize(_0.label, output);
+	}
+	if (pds$Shade.number(_0.shade) !== 0) {
+		protobuf.writeKey(output, 5, 0);
+		pds$Shade.serialize(_0.shade, output);
+	}
+	if (_0.side?.kind === "left") {
+		protobuf.writeKey(output, 6, 2);
+		protobuf.writeLen(output, pds$Leaf.size_of(_0.side.value));
+		pds$Leaf.serialize(_0.side.value, output);
+	}
+	if (_0.side?.kind === "right") {
+		protobuf.writeKey(output, 7, 0);
+		pds$varint.serialize(_0.side.value, output);
+	}
+	if (_0.side?.kind === "middle") {
+		protobuf.writeKey(output, 8, 2);
+		protobuf.writeLen(output, pds$Twig.size_of(_0.side.value));
+		pds$Twig.serialize(_0.side.value, output);
+	}
 }
+
 export function deserialize_extend(input: Input, out: Ty): void {
 	let pending_0: Output | undefined = undefined;
 	let pending_1: Output | undefined = undefined;
@@ -37,58 +66,126 @@ export function deserialize_extend(input: Input, out: Ty): void {
 	while (input.remaining() > 0) {
 		const [number, wire] = protobuf.readKey(input);
 		switch (number) {
-			case 1: { protobuf.expect(wire, 2);
-			(pending_0 ??= new Output()).write(protobuf.len(input).read_rest()); break; }
-			case 2: { protobuf.expect(wire, 2);
-			(pending_1 ??= new Output()).write(protobuf.len(input).read_rest()); break; }
-			case 3: { protobuf.expect(wire, 1); out.weight = pds$double.deserialize(input); break; }
-			case 4: { protobuf.expect(wire, 2); out.label = pds$bytes.deserialize(protobuf.len(input)); break; }
-			case 5: { protobuf.expect(wire, 0); out.shade = pds$Shade.deserialize(input); break; }
-			case 6: { protobuf.expect(wire, 2);
-			if (out.side?.kind !== "left") {
-				out.side = undefined;
+			case 1: {
+				protobuf.expect(wire, 2);
+				(pending_0 ??= new Output()).write(protobuf.len(input).read_rest());
+				break;
 			}
-			(pending_5 ??= new Output()).write(protobuf.len(input).read_rest()); break; }
-			case 7: { protobuf.expect(wire, 0); pending_5 = undefined; out.side = { kind: "right", value: pds$varint.deserialize(input) }; break; }
-			case 8: { protobuf.expect(wire, 2);
-			pending_5 = undefined;
-			if (out.side?.kind === "middle") { pds$Twig.deserialize_extend(protobuf.len(input), out.side.value); } else { out.side = { kind: "middle", value: pds$Twig.deserialize(protobuf.len(input)) }; } break; }
+			case 2: {
+				protobuf.expect(wire, 2);
+				(pending_1 ??= new Output()).write(protobuf.len(input).read_rest());
+				break;
+			}
+			case 3: {
+				protobuf.expect(wire, 1);
+				out.weight = pds$double.deserialize(input);
+				break;
+			}
+			case 4: {
+				protobuf.expect(wire, 2);
+				out.label = pds$bytes.deserialize(protobuf.len(input));
+				break;
+			}
+			case 5: {
+				protobuf.expect(wire, 0);
+				out.shade = pds$Shade.deserialize(input);
+				break;
+			}
+			case 6: {
+				protobuf.expect(wire, 2);
+				if (out.side?.kind !== "left") {
+					out.side = undefined;
+				}
+				(pending_5 ??= new Output()).write(protobuf.len(input).read_rest());
+				break;
+			}
+			case 7: {
+				protobuf.expect(wire, 0);
+				pending_5 = undefined;
+				out.side = { kind: "right", value: pds$varint.deserialize(input) };
+				break;
+			}
+			case 8: {
+				protobuf.expect(wire, 2);
+				pending_5 = undefined;
+				if (out.side?.kind === "middle") {
+					pds$Twig.deserialize_extend(protobuf.len(input), out.side.value);
+				} else {
+					out.side = {
+						kind: "middle",
+						value: pds$Twig.deserialize(protobuf.len(input)),
+					};
+				}
+				break;
+			}
 			default:
 				protobuf.skip(input, wire);
 		}
 	}
 	if (pending_0 !== undefined) {
 		const sub = new Input(pending_0.into_inner());
-		if (out.root === undefined) { out.root = pds$Leaf.deserialize(sub); } else { pds$Leaf.deserialize_extend(sub, out.root); }
+		if (out.root === undefined) {
+			out.root = pds$Leaf.deserialize(sub);
+		} else {
+			pds$Leaf.deserialize_extend(sub, out.root);
+		}
 	}
 	if (pending_1 !== undefined) {
 		const sub = new Input(pending_1.into_inner());
-		if (out.leaf === undefined) { out.leaf = pds$Leaf.deserialize(sub); } else { pds$Leaf.deserialize_extend(sub, out.leaf); }
+		if (out.leaf === undefined) {
+			out.leaf = pds$Leaf.deserialize(sub);
+		} else {
+			pds$Leaf.deserialize_extend(sub, out.leaf);
+		}
 	}
 	if (pending_5 !== undefined) {
 		const sub = new Input(pending_5.into_inner());
-		if (out.side?.kind === "left") { pds$Leaf.deserialize_extend(sub, out.side.value); } else {
+		if (out.side?.kind === "left") {
+			pds$Leaf.deserialize_extend(sub, out.side.value);
+		} else {
 			out.side = { kind: "left", value: pds$Leaf.deserialize(sub) };
 		}
 	}
 }
+
 export function deserialize(input: Input): Ty {
-	const out = { weight: 0.0, label: new Uint8Array([]), shade: "SHADE_UNSPECIFIED" } as Ty;
+	const out = {
+		weight: 0.0,
+		label: new Uint8Array([]),
+		shade: "SHADE_UNSPECIFIED",
+	} as Ty;
 	deserialize_extend(input, out);
 	if (out.root === undefined) {
 		throw new PdsError("InvalidValue", "missing required field root");
 	}
 	return out;
 }
+
 export function size_of(_0: Ty): number {
 	let n = 0;
-	{ const v = _0.root; n += protobuf.keySize(1) + protobuf.lenSize(pds$Leaf.size_of(v)); }
-	if (_0.leaf !== undefined) { const v = _0.leaf; n += protobuf.keySize(2) + protobuf.lenSize(pds$Leaf.size_of(v)); }
-	{ const v = _0.weight; if (!Object.is(v, 0)) { n += protobuf.keySize(3) + pds$double.size_of(v); } }
-	{ const v = _0.label; if (v.length !== 0) { n += protobuf.keySize(4) + protobuf.lenSize(pds$bytes.size_of(v)); } }
-	{ const v = _0.shade; if (pds$Shade.number(v) !== 0) { n += protobuf.keySize(5) + pds$Shade.size_of(v); } }
-	if (_0.side?.kind === "left") { const v = _0.side.value; n += protobuf.keySize(6) + protobuf.lenSize(pds$Leaf.size_of(v)); }
-	if (_0.side?.kind === "right") { const v = _0.side.value; n += protobuf.keySize(7) + pds$varint.size_of(v); }
-	if (_0.side?.kind === "middle") { const v = _0.side.value; n += protobuf.keySize(8) + protobuf.lenSize(pds$Twig.size_of(v)); }
+	n += protobuf.keySize(1) + protobuf.lenSize(pds$Leaf.size_of(_0.root));
+	if (_0.leaf !== undefined) {
+		n += protobuf.keySize(2) + protobuf.lenSize(pds$Leaf.size_of(_0.leaf));
+	}
+	if (!Object.is(_0.weight, 0)) {
+		n += protobuf.keySize(3) + pds$double.size_of(_0.weight);
+	}
+	if (_0.label.length !== 0) {
+		n += protobuf.keySize(4) + protobuf.lenSize(pds$bytes.size_of(_0.label));
+	}
+	if (pds$Shade.number(_0.shade) !== 0) {
+		n += protobuf.keySize(5) + pds$Shade.size_of(_0.shade);
+	}
+	if (_0.side?.kind === "left") {
+		n += protobuf.keySize(6) +
+			protobuf.lenSize(pds$Leaf.size_of(_0.side.value));
+	}
+	if (_0.side?.kind === "right") {
+		n += protobuf.keySize(7) + pds$varint.size_of(_0.side.value);
+	}
+	if (_0.side?.kind === "middle") {
+		n += protobuf.keySize(8) +
+			protobuf.lenSize(pds$Twig.size_of(_0.side.value));
+	}
 	return n;
 }

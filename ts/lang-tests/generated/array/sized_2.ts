@@ -3,22 +3,26 @@
 // deno-lint-ignore-file
 import * as pds$u16 from "../u16.ts";
 import * as pds$u8 from "../u8.ts";
-import {Input, Output, PdsError} from "../../pds.ts";
+import { Input, Output, PdsError } from "../../pds.ts";
 
 export type Args = {
 	count: pds$u16.Ty;
 };
+
 export type Ty = Uint16Array;
+
 export function check_count(_0: Ty, count: number | bigint): void {
 	if (Number(count) !== _0.length) {
 		throw new PdsError("InvalidValue", "length does not match count");
 	}
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	for (const e of _0) {
 		pds$u16.serialize(e, output);
 	}
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const count = Number(args.count);
 	if (!Number.isSafeInteger(count) || count < 0) {
@@ -29,10 +33,11 @@ export function deserialize(input: Input, args: Args): Ty {
 	}
 	const out = new Uint16Array(count);
 	for (let i = 0; i < count; i++) {
-		out[i] = pds$u16.deserialize(input, );
+		out[i] = pds$u16.deserialize(input);
 	}
 	return out;
 }
+
 export function size_of(_0: Ty): number {
 	let n = 0;
 	for (const e of _0) {
@@ -40,6 +45,7 @@ export function size_of(_0: Ty): number {
 	}
 	return n;
 }
+
 export function virtual_size(_0: Ty): pds$u8.Ty {
 	return _0.length;
 }

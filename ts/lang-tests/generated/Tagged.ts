@@ -6,7 +6,7 @@ import * as pds$Tagged_14 from "./Tagged_14.ts";
 import * as pds$Tagged_15 from "./Tagged_15.ts";
 import * as pds$option_0 from "./option_0.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	k: pds$Kind.Ty;
@@ -14,6 +14,7 @@ export type Ty = {
 	o: pds$u8.Ty | null;
 	w: pds$Tagged_15.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Kind.serialize(_0.k, output);
 	pds$Tagged_14.assert_tag(_0.v, _0.k);
@@ -22,18 +23,16 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$Tagged_15.assert_tag(_0.w, _0.o);
 	pds$Tagged_15.serialize(_0.w, output);
 }
+
 export function deserialize(input: Input): Ty {
 	const f_k = pds$Kind.deserialize(input);
 	const f_v = pds$Tagged_14.deserialize(input, { k: f_k });
 	const f_o = pds$option_0.deserialize(input);
 	const f_w = pds$Tagged_15.deserialize(input, { o: f_o });
-	return {
-		k: f_k,
-		v: f_v,
-		o: f_o,
-		w: f_w,
-	};
+	return { k: f_k, v: f_v, o: f_o, w: f_w };
 }
+
 export function size_of(_0: Ty): number {
-	return 0 + pds$Kind.size_of(_0.k) + pds$Tagged_14.size_of(_0.v) + pds$option_0.size_of(_0.o) + pds$Tagged_15.size_of(_0.w);
+	return pds$Kind.size_of(_0.k) + pds$Tagged_14.size_of(_0.v) +
+		pds$option_0.size_of(_0.o) + pds$Tagged_15.size_of(_0.w);
 }

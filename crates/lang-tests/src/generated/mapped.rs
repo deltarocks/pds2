@@ -7,26 +7,20 @@ use std::collections::BTreeMap;
 pub struct Mapped {
 	pub entries: BTreeMap<String, super::U16>,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::map_0::serialize(
-		&_0.entries,
-		output,
-	)?;
+	super::map_0::serialize(&_0.entries, output)?;
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_entries = super::map_0::deserialize(
-		input,
-	)?;
-	Ok(Ty {
-		entries: f_entries
-	})
+	let f_entries = super::map_0::deserialize(input)?;
+	Ok(Ty { entries: f_entries })
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0
-	+ super::map_0::size_of(
-		&_0.entries
-	)
+	super::map_0::size_of(&_0.entries)
 }
- pub type Ty = Mapped;
+
+pub type Ty = Mapped;

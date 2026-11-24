@@ -2,6 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub fn into_view(_0: &mut super::super::Widened) -> super::super::Widened {
 	super::super::Widened {
-		n: ::core::clone::Clone::clone(&mut _0.n),items: ::core::mem::take(&mut _0.items)
+		n: ::core::clone::Clone::clone(&mut _0.n),
+		items: ::core::mem::take(&mut _0.items),
 	}
 }

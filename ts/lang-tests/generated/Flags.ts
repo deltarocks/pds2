@@ -3,13 +3,14 @@
 // deno-lint-ignore-file
 import * as pds$bool from "./bool.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	a: pds$bool.Ty;
 	b: pds$bool.Ty;
 	c: pds$bool.Ty;
 };
+
 function pack(_0: Ty): bigint {
 	let acc = 0n;
 	if (_0.a) {
@@ -23,9 +24,11 @@ function pack(_0: Ty): bigint {
 	}
 	return acc;
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$u8.serialize(Number(pack(_0)), output);
 }
+
 export function deserialize(input: Input): Ty {
 	const acc = BigInt(pds$u8.deserialize(input));
 	return {
@@ -34,6 +37,7 @@ export function deserialize(input: Input): Ty {
 		c: (acc & 0x4n) !== 0n,
 	};
 }
+
 export function size_of(_0: Ty): number {
 	return pds$u8.size_of(Number(pack(_0)));
 }

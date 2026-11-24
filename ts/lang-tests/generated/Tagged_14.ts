@@ -3,29 +3,35 @@
 // deno-lint-ignore-file
 import * as pds$Kind from "./Kind.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output, PdsError, equal} from "../pds.ts";
+import { equal, Input, Output, PdsError } from "../pds.ts";
 
 export type Args = {
 	k: pds$Kind.Ty;
 };
+
 export type Ty =
 	| { kind: "x" }
 	| { kind: "y"; value: pds$u8.Ty }
-	| { kind: "z" }
-;
+	| { kind: "z" };
+
 export function serialize(_0: Ty, output: Output): void {
 	switch (_0.kind) {
-		case "x": return;
-		case "y": pds$u8.serialize(_0.value, output); return;
-		case "z": return;
+		case "x":
+			return;
+		case "y":
+			pds$u8.serialize(_0.value, output);
+			return;
+		case "z":
+			return;
 	}
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const __tag = args.k;
 	if (equal(__tag, { kind: "a" })) {
 		return { kind: "x" };
 	}
-	if ((pds$Kind.virtual_tag(__tag) === 2)) {
+	if (pds$Kind.virtual_tag(__tag) === 2) {
 		return { kind: "y", value: pds$u8.deserialize(input) };
 	}
 	if (equal(__tag, { kind: "default", tag: 7 })) {
@@ -33,22 +39,35 @@ export function deserialize(input: Input, args: Args): Ty {
 	}
 	throw new PdsError("InvalidValue", "no union arm matches the tag");
 }
+
 export function size_of(_0: Ty): number {
-	const __n = 0;
 	switch (_0.kind) {
-		case "x": return __n;
-		case "y": return __n + pds$u8.size_of(_0.value);
-		case "z": return __n;
+		case "x":
+			return 0;
+		case "y":
+			return pds$u8.size_of(_0.value);
+		case "z":
+			return 0;
 	}
 }
+
 export function assert_tag(_0: Ty, __tag: pds$Kind.Ty): void {
 	let ok = true;
 	switch (_0.kind) {
-		case "x": ok = equal(__tag, { kind: "a" }); break;
-		case "y": ok = (pds$Kind.virtual_tag(__tag) === 2); break;
-		case "z": ok = equal(__tag, { kind: "default", tag: 7 }); break;
+		case "x":
+			ok = equal(__tag, { kind: "a" });
+			break;
+		case "y":
+			ok = pds$Kind.virtual_tag(__tag) === 2;
+			break;
+		case "z":
+			ok = equal(__tag, { kind: "default", tag: 7 });
+			break;
 	}
 	if (!ok) {
-		throw new PdsError("InvalidValue", "union variant does not match its external tag");
+		throw new PdsError(
+			"InvalidValue",
+			"union variant does not match its external tag",
+		);
 	}
 }

@@ -7,6 +7,7 @@ pub enum Holders2 {
 	Named(String),
 	Ids(Vec<super::Varint>),
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::Named(v) => {
@@ -14,7 +15,10 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 			super::pstring_1::serialize(v, output)
 		}
 		Ty::Ids(ids) => {
-			super::varint::serialize(&(ids.len() + 1).try_into().map_err(|_| Error::InvalidValue)?, output)?;
+			super::varint::serialize(
+				&(ids.len() + 1).try_into().map_err(|_| Error::InvalidValue)?,
+				output,
+			)?;
 			for id in ids.iter() {
 				super::varint::serialize(id, output)?;
 			}
@@ -22,10 +26,11 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 		}
 	}
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let n: usize = super::varint::deserialize(input)?.try_into().map_err(|_| Error::InvalidValue)?;
 	Ok(if n == 0 {
-		Ty::Named(super::pstring_1::deserialize(input, )?)
+		Ty::Named(super::pstring_1::deserialize(input)?)
 	} else {
 		let mut ids = Vec::with_capacity((n - 1).min(input.remaining()));
 		for _ in 0..n - 1 {
@@ -34,14 +39,18 @@ pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
 		Ty::Ids(ids)
 	})
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	match _0 {
 		Ty::Named(v) => 1 + super::pstring_1::size_of(v),
 		Ty::Ids(ids) => {
 			let mut n = super::varint::size_of(&(ids.len() + 1).try_into().unwrap_or_default());
-			for id in ids.iter() { n += super::varint::size_of(id); }
+			for id in ids.iter() {
+				n += super::varint::size_of(id);
+			}
 			n
 		}
 	}
 }
- pub type Ty = Holders2;
+
+pub type Ty = Holders2;

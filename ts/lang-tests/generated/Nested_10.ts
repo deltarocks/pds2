@@ -3,23 +3,25 @@
 // deno-lint-ignore-file
 import * as pds$Nested_9 from "./Nested_9.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Args = {
 	k: pds$u8.Ty;
 };
+
 export type Ty = {
 	inner: pds$Nested_9.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Nested_9.serialize(_0.inner, output);
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const f_inner = pds$Nested_9.deserialize(input, { k: args.k });
-	return {
-		inner: f_inner,
-	};
+	return { inner: f_inner };
 }
+
 export function size_of(_0: Ty): number {
-	return 0 + pds$Nested_9.size_of(_0.inner);
+	return pds$Nested_9.size_of(_0.inner);
 }

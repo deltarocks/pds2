@@ -4,12 +4,13 @@
 import * as pds$i8 from "./i8.ts";
 import * as pds$u16 from "./u16.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	x: pds$i8.Ty;
 	y: pds$u16.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
 	let acc = 0n;
 	acc = (acc << 4n) | (BigInt(_0.x) & 0xfn);
@@ -18,6 +19,7 @@ export function serialize(_0: Ty, output: Output): void {
 		pds$u8.serialize(Number((acc >> BigInt(i * 8)) & 0xffn), output);
 	}
 }
+
 export function deserialize(input: Input): Ty {
 	let acc = 0n;
 	for (let i = 0; i < 2; i++) {
@@ -28,6 +30,7 @@ export function deserialize(input: Input): Ty {
 		y: Number((acc >> 0n) & 0xfffn),
 	};
 }
+
 export function size_of(_0: Ty): number {
 	return 2;
 }

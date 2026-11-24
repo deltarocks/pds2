@@ -2,6 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub fn into_view(_0: &mut super::super::Arguments) -> super::super::Arguments {
 	super::super::Arguments {
-		k: ::core::clone::Clone::clone(&mut _0.k),nested: super::nested::into_view(&mut _0.nested)
+		k: ::core::clone::Clone::clone(&mut _0.k),
+		nested: super::nested::into_view(&mut _0.nested),
 	}
 }

@@ -3,15 +3,19 @@
 use crate::pds::{Input, Output, Result};
 
 pub type Ty = Vec<super::U8>;
+
 pub fn value() -> Ty {
 	vec![1_u8, 2_u8, 254_u8]
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::r#loop::serialize(_0, output)
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
-	super::r#loop::deserialize(input, )
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	super::r#loop::deserialize(input)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	super::r#loop::size_of(_0)
 }

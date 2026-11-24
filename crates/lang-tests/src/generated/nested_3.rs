@@ -5,51 +5,54 @@ use crate::pds::{Error, Input, Output, Result};
 pub struct Args<'a> {
 	pub k: &'a super::U8,
 }
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Nested3 {
 	One(super::U8),
 	Two(super::U16),
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
-		Ty::One(__v) => {
-			super::u8::serialize(__v, output)
-		}
-		Ty::Two(__v) => {
-			super::u16::serialize(__v, output)
-		}
+		Ty::One(__v) => super::u8::serialize(__v, output),
+		Ty::Two(__v) => super::u16::serialize(__v, output),
 	}
 }
-pub fn deserialize(input: &mut Input, args: Args<'_>,) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
 	let __tag = args.k;
-	if (__tag.clone() == 1_u8) {
-		return Ok(Ty::One(super::u8::deserialize(input, )?));
+	if *__tag == 1_u8 {
+		return Ok(Ty::One(super::u8::deserialize(input)?));
 	}
-	if (__tag.clone() == 2_u8) {
-		return Ok(Ty::Two(super::u16::deserialize(input, )?));
+	if *__tag == 2_u8 {
+		return Ok(Ty::Two(super::u16::deserialize(input)?));
 	}
 	Err(Error::InvalidValue)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0 + match _0 {
+	match _0 {
 		Ty::One(__v) => super::u8::size_of(__v),
 		Ty::Two(__v) => super::u16::size_of(__v),
 	}
 }
+
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::One(_) => "one",
 		Ty::Two(_) => "two",
 	}
 }
+
 pub fn debug_assert_tag(_0: &Ty, __tag: &super::U8) {
 	debug_assert!(
 		match _0 {
-			Ty::One(_) => (__tag.clone() == 1_u8),
-			Ty::Two(_) => (__tag.clone() == 2_u8),
+			Ty::One(_) => *__tag == 1_u8,
+			Ty::Two(_) => *__tag == 2_u8,
 		},
 		"union variant does not match its external tag",
 	);
 }
- pub type Ty = Nested3;
+
+pub type Ty = Nested3;

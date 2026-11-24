@@ -17,13 +17,14 @@ pub mod pstring_1;
 pub mod scaled;
 pub mod tree;
 pub mod widened;
+
 pub use self::blob::Blob;
+pub use self::bytes::Ty as Bytes;
 pub use self::counted::Counted;
 pub use self::fixed_arm::FixedArm;
 pub use self::holders::Holders;
-pub use self::bytes::Ty as Bytes;
 pub use self::holders_2::Holders2;
 pub use self::holders_3::Holders3;
 pub use self::pstring_0::Ty as Pstring0;
 pub use self::pstring_1::Ty as Pstring1;
-pub use super::top_bits as top_bits;
+pub use super::top_bits;

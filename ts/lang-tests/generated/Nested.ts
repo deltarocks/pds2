@@ -11,11 +11,12 @@ import * as pds$Wrapped_0 from "./Wrapped_0.ts";
 import * as pds$array$sized_4 from "./array/sized_4.ts";
 import * as pds$array$sized_5 from "./array/sized_5.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Args = {
 	k: pds$u8.Ty;
 };
+
 export type Ty = {
 	field: pds$Nested_3.Ty;
 	elements: Array<pds$Nested_4.Ty>;
@@ -25,6 +26,7 @@ export type Ty = {
 	choices: Array<pds$Choice.Ty>;
 	wrapped: pds$Wrapped_0.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Nested_3.serialize(_0.field, output);
 	pds$array$sized_4.check_count(_0.elements, 2);
@@ -36,6 +38,7 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$array$sized_5.serialize(_0.choices, output);
 	pds$Wrapped_0.serialize(_0.wrapped, output);
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const f_field = pds$Nested_3.deserialize(input, { k: args.k });
 	const f_elements = pds$array$sized_4.deserialize(input, { count: 2, k: args.k });
@@ -54,6 +57,10 @@ export function deserialize(input: Input, args: Args): Ty {
 		wrapped: f_wrapped,
 	};
 }
+
 export function size_of(_0: Ty): number {
-	return 0 + pds$Nested_3.size_of(_0.field) + pds$array$sized_4.size_of(_0.elements) + pds$Nested_7.size_of(_0.arm) + pds$Nested_10.size_of(_0.deep) + pds$Forward.size_of(_0.forwarded) + pds$array$sized_5.size_of(_0.choices) + pds$Wrapped_0.size_of(_0.wrapped);
+	return pds$Nested_3.size_of(_0.field) +
+		pds$array$sized_4.size_of(_0.elements) + pds$Nested_7.size_of(_0.arm) +
+		pds$Nested_10.size_of(_0.deep) + pds$Forward.size_of(_0.forwarded) +
+		pds$array$sized_5.size_of(_0.choices) + pds$Wrapped_0.size_of(_0.wrapped);
 }

@@ -5,20 +5,24 @@ use crate::pds::{Error, Input, Output, Result};
 pub struct Args<'a> {
 	pub count: &'a super::super::U8,
 }
+
 pub type Ty = Vec<u8>;
+
 pub fn check_count(_0: &Ty, count: &super::super::U8) -> Result<()> {
 	if usize::try_from(*count).ok() != Some(_0.len()) {
 		return Err(Error::InvalidValue);
 	}
 	Ok(())
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	for b in _0.iter() {
 		super::super::u8::serialize(b, output)?;
 	}
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, args: Args<'_>,) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
 	input.expect(count)?;
 	let mut out = Vec::with_capacity(count);
@@ -27,6 +31,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>,) -> Result<Ty> {
 	}
 	Ok(out)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	_0.len()
 }

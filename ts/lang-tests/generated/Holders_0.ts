@@ -3,11 +3,12 @@
 // deno-lint-ignore-file
 import * as pds$u16 from "./u16.ts";
 import * as pds$varint from "./varint.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty =
 	| { kind: "id"; value: pds$varint.Ty }
 	| { kind: "inline"; value: pds$u16.Ty };
+
 export function serialize(_0: Ty, output: Output): void {
 	switch (_0.kind) {
 		case "id":
@@ -19,10 +20,14 @@ export function serialize(_0: Ty, output: Output): void {
 			return;
 	}
 }
+
 export function deserialize(input: Input): Ty {
 	const n = pds$varint.deserialize(input);
-	return n === 0 ? { kind: "inline", value: pds$u16.deserialize(input, ) } : { kind: "id", value: n - 1 };
+	return n === 0
+		? { kind: "inline", value: pds$u16.deserialize(input) }
+		: { kind: "id", value: n - 1 };
 }
+
 export function size_of(_0: Ty): number {
 	switch (_0.kind) {
 		case "id":

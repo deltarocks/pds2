@@ -2,18 +2,33 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Arguments from "./Arguments.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = pds$Arguments.Ty;
+
 export function value(): Ty {
-	return { k: 2, nested: { field: { kind: "two", value: 5 }, elements: [{ kind: "two", value: 6 }, { kind: "two", value: 7 }], arm: { kind: "tagged", value: { kind: "two", value: 8 } }, deep: { inner: { choice: { kind: "two", value: 9 } } }, forwarded: { choice: { kind: "two", value: 10 } }, choices: [{ kind: "two", value: 11 }, { kind: "two", value: 12 }], wrapped: { choice: { kind: "two", value: 13 }, value: 14 } } };
+	return {
+		k: 2,
+		nested: {
+			field: { kind: "two", value: 5 },
+			elements: [{ kind: "two", value: 6 }, { kind: "two", value: 7 }],
+			arm: { kind: "tagged", value: { kind: "two", value: 8 } },
+			deep: { inner: { choice: { kind: "two", value: 9 } } },
+			forwarded: { choice: { kind: "two", value: 10 } },
+			choices: [{ kind: "two", value: 11 }, { kind: "two", value: 12 }],
+			wrapped: { choice: { kind: "two", value: 13 }, value: 14 },
+		},
+	};
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Arguments.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$Arguments.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$Arguments.size_of(_0);
 }

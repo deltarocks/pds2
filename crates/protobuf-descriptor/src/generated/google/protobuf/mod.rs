@@ -56,6 +56,7 @@ pub mod source_code_info_location;
 pub mod symbol_visibility;
 pub mod uninterpreted_option;
 pub mod uninterpreted_option_name_part;
+
 pub use self::descriptor_proto::DescriptorProto;
 pub use self::descriptor_proto_extension_range::DescriptorProtoExtensionRange;
 pub use self::descriptor_proto_reserved_range::DescriptorProtoReservedRange;

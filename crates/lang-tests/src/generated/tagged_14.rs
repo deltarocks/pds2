@@ -5,37 +5,44 @@ use crate::pds::{Error, Input, Output, Result};
 pub struct Args<'a> {
 	pub k: &'a super::Kind,
 }
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tagged14 {
 	X,
 	Y(super::U8),
 	Z,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::X => Ok(()),
-		Ty::Y(__v) => {
-			super::u8::serialize(__v, output)
-		}
+		Ty::Y(__v) => super::u8::serialize(__v, output),
 		Ty::Z => Ok(()),
 	}
 }
-pub fn deserialize(input: &mut Input, args: Args<'_>,) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let __tag = args.k;
-	if (__tag.clone() == super::Kind::A) { return Ok(Ty::X); }
-	if (super::kind::virtual_tag(&__tag.clone()) == 2_u8) {
-		return Ok(Ty::Y(super::u8::deserialize(input, )?));
+	if *__tag == super::Kind::A {
+		return Ok(Ty::X);
 	}
-	if (__tag.clone() == super::Kind::Default(7_u8)) { return Ok(Ty::Z); }
+	if super::kind::virtual_tag(__tag) == 2_u8 {
+		return Ok(Ty::Y(super::u8::deserialize(input)?));
+	}
+	if *__tag == super::Kind::Default(7_u8) {
+		return Ok(Ty::Z);
+	}
 	Err(Error::InvalidValue)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0 + match _0 {
+	match _0 {
 		Ty::X => 0,
 		Ty::Y(__v) => super::u8::size_of(__v),
 		Ty::Z => 0,
 	}
 }
+
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::X => "x",
@@ -43,14 +50,16 @@ pub fn name(_0: &Ty) -> &'static str {
 		Ty::Z => "z",
 	}
 }
+
 pub fn debug_assert_tag(_0: &Ty, __tag: &super::Kind) {
 	debug_assert!(
 		match _0 {
-			Ty::X => (__tag.clone() == super::Kind::A),
-			Ty::Y(_) => (super::kind::virtual_tag(&__tag.clone()) == 2_u8),
-			Ty::Z => (__tag.clone() == super::Kind::Default(7_u8)),
+			Ty::X => *__tag == super::Kind::A,
+			Ty::Y(_) => super::kind::virtual_tag(__tag) == 2_u8,
+			Ty::Z => *__tag == super::Kind::Default(7_u8),
 		},
 		"union variant does not match its external tag",
 	);
 }
- pub type Ty = Tagged14;
+
+pub type Ty = Tagged14;

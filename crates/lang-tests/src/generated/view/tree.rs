@@ -2,6 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub fn into_view(_0: &mut super::super::Tree) -> super::super::Tree {
 	super::super::Tree {
-		n: ::core::clone::Clone::clone(&mut _0.n),children: ::core::mem::take(&mut _0.children)
+		n: ::core::clone::Clone::clone(&mut _0.n),
+		children: ::core::mem::take(&mut _0.children),
 	}
 }

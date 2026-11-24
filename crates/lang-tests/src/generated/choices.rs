@@ -8,60 +8,32 @@ pub struct Choices {
 	pub picked: super::Choice,
 	pub fixed: super::Choice,
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(
-		&_0.k,
-		output,
-	)?;
-	super::choice::debug_assert_tag(
-		&_0.picked,
-		{let _0: &super::U8 = &_0.k;_0},
-	);
-	super::choice::serialize(
-		&_0.picked,
-		output,
-	)?;
-	super::choice::debug_assert_tag(
-		&_0.fixed,
-		&(2_u8),
-	);
-	super::choice::serialize(
-		&_0.fixed,
-		output,
-	)?;
+	super::u8::serialize(&_0.k, output)?;
+	super::choice::debug_assert_tag(&_0.picked, &_0.k);
+	super::choice::serialize(&_0.picked, output)?;
+	super::choice::debug_assert_tag(&_0.fixed, &2_u8);
+	super::choice::serialize(&_0.fixed, output)?;
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(3)?;
-	let f_k = super::u8::deserialize(
-		input,
-	)?;
-	let f_picked = super::choice::deserialize(
-		input,
-		super::choice::Args {
-			k: {let _0: &super::U8 = &f_k;_0}
-		},
-	)?;
-	let f_fixed = super::choice::deserialize(
-		input,
-		super::choice::Args {
-			k: &(2_u8)
-		},
-	)?;
+	let f_k = super::u8::deserialize(input)?;
+	let f_picked = super::choice::deserialize(input, super::choice::Args { k: &f_k })?;
+	let f_fixed = super::choice::deserialize(input, super::choice::Args { k: &2_u8 })?;
 	Ok(Ty {
-		k: f_k,picked: f_picked,fixed: f_fixed
+		k: f_k,
+		picked: f_picked,
+		fixed: f_fixed,
 	})
 }
+
 pub fn size_of(_0: &Ty) -> usize {
-	0
-	+ super::u8::size_of(
-		&_0.k
-	)
-	+ super::choice::size_of(
-		&_0.picked
-	)
-	+ super::choice::size_of(
-		&_0.fixed
-	)
+	super::u8::size_of(&_0.k)
+		+ super::choice::size_of(&_0.picked)
+		+ super::choice::size_of(&_0.fixed)
 }
- pub type Ty = Choices;
+
+pub type Ty = Choices;

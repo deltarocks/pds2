@@ -3,23 +3,25 @@
 // deno-lint-ignore-file
 import * as pds$Choice from "./Choice.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Args = {
 	k: pds$u8.Ty;
 };
+
 export type Ty = {
 	choice: pds$Choice.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Choice.serialize(_0.choice, output);
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const f_choice = pds$Choice.deserialize(input, { k: args.k });
-	return {
-		choice: f_choice,
-	};
+	return { choice: f_choice };
 }
+
 export function size_of(_0: Ty): number {
-	return 0 + pds$Choice.size_of(_0.choice);
+	return pds$Choice.size_of(_0.choice);
 }

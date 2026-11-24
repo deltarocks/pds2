@@ -2,21 +2,26 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u8 from "./u8.ts";
-import {Input, Output, PdsError, equal} from "../pds.ts";
+import { equal, Input, Output, PdsError } from "../pds.ts";
 
 export type Args = {
 	o: pds$u8.Ty | null;
 };
+
 export type Ty =
 	| { kind: "p"; value: pds$u8.Ty }
-	| { kind: "default"; tag: pds$u8.Ty | null }
-;
+	| { kind: "default"; tag: pds$u8.Ty | null };
+
 export function serialize(_0: Ty, output: Output): void {
 	switch (_0.kind) {
-		case "p": pds$u8.serialize(_0.value, output); return;
-		case "default": return;
+		case "p":
+			pds$u8.serialize(_0.value, output);
+			return;
+		case "default":
+			return;
 	}
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const __tag = args.o;
 	if (equal(__tag, 3)) {
@@ -24,19 +29,27 @@ export function deserialize(input: Input, args: Args): Ty {
 	}
 	return { kind: "default", tag: __tag };
 }
+
 export function size_of(_0: Ty): number {
-	const __n = 0;
 	switch (_0.kind) {
-		case "p": return __n + pds$u8.size_of(_0.value);
-		case "default": return __n;
+		case "p":
+			return pds$u8.size_of(_0.value);
+		case "default":
+			return 0;
 	}
 }
+
 export function assert_tag(_0: Ty, __tag: pds$u8.Ty | null): void {
 	let ok = true;
 	switch (_0.kind) {
-		case "p": ok = equal(__tag, 3); break;
+		case "p":
+			ok = equal(__tag, 3);
+			break;
 	}
 	if (!ok) {
-		throw new PdsError("InvalidValue", "union variant does not match its external tag");
+		throw new PdsError(
+			"InvalidValue",
+			"union variant does not match its external tag",
+		);
 	}
 }

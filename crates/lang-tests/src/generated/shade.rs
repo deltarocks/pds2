@@ -8,18 +8,21 @@ pub enum Shade {
 	ShadeDark,
 	Unknown(super::Varint),
 }
+
 impl Default for Ty {
 	fn default() -> Ty {
 		from_number(0_i32)
 	}
 }
+
 pub fn number(_0: &Ty) -> super::Varint {
 	match _0 {
 		Ty::ShadeUnspecified => 0_i32,
 		Ty::ShadeDark => 1_i32,
-		Ty::Unknown(n) => n.clone(),
+		Ty::Unknown(n) => *n,
 	}
 }
+
 pub fn from_number(n: super::Varint) -> Ty {
 	match n {
 		0_i32 => Ty::ShadeUnspecified,
@@ -27,13 +30,17 @@ pub fn from_number(n: super::Varint) -> Ty {
 		n => Ty::Unknown(n),
 	}
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::varint::serialize(&number(_0), output)
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
-	Ok(from_number(super::varint::deserialize(input, )?))
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	Ok(from_number(super::varint::deserialize(input)?))
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	super::varint::size_of(&number(_0))
 }
- pub type Ty = Shade;
+
+pub type Ty = Shade;

@@ -2,18 +2,22 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$bytes from "./bytes.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = pds$bytes.Ty;
+
 export function value(): Ty {
 	return new Uint8Array([1, 2, 254, 255]);
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$bytes.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$bytes.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$bytes.size_of(_0);
 }

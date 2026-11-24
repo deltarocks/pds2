@@ -3,15 +3,28 @@
 use crate::pds::{Input, Output, Result};
 
 pub type Ty = super::TopBits;
+
 pub fn value() -> Ty {
-	vec![super::TopBits15 { slot: 1_u8, v: 10_u16 }, super::TopBits15 { slot: 5_u8, v: 300_u16 }]
+	vec![
+		super::TopBits15 {
+			slot: 1_u8,
+			v: 10_u16,
+		},
+		super::TopBits15 {
+			slot: 5_u8,
+			v: 300_u16,
+		},
+	]
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::top_bits::serialize(_0, output)
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
-	super::top_bits::deserialize(input, )
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	super::top_bits::deserialize(input)
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	super::top_bits::size_of(_0)
 }

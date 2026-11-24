@@ -3,45 +3,61 @@
 // deno-lint-ignore-file
 import * as pds$u16 from "./u16.ts";
 import * as pds$u8 from "./u8.ts";
-import {Input, Output, PdsError} from "../pds.ts";
+import { Input, Output, PdsError } from "../pds.ts";
 
 export type Args = {
 	k: pds$u8.Ty;
 };
+
 export type Ty =
 	| { kind: "one"; value: pds$u8.Ty }
-	| { kind: "two"; value: pds$u16.Ty }
-;
+	| { kind: "two"; value: pds$u16.Ty };
+
 export function serialize(_0: Ty, output: Output): void {
 	switch (_0.kind) {
-		case "one": pds$u8.serialize(_0.value, output); return;
-		case "two": pds$u16.serialize(_0.value, output); return;
+		case "one":
+			pds$u8.serialize(_0.value, output);
+			return;
+		case "two":
+			pds$u16.serialize(_0.value, output);
+			return;
 	}
 }
+
 export function deserialize(input: Input, args: Args): Ty {
 	const __tag = args.k;
-	if ((__tag === 1)) {
+	if (__tag === 1) {
 		return { kind: "one", value: pds$u8.deserialize(input) };
 	}
-	if ((__tag === 2)) {
+	if (__tag === 2) {
 		return { kind: "two", value: pds$u16.deserialize(input) };
 	}
 	throw new PdsError("InvalidValue", "no union arm matches the tag");
 }
+
 export function size_of(_0: Ty): number {
-	const __n = 0;
 	switch (_0.kind) {
-		case "one": return __n + pds$u8.size_of(_0.value);
-		case "two": return __n + pds$u16.size_of(_0.value);
+		case "one":
+			return pds$u8.size_of(_0.value);
+		case "two":
+			return pds$u16.size_of(_0.value);
 	}
 }
+
 export function assert_tag(_0: Ty, __tag: pds$u8.Ty): void {
 	let ok = true;
 	switch (_0.kind) {
-		case "one": ok = (__tag === 1); break;
-		case "two": ok = (__tag === 2); break;
+		case "one":
+			ok = __tag === 1;
+			break;
+		case "two":
+			ok = __tag === 2;
+			break;
 	}
 	if (!ok) {
-		throw new PdsError("InvalidValue", "union variant does not match its external tag");
+		throw new PdsError(
+			"InvalidValue",
+			"union variant does not match its external tag",
+		);
 	}
 }

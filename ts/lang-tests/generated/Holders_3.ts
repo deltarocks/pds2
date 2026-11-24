@@ -3,11 +3,12 @@
 // deno-lint-ignore-file
 import * as pds$pstring_1 from "./pstring_1.ts";
 import * as pds$varint from "./varint.ts";
-import {Input, Output, PdsError} from "../pds.ts";
+import { Input, Output, PdsError } from "../pds.ts";
 
 export type Ty =
 	| { kind: "named"; value: string }
 	| { kind: "ids"; value: Int32Array };
+
 export function serialize(_0: Ty, output: Output): void {
 	switch (_0.kind) {
 		case "named":
@@ -22,10 +23,11 @@ export function serialize(_0: Ty, output: Output): void {
 			return;
 	}
 }
+
 export function deserialize(input: Input): Ty {
 	const n = pds$varint.deserialize(input);
 	if (n === 0) {
-		return { kind: "named", value: pds$pstring_1.deserialize(input, ) };
+		return { kind: "named", value: pds$pstring_1.deserialize(input) };
 	}
 	const count = n - 1;
 	if (count < 0 || count > input.remaining()) {
@@ -37,6 +39,7 @@ export function deserialize(input: Input): Ty {
 	}
 	return { kind: "ids", value: ids };
 }
+
 export function size_of(_0: Ty): number {
 	switch (_0.kind) {
 		case "named":

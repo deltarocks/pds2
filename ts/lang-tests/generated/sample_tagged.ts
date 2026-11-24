@@ -2,18 +2,27 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Tagged from "./Tagged.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = pds$Tagged.Ty;
+
 export function value(): Ty {
-	return { k: { kind: "b", value: 9 }, v: { kind: "y", value: 5 }, o: 3, w: { kind: "p", value: 4 } };
+	return {
+		k: { kind: "b", value: 9 },
+		v: { kind: "y", value: 5 },
+		o: 3,
+		w: { kind: "p", value: 4 },
+	};
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Tagged.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$Tagged.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$Tagged.size_of(_0);
 }

@@ -2,18 +2,22 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Mapped from "./Mapped.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = pds$Mapped.Ty;
+
 export function value(): Ty {
 	return { entries: new Map([["a", 1], ["bc", 513]]) };
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Mapped.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$Mapped.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$Mapped.size_of(_0);
 }

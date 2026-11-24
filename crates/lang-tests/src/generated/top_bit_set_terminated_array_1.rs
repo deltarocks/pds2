@@ -3,6 +3,7 @@
 use crate::pds::{Error, Input, Output, Result};
 
 pub type Ty = Vec<super::TopBits15>;
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	if _0.is_empty() {
 		return Err(Error::InvalidValue);
@@ -24,19 +25,23 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	}
 	Ok(())
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let mut out = Vec::new();
 	loop {
 		let more = input.peek()? & 0x80 != 0;
 		input.mask_next(0x7f);
-		out.push(super::top_bits_15::deserialize(input, )?);
+		out.push(super::top_bits_15::deserialize(input)?);
 		if !more {
 			return Ok(out);
 		}
 	}
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	let mut n = 0;
-	for e in _0.iter() { n += super::top_bits_15::size_of(e); }
+	for e in _0.iter() {
+		n += super::top_bits_15::size_of(e);
+	}
 	n
 }

@@ -2,43 +2,55 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u8 from "./u8.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty =
 	| { kind: "a" }
 	| { kind: "b"; value: pds$u8.Ty }
-	| { kind: "default"; tag: pds$u8.Ty }
-;
+	| { kind: "default"; tag: pds$u8.Ty };
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$u8.serialize(virtual_tag(_0), output);
 	switch (_0.kind) {
-		case "a": return;
-		case "b": pds$u8.serialize(_0.value, output); return;
-		case "default": return;
+		case "a":
+			return;
+		case "b":
+			pds$u8.serialize(_0.value, output);
+			return;
+		case "default":
+			return;
 	}
 }
+
 export function deserialize(input: Input): Ty {
 	const __tag = pds$u8.deserialize(input);
-	if ((__tag === 1)) {
+	if (__tag === 1) {
 		return { kind: "a" };
 	}
-	if ((__tag === 2)) {
+	if (__tag === 2) {
 		return { kind: "b", value: pds$u8.deserialize(input) };
 	}
 	return { kind: "default", tag: __tag };
 }
+
 export function size_of(_0: Ty): number {
-	const __n = pds$u8.size_of(virtual_tag(_0));
 	switch (_0.kind) {
-		case "a": return __n;
-		case "b": return __n + pds$u8.size_of(_0.value);
-		case "default": return __n;
+		case "a":
+			return pds$u8.size_of(virtual_tag(_0));
+		case "b":
+			return pds$u8.size_of(virtual_tag(_0)) + pds$u8.size_of(_0.value);
+		case "default":
+			return pds$u8.size_of(virtual_tag(_0));
 	}
 }
+
 export function virtual_tag(_0: Ty): pds$u8.Ty {
 	switch (_0.kind) {
-		case "a": return 1;
-		case "b": return 2;
-		case "default": return _0.tag;
+		case "a":
+			return 1;
+		case "b":
+			return 2;
+		case "default":
+			return _0.tag;
 	}
 }

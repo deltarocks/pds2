@@ -2,27 +2,42 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$varint from "./varint.ts";
-import {Input, Output, PdsError, protobuf} from "../pds.ts";
+import { Input, Output, PdsError, protobuf } from "../pds.ts";
 
 export type Ty = {
 	id: pds$varint.Ty;
 	tag: pds$varint.Ty;
 };
+
 export function serialize(_0: Ty, output: Output): void {
-	{ const v = _0.id; protobuf.writeKey(output, 1, 0); pds$varint.serialize(v, output); }
-	{ const v = _0.tag; if (v !== 0) { protobuf.writeKey(output, 2, 0); pds$varint.serialize(v, output); } }
+	protobuf.writeKey(output, 1, 0);
+	pds$varint.serialize(_0.id, output);
+	if (_0.tag !== 0) {
+		protobuf.writeKey(output, 2, 0);
+		pds$varint.serialize(_0.tag, output);
+	}
 }
+
 export function deserialize_extend(input: Input, out: Ty): void {
 	while (input.remaining() > 0) {
 		const [number, wire] = protobuf.readKey(input);
 		switch (number) {
-			case 1: { protobuf.expect(wire, 0); out.id = pds$varint.deserialize(input); break; }
-			case 2: { protobuf.expect(wire, 0); out.tag = pds$varint.deserialize(input); break; }
+			case 1: {
+				protobuf.expect(wire, 0);
+				out.id = pds$varint.deserialize(input);
+				break;
+			}
+			case 2: {
+				protobuf.expect(wire, 0);
+				out.tag = pds$varint.deserialize(input);
+				break;
+			}
 			default:
 				protobuf.skip(input, wire);
 		}
 	}
 }
+
 export function deserialize(input: Input): Ty {
 	const out = { tag: 0 } as Ty;
 	deserialize_extend(input, out);
@@ -31,9 +46,12 @@ export function deserialize(input: Input): Ty {
 	}
 	return out;
 }
+
 export function size_of(_0: Ty): number {
 	let n = 0;
-	{ const v = _0.id; n += protobuf.keySize(1) + pds$varint.size_of(v); }
-	{ const v = _0.tag; if (v !== 0) { n += protobuf.keySize(2) + pds$varint.size_of(v); } }
+	n += protobuf.keySize(1) + pds$varint.size_of(_0.id);
+	if (_0.tag !== 0) {
+		n += protobuf.keySize(2) + pds$varint.size_of(_0.tag);
+	}
 	return n;
 }

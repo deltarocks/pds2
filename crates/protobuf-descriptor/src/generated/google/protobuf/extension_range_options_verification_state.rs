@@ -8,18 +8,21 @@ pub enum ExtensionRangeOptionsVerificationState {
 	Unverified,
 	Unknown(super::super::super::Int32),
 }
+
 impl Default for Ty {
 	fn default() -> Ty {
 		from_number(0_i32)
 	}
 }
+
 pub fn number(_0: &Ty) -> super::super::super::Int32 {
 	match _0 {
 		Ty::Declaration => 0_i32,
 		Ty::Unverified => 1_i32,
-		Ty::Unknown(n) => n.clone(),
+		Ty::Unknown(n) => *n,
 	}
 }
+
 pub fn from_number(n: super::super::super::Int32) -> Ty {
 	match n {
 		0_i32 => Ty::Declaration,
@@ -27,13 +30,17 @@ pub fn from_number(n: super::super::super::Int32) -> Ty {
 		n => Ty::Unknown(n),
 	}
 }
+
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::super::super::int32::serialize(&number(_0), output)
 }
-pub fn deserialize(input: &mut Input, ) -> Result<Ty> {
-	Ok(from_number(super::super::super::int32::deserialize(input, )?))
+
+pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	Ok(from_number(super::super::super::int32::deserialize(input)?))
 }
+
 pub fn size_of(_0: &Ty) -> usize {
 	super::super::super::int32::size_of(&number(_0))
 }
- pub type Ty = ExtensionRangeOptionsVerificationState;
+
+pub type Ty = ExtensionRangeOptionsVerificationState;

@@ -2,18 +2,27 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Holders from "./Holders.ts";
-import {Input, Output} from "../pds.ts";
+import { Input, Output } from "../pds.ts";
 
 export type Ty = pds$Holders.Ty;
+
 export function value(): Ty {
-	return { by_id: { kind: "id", value: 7 }, inline: { kind: "inline", value: 513 }, ids: { kind: "ids", value: new Int32Array([1, 300]) }, named: { kind: "named", value: "tag" } };
+	return {
+		by_id: { kind: "id", value: 7 },
+		inline: { kind: "inline", value: 513 },
+		ids: { kind: "ids", value: new Int32Array([1, 300]) },
+		named: { kind: "named", value: "tag" },
+	};
 }
+
 export function serialize(_0: Ty, output: Output): void {
 	pds$Holders.serialize(_0, output);
 }
+
 export function deserialize(input: Input): Ty {
 	return pds$Holders.deserialize(input);
 }
+
 export function size_of(_0: Ty): number {
 	return pds$Holders.size_of(_0);
 }
