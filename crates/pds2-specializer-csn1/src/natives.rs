@@ -145,15 +145,19 @@ impl NativeCodegen<Rust> for Uint {
 		};
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = $ty;
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$check
 				$write
 				Ok(())
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				$read
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				$n
 			}
@@ -270,7 +274,9 @@ impl NativeCodegen<Rust> for Optional {
 		let write = &runtime("write_pattern");
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = Option<$(ctx.slot_ty(&slot, value))>;
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				match _0 {
 					Some(v) => {
@@ -283,12 +289,14 @@ impl NativeCodegen<Rust> for Optional {
 					}
 				}
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				Ok(match $(runtime("choose"))(input, &[$p, $a])? {
 					0 => Some($read_value),
 					_ => None,
 				})
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				match _0 {
 					Some(v) => $(present.len().to_string()) + $(ctx.names.size_of(value))(v),
@@ -393,7 +401,9 @@ impl NativeCodegen<Rust> for Repeated {
 		let write = &runtime("write_pattern");
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = $(vec_of_value(ctx.native, ctx.names).context("repeated type")?);
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				for v in _0.iter() {
 					$write(output, $m);
@@ -402,13 +412,15 @@ impl NativeCodegen<Rust> for Repeated {
 				$write(output, $e);
 				Ok(())
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				let mut out = Vec::new();
 				while $(runtime("choose"))(input, &[$m, $e])? == 0 {
 					out.push($(ctx.deserialize_call(value_use))?);
 				}
 				Ok(out)
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				let mut n = $(end.len().to_string());
 				for v in _0.iter() {
@@ -487,18 +499,22 @@ impl NativeCodegen<Rust> for Fixed {
 		let p = &literal(&bits);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = ();
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(runtime("write_pattern"))(output, $p);
 				Ok(())
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				if $(runtime("accept"))(input, $p)? {
 					Ok(())
 				} else {
 					Err($(invalid()))
 				}
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				$(bits.len().to_string())
 			}
@@ -557,14 +573,18 @@ impl NativeCodegen<Rust> for Spare {
 		let (poutput, presult) = (&poutput, &presult);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = ();
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(runtime("write_zeros"))(output, $size);
 				Ok(())
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				input.skip($size)
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				$size
 			}
@@ -687,13 +707,17 @@ impl NativeCodegen<Rust> for Padded {
 		};
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			pub type Ty = $(ctx.names.ty(value));
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$serialize
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				$deserialize
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				$size_of
 			}
