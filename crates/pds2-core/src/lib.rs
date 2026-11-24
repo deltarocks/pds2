@@ -4,6 +4,7 @@ pub mod definition;
 pub mod format;
 pub mod generator;
 pub mod hir;
+pub mod lang;
 pub mod mir;
 pub mod specializer;
 

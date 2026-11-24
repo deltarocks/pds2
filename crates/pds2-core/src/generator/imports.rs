@@ -36,15 +36,23 @@ pub fn javascript(head: &str) -> String {
 }
 
 fn named_import(line: &str) -> Option<String> {
-	let rest = line.strip_prefix("import {")?;
+	let (keyword, rest) = match line.strip_prefix("import type {") {
+		Some(rest) => ("import type", rest),
+		None => ("import", line.strip_prefix("import {")?),
+	};
 	let (names, from) = rest.split_once('}')?;
 	let mut names: Vec<&str> = names.split(',').map(str::trim).collect();
 	names.sort_by(|a, b| {
+		let (a, b) = (imported_name(a), imported_name(b));
 		a.to_lowercase()
 			.cmp(&b.to_lowercase())
 			.then_with(|| a.cmp(b))
 	});
-	Some(format!("import {{ {} }}{from}", names.join(", ")))
+	Some(format!("{keyword} {{ {} }}{from}", names.join(", ")))
+}
+
+fn imported_name(spec: &str) -> &str {
+	spec.strip_prefix("type ").unwrap_or(spec)
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -165,6 +173,16 @@ mod tests {
 				"import * as pds$a from \"./a.ts\";\nimport {Input, Output, PdsError, equal} from \"../pds.ts\";\n\n"
 			),
 			"import * as pds$a from \"./a.ts\";\nimport { equal, Input, Output, PdsError } from \"../pds.ts\";\n\n"
+		);
+	}
+
+	#[test]
+	fn js_type_imports_are_spaced_and_sorted_by_name() {
+		assert_eq!(
+			javascript(
+				"import type * as pds$a from \"./a.ts\";\nimport type {Remote, Call} from \"../pds.ts\";\nimport {type Output, PdsError, type Input, equal} from \"../pds.ts\";\n\n"
+			),
+			"import type * as pds$a from \"./a.ts\";\nimport type { Call, Remote } from \"../pds.ts\";\nimport { equal, type Input, type Output, PdsError } from \"../pds.ts\";\n\n"
 		);
 	}
 }

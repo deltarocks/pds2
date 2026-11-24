@@ -1,6 +1,7 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use genco::lang::{JavaScript, Rust, js, rust};
+use genco::lang::{Rust, rust};
 use genco::prelude::*;
+use pds2_core::lang::{JavaScript, js};
 
 use crate::natives::sized_count;
 use crate::union::{self, TagView, UnionView};
@@ -461,8 +462,8 @@ impl NativeCodegen<JavaScript> for Container {
 	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
 		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed container"))?;
 		let names = ctx.names;
-		let pinput = &ctx.runtime("Input");
-		let poutput = &ctx.runtime("Output");
+		let pinput = &ctx.runtime_type("Input");
+		let poutput = &ctx.runtime_type("Output");
 		let perror = &ctx.runtime("PdsError");
 		let pequal = &ctx.runtime("equal");
 		let assert_tag_call = |field: &ContainerField| -> js::Tokens {

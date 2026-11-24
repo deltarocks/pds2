@@ -1,4 +1,4 @@
-use genco::lang::{JavaScript, js};
+use crate::lang::{JavaScript, js};
 use genco::prelude::*;
 
 use anyhow::Result;
@@ -13,6 +13,10 @@ pub type Ctx<'a> = NativeCodegenCtx<'a, JavaScript>;
 
 pub fn pds(names: &dyn Names<JavaScript>, name: &str) -> Tokens {
 	names.runtime(name)
+}
+
+pub fn pds_type(names: &dyn Names<JavaScript>, name: &str) -> Tokens {
+	names.runtime_type(name)
 }
 
 pub fn typed_array(names: &dyn Names<JavaScript>, value: TypeId) -> Option<&'static str> {

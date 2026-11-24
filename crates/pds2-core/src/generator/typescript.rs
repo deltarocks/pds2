@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::lang::{JavaScript, js};
 use anyhow::{Context as _, Result, anyhow, bail};
-use genco::lang::{JavaScript, js};
 use genco::prelude::*;
 
 use std::rc::Rc;
@@ -165,7 +165,10 @@ pub(crate) fn literal(types: &TypeMap, value: &Value, ty: TypeId) -> Tokens {
 
 impl Names<JavaScript> for TsMeta<'_> {
 	fn ty(&self, id: TypeId) -> Tokens {
-		self.inline_ty(id).unwrap_or_else(|| self.item(id, "Ty"))
+		self.inline_ty(id).unwrap_or_else(|| {
+			let module = self.module(id).into_type();
+			quote!($module.Ty)
+		})
 	}
 	fn serialize(&self, id: TypeId) -> Tokens {
 		self.item(id, "serialize")
@@ -205,6 +208,9 @@ impl Names<JavaScript> for TsMeta<'_> {
 	}
 	fn runtime(&self, item: &str) -> Tokens {
 		quote!($(js::import(format!("{}pds.ts", self.up()), item)))
+	}
+	fn runtime_type(&self, item: &str) -> Tokens {
+		quote!($(js::import(format!("{}pds.ts", self.up()), item).into_type()))
 	}
 }
 
@@ -472,8 +478,8 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 
 	for (id, ty) in &input.0 {
 		let meta = root.at(*id);
-		let pinput = &Names::runtime(&meta, "Input");
-		let poutput = &Names::runtime(&meta, "Output");
+		let pinput = &Names::runtime_type(&meta, "Input");
+		let poutput = &Names::runtime_type(&meta, "Output");
 		let has_args = !ty.params.is_empty();
 		let param_ty = |par: TypeId| -> Tokens {
 			if par.is_valid() {

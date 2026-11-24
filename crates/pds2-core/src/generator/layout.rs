@@ -1,6 +1,8 @@
 use genco::Tokens;
-use genco::lang::{JavaScript, Lang, Rust};
+use genco::lang::{Lang, Rust};
 use genco::quote;
+
+use crate::lang::JavaScript;
 
 pub trait Layout: Lang {
 	const MAX_WIDTH: usize;

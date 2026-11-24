@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use genco::lang::{JavaScript, Rust, js, rust};
+use genco::lang::{Rust, rust};
 use genco::prelude::*;
+use pds2_core::lang::{JavaScript, js};
 
 use crate::natives::{is_constant, sized_count};
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
@@ -896,8 +897,8 @@ impl NativeCodegen<JavaScript> for Union {
 		let u = view(ctx.native).ok_or_else(|| anyhow!("malformed union"))?;
 		let input = ctx.types;
 		let names = ctx.names;
-		let pinput = &ctx.runtime("Input");
-		let poutput = &ctx.runtime("Output");
+		let pinput = &ctx.runtime_type("Input");
+		let poutput = &ctx.runtime_type("Output");
 		let perror = &ctx.runtime("PdsError");
 		let is_inline = matches!(u.tag, TagView::Inline(_));
 		let is_empty = u.arms.is_empty() && u.default.is_none();

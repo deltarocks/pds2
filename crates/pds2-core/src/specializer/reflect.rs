@@ -1,5 +1,6 @@
+use crate::lang::{JavaScript, js};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use genco::lang::{JavaScript, Rust, js, rust};
+use genco::lang::{Rust, rust};
 use genco::prelude::*;
 
 use super::eval::{Val, int_of};
