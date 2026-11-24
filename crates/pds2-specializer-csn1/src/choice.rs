@@ -4,6 +4,7 @@ use genco::prelude::*;
 use pds_bits_runtime::csn1;
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::sanitize;
+use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val};
@@ -149,7 +150,7 @@ impl NativeCodegen<Rust> for Choice {
 			[] => quote!($(cx.names.ty(id))::$variant),
 			[value] => {
 				let value = cx.names.slot_new(id, name, (cx.lower)(value)?);
-				quote!($(cx.names.ty(id))::$variant($value))
+				layout::call(quote!($(cx.names.ty(id))::$variant), vec![value])
 			}
 			_ => bail!("variant {name:?} holds one value"),
 		})
@@ -172,9 +173,14 @@ impl NativeCodegen<Rust> for Choice {
 			let index = i.to_string();
 			if ctx.types.is_void(arm.ty.target) {
 				decl.push(quote!($v,));
-				ser.push(quote!(Ty::$v => $write(output, $p),));
-				de.push(quote!($index => Ty::$v,));
-				size.push(quote!(Ty::$v => $len,));
+				ser.push(layout::arm(
+					quote!(Ty::$v),
+					vec![],
+					quote!($write(output, $p)),
+					2,
+				));
+				de.push(layout::arm(quote!($index), vec![], quote!(Ty::$v), 2));
+				size.push(layout::arm(quote!(Ty::$v), vec![], quote!($len), 2));
 			} else {
 				let target = arm.ty.target;
 				let read = ctx.slot_new(arm.name, quote!($(ctx.deserialize_call(arm.ty))?));
@@ -185,29 +191,43 @@ impl NativeCodegen<Rust> for Choice {
 						$(names.serialize(target))(v, output)?;
 					}
 				});
-				de.push(quote!($index => Ty::$v($read),));
-				size.push(quote!(Ty::$v(v) => $len + $(names.size_of(target))(v),));
+				de.push(layout::arm(
+					quote!($index),
+					vec![],
+					layout::call(quote!(Ty::$v), vec![read]),
+					2,
+				));
+				size.push(layout::arm(
+					quote!(Ty::$v(v)),
+					vec![],
+					quote!($len + $(names.size_of(target))(v)),
+					2,
+				));
 			}
 		}
-		let patterns: Vec<rust::Tokens> = arms.iter().map(|a| literal(&a.bits)).collect();
+		let patterns =
+			quote!(&$(layout::array("[", arms.iter().map(|a| literal(&a.bits)).collect())));
+		let choose = layout::call(runtime("choose"), vec![quote!(input), patterns]);
 		Ok(quote! {
 			$((ctx.args_struct)())
+
 			$(ctx.derive())
-			pub enum $(ctx.nominal()) {
-				$(for d in decl join($['\r']) => $d)
-			}
+			pub enum $(ctx.nominal()) $(layout::block(decl))
+
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				match _0 {
 					$(for s in ser join($['\r']) => $s)
 				}
 				Ok(())
 			}
-			pub fn deserialize(input: &mut $(ctx.input()), $((ctx.args_param)())) -> $presult<Ty> {
-				Ok(match $(runtime("choose"))(input, &[$(for p in patterns join(, ) => $p)])? {
+
+			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+				Ok(match $choose? {
 					$(for d in de join($['\r']) => $d)
 					_ => return Err($(invalid())),
 				})
 			}
+
 			pub fn size_of(_0: &Ty) -> usize {
 				match _0 {
 					$(for s in size join($['\r']) => $s)
