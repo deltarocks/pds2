@@ -6,6 +6,7 @@ use super::eval::{Val, int_of};
 use super::expr::{Elaborator, describe};
 use super::{LowerCx, specialization_use};
 use crate::ast::Ident;
+use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Value};
 
@@ -101,33 +102,36 @@ pub fn record_fields(
 pub fn construct_struct(cx: &LowerCx<Rust>, id: TypeId, c: &Construction) -> Result<rust::Tokens> {
 	let mut parts = Vec::new();
 	for (n, e) in record_of(c)? {
-		parts.push(quote!($(cx.names.field(id, n.as_str())): $((cx.lower)(e)?)));
+		parts.push(layout::field(
+			&cx.names.field(id, n.as_str()),
+			(cx.lower)(e)?,
+		));
 	}
-	Ok(quote!($(cx.names.ty(id)) { $(for p in parts join(, ) => $p) }))
+	Ok(layout::record(cx.names.ty(id), parts))
 }
 
 pub fn construct_object(cx: &LowerCx<JavaScript>, c: &Construction) -> Result<js::Tokens> {
 	let mut parts = Vec::new();
 	for (n, e) in record_of(c)? {
-		parts.push(quote!($(n.as_str()): $((cx.lower)(e)?)));
+		parts.push(layout::field(n.as_str(), (cx.lower)(e)?));
 	}
-	Ok(quote!({ $(for p in parts join(, ) => $p) }))
+	Ok(layout::record(quote!(), parts))
 }
 
 pub fn construct_bytes_rust(c: &Construction) -> Result<rust::Tokens> {
 	let bytes = bytes_of(c)?;
-	Ok(quote!(
-		vec![$(for b in bytes join(, ) => $(format!("{b}_u8")))]
+	Ok(layout::array(
+		"vec![",
+		bytes.iter().map(|b| quote!($(format!("{b}_u8")))).collect(),
 	))
 }
 
 pub fn construct_bytes_js(c: &Construction) -> Result<js::Tokens> {
 	let bytes = bytes_of(c)?
 		.iter()
-		.map(u8::to_string)
-		.collect::<Vec<_>>()
-		.join(", ");
-	Ok(quote!(new Uint8Array([$bytes])))
+		.map(|b| quote!($(b.to_string())))
+		.collect();
+	Ok(quote!(new Uint8Array($(layout::array("[", bytes)))))
 }
 
 pub fn string_of(c: &Construction) -> Result<&str> {

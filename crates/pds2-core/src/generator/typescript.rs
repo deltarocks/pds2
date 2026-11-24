@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use super::GeneratorOutput;
 use super::common::{self, sanitize, scalar_of};
+use super::layout;
 use super::naming::{self, Modules};
 use crate::ast::{BinOp, FieldRefSegment, Ident};
 use crate::hir::TypeId;
@@ -207,6 +208,39 @@ impl Names<JavaScript> for TsMeta<'_> {
 	}
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Prec {
+	BitOr,
+	BitAnd,
+	Equality,
+	Shift,
+	Sum,
+	Product,
+	Unary,
+	Postfix,
+}
+
+struct Ex {
+	t: Tokens,
+	p: Prec,
+}
+
+impl Ex {
+	fn new(t: Tokens, p: Prec) -> Self {
+		Self { t, p }
+	}
+	fn postfix(t: Tokens) -> Self {
+		Self::new(t, Prec::Postfix)
+	}
+	fn at(self, min: Prec) -> Tokens {
+		if self.p < min {
+			quote!(($(self.t)))
+		} else {
+			self.t
+		}
+	}
+}
+
 fn read_reference(meta: &TsMeta, from_locals: bool, input: &Field) -> Tokens {
 	let mut expr: Tokens = quote!(_0);
 	for (i, item) in input.0.iter().enumerate() {
@@ -241,36 +275,44 @@ fn read_or_const_reference(
 	}
 }
 
-fn wrap(s: Scalar, x: Tokens) -> Tokens {
+fn wrap(s: Scalar, x: Ex) -> Ex {
+	let operand = |x: Ex| x.at(Prec::Unary);
 	match s {
-		Scalar::I8 => quote!((($x) << 24 >> 24)),
-		Scalar::U8 => quote!((($x) & 0xff)),
-		Scalar::I16 => quote!((($x) << 16 >> 16)),
-		Scalar::U16 => quote!((($x) & 0xffff)),
-		Scalar::I32 => quote!((($x) | 0)),
-		Scalar::U32 => quote!((($x) $(">>>") 0)),
-		Scalar::I64 => quote!(BigInt.asIntN(64, $x)),
-		Scalar::U64 => quote!(BigInt.asUintN(64, $x)),
-		Scalar::F32 => quote!(Math.fround($x)),
+		Scalar::I8 => Ex::new(quote!($(operand(x)) << 24 >> 24), Prec::Shift),
+		Scalar::U8 => Ex::new(quote!($(operand(x)) & 0xff), Prec::BitAnd),
+		Scalar::I16 => Ex::new(quote!($(operand(x)) << 16 >> 16), Prec::Shift),
+		Scalar::U16 => Ex::new(quote!($(operand(x)) & 0xffff), Prec::BitAnd),
+		Scalar::I32 => Ex::new(quote!($(operand(x)) | 0), Prec::BitOr),
+		Scalar::U32 => Ex::new(quote!($(operand(x)) $(">>>") 0), Prec::Shift),
+		Scalar::I64 => Ex::postfix(quote!(BigInt.asIntN(64, $(x.t)))),
+		Scalar::U64 => Ex::postfix(quote!(BigInt.asUintN(64, $(x.t)))),
+		Scalar::F32 => Ex::postfix(quote!(Math.fround($(x.t)))),
 		Scalar::F64 | Scalar::Bool | Scalar::String | Scalar::Bytes => x,
 	}
 }
 
-fn numeric_cast(from: Scalar, to: Scalar, x: Tokens) -> Tokens {
+fn numeric_cast(from: Scalar, to: Scalar, x: Ex) -> Ex {
 	let wide = |s: Scalar| matches!(s, Scalar::I64 | Scalar::U64);
 	let float = |s: Scalar| matches!(s, Scalar::F32 | Scalar::F64);
 	if float(to) {
-		return wrap(to, if wide(from) { quote!(Number($x)) } else { x });
+		return wrap(
+			to,
+			if wide(from) {
+				Ex::postfix(quote!(Number($(x.t))))
+			} else {
+				x
+			},
+		);
 	}
 	let x = if float(from) {
-		quote!(Math.trunc($x))
+		Ex::postfix(quote!(Math.trunc($(x.t))))
 	} else {
 		x
 	};
 	match (wide(from), wide(to)) {
 		(true, true) => wrap(to, x),
-		(false, true) => wrap(to, quote!(BigInt($x))),
-		(true, false) => wrap(to, quote!(Number(BigInt.asIntN(32, $x)))),
+		(false, true) => wrap(to, Ex::postfix(quote!(BigInt($(x.t))))),
+		(true, false) => wrap(to, Ex::postfix(quote!(Number(BigInt.asIntN(32, $(x.t)))))),
 		(false, false) => wrap(to, x),
 	}
 }
@@ -286,10 +328,13 @@ fn args_passing(meta: &TsMeta, input: &Type) -> Tokens {
 				.find(|(n, _)| n == name)
 				.map(|(_, t)| *t)
 				.unwrap_or_default();
-			quote!($(name.as_str()): $(read_or_const_reference(meta, true, field, param)))
+			layout::field(
+				name.as_str(),
+				read_or_const_reference(meta, true, field, param),
+			)
 		})
 		.collect();
-	quote!({ $(for a in args join(, ) => $a) })
+	layout::record(quote!(), args)
 }
 
 fn native_codegen<'m>(
@@ -311,7 +356,20 @@ fn native_codegen<'m>(
 }
 
 fn lower(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
+	Ok(lower_ex(meta, expr, from_locals)?.t)
+}
+
+fn literal_prec(value: &Value) -> Prec {
+	match value {
+		Value::Signed(n) if *n < 0 => Prec::Unary,
+		Value::Float(f) if f.is_sign_negative() => Prec::Unary,
+		_ => Prec::Postfix,
+	}
+}
+
+fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 	let rec = |e: &Expr| lower(meta, e, from_locals);
+	let sub = |e: &Expr| lower_ex(meta, e, from_locals);
 	let elab = Elaborator {
 		types: meta.types,
 		reg: meta.reg,
@@ -323,39 +381,37 @@ fn lower(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
 		lower: &rec,
 	};
 	Ok(match expr {
-		Expr::Var(name, _) => quote!($(name.as_str())),
-		Expr::Field(f) => read_reference(meta, from_locals, f),
+		Expr::Var(name, _) => Ex::postfix(quote!($(name.as_str()))),
+		Expr::Field(f) => Ex::postfix(read_reference(meta, from_locals, f)),
 		Expr::Const(v) => bail!("untyped constant {v:?}"),
 		Expr::Record(_) => bail!("untyped record"),
 		Expr::Call(f, _) => bail!("{f:?}(...) was not evaluated"),
 		Expr::Typed(..) => bail!("typed expression was not elaborated"),
 		Expr::List(items) => {
 			let items = items.iter().map(rec).collect::<Result<Vec<_>>>()?;
-			quote!([$(for i in items join(, ) => $i)])
+			Ex::postfix(layout::array("[", items))
 		}
-		Expr::Construct(id, _) if meta.types.is_void(*id) => quote!(null),
+		Expr::Construct(id, _) if meta.types.is_void(*id) => Ex::postfix(quote!(null)),
 		Expr::Construct(id, c) => match (scalar_of(meta.types, *id), c) {
-			(Some(_), Construction::Literal(v)) => literal(meta.types, v, *id),
+			(Some(_), Construction::Literal(v)) => {
+				Ex::new(literal(meta.types, v, *id), literal_prec(v))
+			}
 			_ => {
 				let (n, codegen) = native_codegen(meta, *id)?;
-				codegen.construct(&cx, *id, n, c)?
+				Ex::postfix(codegen.construct(&cx, *id, n, c)?)
 			}
 		},
 		Expr::Cast(e, to) => {
 			let from = e
 				.ty()
 				.ok_or_else(|| anyhow!("cast of an untyped expression"))?;
-			let from = Elaborator {
-				types: meta.types,
-				reg: meta.reg,
-			}
-			.resolve(from);
+			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).filter(|s| s.is_number());
 			match (numeric(from), numeric(*to)) {
-				(Some(f), Some(t)) => numeric_cast(f, t, rec(e)?),
+				(Some(f), Some(t)) => numeric_cast(f, t, sub(e)?),
 				_ => {
 					let (n, codegen) = native_codegen(meta, from)?;
-					codegen.cast(&cx, from, n, rec(e)?, *to)?
+					Ex::postfix(codegen.cast(&cx, from, n, rec(e)?, *to)?)
 				}
 			}
 		}
@@ -364,14 +420,23 @@ fn lower(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
 			let s = scalar_of(meta.types, ty)
 				.filter(|s| s.is_number())
 				.ok_or_else(|| anyhow!("arithmetic on a non-number"))?;
-			let (a, b) = (rec(a)?, rec(b)?);
+			let (a, b) = (sub(a)?, sub(b)?);
+			let infix = |a: Ex, b: Ex| {
+				let (left, right) = match op {
+					BinOp::Add | BinOp::Sub => (Prec::Sum, Prec::Product),
+					BinOp::Mul | BinOp::Div => (Prec::Product, Prec::Unary),
+				};
+				Ex::new(quote!($(a.at(left)) $(op.symbol()) $(b.at(right))), left)
+			};
 			match (op, s) {
-				(BinOp::Mul, Scalar::I32 | Scalar::U32) => wrap(s, quote!(Math.imul($a, $b))),
-				(BinOp::Div, Scalar::F32 | Scalar::F64 | Scalar::I64 | Scalar::U64) => {
-					wrap(s, quote!(($a / $b)))
+				(BinOp::Mul, Scalar::I32 | Scalar::U32) => {
+					wrap(s, Ex::postfix(quote!(Math.imul($(a.t), $(b.t)))))
 				}
-				(BinOp::Div, _) => wrap(s, quote!(Math.trunc($a / $b))),
-				_ => wrap(s, quote!(($a $(op.symbol()) $b))),
+				(BinOp::Div, Scalar::F32 | Scalar::F64 | Scalar::I64 | Scalar::U64) => {
+					wrap(s, infix(a, b))
+				}
+				(BinOp::Div, _) => wrap(s, Ex::postfix(quote!(Math.trunc($(infix(a, b).t))))),
+				_ => wrap(s, infix(a, b)),
 			}
 		}
 		Expr::Eq(a, b) => {
@@ -381,9 +446,12 @@ fn lower(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Tokens> {
 					.is_some_and(|s| s != Scalar::Bytes)
 			};
 			if scalar(a) && scalar(b) {
-				quote!(($(rec(a)?) === $(rec(b)?)))
+				Ex::new(
+					quote!($(sub(a)?.at(Prec::Shift)) === $(sub(b)?.at(Prec::Shift))),
+					Prec::Equality,
+				)
 			} else {
-				quote!($(Names::runtime(meta, "equal"))($(rec(a)?), $(rec(b)?)))
+				Ex::postfix(quote!($(Names::runtime(meta, "equal"))($(rec(a)?), $(rec(b)?))))
 			}
 		}
 	})
@@ -430,23 +498,25 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 				quote!()
 			}
 		};
-		let args_of = |target: TypeId, use_: &Type| -> Tokens {
-			if input[target].params.is_empty() {
-				quote!()
-			} else {
-				quote!(, $(args_passing(&meta, use_)))
-			}
-		};
 		let body: Tokens = match &ty.kind {
 			TypeKind::Alias(target) => {
+				let de_args = std::iter::once(quote!(input))
+					.chain(
+						(!input[target.target].params.is_empty())
+							.then(|| args_passing(&meta, target)),
+					)
+					.collect();
 				quote! {
 					export type Ty = $(Names::ty(&meta, target.target));
+
 					export function serialize(_0: Ty, output: $poutput): void {
 						$(meta.item(target.target, "serialize"))(_0, output);
 					}
+
 					export function deserialize(input: $pinput): Ty {
-						return $(meta.item(target.target, "deserialize"))(input$(args_of(target.target, target)));
+						return $(layout::call(meta.item(target.target, "deserialize"), de_args));
 					}
+
 					export function size_of(_0: Ty): number {
 						return $(meta.item(target.target, "size_of"))(_0);
 					}
@@ -490,6 +560,9 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 							cast_to: elaborated.cast_to(*id),
 							virtual_used: &virtual_used,
 							read: &|v, from_locals| {
+								read_or_const_reference(&meta, from_locals, v, TypeId::default())
+							},
+							operand: &|v, from_locals| {
 								read_or_const_reference(&meta, from_locals, v, TypeId::default())
 							},
 							lower: &|e, from_locals| lower(&meta, e, from_locals),

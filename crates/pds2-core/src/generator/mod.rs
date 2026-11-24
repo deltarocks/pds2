@@ -6,6 +6,8 @@ use crate::specializer::Registry;
 
 mod boxing;
 pub mod common;
+mod imports;
+pub mod layout;
 pub mod naming;
 pub mod recursion;
 pub mod rust;
@@ -13,17 +15,31 @@ pub mod split;
 pub mod typescript;
 mod views;
 
+pub use layout::Layout;
+
 pub type GeneratorOutput = HashMap<PathBuf, String>;
 
-pub fn render<L: genco::lang::Lang>(tokens: &genco::Tokens<L>) -> genco::fmt::Result<String>
+pub fn render<L: Layout>(tokens: &genco::Tokens<L>) -> genco::fmt::Result<String>
 where
 	L::Config: Default,
 {
-	let mut w = genco::fmt::FmtWriter::new(String::new());
 	let fmt = genco::fmt::Config::from_lang::<L>().with_indentation(genco::fmt::Indentation::Tab);
-	tokens.format_file(&mut w.as_formatter(&fmt), &L::Config::default())?;
-	Ok(w.into_inner())
+	let config = L::Config::default();
+	let mut file = genco::fmt::FmtWriter::new(String::new());
+	tokens.format_file(&mut file.as_formatter(&fmt), &config)?;
+	let file = file.into_inner();
+	let mut body = genco::fmt::FmtWriter::new(String::new());
+	tokens.format(&mut body.as_formatter(&fmt), &config, &L::Format::default())?;
+	let body = body.into_inner();
+	let head = file
+		.strip_suffix('\n')
+		.and_then(|f| f.strip_suffix(body.as_str()));
+	Ok(match head {
+		Some(head) if !head.is_empty() => format!("{}{body}\n", L::imports(head)),
+		_ => file,
+	})
 }
+
 pub type Generator =
 	fn(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()>;
 

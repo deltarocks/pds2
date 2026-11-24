@@ -4,6 +4,7 @@ use genco::prelude::*;
 use anyhow::Result;
 
 use super::{LowerCx, Names, NativeCodegenCtx, Scalar, VALUE, specialization_use};
+use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::mir;
 
@@ -43,7 +44,7 @@ pub fn construct_array(
 	c: &mir::Construction,
 ) -> Result<Tokens> {
 	let items = super::list_items(cx, c)?;
-	let list = quote!([$(for i in items join(, ) => $i)]);
+	let list = layout::array("[", items);
 	Ok(
 		match value_of(native).and_then(|v| typed_array(cx.names, v)) {
 			Some(a) => quote!(new $a($list)),
