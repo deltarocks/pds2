@@ -1,0 +1,395 @@
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use genco::lang::{Rust, rust};
+use genco::prelude::*;
+use pds_bytes_runtime::Input as Rt;
+use pds_bytes_runtime::asn1::{self, BitString, Kind};
+use pds2_core::hir::TypeId;
+use pds2_core::mir::{self, Construction, Expr, Value};
+use pds2_core::specializer::eval::{Target, Val, int_of, wrap};
+use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
+use pds2_core::specializer::reflect::{bytes_of, string_of};
+use pds2_core::specializer::{
+	AstHir, LowerCx, NativeCodegen, NativeCodegenCtx, NativeLayout, Scalar, SlotVisitor, pds_io,
+};
+use pds2_specializer_bytes::{Encoder, Encoding, Input};
+
+use crate::Rules;
+use crate::code::{Body, asn1, check, error, rules, tlv_module};
+use crate::tags::{own, string_kind};
+use crate::wire::{element, expect, put, rt, written};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prim {
+	Boolean,
+	Integer,
+	Null,
+	BitString,
+	OctetString,
+	Oid,
+	RelativeOid,
+	String,
+	Any,
+}
+
+#[derive(Clone, Copy)]
+pub struct Primitive {
+	pub prim: Prim,
+	pub rules: Rules,
+}
+
+fn scalar(native: &mir::NativeType) -> Option<Scalar> {
+	native
+		.scalar
+		.as_ref()
+		.and_then(|s| Scalar::parse(s.as_str()))
+}
+
+#[derive(Clone, Copy)]
+enum Shape {
+	Boolean,
+	Integer(Scalar),
+	BigInteger,
+	Null,
+	BitString,
+	Octets,
+	Oid,
+	RelativeOid,
+	Text(Kind),
+	Any,
+}
+
+fn prim_ty(s: Scalar) -> &'static str {
+	match s {
+		Scalar::I8 => "i8",
+		Scalar::U8 => "u8",
+		Scalar::I16 => "i16",
+		Scalar::U16 => "u16",
+		Scalar::I32 => "i32",
+		Scalar::U32 => "u32",
+		Scalar::I64 => "i64",
+		Scalar::U64 => "u64",
+		Scalar::Bool => "bool",
+		Scalar::F32 => "f32",
+		Scalar::F64 => "f64",
+		Scalar::String => "String",
+		Scalar::Bytes => "Vec<u8>",
+	}
+}
+
+fn kind_name(k: Kind) -> &'static str {
+	match k {
+		Kind::Utf8 => "Utf8",
+		Kind::Numeric => "Numeric",
+		Kind::Printable => "Printable",
+		Kind::Ia5 => "Ia5",
+		Kind::Visible => "Visible",
+		Kind::Universal => "Universal",
+		Kind::Bmp => "Bmp",
+		Kind::UtcTime => "UtcTime",
+		Kind::GeneralizedTime => "GeneralizedTime",
+	}
+}
+
+impl Primitive {
+	fn shape(&self, native: &mir::NativeType) -> Result<Shape> {
+		let s = scalar(native);
+		Ok(match (self.prim, s) {
+			(Prim::Boolean, Some(Scalar::Bool)) => Shape::Boolean,
+			(Prim::Integer, Some(Scalar::Bytes)) => Shape::BigInteger,
+			(Prim::Integer, Some(s))
+				if s.is_number() && !matches!(s, Scalar::F32 | Scalar::F64) =>
+			{
+				Shape::Integer(s)
+			}
+			(Prim::Null, None) => Shape::Null,
+			(Prim::BitString, None) => Shape::BitString,
+			(Prim::OctetString, Some(Scalar::Bytes)) | (Prim::String, Some(Scalar::Bytes)) => {
+				Shape::Octets
+			}
+			(Prim::Oid, Some(Scalar::String)) => Shape::Oid,
+			(Prim::RelativeOid, Some(Scalar::String)) => Shape::RelativeOid,
+			(Prim::String, Some(Scalar::String)) => {
+				Shape::Text(string_kind(native)?.kind.ok_or_else(|| {
+					anyhow!(
+						"this ASN.1 string type has no fixed character set, declare it `@scalar bytes`"
+					)
+				})?)
+			}
+			(Prim::Any, Some(Scalar::Bytes)) => Shape::Any,
+			(p, s) => bail!(
+				"ASN.1 {p:?} can't be {}",
+				s.map_or("without `@scalar`".to_owned(), |s| format!(
+					"`@scalar {s:?}`"
+				))
+			),
+		})
+	}
+}
+
+impl AstHir for Primitive {}
+
+impl NativeLayout for Primitive {
+	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
+}
+
+impl ValueModel for Primitive {
+	fn construct(
+		&self,
+		cx: &Elaborator,
+		id: TypeId,
+		_native: &mir::NativeType,
+		value: &Expr,
+	) -> Result<Construction> {
+		match (self.prim, value) {
+			(Prim::Null, Expr::Record(fields)) if fields.is_empty() => {
+				Ok(Construction::Record(vec![]))
+			}
+			(Prim::BitString, Expr::Const(v)) if let Some(bits) = v.bits() => {
+				Ok(Construction::Literal(Value::Bits(bits)))
+			}
+			(Prim::Null, v) => bail!("{} is written as `()`, got {}", cx.name(id), describe(v)),
+			(_, v) => bail!(
+				"{} is written as a bit string like 'b0101, got {}",
+				cx.name(id),
+				describe(v)
+			),
+		}
+	}
+}
+
+impl NativeCodegen<Rust> for Primitive {
+	fn construct(
+		&self,
+		_cx: &LowerCx<Rust>,
+		_id: TypeId,
+		_native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<rust::Tokens> {
+		match (self.prim, c) {
+			(Prim::Null, _) => Ok(quote!(())),
+			(Prim::BitString, Construction::Literal(v)) if let Some(bits) = v.bits() => {
+				let bits: Vec<&str> = bits
+					.iter()
+					.map(|b| if *b { "true" } else { "false" })
+					.collect();
+				Ok(quote!($(asn1())::BitString::from_bits(&[$(bits.join(", "))])))
+			}
+			(p, c) => bail!("ASN.1 {p:?} has no construction {c:?}"),
+		}
+	}
+
+	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let a = &asn1();
+		let r = &rules(self.rules);
+		let shape = self.shape(ctx.native)?;
+		if let Shape::Any = shape {
+			let (pinput, poutput, presult) = pds_io();
+			return Ok(quote! {
+				pub type Ty = Vec<u8>;
+
+				pub fn serialize(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
+					$r::write_any(output, _0)
+				}
+
+				pub fn deserialize(input: &mut $pinput) -> $(&presult)<Ty> {
+					$r::any(input)
+				}
+
+				pub fn size_of(_0: &Ty) -> usize {
+					_0.len()
+				}
+			});
+		}
+		let own = own(ctx.types, ctx.id)?.context("a primitive has a tag")?;
+		let (ty, body) = match shape {
+			Shape::Boolean => (
+				quote!(bool),
+				Body {
+					ser: quote!($a::write_boolean(output, *_0); Ok(())),
+					de: quote!($r::boolean(input, constructed)),
+					size: quote!(1),
+				},
+			),
+			Shape::Integer(s) => {
+				let ty = prim_ty(s);
+				(
+					quote!($ty),
+					Body {
+						ser: quote!($a::write_integer(output, i128::from(*_0)); Ok(())),
+						de: quote!($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("TooLargeInteger")))),
+						size: quote!($a::integer_size(i128::from(*_0))),
+					},
+				)
+			}
+			Shape::BigInteger => (
+				quote!(Vec<u8>),
+				Body {
+					ser: quote!($a::write_big_integer(output, _0)),
+					de: quote!($a::big_integer(input, constructed)),
+					size: quote!(_0.len()),
+				},
+			),
+			Shape::Null => (
+				quote!(()),
+				Body {
+					ser: quote!(Ok(())),
+					de: quote!($a::null(input, constructed)),
+					size: quote!(0),
+				},
+			),
+			Shape::BitString => (
+				quote!($a::BitString),
+				Body {
+					ser: quote!($a::write_bit_string(output, _0); Ok(())),
+					de: quote!($r::bit_string(input, constructed)),
+					size: quote!($a::bit_string_size(_0)),
+				},
+			),
+			Shape::Octets => (
+				quote!(Vec<u8>),
+				Body {
+					ser: quote!(output.write(_0); Ok(())),
+					de: quote!($r::octets(input, constructed)),
+					size: quote!(_0.len()),
+				},
+			),
+			Shape::Oid => (
+				quote!(String),
+				Body {
+					ser: quote!($a::write_oid(output, _0)),
+					de: quote!($a::oid(input, constructed)),
+					size: quote!($a::oid_size(_0)),
+				},
+			),
+			Shape::RelativeOid => (
+				quote!(String),
+				Body {
+					ser: quote!($a::write_relative_oid(output, _0)),
+					de: quote!($a::relative_oid(input, constructed)),
+					size: quote!($a::relative_oid_size(_0)),
+				},
+			),
+			Shape::Text(k) => {
+				let kind = &quote!($a::Kind::$(kind_name(k)));
+				(
+					quote!(String),
+					Body {
+						ser: quote!($r::write_string(output, _0, $kind)),
+						de: quote!($r::string(input, constructed, $kind)),
+						size: quote!($a::string_size(_0, $kind)),
+					},
+				)
+			}
+			Shape::Any => unreachable!("handled above"),
+		};
+		Ok(tlv_module(
+			self.rules,
+			own,
+			quote!(pub type Ty = $ty;),
+			body,
+		))
+	}
+}
+
+fn bits_of(b: &BitString) -> Vec<bool> {
+	(0..b.len()).map(|i| b.get(i) == Some(true)).collect()
+}
+
+impl Encoder for Primitive {
+	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+		let der = self.rules.der();
+		let name = cx.name(v.id);
+		let shape = self.shape(v.native)?;
+		if let Shape::Any = shape {
+			let b = bytes_of(v.c)?;
+			let w = written(|o| asn1::write_any_with(o, b, der))
+				.with_context(|| format!("{name} holds one whole ASN.1 element"))?;
+			out.extend(w);
+			return Ok(());
+		}
+		let own = own(cx.types(), v.id)?.context("a primitive has a tag")?;
+		let content = match shape {
+			Shape::Boolean => match v.c {
+				Construction::Literal(Value::Bool(b)) => vec![if *b { 0xff } else { 0 }],
+				c => bail!("{name} is a bool, got {c:?}"),
+			},
+			Shape::Integer(_) => {
+				let e = Expr::Construct(v.id, v.c.clone());
+				let n = int_of(&e).ok_or_else(|| anyhow!("{} is not a number", describe(&e)))?;
+				written(|o| {
+					asn1::write_integer(o, n);
+					Ok(())
+				})?
+			}
+			Shape::BigInteger => {
+				let b = bytes_of(v.c)?;
+				written(|o| asn1::write_big_integer(o, b))
+					.with_context(|| format!("{name} is a minimal big endian two's complement"))?
+			}
+			Shape::Null => vec![],
+			Shape::BitString => match v.c {
+				Construction::Literal(val) if let Some(bits) = val.bits() => written(|o| {
+					asn1::write_bit_string(o, &BitString::from_bits(&bits));
+					Ok(())
+				})?,
+				c => bail!("{name} is a bit string, got {c:?}"),
+			},
+			Shape::Octets => bytes_of(v.c)?.to_vec(),
+			Shape::Oid => {
+				let s = string_of(v.c)?;
+				written(|o| asn1::write_oid(o, s))
+					.with_context(|| format!("{s:?} is not an object identifier"))?
+			}
+			Shape::RelativeOid => {
+				let s = string_of(v.c)?;
+				written(|o| asn1::write_relative_oid(o, s))
+					.with_context(|| format!("{s:?} is not a relative object identifier"))?
+			}
+			Shape::Text(k) => {
+				let s = string_of(v.c)?;
+				written(|o| asn1::write_string_with(o, s, k, der))
+					.with_context(|| format!("{s:?} is not a valid {name}"))?
+			}
+			Shape::Any => unreachable!("handled above"),
+		};
+		put(out, own, &content);
+		Ok(())
+	}
+
+	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
+		let der = self.rules.der();
+		let name = cx.name(t.id);
+		let shape = self.shape(t.native)?;
+		if let Shape::Any = shape {
+			let at = input.position();
+			let el = element(input, der)?;
+			let raw = rt(at, asn1::any_with(&Rt::new(el.raw), der))?;
+			return Ok(Construction::Literal(Value::Bytes(raw)));
+		}
+		let own = own(cx.types(), t.id)?.context("a primitive has a tag")?;
+		let el = expect(input, own, der, &name)?;
+		let value = match shape {
+			Shape::Boolean => Value::Bool(el.read(|i, c| asn1::boolean_with(i, c, der))?),
+			Shape::Integer(s) => {
+				let n = el.read(asn1::integer)?;
+				ensure!(wrap(n, s) == n, "{n} doesn't fit {name} ({s:?})");
+				Value::Signed(n)
+			}
+			Shape::BigInteger => Value::Bytes(el.read(asn1::big_integer)?),
+			Shape::Null => {
+				el.read(asn1::null)?;
+				return Ok(Construction::Record(vec![]));
+			}
+			Shape::BitString => {
+				Value::Bits(bits_of(&el.read(|i, c| asn1::bit_string_with(i, c, der))?))
+			}
+			Shape::Octets => Value::Bytes(el.read(|i, c| asn1::octets_with(i, c, der))?),
+			Shape::Oid => Value::String(el.read(asn1::oid)?),
+			Shape::RelativeOid => Value::String(el.read(asn1::relative_oid)?),
+			Shape::Text(k) => Value::String(el.read(|i, c| asn1::string_with(i, c, k, der))?),
+			Shape::Any => unreachable!("handled above"),
+		};
+		Ok(Construction::Literal(value))
+	}
+}

@@ -1,0 +1,170 @@
+include("../pds2-specializer-asn1/asn1.pds");
+
+@specializer const
+def_native(const) {
+	type(Value);
+	argument(value) => Value;
+	body;
+};
+
+@scalar i8
+@specializer asn1_integer
+def_native(int8);
+
+namespace(x509) {
+	def(Certificate) => sequence {
+		field(tbs_certificate) => TBSCertificate;
+		field(signature_algorithm) => AlgorithmIdentifier;
+		field(signature_value) => bit_string;
+	};
+
+	def(TBSCertificate) => sequence {
+		default(version, value: 0) => explicit(number: 0) => integer;
+		field(serial_number) => big_integer;
+		field(signature) => AlgorithmIdentifier;
+		field(issuer) => Name;
+		field(validity) => Validity;
+		field(subject) => Name;
+		field(subject_public_key_info) => SubjectPublicKeyInfo;
+		optional(issuer_unique_id) => implicit(number: 1) => bit_string;
+		optional(subject_unique_id) => implicit(number: 2) => bit_string;
+		optional(extensions) => explicit(number: 3) => Extensions;
+	};
+
+	def(AlgorithmIdentifier) => sequence {
+		field(algorithm) => object_identifier;
+		optional(parameters) => any;
+	};
+
+	def(Name) => choice {
+		variant(rdn_sequence) => sequence_of => RelativeDistinguishedName;
+	};
+
+	def(RelativeDistinguishedName) => set_of => AttributeTypeAndValue;
+
+	def(AttributeTypeAndValue) => sequence {
+		field(attribute_type) => object_identifier;
+		field(attribute_value) => any;
+	};
+
+	def(Validity) => sequence {
+		field(not_before) => Time;
+		field(not_after) => Time;
+	};
+
+	def(Time) => choice {
+		variant(utc_time) => utc_time;
+		variant(general_time) => generalized_time;
+	};
+
+	def(SubjectPublicKeyInfo) => sequence {
+		field(algorithm) => AlgorithmIdentifier;
+		field(subject_public_key) => bit_string;
+	};
+
+	def(Extensions) => sequence_of => Extension;
+
+	def(Extension) => sequence {
+		field(extn_id) => object_identifier;
+		default(critical, value: false) => boolean;
+		field(extn_value) => octet_string;
+	};
+};
+
+def(Color) => enumerated {
+	value(red, number: 0);
+	value(green, number: 1);
+	value(blue, number: 7);
+};
+
+def(Record) => set {
+	field(flags) => implicit(number: 3) => bit_string;
+	default(color, value: green) => implicit(number: 2) => Color;
+	optional(label) => implicit(number: 1) => utf8_string;
+	field(id) => implicit(number: 0) => integer;
+};
+
+def(Pick) => choice {
+	variant(number) => integer;
+	variant(text) => implicit(number: 0) => ia5_string;
+	variant(nested) => explicit(number: 1) => Pick;
+};
+
+def(Kitchen) => sequence {
+	field(flag) => boolean;
+	field(small) => int8;
+	field(nothing) => null;
+	field(printable) => printable_string;
+	field(bmp) => bmp_string;
+	field(numeric) => numeric_string;
+	field(teletex) => teletex_string;
+	field(when) => generalized_time;
+	field(relative) => relative_oid;
+	field(app) => implicit(number: 40, class: application) => octet_string;
+	field(private) => explicit(number: 5, class: private) => implicit(number: 7) => integer;
+	field(records) => set_of => Record;
+	field(pick) => Pick;
+	optional(trailer) => any;
+};
+
+def(record_fixture) => const(value: Record(deserialized(
+	'x3107 // SET, 7 octets
+	.. 'x800105 // [0] id: 5
+	.. 'x830201a0 // [3] flags: 'b1010000
+)));
+
+fn(kitchen, pick) => Kitchen((
+	flag: true,
+	small: -2,
+	nothing: (),
+	printable: "Hi",
+	bmp: "é",
+	numeric: "12 3",
+	teletex: b"\xe9",
+	when: "20250102030405.5Z",
+	relative: "8.128",
+	app: b"\x01",
+	private: 300,
+	records: [
+		(id: 2, label: "two", color: blue, flags: 'b1),
+		(id: 1, flags: 'x00),
+	],
+	pick: pick,
+	trailer: b"\x05\x00",
+));
+
+def(kitchen_fixture) => const(value: kitchen((nested: (nested: (text: "deep")))));
+
+def(kitchen_der) => const(value: octet_string(serialized(kitchen((nested: (nested: (text: "deep")))))));
+
+def(kitchen_roundtrip) => const(value: Kitchen(deserialized(serialized(Kitchen(
+	flag: false,
+	small: 127,
+	nothing: (),
+	printable: "",
+	bmp: "",
+	numeric: "",
+	teletex: b"",
+	when: "20250102030405Z",
+	relative: "1",
+	app: b"",
+	private: -1,
+	records: [],
+	pick: (number: 0),
+)))));
+
+def(Tree) => sequence {
+	field(leaf) => integer;
+	optional(child) => implicit(number: 0) => Tree;
+};
+
+def(UniqueIdentifier) => bit_string;
+
+def(ExportedIdentifier) {
+	export;
+} => bit_string;
+
+def(Identifiers) => sequence {
+	optional(plain) => implicit(number: 1) => UniqueIdentifier;
+	optional(exported) => implicit(number: 2) => ExportedIdentifier;
+};

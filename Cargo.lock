@@ -93,6 +93,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "asn1-tests"
+version = "0.1.0"
+dependencies = [
+ "pds-bytes-runtime",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -413,6 +420,7 @@ dependencies = [
  "genco",
  "pds2-cli",
  "pds2-core",
+ "pds2-specializer-asn1",
  "pds2-specializer-bifrostlink",
  "pds2-specializer-bytes",
  "pds2-specializer-csn1",
@@ -448,6 +456,17 @@ dependencies = [
  "peg",
  "relative-path",
  "tracing",
+]
+
+[[package]]
+name = "pds2-specializer-asn1"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "genco",
+ "pds-bytes-runtime",
+ "pds2-core",
+ "pds2-specializer-bytes",
 ]
 
 [[package]]

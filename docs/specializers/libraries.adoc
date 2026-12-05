@@ -15,6 +15,7 @@ syntax and encoders into a `Registry` by name:
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
 | `pds2-specializer-bifrostlink` | the `service` definition, `resource`, `pipe` and `result`, for bifrostlink RPC
+| `pds2-specializer-asn1` | the `asn1_*` specializers of the ASN.1 natives, for BER or DER (xref:asn1.adoc[ASN.1])
 |===
 
 `pds2-core` holds the language, the compiler and the generators. `pds2-cli`

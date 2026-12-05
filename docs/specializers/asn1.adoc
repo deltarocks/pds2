@@ -1,0 +1,88 @@
+= ASN.1
+:order: 8
+
+`pds2-specializer-asn1` describes ASN.1 types (ITU-T X.680) and encodes them
+with BER or DER (X.690). `crates/pds2-specializer-asn1/asn1.pds` declares the
+natives a schema includes; the library implements them for one set of rules,
+`register(&mut reg, Rules::Der)` or `Rules::Ber`. Both register the same
+`asn1_*` specializers, so a CLI picks one: `pds2` uses DER,
+`crates/pds2/examples/ber.rs` BER. Generated code runs
+on `pds-bytes-runtime` (`pub mod pds { pub use pds_bytes_runtime::*; }`) and
+calls `crate::pds::asn1::der` or `crate::pds::asn1::ber`. Only Rust is
+generated.
+
+[source,pds]
+----
+include("asn1.pds");
+
+def(AlgorithmIdentifier) => sequence {
+    field(algorithm) => object_identifier;
+    optional(parameters) => any;
+};
+
+def(Extension) => sequence {
+    field(extn_id) => object_identifier;
+    default(critical, value: false) => boolean;
+    field(extn_value) => octet_string;
+};
+
+def(TBSCertificate) => sequence {
+    default(version, value: 0) => explicit(number: 0) => integer;
+    field(serial_number) => big_integer;
+    field(signature) => AlgorithmIdentifier;
+    // ...
+    optional(extensions) => explicit(number: 3) => sequence_of => Extension;
+};
+----
+
+[cols="2,2,4"]
+|===
+| Native | ASN.1 | Value
+
+| `boolean` | BOOLEAN | `bool`
+| `integer`, `big_integer` | INTEGER | `i64`; a native of any integer `@scalar` with `@specializer asn1_integer` works the same, and values it can't hold fail to deserialize. `big_integer` holds the minimal big endian two's complement octets, for serial numbers and moduli
+| `enumerated { value(name, number: n); }` | ENUMERATED | an enum; other numbers fail to deserialize
+| `null` | NULL | `()`
+| `bit_string` | BIT STRING | `asn1::BitString`, written as a bit string like `'b0101`
+| `octet_string` | OCTET STRING | bytes
+| `object_identifier`, `relative_oid` | OBJECT IDENTIFIER, RELATIVE-OID | the dotted string, `"1.2.840.113549"`
+| `utf8_string`, `numeric_string`, `printable_string`, `ia5_string`, `visible_string`, `bmp_string`, `universal_string` | character strings | a string checked against its alphabet; `bmp_string` and `universal_string` are UCS-2 and UCS-4 on the wire
+| `teletex_string`, `videotex_string`, `graphic_string`, `general_string`, `object_descriptor` | character strings without a fixed character set | bytes
+| `utc_time`, `generalized_time` | UTCTime, GeneralizedTime | the string as written, `"250102030405Z"`, checked for its format
+| `sequence { field; optional; default; }` | SEQUENCE | a struct; an `optional` member is an `Option`, `default(name, value: v)` holds `v` when absent
+| `set { ... }` | SET | the same struct, members in any order on the wire
+| `sequence_of => T`, `set_of => T` | SEQUENCE OF, SET OF | a list
+| `choice { variant(name) => T; }` | CHOICE | an enum, written as `(variant: value)`
+| `explicit(number: n) => T`, `implicit(number: n) => T` | `[n] EXPLICIT`, `[n] IMPLICIT` | `T`; `class: application`, `private` or `universal` picks another class than context-specific
+| `any` | ANY, open types | the whole encoded element as bytes
+|===
+
+The arms of a `choice` and the members of a `set` have distinct tags, and so
+do an `optional` or `default` member and the members after it up to the next
+`field`. An untagged `choice` has the tags of its arms. `any` matches every
+tag, so an absent `any` member ends its `sequence` and a `choice` holding one
+has no other arm. `implicit` replaces a tag, so it can't tag a `choice` or
+`any`: tag those `explicit`.
+
+DER (X.690 clauses 10 and 11) reads only the canonical encoding: definite lengths in
+the fewest octets, `ff` for a true `BOOLEAN`, primitive strings, zero unused
+bits, times in UTC with seconds and a fraction without trailing zeros, no
+member holding its default, set members in tag order and set of items in the
+order of their encodings. It writes that encoding. BER (clause 8) also reads
+indefinite and longer lengths, constructed strings, any non-zero `BOOLEAN`, the
+other time forms, set members in any order and members holding their default;
+it writes set and set of members in the order given and otherwise what DER
+writes.
+
+A generated module of a type with a tag of its own has `serialize_content`,
+`deserialize_content(input, constructed)` and `content_size` next to the usual
+functions; `implicit` builds on them. `serialized` and `deserialized` encode
+with the registered rules at compile time.
+
+REAL, EXTERNAL, EMBEDDED PDV, CHARACTER STRING, the time types of X.680
+(2008), extension markers, named bits and numbers, constraints and information
+object classes are not described; an `any` holds what they would type.
+
+`crates/asn1-tests` holds a part of X.509 (RFC 5280) and a certificate made by
+OpenSSL, which reads and writes back byte for byte; `just asn1` generates its
+code with both rules.

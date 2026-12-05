@@ -1,0 +1,183 @@
+@!doc "ASN.1 types (ITU-T X.680). Encoding rules come from the library implementing the asn1_* specializers."
+
+@scalar bool
+@specializer asn1_boolean
+def_native(boolean);
+
+@scalar i64
+@specializer asn1_integer
+def_native(integer);
+
+@scalar bytes
+@specializer asn1_integer
+def_native(big_integer);
+
+@specializer asn1_enumerated
+def_native(enumerated) {
+	body {
+		item(value) {
+			argument(number);
+		};
+	};
+};
+
+@specializer asn1_null
+def_native(null);
+
+@specializer asn1_bit_string
+def_native(bit_string);
+
+@scalar bytes
+@specializer asn1_octet_string
+def_native(octet_string);
+
+@scalar string
+@specializer asn1_object_identifier
+def_native(object_identifier);
+
+@scalar string
+@specializer asn1_relative_oid
+def_native(relative_oid);
+
+@scalar string
+@specializer asn1_string
+@asn1 UTF8String
+def_native(utf8_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 NumericString
+def_native(numeric_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 PrintableString
+def_native(printable_string);
+
+@scalar bytes
+@specializer asn1_string
+@asn1 TeletexString
+def_native(teletex_string);
+
+@scalar bytes
+@specializer asn1_string
+@asn1 VideotexString
+def_native(videotex_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 IA5String
+def_native(ia5_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 UTCTime
+def_native(utc_time);
+
+@scalar string
+@specializer asn1_string
+@asn1 GeneralizedTime
+def_native(generalized_time);
+
+@scalar bytes
+@specializer asn1_string
+@asn1 GraphicString
+def_native(graphic_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 VisibleString
+def_native(visible_string);
+
+@scalar bytes
+@specializer asn1_string
+@asn1 GeneralString
+def_native(general_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 UniversalString
+def_native(universal_string);
+
+@scalar string
+@specializer asn1_string
+@asn1 BMPString
+def_native(bmp_string);
+
+@scalar bytes
+@specializer asn1_string
+@asn1 ObjectDescriptor
+def_native(object_descriptor);
+
+@specializer asn1_sequence
+def_native(sequence) {
+	body {
+		item(field) {
+			type(Value);
+		};
+		item(optional) {
+			type(Value);
+		};
+		item(default) {
+			argument(value);
+			type(Value);
+		};
+	};
+};
+
+@specializer asn1_set
+def_native(set) {
+	body {
+		item(field) {
+			type(Value);
+		};
+		item(optional) {
+			type(Value);
+		};
+		item(default) {
+			argument(value);
+			type(Value);
+		};
+	};
+};
+
+@specializer asn1_sequence_of
+def_native(sequence_of) {
+	type(Value);
+	body;
+};
+
+@specializer asn1_set_of
+def_native(set_of) {
+	type(Value);
+	body;
+};
+
+@specializer asn1_choice
+def_native(choice) {
+	body {
+		item(variant) {
+			type(Value);
+		};
+	};
+};
+
+@specializer asn1_explicit
+def_native(explicit) {
+	type(Value);
+	argument(number);
+	argument(class);
+	body;
+};
+
+@specializer asn1_implicit
+def_native(implicit) {
+	type(Value);
+	argument(number);
+	argument(class);
+	body;
+};
+
+@scalar bytes
+@specializer asn1_any
+def_native(any);
