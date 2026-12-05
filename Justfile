@@ -11,8 +11,8 @@ csn1:
 
 asn1:
 	rm -rf crates/asn1-tests/src/generated crates/asn1-tests/src/generated_ber
-	cargo run compile crates/asn1-tests/asn1.pds rust --to crates/asn1-tests/src/generated
-	cargo run -p pds2 --example ber -- compile crates/asn1-tests/asn1.pds rust --to crates/asn1-tests/src/generated_ber
+	cargo run compile crates/asn1-tests/der.pds rust --to crates/asn1-tests/src/generated
+	cargo run compile crates/asn1-tests/ber.pds rust --to crates/asn1-tests/src/generated_ber
 
 bifrostlink-gen:
 	rm -rf target/bifrostlink-gen

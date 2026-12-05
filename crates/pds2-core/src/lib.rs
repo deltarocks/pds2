@@ -7,6 +7,7 @@ pub mod generator;
 pub mod hir;
 pub mod lang;
 pub mod mir;
+pub mod module;
 pub mod specializer;
 
 pub fn prepare(

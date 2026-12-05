@@ -111,6 +111,7 @@ impl TypeKind {
 			}
 			TypeKind::Native(NativeType {
 				specializer: _,
+				library: _,
 				variant: _,
 				virtual_fields,
 				fields,

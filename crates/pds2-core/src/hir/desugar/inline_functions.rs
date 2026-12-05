@@ -77,15 +77,10 @@ fn substitute(body: &Expr, bound: &[(Ident, Expr)]) -> Expr {
 }
 
 impl Inliner<'_> {
-	fn function(&self, path: &Path, scope: &Scope) -> Option<Vec<Ident>> {
-		if path
-			.simple_name()
-			.is_some_and(|n| scope.generics.contains(&n))
-		{
+	fn function(&self, path: &Path) -> Option<Vec<Ident>> {
+		if !path.absolute {
 			return None;
 		}
-		let mut path = path.clone();
-		path.rewrite_to_absolute(&scope.ns, &self.names);
 		let path = path.segments();
 		self.functions.contains_key(&path).then_some(path)
 	}
@@ -194,7 +189,7 @@ impl Inliner<'_> {
 			Expr::List(items) => Expr::List(self.expand_all(items, scope)?),
 			Expr::Call(path, args) => {
 				let args = self.expand_all(args, scope)?;
-				match self.function(&path, scope) {
+				match self.function(&path) {
 					Some(f) => self.call(f, args)?,
 					None => {
 						ensure!(
@@ -208,7 +203,7 @@ impl Inliner<'_> {
 			}
 			Expr::Cast(operand, mut ty) => {
 				let operand = self.expand(*operand, scope)?;
-				if let Some(f) = cast_path(&ty).and_then(|p| self.function(p, scope)) {
+				if let Some(f) = cast_path(&ty).and_then(|p| self.function(p)) {
 					return self.call(f, vec![operand]);
 				}
 				if scope.hygienic {

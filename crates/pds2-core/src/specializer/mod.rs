@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::lang::JavaScript;
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -345,18 +345,18 @@ impl NativeCodegenCtx<'_, Rust> {
 /// a map).
 pub trait LanguageTokens: Lang + Sized {
 	fn language() -> GeneratorKind;
-	fn storage(reg: &Registry) -> &HashMap<String, Box<dyn NativeCodegen<Self>>>;
-	fn storage_mut(reg: &mut Registry) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>>;
+	fn storage(reg: &Facets) -> &HashMap<String, Box<dyn NativeCodegen<Self>>>;
+	fn storage_mut(reg: &mut Facets) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>>;
 }
 
 impl LanguageTokens for Rust {
 	fn language() -> GeneratorKind {
 		GeneratorKind::Rust
 	}
-	fn storage(reg: &Registry) -> &HashMap<String, Box<dyn NativeCodegen<Self>>> {
+	fn storage(reg: &Facets) -> &HashMap<String, Box<dyn NativeCodegen<Self>>> {
 		&reg.codegen_rust
 	}
-	fn storage_mut(reg: &mut Registry) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>> {
+	fn storage_mut(reg: &mut Facets) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>> {
 		&mut reg.codegen_rust
 	}
 }
@@ -365,10 +365,10 @@ impl LanguageTokens for JavaScript {
 	fn language() -> GeneratorKind {
 		GeneratorKind::Typescript
 	}
-	fn storage(reg: &Registry) -> &HashMap<String, Box<dyn NativeCodegen<Self>>> {
+	fn storage(reg: &Facets) -> &HashMap<String, Box<dyn NativeCodegen<Self>>> {
 		&reg.codegen_ts
 	}
-	fn storage_mut(reg: &mut Registry) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>> {
+	fn storage_mut(reg: &mut Facets) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>> {
 		&mut reg.codegen_ts
 	}
 }
@@ -516,15 +516,13 @@ pub trait Function {
 }
 
 #[derive(Default)]
-pub struct Registry {
+pub struct Facets {
 	asthir: HashMap<String, Box<dyn AstHir>>,
 	layout: HashMap<String, Box<dyn NativeLayout>>,
 	codegen_rust: HashMap<String, Box<dyn NativeCodegen<Rust>>>,
 	codegen_ts: HashMap<String, Box<dyn NativeCodegen<JavaScript>>>,
 	value: HashMap<String, Box<dyn ValueModel>>,
 	encoders: HashMap<String, Box<dyn Any>>,
-	functions: HashMap<String, Box<dyn Function>>,
-	definitions: HashMap<String, Box<dyn Definition>>,
 }
 
 fn insert<T: ?Sized>(map: &mut HashMap<String, Box<T>>, facet: &str, name: &str, item: Box<T>) {
@@ -534,7 +532,7 @@ fn insert<T: ?Sized>(map: &mut HashMap<String, Box<T>>, facet: &str, name: &str,
 	);
 }
 
-impl Registry {
+impl Facets {
 	pub fn register_encoder<E: ?Sized + 'static>(&mut self, name: &str, encoder: Box<E>) {
 		insert::<dyn Any>(&mut self.encoders, "encoder", name, Box::new(encoder));
 	}
@@ -546,33 +544,6 @@ impl Registry {
 	}
 	pub fn has_encoder(&self, name: &str) -> bool {
 		self.encoders.contains_key(name)
-	}
-	pub fn register_function(&mut self, name: &str, function: impl Function + 'static) {
-		insert(&mut self.functions, "function", name, Box::new(function));
-	}
-	pub fn function(&self, name: &str) -> Option<&dyn Function> {
-		if name == expr::CONCAT {
-			return Some(&expr::Concat);
-		}
-		self.functions.get(name).map(|b| b.as_ref())
-	}
-	pub fn register_definition(&mut self, name: &str, definition: impl Definition + 'static) {
-		assert!(
-			!BUILTIN_STATEMENTS.contains(&name),
-			"definition {name:?} would shadow a builtin statement"
-		);
-		insert(
-			&mut self.definitions,
-			"definition",
-			name,
-			Box::new(definition),
-		);
-	}
-	pub fn definition(&self, name: &str) -> Option<&dyn Definition> {
-		self.definitions.get(name).map(|b| b.as_ref())
-	}
-	pub fn definition_names(&self) -> impl Iterator<Item = &str> {
-		self.definitions.keys().map(String::as_str)
 	}
 	pub fn register_value(&mut self, name: &str, model: impl ValueModel + 'static) {
 		insert(&mut self.value, "value model", name, Box::new(model));
@@ -602,28 +573,6 @@ impl Registry {
 	pub fn codegen<T: LanguageTokens>(&self, name: &str) -> Option<&dyn NativeCodegen<T>> {
 		T::storage(self).get(name).map(|b| b.as_ref())
 	}
-	pub fn layout_of(&self, native: &mir::NativeType) -> Option<&dyn NativeLayout> {
-		self.layout(native.specializer.as_ref()?.0.as_str())
-	}
-	pub fn codegen_of<T: LanguageTokens>(
-		&self,
-		native: &mir::NativeType,
-	) -> Option<&dyn NativeCodegen<T>> {
-		self.codegen::<T>(native.specializer.as_ref()?.0.as_str())
-	}
-	pub fn value_model_of(&self, native: &mir::NativeType) -> Option<&dyn ValueModel> {
-		self.value_model(native.specializer.as_ref()?.0.as_str())
-	}
-	pub fn encoder_of<E: ?Sized + 'static>(
-		&self,
-		_native: &mir::NativeType,
-		name: &str,
-	) -> Option<&E> {
-		self.encoder::<E>(name)
-	}
-	pub fn has_encoder_of(&self, _native: &mir::NativeType, name: &str) -> bool {
-		self.has_encoder(name)
-	}
 	pub fn specializers(&self) -> BTreeSet<&str> {
 		self.asthir
 			.keys()
@@ -634,6 +583,167 @@ impl Registry {
 			.map(String::as_str)
 			.collect()
 	}
+}
+
+/// A specializer library: facets that natives declared by its prelude (imported as
+/// `specializer:<name>`) or naming it (`@specializer <name>::<specializer>`) use
+/// before the global ones, and the native type names its specializers look up.
+#[derive(Default)]
+pub struct Library {
+	facets: Facets,
+	prelude: Option<&'static str>,
+	helpers: BTreeMap<String, Vec<&'static str>>,
+}
+
+impl Library {
+	pub fn set_prelude(&mut self, prelude: &'static str) -> &mut Self {
+		assert!(self.prelude.is_none(), "the library prelude is set twice");
+		self.prelude = Some(prelude);
+		self
+	}
+	pub fn add_helpers(&mut self, specializer: &str, names: &[&'static str]) -> &mut Self {
+		self.helpers
+			.entry(specializer.to_owned())
+			.or_default()
+			.extend(names);
+		self
+	}
+}
+
+impl std::ops::Deref for Library {
+	type Target = Facets;
+	fn deref(&self) -> &Facets {
+		&self.facets
+	}
+}
+
+impl std::ops::DerefMut for Library {
+	fn deref_mut(&mut self) -> &mut Facets {
+		&mut self.facets
+	}
+}
+
+#[derive(Default)]
+pub struct Registry {
+	global: Facets,
+	libraries: BTreeMap<String, Library>,
+	functions: HashMap<String, Box<dyn Function>>,
+	definitions: HashMap<String, Box<dyn Definition>>,
+}
+
+impl std::ops::Deref for Registry {
+	type Target = Facets;
+	fn deref(&self) -> &Facets {
+		&self.global
+	}
+}
+
+impl std::ops::DerefMut for Registry {
+	fn deref_mut(&mut self) -> &mut Facets {
+		&mut self.global
+	}
+}
+
+impl Registry {
+	pub fn library(&mut self, name: &str) -> &mut Library {
+		self.libraries.entry(name.to_owned()).or_default()
+	}
+	pub fn prelude(&self, library: &str) -> Option<&'static str> {
+		self.libraries.get(library)?.prelude
+	}
+	pub fn helpers(&self, library: &str) -> impl Iterator<Item = (&str, &[&'static str])> {
+		self.libraries
+			.get(library)
+			.into_iter()
+			.flat_map(|l| l.helpers.iter().map(|(s, n)| (s.as_str(), n.as_slice())))
+	}
+	fn facets_of<'s, T: ?Sized + 's>(
+		&'s self,
+		library: Option<&str>,
+		get: impl Fn(&'s Facets) -> Option<&'s T>,
+	) -> Option<&'s T> {
+		library
+			.and_then(|l| self.libraries.get(l))
+			.and_then(|l| get(&l.facets))
+			.or_else(|| get(&self.global))
+	}
+	pub fn asthir_in(&self, library: Option<&str>, name: &str) -> Option<&dyn AstHir> {
+		self.facets_of(library, |f| f.asthir(name))
+	}
+	pub fn encoder_in<E: ?Sized + 'static>(&self, library: Option<&str>, name: &str) -> Option<&E> {
+		self.facets_of(library, |f| f.encoder::<E>(name))
+	}
+	pub fn has_encoder_in(&self, library: Option<&str>, name: &str) -> bool {
+		library
+			.and_then(|l| self.libraries.get(l))
+			.is_some_and(|l| l.has_encoder(name))
+			|| self.global.has_encoder(name)
+	}
+	pub fn register_function(&mut self, name: &str, function: impl Function + 'static) {
+		insert(&mut self.functions, "function", name, Box::new(function));
+	}
+	pub fn function(&self, name: &str) -> Option<&dyn Function> {
+		if name == expr::CONCAT {
+			return Some(&expr::Concat);
+		}
+		self.functions.get(name).map(|b| b.as_ref())
+	}
+	pub fn register_definition(&mut self, name: &str, definition: impl Definition + 'static) {
+		assert!(
+			!BUILTIN_STATEMENTS.contains(&name),
+			"definition {name:?} would shadow a builtin statement"
+		);
+		insert(
+			&mut self.definitions,
+			"definition",
+			name,
+			Box::new(definition),
+		);
+	}
+	pub fn definition(&self, name: &str) -> Option<&dyn Definition> {
+		self.definitions.get(name).map(|b| b.as_ref())
+	}
+	pub fn definition_names(&self) -> impl Iterator<Item = &str> {
+		self.definitions.keys().map(String::as_str)
+	}
+	pub fn layout_of(&self, native: &mir::NativeType) -> Option<&dyn NativeLayout> {
+		let (name, _) = native.specializer.as_ref()?;
+		self.facets_of(library(native), |f| f.layout(name.as_str()))
+	}
+	pub fn codegen_of<T: LanguageTokens>(
+		&self,
+		native: &mir::NativeType,
+	) -> Option<&dyn NativeCodegen<T>> {
+		let (name, _) = native.specializer.as_ref()?;
+		self.facets_of(library(native), |f| f.codegen::<T>(name.as_str()))
+	}
+	pub fn value_model_of(&self, native: &mir::NativeType) -> Option<&dyn ValueModel> {
+		let (name, _) = native.specializer.as_ref()?;
+		self.facets_of(library(native), |f| f.value_model(name.as_str()))
+	}
+	pub fn encoder_of<E: ?Sized + 'static>(
+		&self,
+		native: &mir::NativeType,
+		name: &str,
+	) -> Option<&E> {
+		self.encoder_in::<E>(library(native), name)
+	}
+	pub fn has_encoder_of(&self, native: &mir::NativeType, name: &str) -> bool {
+		self.has_encoder_in(library(native), name)
+	}
+	pub fn all_specializers(&self) -> Vec<(Option<&str>, &str)> {
+		let global = self.global.specializers().into_iter().map(|n| (None, n));
+		let libraries = self.libraries.iter().flat_map(|(l, lib)| {
+			lib.specializers()
+				.into_iter()
+				.map(move |n| (Some(l.as_str()), n))
+		});
+		global.chain(libraries).collect()
+	}
+}
+
+fn library(native: &mir::NativeType) -> Option<&str> {
+	native.library.as_ref().map(Ident::as_str)
 }
 
 /// A def param type for generated Args structs: uninferred (const-only usage) params

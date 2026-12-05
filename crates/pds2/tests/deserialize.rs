@@ -77,8 +77,8 @@ fn err(def: &str) -> String {
 
 fn roundtrip(schema: &str, ty: &str, bytes: &[u8]) -> String {
 	let reg = pds2::registry();
-	let text = pds2_cli::decode(schema, ty, bytes, &reg).unwrap();
-	let again = pds2_cli::encode(schema, None, &text, &reg).unwrap();
+	let text = pds2_cli::decode(pds2_cli::Schema::Text(schema), ty, bytes, &reg).unwrap();
+	let again = pds2_cli::encode(pds2_cli::Schema::Text(schema), None, &text, &reg).unwrap();
 	assert_eq!(again, bytes, "{text}");
 	text
 }
@@ -192,8 +192,10 @@ fn protobuf_extensions_become_fields_of_the_extended_message() {
 		],
 	)"#;
 	let reg = pds2::registry();
-	let set = protobuf_descriptor::decode(&pds2_cli::encode(DESCRIPTOR, None, text, &reg).unwrap())
-		.unwrap();
+	let set = protobuf_descriptor::decode(
+		&pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, text, &reg).unwrap(),
+	)
+	.unwrap();
 	let schema = pds2_specializer_protobuf::convert(&set, &["a.proto".to_owned()]).unwrap();
 	assert!(
 		schema.contains("optional(b_tag, number: 100) => root::b::Tag;"),
@@ -205,7 +207,7 @@ fn protobuf_extensions_become_fields_of_the_extended_message() {
 	);
 	assert!(!schema.contains("def(Holder)"), "{schema}");
 	let value = "root::a::Opts(x: 1, b_tag: (v: true), b_Holder_nested: [\"p\", \"q\"])\n";
-	let bytes = pds2_cli::encode(&schema, None, value, &reg).unwrap();
+	let bytes = pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, value, &reg).unwrap();
 	assert_eq!(roundtrip(&schema, "root::a::Opts", &bytes), value);
 }
 
@@ -220,7 +222,13 @@ fn repeated_message_fields_merge_like_generated_code() {
 	assert_eq!(opts.java_package.as_deref(), Some("x"));
 	assert_eq!(opts.java_outer_classname.as_deref(), Some("y"));
 
-	let text = pds2_cli::decode(DESCRIPTOR, FILE_SET, &bytes, &pds2::registry()).unwrap();
+	let text = pds2_cli::decode(
+		pds2_cli::Schema::Text(DESCRIPTOR),
+		FILE_SET,
+		&bytes,
+		&pds2::registry(),
+	)
+	.unwrap();
 	assert!(text.contains("java_package: \"x\""), "{text}");
 	assert!(text.contains("java_outer_classname: \"y\""), "{text}");
 }
@@ -253,7 +261,7 @@ fn protobuf_text_encodes_like_generated_code() {
 		)],
 	)"#;
 	let reg = pds2::registry();
-	let bytes = pds2_cli::encode(DESCRIPTOR, None, text, &reg).unwrap();
+	let bytes = pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, text, &reg).unwrap();
 	let set = file_set::deserialize(&mut Input::new(&bytes)).unwrap();
 	let fields = &set.file[0].message_type[0].field;
 	assert_eq!(fields[0].oneof_index, Some(-1));
@@ -276,10 +284,17 @@ fn protobuf_text_encodes_like_generated_code() {
 		decoded.contains("string_value: b\"\\x00\\xff\""),
 		"{decoded}"
 	);
-	let e = pds2_cli::encode(DESCRIPTOR, None, "(file: [])", &reg).unwrap_err();
+	let e =
+		pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, "(file: [])", &reg).unwrap_err();
 	assert!(format!("{e:#}").contains("--type"), "{e:#}");
 	assert_eq!(
-		pds2_cli::encode(DESCRIPTOR, Some(FILE_SET), "(file: [])", &reg).unwrap(),
+		pds2_cli::encode(
+			pds2_cli::Schema::Text(DESCRIPTOR),
+			Some(FILE_SET),
+			"(file: [])",
+			&reg
+		)
+		.unwrap(),
 		b""
 	);
 }
@@ -352,8 +367,10 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 		],
 	)"#;
 	let reg = pds2::registry();
-	let set = protobuf_descriptor::decode(&pds2_cli::encode(DESCRIPTOR, None, text, &reg).unwrap())
-		.unwrap();
+	let set = protobuf_descriptor::decode(
+		&pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, text, &reg).unwrap(),
+	)
+	.unwrap();
 	let schema = pds2_specializer_protobuf::convert(&set, &[]).unwrap();
 	for item in [
 		"field(id, number: 1) => root::int32;",
@@ -370,27 +387,39 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 		assert!(schema.contains(item), "{item} in {schema}");
 	}
 
-	let e = pds2_cli::encode(&schema, None, "root::p2::Old(note: \"x\")\n", &reg).unwrap_err();
+	let e = pds2_cli::encode(
+		pds2_cli::Schema::Text(&schema),
+		None,
+		"root::p2::Old(note: \"x\")\n",
+		&reg,
+	)
+	.unwrap_err();
 	assert!(
 		format!("{e:#}").contains("needs its required field"),
 		"{e:#}"
 	);
-	let e = pds2_cli::decode(&schema, "root::p2::Old", b"\x12\x01x", &reg).unwrap_err();
+	let e = pds2_cli::decode(
+		pds2_cli::Schema::Text(&schema),
+		"root::p2::Old",
+		b"\x12\x01x",
+		&reg,
+	)
+	.unwrap_err();
 	assert!(format!("{e:#}").contains("is missing"), "{e:#}");
 	let old = "root::p2::Old(id: 0)\n";
 	assert_eq!(
-		pds2_cli::encode(&schema, None, old, &reg).unwrap(),
+		pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, old, &reg).unwrap(),
 		b"\x08\x00"
 	);
 	assert_eq!(roundtrip(&schema, "root::p2::Old", b"\x08\x00"), old);
 
 	let zeros = "root::p3::New(n: 0, kept: 0, a: \"\", d: 0.0)\n";
 	assert_eq!(
-		pds2_cli::encode(&schema, None, zeros, &reg).unwrap(),
+		pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, zeros, &reg).unwrap(),
 		b"\x10\x00\x22\x00"
 	);
 	let decoded = pds2_cli::decode(
-		&schema,
+		pds2_cli::Schema::Text(&schema),
 		"root::p3::New",
 		b"\x08\x00\x29\0\0\0\0\0\0\0\0",
 		&reg,
@@ -424,10 +453,12 @@ fn aligned_bit_and_nibble_strings_are_bytes() {
 	let schema = format!("{DECL} @scalar bytes @encoding raw def_native(raw);");
 	let reg = pds2::registry();
 	for literal in ["'x0a0b", "'h0a0b", "'b0000101000001011", "b\"\\x0a\\x0b\""] {
-		let bytes = pds2_cli::encode(&schema, Some("raw"), literal, &reg).unwrap();
+		let bytes =
+			pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some("raw"), literal, &reg).unwrap();
 		assert_eq!(bytes, [0x0a, 0x0b], "{literal}");
 	}
-	let e = pds2_cli::encode(&schema, Some("raw"), "'h0a0", &reg).unwrap_err();
+	let e =
+		pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some("raw"), "'h0a0", &reg).unwrap_err();
 	assert!(format!("{e:#}").contains("can't be written as"), "{e:#}");
 }
 
@@ -436,7 +467,9 @@ fn strings_join_and_promote() {
 	let schema =
 		format!("{DECL} @scalar bytes @encoding raw def_native(raw); fn(pad, x) => x .. 'x08;");
 	let reg = pds2::registry();
-	let encode = |ty: &str, value: &str| pds2_cli::encode(&schema, Some(ty), value, &reg);
+	let encode = |ty: &str, value: &str| {
+		pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some(ty), value, &reg)
+	};
 	for (value, bytes) in [
 		("\"ab\"", vec![0x61, 0x62]),
 		("\"ab\" .. 'x00", vec![0x61, 0x62, 0]),

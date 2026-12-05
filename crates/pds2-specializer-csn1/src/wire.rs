@@ -9,7 +9,7 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Args, Scope, Target, Val, const_eq};
 use pds2_core::specializer::expr::{Elaborator, describe};
 use pds2_core::specializer::reflect::{count_arg, list_of, native_variant, use_of};
-use pds2_core::specializer::{Function, Registry, VALUE};
+use pds2_core::specializer::{Facets, Function, VALUE};
 use pds2_specializer_protodef::container;
 
 pub use pds_bits_runtime::{Input, Output};
@@ -22,7 +22,7 @@ pub trait Encoder {
 	}
 }
 
-pub fn register_encoder(reg: &mut Registry, name: &str, encoder: impl Encoder + 'static) {
+pub fn register_encoder(reg: &mut Facets, name: &str, encoder: impl Encoder + 'static) {
 	reg.register_encoder::<dyn Encoder>(name, Box::new(encoder));
 }
 

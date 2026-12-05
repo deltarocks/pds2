@@ -183,7 +183,7 @@ fn main() {
 			}
 			Opts::Protobuf(Protobuf::Encode { schema, ty, value }) => {
 				let bytes = pds2_cli::encode(
-					&std::fs::read_to_string(&schema)?,
+					pds2_cli::Schema::File(&schema),
 					ty.as_deref(),
 					&std::fs::read_to_string(&value)?,
 					&pds2::registry(),
@@ -193,7 +193,7 @@ fn main() {
 			}
 			Opts::Protobuf(Protobuf::Decode { schema, ty, value }) => {
 				let text = pds2_cli::decode(
-					&std::fs::read_to_string(&schema)?,
+					pds2_cli::Schema::File(&schema),
 					&ty,
 					&std::fs::read(&value)?,
 					&pds2::registry(),

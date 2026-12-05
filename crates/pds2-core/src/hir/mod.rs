@@ -2,8 +2,10 @@ use crate::ast::{BinOp, FieldRef, Float, Ident, Path};
 use crate::specializer::Registry;
 use std::{cell::Cell, collections::BTreeMap};
 mod from_ast;
+pub use crate::module::parse_program;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-pub use from_ast::{desugar, parse_ast, parse_ast_with_definitions};
+pub use from_ast::{desugar, parse_ast};
+pub mod link;
 use std::collections::BTreeSet;
 mod desugar;
 pub use to_ast::to_ast;
@@ -177,6 +179,9 @@ impl Traverse for Value {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NativeType {
 	pub specializer: Option<Ident>,
+	/// the specializer library that declared this native (`specializer:<library>` or
+	/// `@specializer library::name`); its facets win over the global ones
+	pub library: Option<Ident>,
 	/// The overload this type is. A `def_native` without `variant(..)` blocks declares
 	/// the single `default` variant; one with overloads is split by `from_ast` into a
 	/// namespace of per-variant types, each carrying its variant name here. Use-site

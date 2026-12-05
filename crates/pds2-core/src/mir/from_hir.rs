@@ -75,6 +75,7 @@ impl TypeKind {
 					.specializer
 					.clone()
 					.map(|s| (s, native.variant.clone())),
+				library: native.library.clone(),
 				body: native
 					.body
 					.iter()

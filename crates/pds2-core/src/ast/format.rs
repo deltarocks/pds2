@@ -258,6 +258,12 @@ impl Value {
 				out.push_string(i.to_string());
 				out.push_str_runtime_width_computed(" !>");
 			}
+			Value::Renamed(path, local) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_string(format!("{path:?} as {}", local.as_str()));
+			}
 			Value::Unset => unreachable!(),
 			Value::FunctionCall(n, args) => {
 				out.push_str_runtime_width_computed("%");
@@ -323,12 +329,15 @@ fn print_list<'v>(
 	let arena = out.arena();
 	let entries: Vec<_> = entries.collect();
 	let width = entries_width(&entries, MAX_WIDTH).map(|w| (w + close.len() + 1) as u32);
-	let fits: ConditionResolver = arena.alloc_resolver(move |ctx: &mut ConditionResolverContext| {
-		Some(width.is_none_or(|w| ctx.writer_info.column_number + w > MAX_WIDTH as u32))
-	});
+	let fits: ConditionResolver =
+		arena.alloc_resolver(move |ctx: &mut ConditionResolverContext| {
+			Some(width.is_none_or(|w| ctx.writer_info.column_number + w > MAX_WIDTH as u32))
+		});
 	let body_ref: &Cell<Option<ConditionReference>> = arena.bump().alloc(Cell::new(None));
-	let multi_line: ConditionResolver = arena
-		.alloc_resolver(move |ctx: &mut ConditionResolverContext| ctx.resolved_condition(&body_ref.get()?));
+	let multi_line: ConditionResolver =
+		arena.alloc_resolver(move |ctx: &mut ConditionResolverContext| {
+			ctx.resolved_condition(&body_ref.get()?)
+		});
 
 	let mut items = PrintItems::new(arena);
 	let mut entries = entries.into_iter().peekable();
@@ -347,7 +356,11 @@ fn print_list<'v>(
 				" ".into_print_items(arena),
 			));
 		} else {
-			items.push_condition(if_true("trailing comma", multi_line, ",".into_print_items(arena)));
+			items.push_condition(if_true(
+				"trailing comma",
+				multi_line,
+				",".into_print_items(arena),
+			));
 		}
 	}
 	let items = items.into_rc_path();
@@ -399,6 +412,7 @@ fn value_width(v: &Value, budget: usize) -> Option<usize> {
 		Value::Nibbles(n) => text(nibbles_literal(n))?,
 		Value::HexBytes(b) => text(hex_bytes_literal(b))?,
 		Value::Internal(i) => i.chars().count() + 6,
+		Value::Renamed(path, local) => text(format!("{path:?} as {}", local.as_str()))?,
 		Value::List(items) => {
 			let entries: Vec<_> = items.iter().map(|v| (None, v)).collect();
 			list_width(2, &entries, budget)?

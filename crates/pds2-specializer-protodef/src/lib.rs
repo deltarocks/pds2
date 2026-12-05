@@ -1,6 +1,6 @@
 use genco::lang::Rust;
 use pds2_core::lang::JavaScript;
-use pds2_core::specializer::Registry;
+use pds2_core::specializer::{Facets, Registry};
 use pds2_specializer_bytes::register_encoder;
 
 pub mod container;
@@ -11,12 +11,13 @@ pub mod upgrade;
 mod upgraders;
 
 use container::Container;
-use natives::{Array, Bitfield, Bitflags, Buffer, MapP, OptionP, PString};
+pub use natives::Array;
+use natives::{Bitfield, Bitflags, Buffer, MapP, OptionP, PString};
 use union::Union;
 pub use upgrade::{Upgrade, UpgradeRegistry, upgrade};
 use upgraders::*;
 
-pub fn register(reg: &mut Registry) {
+fn register_facets(reg: &mut Facets) {
 	reg.register_asthir("container", Container);
 	reg.register_layout("container", Container);
 	reg.register_codegen::<Rust>("container", Container);
@@ -76,6 +77,18 @@ pub fn register(reg: &mut Registry) {
 	reg.register_codegen::<JavaScript>("pstring", PString);
 	reg.register_value("pstring", PString);
 	register_encoder(reg, "pstring", PString);
+}
+
+pub fn register(reg: &mut Registry) {
+	register_facets(reg);
+	let library = reg.library("protodef");
+	library
+		.set_prelude(include_str!("../prelude.pds"))
+		.add_helpers("bitfield", &["u8"])
+		.add_helpers("buffer", &["u8"])
+		.add_helpers("pstring", &["u8"])
+		.add_helpers("option", &["bool"]);
+	register_facets(library);
 }
 
 pub fn register_upgraders(reg: &mut UpgradeRegistry) {

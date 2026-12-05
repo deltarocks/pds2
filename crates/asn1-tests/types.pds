@@ -1,16 +1,3 @@
-include("../pds2-specializer-asn1/asn1.pds");
-
-@specializer const
-def_native(const) {
-	type(Value);
-	argument(value) => Value;
-	body;
-};
-
-@scalar i8
-@specializer asn1_integer
-def_native(int8);
-
 namespace(x509) {
 	def(Certificate) => sequence {
 		field(tbs_certificate) => TBSCertificate;

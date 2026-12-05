@@ -1,5 +1,7 @@
 use genco::lang::Rust;
-use pds2_core::specializer::Registry;
+use pds2_core::specializer::{Facets, Registry};
+use pds2_specializer_protodef::Array;
+use pds2_specializer_protodef::container::Container;
 
 mod choice;
 mod natives;
@@ -10,7 +12,7 @@ pub use choice::Choice;
 pub use natives::{Fixed, Optional, Padded, Repeated, Spare, Uint};
 use wire::register_encoder;
 
-pub fn register(reg: &mut Registry) {
+fn register_facets(reg: &mut Facets) {
 	reg.register_asthir("uint", Uint);
 	reg.register_layout("uint", Uint);
 	reg.register_codegen::<Rust>("uint", Uint);
@@ -54,7 +56,21 @@ pub fn register(reg: &mut Registry) {
 
 	register_encoder(reg, "bits_container", wire::Container);
 	register_encoder(reg, "bits_array", wire::Array);
+}
 
+pub fn register(reg: &mut Registry) {
+	register_facets(reg);
 	reg.register_function("serialized_bits", wire::SerializedBits);
 	reg.register_function("deserialized_bits", wire::DeserializedBits);
+	let library = reg.library("csn1");
+	library.set_prelude(include_str!("../prelude.pds"));
+	register_facets(library);
+	library.register_asthir("container", Container);
+	library.register_layout("container", Container);
+	library.register_codegen::<Rust>("container", Container);
+	library.register_value("container", Container);
+	library.register_asthir("array", Array);
+	library.register_layout("array", Array);
+	library.register_codegen::<Rust>("array", Array);
+	library.register_value("array", Array);
 }

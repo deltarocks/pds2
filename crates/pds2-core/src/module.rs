@@ -1,0 +1,505 @@
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fmt;
+use std::path::{Path as FsPath, PathBuf};
+
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+
+use crate::ast::{self, Block, Ident, Item, Path, Value};
+use crate::definition::DefinitionUse;
+use crate::hir::{self, link};
+use crate::specializer::Registry;
+
+const LIBRARY: &str = "specializer:";
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ModuleSpec {
+	File(String),
+	Library(String),
+}
+
+impl fmt::Display for ModuleSpec {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			ModuleSpec::File(path) => f.write_str(path),
+			ModuleSpec::Library(name) => write!(f, "{LIBRARY}{name}"),
+		}
+	}
+}
+
+impl ModuleSpec {
+	pub fn stem(&self) -> &str {
+		match self {
+			ModuleSpec::File(path) => {
+				let name = path.rsplit('/').next().unwrap_or(path);
+				name.split_once('.').map_or(name, |(stem, _)| stem)
+			}
+			ModuleSpec::Library(name) => name,
+		}
+	}
+
+	fn relative(&self, path: &str) -> Result<ModuleSpec> {
+		let ModuleSpec::File(own) = self else {
+			bail!("{self} can't refer to files, got {path:?}");
+		};
+		let mut dir: Vec<&str> = own.split('/').collect();
+		dir.pop();
+		Ok(ModuleSpec::File(normalize(dir, path)?))
+	}
+
+	pub fn import(&self, spec: &str) -> Result<ModuleSpec> {
+		if let Some(name) = spec.strip_prefix(LIBRARY) {
+			ensure!(!name.is_empty(), "import {spec:?} names no library");
+			return Ok(ModuleSpec::Library(name.to_owned()));
+		}
+		ensure!(
+			spec.starts_with("./") || spec.starts_with("../"),
+			"import path {spec:?} should be relative, starting with \"./\" or \"../\", or name a library, starting with {LIBRARY:?}"
+		);
+		self.relative(spec)
+	}
+
+	fn include(&self, file: &str) -> Result<ModuleSpec> {
+		ensure!(
+			!file.starts_with('/'),
+			"include path {file:?} should be relative"
+		);
+		self.relative(file)
+	}
+}
+
+fn normalize<'a>(mut parts: Vec<&'a str>, path: &'a str) -> Result<String> {
+	ensure!(
+		!path.is_empty() && !path.ends_with('/'),
+		"path {path:?} does not point to a file"
+	);
+	for segment in path.split('/') {
+		match segment {
+			"" | "." => {}
+			".." if parts.last().is_none_or(|p| *p == "..") => parts.push(".."),
+			".." => {
+				parts.pop();
+			}
+			s => parts.push(s),
+		}
+	}
+	ensure!(
+		parts.last().is_some_and(|p| *p != ".."),
+		"path {path:?} does not point to a file"
+	);
+	Ok(parts.join("/"))
+}
+
+pub trait SourceLoader {
+	fn load(&self, path: &str) -> Result<String>;
+}
+
+pub struct FsLoader {
+	base: PathBuf,
+}
+
+impl FsLoader {
+	pub fn for_file(path: &FsPath) -> Result<(FsLoader, ModuleSpec)> {
+		let name = path
+			.file_name()
+			.and_then(|n| n.to_str())
+			.ok_or_else(|| anyhow!("{} is not a file name", path.display()))?;
+		let base = path.parent().unwrap_or(FsPath::new("")).to_path_buf();
+		Ok((FsLoader { base }, ModuleSpec::File(name.to_owned())))
+	}
+}
+
+impl SourceLoader for FsLoader {
+	fn load(&self, path: &str) -> Result<String> {
+		let file = self.base.join(path);
+		std::fs::read_to_string(&file).with_context(|| file.display().to_string())
+	}
+}
+
+impl SourceLoader for BTreeMap<String, String> {
+	fn load(&self, path: &str) -> Result<String> {
+		self.get(path)
+			.cloned()
+			.ok_or_else(|| anyhow!("file {path:?} not found"))
+	}
+}
+
+pub struct NoFiles;
+
+impl SourceLoader for NoFiles {
+	fn load(&self, path: &str) -> Result<String> {
+		bail!("{path:?} can't be read: files are only read when the schema is read from a file")
+	}
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportName {
+	pub path: Path,
+	pub local: Ident,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportDecl {
+	pub spec: ModuleSpec,
+	pub names: Vec<ImportName>,
+}
+
+pub struct Source {
+	pub spec: ModuleSpec,
+	pub user: bool,
+	pub block: Block,
+	pub imports: Vec<ImportDecl>,
+}
+
+fn head_named<'s>(statement: &'s ast::Statement, name: &str) -> Option<&'s Item> {
+	statement
+		.head()
+		.filter(|item| item.head_name() == Some(name))
+}
+
+fn included_file(item: &Item) -> Result<String> {
+	ensure!(item.block.statements.is_empty(), "include has no block");
+	let file = match item.args.positional() {
+		[Value::String { string, .. }] => string.clone(),
+		_ => bail!("include takes one file name string"),
+	};
+	ensure!(
+		item.args.named_values().next().is_none(),
+		"include takes no named arguments"
+	);
+	Ok(file)
+}
+
+fn import_decl(item: &Item, from: &ModuleSpec) -> Result<ImportDecl> {
+	ensure!(item.block.statements.is_empty(), "import has no block");
+	ensure!(
+		item.args.named_values().next().is_none(),
+		"import takes no named arguments, write `path as name` to rename"
+	);
+	let [Value::String { string, .. }, names @ ..] = item.args.positional() else {
+		bail!("import takes a module string, then the names it imports");
+	};
+	ensure!(
+		!names.is_empty(),
+		"import {string:?} names nothing to import"
+	);
+	let names = names
+		.iter()
+		.map(|v| {
+			let (path, local) = match v {
+				Value::Item(i)
+					if i.args.positional_count() == 0
+						&& i.args.named_values().next().is_none()
+						&& i.block.statements.is_empty() =>
+				{
+					(i.name.clone(), i.name.item.clone())
+				}
+				Value::Renamed(path, local) => (path.clone(), local.clone()),
+				v => bail!("import names items like `a`, `ns::a` or `ns::a as b`, got {v:?}"),
+			};
+			ensure!(
+				!path.absolute,
+				"import names {path:?} without `root::`, paths start at the root of {string:?}"
+			);
+			Ok(ImportName { path, local })
+		})
+		.collect::<Result<_>>()?;
+	let spec = from.import(string)?;
+	Ok(ImportDecl { spec, names })
+}
+
+struct Expander<'l> {
+	loader: &'l dyn SourceLoader,
+	stack: Vec<ModuleSpec>,
+}
+
+impl Expander<'_> {
+	fn file(&mut self, spec: &ModuleSpec, imports: &mut Vec<ImportDecl>) -> Result<Block> {
+		if self.stack.contains(spec) {
+			let chain: Vec<String> = self
+				.stack
+				.iter()
+				.chain([spec])
+				.map(|s| s.to_string())
+				.collect();
+			bail!("include cycle: {}", chain.join(" -> "));
+		}
+		let ModuleSpec::File(path) = spec else {
+			bail!("{spec} can't be included");
+		};
+		let text = self.loader.load(path)?;
+		let mut block = ast::parse(&text).map_err(|e| anyhow!("{spec}: {e}"))?;
+		self.stack.push(spec.clone());
+		let expanded = self.block(&mut block, spec, imports);
+		self.stack.pop();
+		expanded.with_context(|| spec.to_string())?;
+		Ok(block)
+	}
+
+	fn block(
+		&mut self,
+		block: &mut Block,
+		spec: &ModuleSpec,
+		imports: &mut Vec<ImportDecl>,
+	) -> Result<()> {
+		for mut statement in std::mem::take(&mut block.statements) {
+			if let Some(item) = head_named(&statement, "include") {
+				ensure!(
+					statement.attributes.is_empty() && statement.items.len() == 1,
+					"include is a statement of its own"
+				);
+				let inner_spec = spec.include(&included_file(item)?)?;
+				let inner = self
+					.file(&inner_spec, imports)
+					.with_context(|| format!("included from {spec}"))?;
+				for (key, value) in inner.attributes {
+					block.attributes.entry(key).or_insert(value);
+				}
+				block.statements.extend(inner.statements);
+				continue;
+			}
+			if let Some(item) = head_named(&statement, "import") {
+				ensure!(
+					statement.attributes.is_empty() && statement.items.len() == 1,
+					"import is a statement of its own"
+				);
+				imports.push(import_decl(item, spec)?);
+				continue;
+			}
+			for value in &mut statement.items {
+				if let Value::Item(item) = value {
+					self.block(&mut item.block, spec, imports)?;
+				}
+			}
+			block.statements.push(statement);
+		}
+		Ok(())
+	}
+}
+
+fn read(
+	spec: &ModuleSpec,
+	root: Option<Block>,
+	loader: &dyn SourceLoader,
+	reg: &Registry,
+) -> Result<Source> {
+	let mut imports = Vec::new();
+	let mut expander = Expander {
+		loader,
+		stack: Vec::new(),
+	};
+	let block = match (spec, root) {
+		(_, Some(mut block)) => {
+			expander.stack.push(spec.clone());
+			expander
+				.block(&mut block, spec, &mut imports)
+				.with_context(|| spec.to_string())?;
+			block
+		}
+		(ModuleSpec::File(_), None) => expander.file(spec, &mut imports)?,
+		(ModuleSpec::Library(name), None) => {
+			let text = reg
+				.prelude(name)
+				.ok_or_else(|| anyhow!("no specializer library {name:?} is registered"))?;
+			let mut block = ast::parse(text).map_err(|e| anyhow!("{spec}: {e}"))?;
+			expander.stack.push(spec.clone());
+			expander
+				.block(&mut block, spec, &mut imports)
+				.with_context(|| spec.to_string())?;
+			block
+		}
+	};
+	Ok(Source {
+		spec: spec.clone(),
+		user: matches!(spec, ModuleSpec::File(_)),
+		block,
+		imports,
+	})
+}
+
+pub fn load_sources(
+	root: &ModuleSpec,
+	root_block: Option<Block>,
+	loader: &dyn SourceLoader,
+	reg: &Registry,
+) -> Result<Vec<Source>> {
+	let mut sources = vec![read(root, root_block, loader, reg)?];
+	let mut index = HashMap::from([(root.clone(), 0usize)]);
+	let mut pending: VecDeque<usize> = VecDeque::from([0]);
+	while let Some(at) = pending.pop_front() {
+		let wanted: Vec<ModuleSpec> = sources[at].imports.iter().map(|i| i.spec.clone()).collect();
+		for spec in wanted {
+			if index.contains_key(&spec) {
+				continue;
+			}
+			let source = read(&spec, None, loader, reg)
+				.with_context(|| format!("imported from {}", sources[at].spec))?;
+			index.insert(spec, sources.len());
+			pending.push_back(sources.len());
+			sources.push(source);
+		}
+	}
+	Ok(sources)
+}
+
+pub struct Program {
+	pub sources: Vec<Source>,
+	pub ns: hir::Namespace,
+	pub definitions: Vec<DefinitionUse>,
+}
+
+pub fn parse_program(
+	root: &ModuleSpec,
+	root_block: Option<Block>,
+	loader: &dyn SourceLoader,
+	reg: &Registry,
+) -> Result<Program> {
+	let sources = load_sources(root, root_block, loader, reg)?;
+	let mut modules = Vec::new();
+	for source in &sources {
+		let (lowered, definitions) = crate::prepare(source.block.clone(), reg)
+			.context("lowering custom definitions")
+			.with_context(|| source.spec.to_string())?;
+		let ns = hir::Namespace::from_ast(lowered)
+			.context("parsing AST to IR")
+			.with_context(|| source.spec.to_string())?;
+		let spec_index = |spec: &ModuleSpec| {
+			sources
+				.iter()
+				.position(|s| &s.spec == spec)
+				.expect("every import was loaded")
+		};
+		modules.push(link::Module {
+			spec: source.spec.clone(),
+			user: source.user,
+			ns,
+			imports: source
+				.imports
+				.iter()
+				.map(|i| (spec_index(&i.spec), i.names.clone()))
+				.collect(),
+			definitions,
+		});
+	}
+	let (mut ns, definitions, info) = link::link(modules, reg)?;
+	hir::desugar(&mut ns, reg)?;
+	info.prune(&mut ns)?;
+	Ok(Program {
+		sources,
+		ns,
+		definitions,
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn specs_resolve_relative_to_their_file() {
+		let root = ModuleSpec::File("dir/root.pds".to_owned());
+		assert_eq!(
+			root.import("./a.pds").unwrap(),
+			ModuleSpec::File("dir/a.pds".to_owned())
+		);
+		assert_eq!(
+			root.import("../../b.pds").unwrap(),
+			ModuleSpec::File("../b.pds".to_owned())
+		);
+		assert_eq!(
+			root.import("specializer:protodef").unwrap(),
+			ModuleSpec::Library("protodef".to_owned())
+		);
+		assert!(root.import("a.pds").is_err());
+		assert!(root.import("./").is_err());
+		assert_eq!(
+			root.include("sub/c.pds").unwrap(),
+			ModuleSpec::File("dir/sub/c.pds".to_owned())
+		);
+		assert_eq!(ModuleSpec::File("x/nested.pds".to_owned()).stem(), "nested");
+	}
+
+	fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+		entries
+			.iter()
+			.map(|(k, v)| (k.to_string(), v.to_string()))
+			.collect()
+	}
+
+	fn load(entries: &[(&str, &str)]) -> Result<Vec<Source>> {
+		let reg = Registry::default();
+		load_sources(
+			&ModuleSpec::File("root.pds".to_owned()),
+			None,
+			&files(entries),
+			&reg,
+		)
+	}
+
+	#[test]
+	fn includes_splice_and_imports_are_collected() {
+		let sources = load(&[
+			(
+				"root.pds",
+				"@!doc \"outer\"\ninclude(\"sub/inner.pds\");\nimport(\"./a.pds\", x as y);\n",
+			),
+			(
+				"sub/inner.pds",
+				"@!doc \"inner\"\n@!protocol [5]\nimport(\"../a.pds\", z);\ndef(a) => u8;\n",
+			),
+			("a.pds", "def(x) => u8; def(z) => u8;"),
+		])
+		.unwrap();
+		assert_eq!(sources.len(), 2);
+		let root = &sources[0];
+		let text = crate::ast::format(&root.block);
+		assert!(text.contains("@!doc \"outer\""), "{text}");
+		assert!(text.contains("@!protocol [5]"), "{text}");
+		assert!(
+			text.contains("def(a)") && !text.contains("import"),
+			"{text}"
+		);
+		let specs: Vec<String> = root.imports.iter().map(|i| i.spec.to_string()).collect();
+		assert_eq!(specs, ["a.pds", "a.pds"]);
+		assert_eq!(root.imports[1].names[0].local.as_str(), "y");
+	}
+
+	#[test]
+	fn diamonds_load_once_and_cycles_terminate() {
+		let sources = load(&[
+			(
+				"root.pds",
+				"import(\"./a.pds\", a); import(\"./b.pds\", b);",
+			),
+			("a.pds", "import(\"./c.pds\", c); def(a) => c;"),
+			(
+				"b.pds",
+				"import(\"./c.pds\", c); import(\"./root.pds\", r); def(b) => c;",
+			),
+			("c.pds", "def(c) => u8;"),
+		])
+		.unwrap();
+		let specs: Vec<String> = sources.iter().map(|s| s.spec.to_string()).collect();
+		assert_eq!(specs, ["root.pds", "a.pds", "b.pds", "c.pds"]);
+	}
+
+	#[test]
+	fn includes_reject_cycles_and_imports_bind_from_any_block() {
+		let err = format!(
+			"{:#}",
+			load(&[
+				("root.pds", "include(\"a.pds\");"),
+				("a.pds", "include(\"root.pds\");"),
+			])
+			.err()
+			.unwrap()
+		);
+		assert!(err.contains("include cycle"), "{err}");
+		let sources = load(&[
+			("root.pds", "package(p) { include(\"a.pds\"); };"),
+			("a.pds", "import(\"./b.pds\", x);"),
+			("b.pds", "def(x) => u8;"),
+		])
+		.unwrap();
+		assert_eq!(sources[0].imports[0].spec.to_string(), "b.pds");
+	}
+}

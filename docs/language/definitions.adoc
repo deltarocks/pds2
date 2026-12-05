@@ -95,7 +95,51 @@ package(v1_8) {
 
 Includes are expanded when a schema is read from a file, in any block, and may
 nest; a file including itself, directly or not, is an error. `pds2 format`
-leaves them as written.
+leaves them as written. An include pastes text: the included statements belong
+to the including file and see its names. Use `import` to keep files apart.
+
+== `import("./file.pds", name, ...)`
+
+Makes items of another file visible in this one. The path is relative to the
+importing file and starts with `./` or `../`. `specializer:<library>` imports
+the natives of a specializer library instead, see
+xref:../specializers/libraries.adoc[Specializer libraries]. Each name is a path from the
+root of that file and binds its last segment, or the name after `as`:
+
+[source,pds]
+----
+import("./common.pds", u8, container);
+import("./ids.pds", ns::inner::Id, ns::inner::Kind as IdKind, other);
+
+def(Entry) => container {
+    field(id) => Id;
+    field(kind) => IdKind;
+    field(rest) => other::Tail;
+};
+----
+
+Types, overloaded natives, `fn`s and namespaces can be imported; a namespace
+binds its name for paths through it. An import binds its names for the whole
+file wherever it stands, also in an included file or inside a block, and
+importing one item under the same name again is allowed. Imports are visible
+only in the file that writes them: importing from a file doesn't import what
+it imported.
+
+A name resolves in its file first, from the innermost namespace out, then
+through the file's imports; `root::` is the root of the file. A name that
+resolves in neither is an error, also when another file of the schema declares
+it.
+
+Every file reached through imports is part of the schema, loaded once however
+many files import it. Their namespaces merge. When files declare the same item
+in one namespace, both are kept: the root file, then the files in the order
+they are first imported, claim names first, and a later file's item gets the
+file name appended, `Foo` of `nested.pds` becoming `FooNested` (then
+`FooNested_2`, ...). A namespace and an item of the same path in two files, and
+a `def_native` without `@specializer` declared by two files, are errors: such a
+native is bound to runtime code by its name, so declare it once and import it.
+A file using a custom definition (`service`, `migrations`) can't have its items
+renamed.
 
 == Deduplicated packages
 

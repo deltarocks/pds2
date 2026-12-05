@@ -1,0 +1,113 @@
+@!doc "Protobuf scalars, message and enum"
+
+@encoding le
+@protobuf i64
+@scalar f64
+def_native(double);
+
+@encoding le
+@protobuf i32
+@scalar f32
+def_native(float);
+
+@encoding varint
+@protobuf varint
+@scalar i64
+def_native(int64);
+
+@encoding varint
+@protobuf varint
+@scalar u64
+def_native(uint64);
+
+@encoding varint64
+@protobuf varint
+@scalar i32
+def_native(int32);
+
+@encoding le
+@protobuf i64
+@scalar u64
+def_native(fixed64);
+
+@encoding le
+@protobuf i32
+@scalar u32
+def_native(fixed32);
+
+@encoding varint
+@protobuf varint
+@scalar bool
+def_native(bool);
+
+@encoding raw
+@protobuf len
+@scalar string
+def_native(string);
+
+@encoding raw
+@protobuf len
+@scalar bytes
+def_native(bytes);
+
+@encoding varint
+@protobuf varint
+@scalar u32
+def_native(uint32);
+
+@encoding le
+@protobuf i32
+@scalar i32
+def_native(sfixed32);
+
+@encoding le
+@protobuf i64
+@scalar i64
+def_native(sfixed64);
+
+@encoding zigzag
+@protobuf varint
+@scalar i32
+def_native(sint32);
+
+@encoding zigzag
+@protobuf varint
+@scalar i64
+def_native(sint64);
+
+@specializer message
+def_native(message) {
+	body {
+		item(field) {
+			argument(number);
+			type(Value);
+		};
+		item(implicit) {
+			argument(number);
+			type(Value);
+		};
+		item(optional) {
+			argument(number);
+			type(Value);
+		};
+		item(repeated) {
+			argument(number);
+			type(Value);
+		};
+		item(oneof) {
+			argument(number);
+			argument(group);
+			type(Value);
+		};
+	};
+};
+
+@specializer enum
+def_native(enum) {
+	type(Tag);
+	body {
+		item(value) {
+			argument(number);
+		};
+	};
+};

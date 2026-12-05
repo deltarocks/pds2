@@ -30,6 +30,7 @@ use super::super::Namespace;
 /// Collect, for the whole tree: every type's absolute path -> id, and which ids are
 /// body-accepting specializer natives (id -> (specializer name, overload variant)).
 struct Template {
+	library: Option<Ident>,
 	specializer: Ident,
 	variant: Ident,
 	decl: BodyDecl,
@@ -61,6 +62,7 @@ fn collect(
 					t.id(),
 				);
 				if let TypeKind::Native(NativeType {
+					library,
 					specializer: Some(s),
 					variant,
 					accepts_body: Some(decl),
@@ -72,6 +74,7 @@ fn collect(
 					spec.insert(
 						t.id(),
 						Template {
+							library: library.clone(),
 							specializer: s.clone(),
 							variant: variant.clone(),
 							decl: decl.clone(),
@@ -100,6 +103,7 @@ impl Visitor for Apply<'_> {
 			return Ok(());
 		};
 		let Some(Template {
+			library,
 			specializer: name,
 			variant,
 			decl,
@@ -113,7 +117,7 @@ impl Visitor for Apply<'_> {
 		decl.check(&mut r.body)
 			.with_context(|| format!("body of {name:?}"))?;
 		let specializer = reg
-			.asthir(name.as_str())
+			.asthir_in(library.as_ref().map(Ident::as_str), name.as_str())
 			.ok_or_else(|| anyhow!("no specializer implementation for {name:?}"))?;
 		let mut arg_types = Vec::new();
 		for (n, ty) in param_types {
@@ -173,6 +177,7 @@ impl Visitor for Apply<'_> {
 		// keep the consumed body around: codegen needs its metadata (sizes, flags)
 		let body = std::mem::take(&mut r.body);
 		*ty = TypeKind::Native(NativeType {
+			library: library.clone(),
 			specializer: Some(name.clone()),
 			variant: variant.clone(),
 			virtual_fields,

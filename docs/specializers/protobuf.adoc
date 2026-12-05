@@ -1,6 +1,9 @@
 = Protobuf
 :order: 5
 
+`specializer:protobuf` declares the protobuf scalars, `message` and `enum`;
+`pds2 protobuf convert` imports them.
+
 The `message` specializer describes a protobuf message: a set of numbered
 fields in any order on the wire. Each item names a field, its number and its
 type; the item kind says how the field is present:
@@ -92,7 +95,7 @@ pds2 protobuf encode envoy.pds --type root::envoy::config::cluster::v3::Cluster 
 pds2 protobuf decode envoy.pds --type root::envoy::config::cluster::v3::Cluster cluster.bin > cluster.txtpds
 ----
 
-The value file holds one expression. Its type is taken from a value written
+The value file holds one expression, its names resolve in the schema file. Its type is taken from a value written
 `root::Type(...)`; `--type` gives it otherwise. `decode` writes the value as
 `<--type>(...)`, so its output encodes again without `--type`. Repeated scalars
 are written packed, whatever the source did.
