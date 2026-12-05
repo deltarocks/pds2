@@ -7,8 +7,8 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use crate::{
 	ast::Ident,
 	hir::{
-		IdGenerator, Namespace, Reference, ReferenceKind, Traverse, TraverseSkip, Type, TypeId,
-		TypeKind, Visitor, id_generator::PendingTypeId,
+		IdGenerator, Names, Namespace, Part, Recipe, Reference, ReferenceKind, Traverse,
+		TraverseSkip, Type, TypeId, TypeKind, Visitor, id_generator::PendingTypeId,
 	},
 	specializer::Registry,
 };
@@ -40,6 +40,19 @@ impl Visitor for CollectCaptures<'_> {
 	}
 }
 
+fn recipe(generic: TypeId, usage: &BTreeMap<Ident, TypeKind>) -> Recipe {
+	let value = Ident::new("Value");
+	let mut parts = Vec::new();
+	if let Some(v) = usage.get(&value) {
+		parts.push(Part::of(&value, v));
+	}
+	parts.push(Part::Type(generic, vec![]));
+	for (n, t) in usage.iter().filter(|(n, _)| **n != value) {
+		parts.push(Part::of(n, t));
+	}
+	Recipe(parts)
+}
+
 type Monomorphizations =
 	BTreeMap<(TypeId, BTreeMap<Ident, TypeKind>), (PendingTypeId, String, BTreeSet<Ident>)>;
 
@@ -50,6 +63,7 @@ struct FindGenericTypeReferences<'t> {
 	/// reference binding nothing still monomorphizes (to a concrete native instance)
 	natives: &'t HashSet<TypeId>,
 	monos: &'t mut Monomorphizations,
+	names: &'t mut Names,
 	found: &'t mut bool,
 }
 impl Visitor for FindGenericTypeReferences<'_> {
@@ -108,6 +122,7 @@ impl Visitor for FindGenericTypeReferences<'_> {
 			}
 		} else if !usage.is_empty() || self.natives.contains(&ty) {
 			let pending = self.id.next_pending();
+			self.names.derive(pending.id(), recipe(ty, &usage));
 			value.ty = ReferenceKind::Resolved(pending.id());
 			value.types = BTreeMap::new();
 			let name = format!("mono of {value:?}");
@@ -256,7 +271,12 @@ impl Visitor for EnsureNoReferencesTo<'_> {
 	}
 }
 
-pub fn monomorphize(id: IdGenerator, ir: &mut Namespace, reg: &Registry) -> Result<()> {
+pub fn monomorphize(
+	id: IdGenerator,
+	names: &mut Names,
+	ir: &mut Namespace,
+	reg: &Registry,
+) -> Result<()> {
 	let mut generic_types = HashMap::new();
 	let mut natives = HashSet::new();
 	ir.traverse(
@@ -274,6 +294,7 @@ pub fn monomorphize(id: IdGenerator, ir: &mut Namespace, reg: &Registry) -> Resu
 				generic_types: &generic_types,
 				natives: &natives,
 				monos: &mut monos,
+				names: &mut *names,
 				found: &mut changed,
 			},
 			TraverseSkip::SKIP_GENERIC_TYPES | TraverseSkip::DFS,

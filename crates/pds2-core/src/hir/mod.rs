@@ -8,8 +8,10 @@ use std::collections::BTreeSet;
 mod desugar;
 pub use to_ast::to_ast;
 mod id_generator;
+mod names;
 mod to_ast;
 pub use id_generator::{IdGenerator, TypeId};
+pub use names::{Names, Part, Recipe};
 
 use self::id_generator::PendingTypeId;
 
@@ -80,20 +82,10 @@ impl Namespace {
 			NamespaceItem::Type(t) => cond(t),
 		});
 	}
-	fn add_types(&mut self, types: impl IntoIterator<Item = (Ident, Type)>) {
-		let mut i = 0;
-		for (n, t) in types {
-			let name = n.as_str().to_owned();
-			let mut derived_name;
-			loop {
-				derived_name = Ident::new(&format!("{name}_{i}"));
-				if self.items.contains_key(&derived_name) {
-					i += 1;
-				} else {
-					break;
-				}
-			}
-			self.items.insert(derived_name, NamespaceItem::Type(t));
+	fn add_types(&mut self, types: impl IntoIterator<Item = Type>) {
+		for t in types {
+			self.items
+				.insert(Ident::new(&format!("{:?}", t.id())), NamespaceItem::Type(t));
 		}
 	}
 	pub fn derive_types<F: FnMut(&mut Type) -> Result<Vec<Type>>>(
@@ -101,17 +93,14 @@ impl Namespace {
 		mut generator: F,
 	) -> Result<()> {
 		let mut new_types = Vec::new();
-		for (n, i) in self.items.iter_mut() {
+		for i in self.items.values_mut() {
 			match i {
 				NamespaceItem::Inner(i) => {
 					i.derive_types(
 						&mut generator as &mut dyn FnMut(&mut Type) -> Result<Vec<Type>>,
 					)?;
 				}
-				NamespaceItem::Type(t) => {
-					let new = generator(t)?;
-					new_types.extend(new.into_iter().map(|t| (n.clone(), t)))
-				}
+				NamespaceItem::Type(t) => new_types.extend(generator(t)?),
 			}
 		}
 		self.add_types(new_types);
@@ -206,30 +195,44 @@ impl Traverse for NativeType {
 		reg: &Registry,
 	) -> Result<()> {
 		for (n, t) in self.virtual_fields.iter_mut() {
+			visitor.enter(n);
 			t.traverse(visitor, skip, reg)
 				.with_context(|| format!("virtual_field({n:?})"))?;
+			visitor.leave();
 		}
 		for (n, t) in self.fields.iter_mut() {
+			visitor.enter(n);
 			t.traverse(visitor, skip, reg)
 				.with_context(|| format!("field({n:?})"))?;
+			visitor.leave();
 		}
 		for (n, t) in self.specialization.iter_mut() {
+			visitor.enter(n);
 			t.traverse(visitor, skip, reg)
 				.with_context(|| format!("type({n:?})"))?;
+			visitor.leave();
 		}
 		for (n, r) in self.ref_args.iter_mut() {
+			visitor.enter(n);
 			r.traverse(visitor, skip, reg)
 				.with_context(|| format!("argument {n:?}"))?;
+			visitor.leave();
 		}
 		for (n, t) in self.arg_types.iter_mut() {
+			visitor.enter(n);
 			t.traverse(visitor, skip, reg)
 				.with_context(|| format!("argument {n:?} type"))?;
+			visitor.leave();
 		}
 		for f in self.body.iter_mut() {
+			visitor.enter(f.name.as_ref().unwrap_or(&f.kind));
 			for (n, a) in f.args.iter_mut() {
+				visitor.enter(n);
 				a.traverse(visitor, skip, reg)
 					.with_context(|| format!("body item argument {n:?}"))?;
+				visitor.leave();
 			}
+			visitor.leave();
 		}
 		if let Some(decl) = &mut self.accepts_body {
 			for t in decl.default_types_mut() {
@@ -342,8 +345,10 @@ impl Traverse for Expr {
 			}
 			Expr::Record(fields) => {
 				for (n, e) in fields {
+					visitor.enter(n);
 					e.traverse(visitor, skip, reg)
 						.with_context(|| format!("field {n:?}"))?;
+					visitor.leave();
 				}
 				Ok(())
 			}
@@ -387,14 +392,18 @@ impl Traverse for BodyField {
 		skip: TraverseSkip,
 		reg: &Registry,
 	) -> Result<()> {
+		visitor.enter(self.name.as_ref().unwrap_or(&self.kind));
 		for (n, a) in self.args.iter_mut() {
+			visitor.enter(n);
 			a.traverse(visitor, skip, reg)
 				.with_context(|| format!("body item argument {n:?}"))?;
+			visitor.leave();
 		}
 		if let Some(ty) = &mut self.ty {
 			ty.traverse(visitor, skip, reg)
 				.context("reference body field")?;
 		}
+		visitor.leave();
 		Ok(())
 	}
 }
@@ -500,13 +509,17 @@ impl Traverse for Reference {
 				.with_context(|| format!("<BFS ref> {self:?}"))?;
 		}
 
-		for (_, f) in self.args.iter_mut() {
+		for (n, f) in self.args.iter_mut() {
+			visitor.enter(n);
 			f.traverse(visitor, skip, reg)
 				.context("reference argument")?;
+			visitor.leave();
 		}
 		for (t, v) in self.types.iter_mut() {
+			visitor.enter(t);
 			v.traverse(visitor, skip, reg)
-				.with_context(|| format!("<ref> {{{t:?}: <here>}}"))?
+				.with_context(|| format!("<ref> {{{t:?}: <here>}}"))?;
+			visitor.leave();
 		}
 		for f in self.body.iter_mut() {
 			f.traverse(visitor, skip, reg)?;
@@ -587,11 +600,17 @@ impl Traverse for Type {
 				.with_context(|| format!("<BFS type> {self:?}"))?;
 		}
 
-		for t in self.types.values_mut().flatten() {
-			visitor.visit_type_kind(t, reg)?;
+		for (n, t) in self.types.iter_mut() {
+			if let Some(t) = t {
+				visitor.enter(n);
+				visitor.visit_type_kind(t, reg)?;
+				visitor.leave();
+			}
 		}
-		for t in self.param_types.values_mut() {
+		for (n, t) in self.param_types.iter_mut() {
+			visitor.enter(n);
 			visitor.visit_type_kind(t, reg)?;
+			visitor.leave();
 		}
 		self.kind.traverse(visitor, skip, reg)?;
 
@@ -674,8 +693,8 @@ impl HirSpecializerCtx<'_> {
 }
 
 trait Visitor {
-	fn enter_ns(&mut self, _ns: Ident) {}
-	fn leave_ns(&mut self) {}
+	fn enter(&mut self, _slot: &Ident) {}
+	fn leave(&mut self) {}
 
 	fn visit_field_ref(&mut self, _field: &mut FieldRef) -> Result<()> {
 		Ok(())

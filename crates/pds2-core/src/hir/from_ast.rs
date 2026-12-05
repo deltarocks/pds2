@@ -237,6 +237,7 @@ pub fn parse_ast(ast: Block, reg: &Registry) -> Result<Namespace> {
 	super::desugar::resolve_calls(&mut ns, reg).context("resolving calls")?;
 	let id = IdGenerator::new();
 	super::desugar::give_all_types_ids(id.clone(), &mut ns, reg)?;
+	let mut names = super::Names::new(&ns);
 
 	super::desugar::rewrite_paths_to_absolute(&mut ns);
 	super::desugar::resolve_paths_to_ids(&mut ns).context("resolving paths")?;
@@ -246,11 +247,12 @@ pub fn parse_ast(ast: Block, reg: &Registry) -> Result<Namespace> {
 	super::desugar::check_levels(&ns).context("checking reference levels")?;
 
 	// Make monomorphization only see scope-free references in bindings
-	super::desugar::extract_nested_types(id.clone(), &mut ns, reg)?;
-	super::desugar::monomorphize(id.clone(), &mut ns, reg)?;
+	super::desugar::extract_nested_types(id.clone(), &mut names, &mut ns, reg)?;
+	super::desugar::monomorphize(id.clone(), &mut names, &mut ns, reg)?;
 	// After monomorphization we can see new inline kinds (cloned template bodies)
-	super::desugar::extract_nested_types(id, &mut ns, reg)?;
-	super::desugar::replace_aliases(&mut ns, reg)?;
+	super::desugar::extract_nested_types(id, &mut names, &mut ns, reg)?;
+	super::desugar::replace_aliases(&mut names, &mut ns, reg)?;
+	names.apply(&mut ns, reg).context("naming derived types")?;
 	Ok(ns)
 }
 
