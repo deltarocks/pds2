@@ -1,0 +1,14 @@
+@specializer const
+def_native(const) {
+	type(Value);
+	argument(value) => Value;
+	body;
+};
+
+@specializer terminated
+def_native(terminated) {
+	type(Value);
+	type(End);
+	argument(end) => End;
+	body;
+};

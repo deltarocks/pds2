@@ -1,6 +1,8 @@
 = Generic
 :order: 4
 
+`specializer:generic` declares `const` and `terminated`.
+
 The `terminated` specializer reads elements until the next value of `end`'s
 declared type equals `end`, and writes `end` after the last element:
 

@@ -32,6 +32,7 @@ pub struct NativeType {
 	// and which def_native overload variant it should dispatch on ("default" unless
 	// overloads are declared)
 	pub specializer: Option<(Ident, Ident)>,
+	pub library: Option<Ident>,
 	// Which monomorphized generics this opaque type has; unbound generics are absent.
 	// Wire-time value inputs arrive as reference args binding the def's params.
 	pub specialization: Vec<(Ident, Type)>,

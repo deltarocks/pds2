@@ -38,9 +38,7 @@ bits_container` and `@encoding bits_array`. `serialized_bits(value)` and
 
 [source,pds]
 ----
-@scalar u8 @specializer uint def_native(uint8) { argument(size); body; };
-@specializer optional def_native(optional) { type(Value); argument(present); argument(absent); argument(lh); body; };
-@specializer padded def_native(padded_to) { type(Value); argument(octets); body; };
+import("specializer:csn1", uint8, optional, padded_to);
 
 def(lh) { type(Value); } => optional(present: 'b1, absent: 'b0, lh: true) => Value;
 
@@ -50,5 +48,5 @@ def(Si3RestOctets) => padded_to(octets: 4) => container {
 };
 ----
 
-`crates/csn1-tests` holds the declarations of every CSN.1 native and the SI 3
+`specializer:csn1` declares every CSN.1 native; `crates/csn1-tests` holds the SI 3
 rest octets of TS 44.018; `just csn1` generates its code.

@@ -1,0 +1,57 @@
+@!doc "Scalars of byte encodings: big endian integers, floats and bool, LEB128 varints"
+
+def_native(void) {
+	is_void;
+};
+
+@encoding be
+@scalar u8
+def_native(u8);
+
+@encoding be
+@scalar u16
+def_native(u16);
+
+@encoding be
+@scalar u32
+def_native(u32);
+
+@encoding be
+@scalar u64
+def_native(u64);
+
+@encoding be
+@scalar i8
+def_native(i8);
+
+@encoding be
+@scalar i16
+def_native(i16);
+
+@encoding be
+@scalar i32
+def_native(i32);
+
+@encoding be
+@scalar i64
+def_native(i64);
+
+@encoding be
+@scalar f32
+def_native(f32);
+
+@encoding be
+@scalar f64
+def_native(f64);
+
+@encoding be
+@scalar bool
+def_native(bool);
+
+@encoding varint
+@scalar i32
+def_native(varint);
+
+@encoding varint
+@scalar i64
+def_native(varlong);

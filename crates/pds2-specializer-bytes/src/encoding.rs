@@ -5,7 +5,7 @@ use std::ops::Deref;
 use anyhow::{Result, anyhow, bail, ensure};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr};
-use pds2_core::specializer::Registry;
+use pds2_core::specializer::Facets;
 use pds2_core::specializer::eval::{Args, Scope, Target, Val};
 use pds2_core::specializer::expr::{Elaborator, describe};
 
@@ -19,7 +19,7 @@ pub trait Encoder {
 	}
 }
 
-pub fn register_encoder(reg: &mut Registry, name: &str, encoder: impl Encoder + 'static) {
+pub fn register_encoder(reg: &mut Facets, name: &str, encoder: impl Encoder + 'static) {
 	reg.register_encoder::<dyn Encoder>(name, Box::new(encoder));
 }
 

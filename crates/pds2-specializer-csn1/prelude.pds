@@ -1,0 +1,142 @@
+import("specializer:bytes", void);
+
+@specializer container
+@encoding bits_container
+def_native(container) {
+	body {
+		item(field) {
+			type(Value);
+		};
+		item(virtual_field) {
+			argument(value);
+			type(Value);
+		};
+	};
+};
+
+@specializer array
+@encoding bits_array
+def_native(array) {
+	type(Value);
+	variant(sized) {
+		argument(count);
+	};
+};
+
+@scalar bool
+@specializer uint
+def_native(flag) {
+	argument(size);
+	body;
+};
+
+@scalar u8
+@specializer uint
+def_native(uint8) {
+	argument(size);
+	body;
+};
+
+@scalar u16
+@specializer uint
+def_native(uint16) {
+	argument(size);
+	body;
+};
+
+@scalar u32
+@specializer uint
+def_native(uint32) {
+	argument(size);
+	body;
+};
+
+@scalar u64
+@specializer uint
+def_native(uint64) {
+	argument(size);
+	body;
+};
+
+@scalar i8
+@specializer uint
+def_native(int8) {
+	argument(size);
+	body;
+};
+
+@scalar i16
+@specializer uint
+def_native(int16) {
+	argument(size);
+	body;
+};
+
+@scalar i32
+@specializer uint
+def_native(int32) {
+	argument(size);
+	body;
+};
+
+@scalar i64
+@specializer uint
+def_native(int64) {
+	argument(size);
+	body;
+};
+
+@specializer optional
+def_native(optional) {
+	type(Value);
+	argument(present);
+	argument(absent);
+	argument(lh);
+	body;
+};
+
+@specializer repeated
+def_native(repeated) {
+	type(Value);
+	argument(more);
+	argument(end);
+	argument(lh);
+	body;
+};
+
+@specializer choice
+def_native(choice) {
+	argument(lh);
+	body {
+		item(variant) {
+			argument(bits);
+			type(Value) => void;
+		};
+	};
+};
+
+@specializer fixed
+def_native(fixed) {
+	argument(bits);
+	argument(lh);
+	body;
+};
+
+@specializer spare
+def_native(spare) {
+	argument(size);
+	body;
+};
+
+@specializer padded
+def_native(padded) {
+	type(Value);
+	body;
+};
+
+@specializer padded
+def_native(padded_to) {
+	type(Value);
+	argument(octets);
+	body;
+};

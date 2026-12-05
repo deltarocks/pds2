@@ -13,7 +13,6 @@ use crate::{
 };
 
 use super::{IdGenerator, Namespace, Type, TypeKind};
-use crate::definition::DefinitionUse;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
 fn parse_specializer_body(block: &Block) -> Result<Vec<BodyField>> {
@@ -259,17 +258,8 @@ impl BodyItemDecl {
 }
 
 pub fn parse_ast(ast: Block, reg: &Registry) -> Result<Namespace> {
-	Ok(parse_ast_with_definitions(ast, reg)?.0)
-}
-
-pub fn parse_ast_with_definitions(
-	ast: Block,
-	reg: &Registry,
-) -> Result<(Namespace, Vec<DefinitionUse>)> {
-	let (ast, definitions) = crate::prepare(ast, reg).context("lowering custom definitions")?;
-	let mut ns = Namespace::from_ast(ast).context("parsing AST to IR")?;
-	desugar(&mut ns, reg)?;
-	Ok((ns, definitions))
+	let root = crate::module::ModuleSpec::File("schema.pds".to_owned());
+	Ok(crate::module::parse_program(&root, Some(ast), &crate::module::NoFiles, reg)?.ns)
 }
 
 pub fn desugar(ns: &mut Namespace, reg: &Registry) -> Result<()> {
@@ -490,7 +480,7 @@ impl TypeKind {
 }
 
 impl Namespace {
-	fn from_ast(value: Block) -> Result<Self> {
+	pub(crate) fn from_ast(value: Block) -> Result<Self> {
 		let mut out = BTreeMap::new();
 		let mut functions = BTreeMap::new();
 		let root = value.root;
@@ -523,13 +513,24 @@ impl Namespace {
 					ensure!(items.is_empty(), "def_native has no items");
 					// ensure!(item.args.is_empty(), "args not supported");
 
-					let specializer = if let Some(specs) = attrs.get(&Ident::new("specializer")) {
-						ensure!(specs.len() == 1, "only one specializer is allowed");
-						let spec = specs.first().unwrap();
-						let specializer = Ident::parse(spec.clone())?;
-						Some(specializer)
-					} else {
-						None
+					let (library, specializer) = match attrs.get(&Ident::new("specializer")) {
+						Some(specs) => {
+							ensure!(specs.len() == 1, "only one specializer is allowed");
+							match specs.first().unwrap() {
+								Value::Item(item)
+									if !item.name.absolute
+										&& item.name.path.len() == 1 && item.args.is_empty()
+										&& item.block.statements.is_empty() =>
+								{
+									(
+										Some(item.name.path[0].clone()),
+										Some(item.name.item.clone()),
+									)
+								}
+								spec => (None, Some(Ident::parse(spec.clone())?)),
+							}
+						}
+						None => (None, None),
 					};
 					let scalar = if let Some(scalars) = attrs.get(&Ident::new("scalar")) {
 						ensure!(scalars.len() == 1, "only one scalar is allowed");
@@ -687,6 +688,7 @@ impl Namespace {
 						/// any generic def, so the generic-type machinery covers natives.
 						fn into_type(
 							self,
+							library: Option<Ident>,
 							specializer: Option<Ident>,
 							scalar: Option<Ident>,
 							attrs: BTreeMap<Ident, Vec<Ident>>,
@@ -713,6 +715,7 @@ impl Namespace {
 								_id: Default::default(),
 								kind: TypeKind::Native(NativeType {
 									specializer,
+									library: library.clone(),
 									variant,
 									virtual_fields: self.virtual_fields,
 									fields: self.fields,
@@ -795,6 +798,7 @@ impl Namespace {
 						(
 							name,
 							NamespaceItem::Type(default.into_type(
+								library,
 								specializer,
 								scalar,
 								native_attrs,
@@ -818,6 +822,7 @@ impl Namespace {
 							items.insert(
 								vname.clone(),
 								NamespaceItem::Type(parts.into_type(
+									library.clone(),
 									specializer.clone(),
 									scalar.clone(),
 									native_attrs.clone(),

@@ -4,7 +4,6 @@ use anyhow::{Result, anyhow};
 use pds2_core::mir::{self, TypeMap};
 use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::Elaborator;
-use pds2_specializer_asn1::Rules;
 use pds2_specializer_bytes::Encoding;
 
 const SPEC: &str = include_str!("../../pds2-specializer-asn1/asn1.pds");
@@ -12,23 +11,21 @@ const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
 const CONST: &str =
 	"@specializer const def_native(const) { type(Value); argument(value) => Value; body; };";
 
-fn registry(rules: Rules) -> Registry {
-	let mut reg = Registry::default();
-	pds2_specializer_bytes::register(&mut reg);
-	pds2_specializer_generic::register(&mut reg);
-	pds2_specializer_asn1::register(&mut reg, rules);
-	reg
+const DER: &str = "der.pds";
+const BER: &str = "ber.pds";
+
+fn schema(root: &str, reg: &Registry) -> Result<TypeMap> {
+	let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../asn1-tests")
+		.join(root);
+	let (loader, root) = pds2_core::module::FsLoader::for_file(&path)?;
+	let program = pds2_core::module::parse_program(&root, None, &loader, reg)?;
+	mir::from_hir(&program.ns, reg)
 }
 
-fn schema(reg: &Registry) -> Result<TypeMap> {
-	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../asn1-tests/asn1.pds");
-	let ast = pds2_core::ast::load(&path)?;
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, reg)?, reg)
-}
-
-fn reencode(rules: Rules, ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
-	let reg = registry(rules);
-	let types = schema(&reg)?;
+fn reencode(root: &str, ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+	let reg = pds2::registry();
+	let types = schema(root, &reg)?;
 	let elab = Elaborator {
 		types: &types,
 		reg: &reg,
@@ -51,20 +48,14 @@ fn err(def: &str) -> String {
 
 #[test]
 fn the_schema_compiles_under_both_rules() {
-	schema(&registry(Rules::Ber)).unwrap();
-	schema(&registry(Rules::Der)).unwrap();
+	schema(BER, &pds2::registry()).unwrap();
+	schema(DER, &pds2::registry()).unwrap();
 }
 
 #[test]
 fn certificates_reencode_at_compile_time() {
-	assert_eq!(
-		reencode(Rules::Der, "x509_Certificate", CERT).unwrap(),
-		CERT
-	);
-	assert_eq!(
-		reencode(Rules::Ber, "x509_Certificate", CERT).unwrap(),
-		CERT
-	);
+	assert_eq!(reencode(DER, "x509_Certificate", CERT).unwrap(), CERT);
+	assert_eq!(reencode(BER, "x509_Certificate", CERT).unwrap(), CERT);
 }
 
 #[test]
@@ -106,13 +97,9 @@ fn ber_accepts_what_der_rejects() {
 		),
 	];
 	for (ty, ber, written) in cases {
-		assert_eq!(
-			reencode(Rules::Ber, ty, ber).unwrap(),
-			written,
-			"{ty} {ber:02x?}"
-		);
+		assert_eq!(reencode(BER, ty, ber).unwrap(), written, "{ty} {ber:02x?}");
 		assert!(
-			reencode(Rules::Der, ty, ber).is_err(),
+			reencode(DER, ty, ber).is_err(),
 			"DER accepts {ty} {ber:02x?}"
 		);
 	}
@@ -122,8 +109,8 @@ fn ber_accepts_what_der_rejects() {
 fn der_sorts_what_ber_keeps_in_order() {
 	let record = b"\x31\x07\x80\x01\x05\x83\x02\x01\xa0";
 	let declared = b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05";
-	assert_eq!(reencode(Rules::Der, "Record", record).unwrap(), record);
-	assert_eq!(reencode(Rules::Ber, "Record", record).unwrap(), declared);
+	assert_eq!(reencode(DER, "Record", record).unwrap(), record);
+	assert_eq!(reencode(BER, "Record", record).unwrap(), declared);
 }
 
 #[test]

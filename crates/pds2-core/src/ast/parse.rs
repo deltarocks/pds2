@@ -99,7 +99,9 @@ rule itemArgs() -> ItemArgs
 		Ok(out)
 	}
 rule itemArg() -> (Option<Ident>, Value)
-	= tag:(t:baseIdent() ":" !":" {t})? _ val:expr() _ { (tag, val) }
+	= tag:(t:baseIdent() ":" !":" {t})? _ val:(r:renamed() {r} / expr()) _ { (tag, val) }
+rule renamed() -> Value
+	= path:item_path() "as" !['0'..='9' | 'a'..='z' | 'A'..='Z' | '_'] _ local:baseIdent() { Value::Renamed(path, local) }
 pub rule expr_root() -> Value
 	= _ e:expr() _ { e }
 rule expr() -> Value = precedence!{

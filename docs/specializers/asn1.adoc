@@ -2,18 +2,18 @@
 :order: 8
 
 `pds2-specializer-asn1` describes ASN.1 types (ITU-T X.680) and encodes them
-with BER or DER (X.690). `crates/pds2-specializer-asn1/asn1.pds` declares the
-natives a schema includes; the library implements them for one set of rules,
-`register(&mut reg, Rules::Der)` or `Rules::Ber`. Both register the same
-`asn1_*` specializers, so a CLI picks one: `pds2` uses DER,
-`crates/pds2/examples/ber.rs` BER. Generated code runs
-on `pds-bytes-runtime` (`pub mod pds { pub use pds_bytes_runtime::*; }`) and
+with BER or DER (X.690). It registers the specializer libraries `asn1_der` and
+`asn1_ber`, both with the natives of `crates/pds2-specializer-asn1/asn1.pds`,
+and a schema imports them from the rules it uses. A native declared in the
+schema itself with an `asn1_*` specializer is DER, or names the rules:
+`@specializer asn1_ber::asn1_integer`. Generated code runs on `pds-bytes-runtime` (`pub mod pds { pub use pds_bytes_runtime::*; }`) and
 calls `crate::pds::asn1::der` or `crate::pds::asn1::ber`. Only Rust is
 generated.
 
 [source,pds]
 ----
-include("asn1.pds");
+import("specializer:asn1_der", sequence, sequence_of, explicit, integer,
+    big_integer, boolean, object_identifier, octet_string, any);
 
 def(AlgorithmIdentifier) => sequence {
     field(algorithm) => object_identifier;
@@ -84,5 +84,6 @@ REAL, EXTERNAL, EMBEDDED PDV, CHARACTER STRING, the time types of X.680
 object classes are not described; an `any` holds what they would type.
 
 `crates/asn1-tests` holds a part of X.509 (RFC 5280) and a certificate made by
-OpenSSL, which reads and writes back byte for byte; `just asn1` generates its
-code with both rules.
+OpenSSL, which reads and writes back byte for byte. `der.pds` and `ber.pds`
+import the natives of their rules and include the same types; `just asn1`
+generates both.

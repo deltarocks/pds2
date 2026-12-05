@@ -15,7 +15,7 @@ syntax and encoders into a `Registry` by name:
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
 | `pds2-specializer-bifrostlink` | the `service` definition, `resource`, `pipe` and `result`, for bifrostlink RPC
-| `pds2-specializer-asn1` | the `asn1_*` specializers of the ASN.1 natives, for BER or DER (xref:asn1.adoc[ASN.1])
+| `pds2-specializer-asn1` | the `asn1_*` specializers of the ASN.1 natives, globally for DER and as the libraries `asn1_der` and `asn1_ber` (xref:asn1.adoc[ASN.1])
 |===
 
 `pds2-core` holds the language, the compiler and the generators. `pds2-cli`
@@ -44,9 +44,36 @@ fn main() {
 }
 ----
 
-Registering the same name twice panics, so libraries that implement the same
-form for different encoding rules are alternatives a CLI
-picks between.
+Registering the same name twice panics. A library also registers specializer
+libraries under a name, each with facets and a prelude of `def_native`s that a
+schema imports as `specializer:<name>` (`Registry::library`). Natives declared
+by the prelude, or written `@specializer <name>::<specializer>`, use the facets
+of that library before the global ones, so libraries implementing the same
+form for different encoding rules load together, as `asn1_der` and `asn1_ber`
+do. Items of a prelude that the schema doesn't reach are left out.
+
+[cols="1,3"]
+|===
+| Module | Natives
+
+| `specializer:bytes` | `void`; big endian `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`; `varint` (`i32`) and `varlong` (`i64`) as LEB128
+| `specializer:generic` | `const`, `terminated`
+| `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
+| `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`
+| `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`
+| `specializer:csn1` | bit `container` and `array`, `flag` and `uint8` to `int64`, `optional`, `repeated`, `choice`, `fixed`, `spare`, `padded`, `padded_to`
+| `specializer:bifrostlink` | `resource`, `pipe`, `result`
+| `specializer:asn1_der`, `specializer:asn1_ber` | the ASN.1 natives, see xref:asn1.adoc[ASN.1]
+|===
+
+A prelude may import from another; the natives it uses that way are part of the
+schema too, still bound only where imported. Specializers that look up a native
+by name at code generation, like `buffer` needing `u8` or `option` needing
+`bool`, use the one at the root of the schema, and the library keeps its own
+from being left out. Two `def_native`s without `@specializer` that both stay in
+the schema under one name are an error, as their runtime code is found by that
+name: a schema with its own `varint` can't also use a library item that needs
+the library's one.
 
 `compile <schema> rust` and `compile <schema> typescript` pick the generator;
 `--to`, `--const`, `--check` (generate, but write nothing) and `--print-*` go

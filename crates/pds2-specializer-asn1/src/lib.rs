@@ -1,6 +1,6 @@
 use genco::lang::Rust;
 use pds2_core::specializer::expr::ValueModel;
-use pds2_core::specializer::{AstHir, NativeCodegen, NativeLayout, Registry};
+use pds2_core::specializer::{AstHir, Facets, NativeCodegen, NativeLayout, Registry};
 use pds2_specializer_bytes::{Encoder, register_encoder};
 
 mod choice;
@@ -19,7 +19,7 @@ use structured::{Sequence, SequenceOf};
 use tagged::Tagged;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rules {
+enum Rules {
 	Ber,
 	Der,
 }
@@ -36,7 +36,7 @@ impl Rules {
 	}
 }
 
-fn specializer<S>(reg: &mut Registry, name: &str, s: S)
+fn specializer<S>(reg: &mut Facets, name: &str, s: S)
 where
 	S: AstHir + NativeLayout + NativeCodegen<Rust> + Encoder + Clone + 'static,
 {
@@ -46,7 +46,7 @@ where
 	register_encoder(reg, name, s);
 }
 
-fn valued<S>(reg: &mut Registry, name: &str, s: S)
+fn valued<S>(reg: &mut Facets, name: &str, s: S)
 where
 	S: AstHir + NativeLayout + NativeCodegen<Rust> + Encoder + ValueModel + Clone + 'static,
 {
@@ -54,7 +54,7 @@ where
 	reg.register_value(name, s);
 }
 
-pub fn register(reg: &mut Registry, rules: Rules) {
+fn register_rules(reg: &mut Facets, rules: Rules) {
 	for (name, prim) in [
 		("asn1_boolean", Prim::Boolean),
 		("asn1_integer", Prim::Integer),
@@ -104,4 +104,15 @@ pub fn register(reg: &mut Registry, rules: Rules) {
 			rules,
 		},
 	);
+}
+
+const PRELUDE: &str = include_str!("../asn1.pds");
+
+pub fn register(reg: &mut Registry) {
+	register_rules(reg, Rules::Der);
+	for (name, rules) in [("asn1_der", Rules::Der), ("asn1_ber", Rules::Ber)] {
+		let library = reg.library(name);
+		library.set_prelude(PRELUDE);
+		register_rules(library, rules);
+	}
 }

@@ -3,7 +3,7 @@ use pds2_core::generator::common::scalar_of;
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, bits_of, float_of, int_of, width, wrap};
-use pds2_core::specializer::{Registry, Scalar};
+use pds2_core::specializer::{Facets, Registry, Scalar};
 
 mod encoding;
 mod functions;
@@ -195,10 +195,17 @@ impl Encoder for ScalarEncoding {
 	}
 }
 
-pub fn register(reg: &mut Registry) {
+fn register_facets(reg: &mut Facets) {
 	for e in ScalarEncoding::ALL {
 		register_encoder(reg, e.name(), e);
 	}
+}
+
+pub fn register(reg: &mut Registry) {
+	register_facets(reg);
 	reg.register_function("serialized", Serialized);
 	reg.register_function("deserialized", Deserialized);
+	let library = reg.library("bytes");
+	library.set_prelude(include_str!("../prelude.pds"));
+	register_facets(library);
 }

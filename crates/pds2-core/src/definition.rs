@@ -10,8 +10,15 @@ use crate::generator::rust::DefinitionRustCtx;
 use crate::mir;
 use crate::specializer::Registry;
 
-pub const BUILTIN_STATEMENTS: &[&str] =
-	&["namespace", "package", "include", "def", "def_native", "fn"];
+pub const BUILTIN_STATEMENTS: &[&str] = &[
+	"namespace",
+	"package",
+	"include",
+	"import",
+	"def",
+	"def_native",
+	"fn",
+];
 
 const MAX_DEPTH: usize = 32;
 
@@ -126,6 +133,9 @@ fn lower_block(
 				block.statements.push(statement);
 			}
 			"include" => bail!("include is only expanded when the schema is loaded from a file"),
+			"import" => bail!(
+				"imports are resolved when the schema is loaded, before custom definitions are lowered"
+			),
 			"def" | "def_native" | "fn" => block.statements.push(statement),
 			name => {
 				let Some(definition) = reg.definition(name) else {

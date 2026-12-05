@@ -7,9 +7,10 @@ use clap::{Args, Subcommand};
 use pds2_core::generator::GeneratorTypes;
 use pds2_core::generator::rust;
 use pds2_core::generator::split::Split;
+use pds2_core::module::{FsLoader, ModuleSpec, NoFiles, SourceLoader, parse_program};
 use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::{Elaborator, source};
-use pds2_core::{ast, hir, mir};
+use pds2_core::{ast, mir};
 
 pub use clap;
 
@@ -115,7 +116,8 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 		check,
 		codegen,
 	} = args;
-	let mut parsed = ast::load(&from)?;
+	let (loader, root) = FsLoader::for_file(&from)?;
+	let mut parsed = root_block(&loader, &root)?;
 	let split = match &codegen {
 		Codegen::Rust(RustArgs {
 			crates: Some(name),
@@ -125,8 +127,8 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 			..
 		}) => Some(Split {
 			name: name.clone(),
-			root_doc: doc(&parsed.attributes),
-			namespace_docs: namespace_docs(&parsed),
+			root_doc: None,
+			namespace_docs: BTreeMap::new(),
 			versions: to.as_deref().map(existing_versions).unwrap_or_default(),
 			prelude: match crate_prelude {
 				Some(file) => {
@@ -135,7 +137,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 				None => String::new(),
 			},
 			dependencies: crate_dependencies.clone(),
-			packages: packages(&parsed),
+			packages: Default::default(),
 			modules: modules
 				.iter()
 				.map(|m| {
@@ -162,7 +164,23 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 		dbg!(&parsed);
 	}
 
-	let (hir, definitions) = hir::parse_ast_with_definitions(parsed, reg)?;
+	let program = parse_program(&root, Some(parsed), &loader, reg)?;
+	let user: Vec<&ast::Block> = program
+		.sources
+		.iter()
+		.filter(|s| s.user)
+		.map(|s| &s.block)
+		.collect();
+	let split = split.map(|mut split| {
+		split.root_doc = user.iter().find_map(|b| doc(&b.attributes));
+		split.namespace_docs = BTreeMap::new();
+		for block in user.iter().rev() {
+			split.namespace_docs.extend(namespace_docs(block));
+		}
+		split.packages = user.iter().flat_map(|b| packages(b)).collect();
+		split
+	});
+	let (hir, definitions) = (program.ns, program.definitions);
 
 	if print_hir {
 		dbg!(&hir);
@@ -318,14 +336,41 @@ const VALUE_DEF: &str = "__pds2_value";
 const VALUE_NATIVE: &str =
 	"@specializer const def_native(__pds2_const) { type(Value); argument(value) => Value; body; };";
 
-fn compile_value(schema: &str, value: &str, reg: &Registry) -> Result<(mir::TypeMap, mir::Expr)> {
-	let mut parsed = ast::parse(schema).map_err(|e| anyhow!("parsing the schema: {e}"))?;
+fn root_block(loader: &FsLoader, root: &ModuleSpec) -> Result<ast::Block> {
+	let ModuleSpec::File(path) = root else {
+		bail!("{root} is not a file");
+	};
+	ast::parse(&loader.load(path)?).map_err(|e| anyhow!("{root}: {e}"))
+}
+
+#[derive(Clone, Copy)]
+pub enum Schema<'a> {
+	File(&'a Path),
+	Text(&'a str),
+}
+
+fn compile_value(schema: Schema, value: &str, reg: &Registry) -> Result<(mir::TypeMap, mir::Expr)> {
+	let (loader, root, mut parsed): (Box<dyn SourceLoader>, _, _) = match schema {
+		Schema::File(path) => {
+			let (loader, root) = FsLoader::for_file(path)?;
+			let parsed = root_block(&loader, &root)?;
+			(Box::new(loader), root, parsed)
+		}
+		Schema::Text(text) => (
+			Box::new(NoFiles),
+			ModuleSpec::File("schema.pds".to_owned()),
+			ast::parse(text).map_err(|e| anyhow!("parsing the schema: {e}"))?,
+		),
+	};
 	let def = ast::parse(&format!(
 		"{VALUE_NATIVE} def({VALUE_DEF}) => __pds2_const(value: {value});"
 	))
 	.map_err(|e| anyhow!("{e}"))?;
 	parsed.statements.extend(def.statements);
-	let types = mir::from_hir(&hir::parse_ast(parsed, reg)?, reg)?;
+	let types = mir::from_hir(
+		&parse_program(&root, Some(parsed), loader.as_ref(), reg)?.ns,
+		reg,
+	)?;
 	let value = types
 		.0
 		.values()
@@ -339,7 +384,7 @@ fn compile_value(schema: &str, value: &str, reg: &Registry) -> Result<(mir::Type
 	Ok((types, value))
 }
 
-pub fn encode(schema: &str, ty: Option<&str>, value: &str, reg: &Registry) -> Result<Vec<u8>> {
+pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> Result<Vec<u8>> {
 	let parsed = ast::parse_expr(value).map_err(|e| anyhow!("parsing the value: {e}"))?;
 	let value = match ty {
 		Some(ty) => format!("{ty}({value})"),
@@ -354,7 +399,7 @@ pub fn encode(schema: &str, ty: Option<&str>, value: &str, reg: &Registry) -> Re
 	}
 }
 
-pub fn decode(schema: &str, ty: &str, bytes: &[u8], reg: &Registry) -> Result<String> {
+pub fn decode(schema: Schema, ty: &str, bytes: &[u8], reg: &Registry) -> Result<String> {
 	let bytes = ast::format_value(&ast::Value::Bytes(bytes.to_vec()));
 	let (types, value) = compile_value(schema, &format!("{ty}(deserialized({bytes}))"), reg)?;
 	let elab = Elaborator { types: &types, reg };

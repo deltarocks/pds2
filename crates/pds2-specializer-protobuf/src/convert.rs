@@ -8,36 +8,8 @@ use protobuf_descriptor::{
 };
 
 const PRELUDE: &str = r#"
-@scalar f64 @protobuf i64 @encoding le def_native(double);
-@scalar f32 @protobuf i32 @encoding le def_native(float);
-@scalar i64 @protobuf varint @encoding varint def_native(int64);
-@scalar u64 @protobuf varint @encoding varint def_native(uint64);
-@scalar i32 @protobuf varint @encoding varint64 def_native(int32);
-@scalar u64 @protobuf i64 @encoding le def_native(fixed64);
-@scalar u32 @protobuf i32 @encoding le def_native(fixed32);
-@scalar bool @protobuf varint @encoding varint def_native(bool);
-@scalar string @protobuf len @encoding raw def_native(string);
-@scalar bytes @protobuf len @encoding raw def_native(bytes);
-@scalar u32 @protobuf varint @encoding varint def_native(uint32);
-@scalar i32 @protobuf i32 @encoding le def_native(sfixed32);
-@scalar i64 @protobuf i64 @encoding le def_native(sfixed64);
-@scalar i32 @protobuf varint @encoding zigzag def_native(sint32);
-@scalar i64 @protobuf varint @encoding zigzag def_native(sint64);
-def_native(void) { is_void; };
-@specializer const
-def_native(const) { type(Value); argument(value) => Value; body; };
-@specializer message
-def_native(message) {
-	body {
-		item(field) { argument(number); type(Value); };
-		item(implicit) { argument(number); type(Value); };
-		item(optional) { argument(number); type(Value); };
-		item(repeated) { argument(number); type(Value); };
-		item(oneof) { argument(number); argument(group); type(Value); };
-	};
-};
-@specializer enum
-def_native(enum) { type(Tag); body { item(value) { argument(number); }; }; };
+import("specializer:protobuf", double, float, int64, uint64, int32, fixed64, fixed32, bool, string, bytes, uint32, sfixed32, sfixed64, sint32, sint64, message, enum);
+import("specializer:generic", const);
 "#;
 
 enum Kind<'a> {

@@ -1,6 +1,10 @@
 = Protodef
 :order: 3
 
+The natives below are declared by `specializer:protodef`; a schema imports them,
+`import("specializer:protodef", container, union)`, instead of declaring them.
+The declarations shown here are those of the prelude.
+
 == `container { field(...); ... }`
 
 A sequential struct. Each statement inside is a `field` or `virtual_field`.
