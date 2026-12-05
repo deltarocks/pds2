@@ -172,10 +172,8 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 	}
 	let policy = |id: TypeId| match &types[id].kind {
 		TypeKind::Alias(_) => (ViewPolicy::Composite, false),
-		TypeKind::Native(n) => n
-			.specializer
-			.as_ref()
-			.and_then(|(s, _)| reg.codegen::<Rust>(s.as_str()))
+		TypeKind::Native(n) => reg
+			.codegen_of::<Rust>(n)
 			.map_or((ViewPolicy::Opaque, false), |c| {
 				(c.view_policy(), c.view_borrows(types, n))
 			}),
@@ -214,10 +212,7 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 		.collect();
 
 	let codegen = |id: TypeId| match &types[id].kind {
-		TypeKind::Native(n) => n
-			.specializer
-			.as_ref()
-			.and_then(|(s, _)| reg.codegen::<Rust>(s.as_str())),
+		TypeKind::Native(n) => reg.codegen_of::<Rust>(n),
 		TypeKind::Alias(_) => None,
 	};
 	let boxed_owners: BTreeSet<TypeId> = boxed.iter().map(|(owner, _)| *owner).collect();

@@ -97,19 +97,21 @@ impl<'a> Encoding<'a> {
 	fn encoder(&self, id: TypeId) -> Result<(&'a mir::NativeType, &'a dyn Encoder)> {
 		let (native, name) = self.elab.encoder_name(id)?;
 		let reg = self.elab.reg;
-		let encoder = reg.encoder::<dyn Encoder>(name.as_str()).ok_or_else(|| {
-			if reg.has_encoder(name.as_str()) {
-				anyhow!(
-					"{} uses encoder {name:?}, which doesn't write bits",
-					self.name(id)
-				)
-			} else {
-				anyhow!(
-					"no encoder {name:?} is registered, {} uses it",
-					self.name(id)
-				)
-			}
-		})?;
+		let encoder = reg
+			.encoder_of::<dyn Encoder>(native, name.as_str())
+			.ok_or_else(|| {
+				if reg.has_encoder_of(native, name.as_str()) {
+					anyhow!(
+						"{} uses encoder {name:?}, which doesn't write bits",
+						self.name(id)
+					)
+				} else {
+					anyhow!(
+						"no encoder {name:?} is registered, {} uses it",
+						self.name(id)
+					)
+				}
+			})?;
 		Ok((native, encoder))
 	}
 

@@ -570,7 +570,7 @@ impl NativeCodegen<Rust> for Array {
 			},
 			None => view_vec(ctx, value),
 		};
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let virt = ctx.virtual_field("size");
 		let check_size = &check_size(ctx);
@@ -981,7 +981,7 @@ pub fn is_constant(e: &Expr) -> bool {
 }
 
 fn check_count_rust(ctx: &NativeCodegenCtx<Rust>) -> rust::Tokens {
-	let (_, _, presult) = pds_io();
+	let (_, _, presult) = ctx.io();
 	let perror = &rust::import("crate::pds", "Error");
 	let count = ctx
 		.params

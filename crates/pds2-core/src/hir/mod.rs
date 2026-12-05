@@ -3,7 +3,7 @@ use crate::specializer::Registry;
 use std::{cell::Cell, collections::BTreeMap};
 mod from_ast;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-pub use from_ast::parse_ast;
+pub use from_ast::{desugar, parse_ast, parse_ast_with_definitions};
 use std::collections::BTreeSet;
 mod desugar;
 pub use to_ast::to_ast;

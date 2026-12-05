@@ -317,8 +317,8 @@ impl NativeCodegen<Rust> for Container {
 		let min = Encoding::new(ctx.elab).min_size(ctx.id);
 		let expect = (min > 0).then(|| quote!(input.expect($(min.to_string()))?;));
 		let names = ctx.names;
-		let poutput = &rust::import("crate::pds", "Output");
-		let presult = &rust::import("crate::pds", "Result");
+		let (_, poutput, presult) = ctx.io();
+		let (poutput, presult) = (&poutput, &presult);
 		let lt = &ctx.lt();
 		let this = &ctx.this();
 		let stored: Vec<&ContainerField> =

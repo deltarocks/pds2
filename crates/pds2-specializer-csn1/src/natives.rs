@@ -10,7 +10,7 @@ use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::reflect::{list_of, use_of};
 use pds2_core::specializer::{
 	AstHir, BoxCost, Embed, LowerCx, Names, NativeCodegen, NativeCodegenCtx, NativeLayout, Scalar,
-	SlotVisitor, VALUE, construct_vec, list_value, pds_io, specialization_use, vec_of_value,
+	SlotVisitor, VALUE, construct_vec, list_value, specialization_use, vec_of_value,
 	visit_specialization,
 };
 
@@ -109,7 +109,7 @@ impl NativeCodegen<Rust> for Uint {
 	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
 		no_view(ctx)?;
 		let shape = uint_shape(ctx.native)?;
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let n = &shape.size.to_string();
 		let ty = prim(shape.scalar);
@@ -268,7 +268,7 @@ impl NativeCodegen<Rust> for Optional {
 		let value = value_use.target;
 		let slot = Ident::new(VALUE);
 		let read_value = ctx.slot_new(&slot, quote!($(ctx.deserialize_call(value_use))?));
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let (p, a) = (&literal(&present), &literal(&absent));
 		let write = &runtime("write_pattern");
@@ -395,7 +395,7 @@ impl NativeCodegen<Rust> for Repeated {
 			.specialization_use(VALUE)
 			.context("repeated value type")?;
 		let value = value_use.target;
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let (m, e) = (&literal(&more), &literal(&end));
 		let write = &runtime("write_pattern");
@@ -494,7 +494,7 @@ impl NativeCodegen<Rust> for Fixed {
 	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
 		no_view(ctx)?;
 		let bits = pattern_arg(ctx.native, "bits")?;
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let p = &literal(&bits);
 		Ok(quote! {
@@ -569,7 +569,7 @@ impl NativeCodegen<Rust> for Spare {
 	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
 		no_view(ctx)?;
 		let size = &size_arg(ctx.native, "size")?.to_string();
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		Ok(quote! {
 			$((ctx.args_struct)())
@@ -668,7 +668,7 @@ impl NativeCodegen<Rust> for Padded {
 		let octets = padded_octets(ctx.native)?;
 		let value_use = ctx.specialization_use(VALUE).context("padded value type")?;
 		let value = value_use.target;
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let read_value = ctx.deserialize_call(value_use);
 		let (serialize, deserialize, size_of) = match octets {
