@@ -13,6 +13,7 @@ use crate::{
 };
 
 use super::{IdGenerator, Namespace, Type, TypeKind};
+use crate::definition::DefinitionUse;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
 fn parse_specializer_body(block: &Block) -> Result<Vec<BodyField>> {
@@ -258,29 +259,41 @@ impl BodyItemDecl {
 }
 
 pub fn parse_ast(ast: Block, reg: &Registry) -> Result<Namespace> {
-	let (ast, _) = crate::prepare(ast, reg).context("lowering custom definitions")?;
+	Ok(parse_ast_with_definitions(ast, reg)?.0)
+}
+
+pub fn parse_ast_with_definitions(
+	ast: Block,
+	reg: &Registry,
+) -> Result<(Namespace, Vec<DefinitionUse>)> {
+	let (ast, definitions) = crate::prepare(ast, reg).context("lowering custom definitions")?;
 	let mut ns = Namespace::from_ast(ast).context("parsing AST to IR")?;
-	super::desugar::inline_functions(&mut ns, reg).context("inlining functions")?;
-	super::desugar::resolve_calls(&mut ns, reg).context("resolving calls")?;
+	desugar(&mut ns, reg)?;
+	Ok((ns, definitions))
+}
+
+pub fn desugar(ns: &mut Namespace, reg: &Registry) -> Result<()> {
+	super::desugar::inline_functions(ns, reg).context("inlining functions")?;
+	super::desugar::resolve_calls(ns, reg).context("resolving calls")?;
 	let id = IdGenerator::new();
-	super::desugar::give_all_types_ids(id.clone(), &mut ns, reg)?;
-	let mut names = super::Names::new(&ns);
+	super::desugar::give_all_types_ids(id.clone(), ns, reg)?;
+	let mut names = super::Names::new(ns);
 
-	super::desugar::rewrite_paths_to_absolute(&mut ns);
-	super::desugar::resolve_paths_to_ids(&mut ns).context("resolving paths")?;
-	super::desugar::infer_generics(&mut ns, reg).context("inferring generics")?;
+	super::desugar::rewrite_paths_to_absolute(ns);
+	super::desugar::resolve_paths_to_ids(ns).context("resolving paths")?;
+	super::desugar::infer_generics(ns, reg).context("inferring generics")?;
 
-	super::desugar::apply_specializers(&mut ns, reg).context("applying specializers")?;
-	super::desugar::check_levels(&ns).context("checking reference levels")?;
+	super::desugar::apply_specializers(ns, reg).context("applying specializers")?;
+	super::desugar::check_levels(ns).context("checking reference levels")?;
 
 	// Make monomorphization only see scope-free references in bindings
-	super::desugar::extract_nested_types(id.clone(), &mut names, &mut ns, reg)?;
-	super::desugar::monomorphize(id.clone(), &mut names, &mut ns, reg)?;
+	super::desugar::extract_nested_types(id.clone(), &mut names, ns, reg)?;
+	super::desugar::monomorphize(id.clone(), &mut names, ns, reg)?;
 	// After monomorphization we can see new inline kinds (cloned template bodies)
-	super::desugar::extract_nested_types(id, &mut names, &mut ns, reg)?;
-	super::desugar::replace_aliases(&mut names, &mut ns, reg)?;
-	names.apply(&mut ns, reg).context("naming derived types")?;
-	Ok(ns)
+	super::desugar::extract_nested_types(id, &mut names, ns, reg)?;
+	super::desugar::replace_aliases(&mut names, ns, reg)?;
+	names.apply(ns, reg).context("naming derived types")?;
+	Ok(())
 }
 
 fn mark_params(e: &mut Expr, params: &[(Ident, Option<TypeKind>)]) -> Result<()> {

@@ -11,7 +11,7 @@ use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::{
 	AstHir, BoxCost, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	Projection, SlotVisitor, pds_io,
+	Projection, SlotVisitor,
 };
 
 use crate::natives::{invalid, no_view, runtime};
@@ -164,7 +164,7 @@ impl NativeCodegen<Rust> for Choice {
 		no_view(ctx)?;
 		let arms = arms(ctx.native)?;
 		let names = ctx.names;
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let write = &runtime("write_pattern");
 		let mut decl = Vec::new();

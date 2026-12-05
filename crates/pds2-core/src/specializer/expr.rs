@@ -178,10 +178,7 @@ impl Elaborator<'_> {
 		let TypeKind::Native(n) = &self.types[id].kind else {
 			return None;
 		};
-		let model = n
-			.specializer
-			.as_ref()
-			.and_then(|(s, _)| self.reg.value_model(s.as_str()));
+		let model = self.reg.value_model_of(n);
 		Some((n, model))
 	}
 

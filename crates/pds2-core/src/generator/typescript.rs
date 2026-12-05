@@ -99,8 +99,7 @@ impl<'a> TsMeta<'a> {
 		let TypeKind::Native(native) = &self.types[id].kind else {
 			return None;
 		};
-		let (specializer, _) = native.specializer.as_ref()?;
-		let codegen = self.reg.codegen::<JavaScript>(specializer.as_str())?;
+		let codegen = self.reg.codegen_of::<JavaScript>(native)?;
 		if !self.inlining.borrow_mut().insert(id) {
 			return None;
 		}
@@ -115,11 +114,7 @@ impl<'a> TsMeta<'a> {
 		let TypeKind::Native(native) = &self.types[id].kind else {
 			return None;
 		};
-		let (specializer, _) = native.specializer.as_ref()?;
-		Some((
-			native,
-			self.reg.codegen::<JavaScript>(specializer.as_str())?,
-		))
+		Some((native, self.reg.codegen_of::<JavaScript>(native)?))
 	}
 	fn nullable(&self, id: TypeId) -> bool {
 		match &self.types[id].kind {
@@ -364,7 +359,7 @@ fn native_codegen<'m>(
 		.ok_or_else(|| anyhow!("{} has no specializer", meta.name_str(id)))?;
 	let codegen = meta
 		.reg
-		.codegen::<JavaScript>(spec.as_str())
+		.codegen_of::<JavaScript>(n)
 		.ok_or_else(|| anyhow!("no typescript codegen for specializer {spec:?}"))?;
 	Ok((n, codegen))
 }
@@ -544,7 +539,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 							.find(|(_, v)| v.as_str() == n)
 							.map(|(k, _)| *k)
 					};
-					let Some(codegen) = reg.codegen::<JavaScript>(specializer.as_str()) else {
+					let Some(codegen) = reg.codegen_of::<JavaScript>(native) else {
 						anyhow::bail!("no typescript codegen for specializer {specializer:?}");
 					};
 					let args_struct_gen = || args_struct.clone();

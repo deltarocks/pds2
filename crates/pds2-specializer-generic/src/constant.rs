@@ -95,7 +95,7 @@ impl NativeCodegen<Rust> for Const {
 		let (value_use, built) = value_of(ctx)?;
 		let ty = value_use.target;
 		let names = ctx.names;
-		let (pinput, poutput, presult) = pds2_core::specializer::pds_io();
+		let (pinput, poutput, presult) = ctx.io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		Ok(quote! {
 			$((ctx.args_struct)())

@@ -158,13 +158,11 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 			.map_err(|e| anyhow!("--const {name:?}: {e}"))?;
 		parsed.statements.extend(def.statements);
 	}
-	let (parsed, definitions) = pds2_core::prepare(parsed, reg)?;
-
 	if print_ast {
 		dbg!(&parsed);
 	}
 
-	let hir = hir::parse_ast(parsed, reg)?;
+	let (hir, definitions) = hir::parse_ast_with_definitions(parsed, reg)?;
 
 	if print_hir {
 		dbg!(&hir);

@@ -45,12 +45,7 @@ fn member_names(
 	let mut out = BTreeMap::new();
 	for (id, def) in &types.0 {
 		let members = match &def.kind {
-			TypeKind::Native(n) => n
-				.specializer
-				.as_ref()
-				.and_then(|(s, _)| reg.layout(s.as_str()))
-				.map(|l| l.members(n))
-				.unwrap_or_default(),
+			TypeKind::Native(n) => reg.layout_of(n).map(|l| l.members(n)).unwrap_or_default(),
 			TypeKind::Alias(_) => Default::default(),
 		};
 		fn strs(v: &[Ident]) -> Vec<&str> {
@@ -113,10 +108,8 @@ fn move_only(types: &TypeMap, reg: &Registry) -> Result<BTreeSet<TypeId>> {
 		.0
 		.iter()
 		.filter(|(_, def)| match &def.kind {
-			TypeKind::Native(n) => n
-				.specializer
-				.as_ref()
-				.and_then(|(s, _)| reg.codegen::<Rust>(s.as_str()))
+			TypeKind::Native(n) => reg
+				.codegen_of::<Rust>(n)
 				.is_some_and(|c| !c.value_traits(n)),
 			TypeKind::Alias(_) => false,
 		})
@@ -276,14 +269,16 @@ impl<'a> RustMeta<'a> {
 		let TypeKind::Native(native) = &self.types[type_id].kind else {
 			return None;
 		};
-		let (specializer, _) = native.specializer.as_ref()?;
-		let codegen = self.reg.codegen::<Rust>(specializer.as_str())?;
+		let codegen = self.reg.codegen_of::<Rust>(native)?;
 		if !self.inlining.borrow_mut().insert(type_id) {
 			return None;
 		}
 		let ty = codegen.inline_ty(type_id, native, self);
 		self.inlining.borrow_mut().remove(&type_id);
 		ty
+	}
+	fn io(&self, _type_id: TypeId) -> (rust::Import, rust::Import, rust::Import) {
+		crate::specializer::pds_io()
 	}
 	fn name_str(&self, type_id: TypeId) -> String {
 		assert!(type_id.is_valid());
@@ -788,7 +783,7 @@ fn native_codegen<'m>(
 		.ok_or_else(|| anyhow!("{} has no specializer", meta.name_str(id)))?;
 	let codegen = meta
 		.reg
-		.codegen::<Rust>(spec.as_str())
+		.codegen_of::<Rust>(n)
 		.ok_or_else(|| anyhow!("no rust codegen for specializer {spec:?}"))?;
 	Ok((n, codegen))
 }
@@ -1223,9 +1218,8 @@ fn emit(
 		}
 		let meta = &meta.at(meta.home(*id));
 		let declared = Cell::new(false);
-		let pinput = &import("crate::pds", "Input");
-		let poutput = &import("crate::pds", "Output");
-		let presult = &import("crate::pds", "Result");
+		let (pinput, poutput, presult) = meta.io(*id);
+		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		let has_args = !ty.params.is_empty();
 		let kind = view.map(|v| v.kind(*id));
 		let forward = kind == Some(views::Kind::Native);
@@ -1319,7 +1313,7 @@ fn emit(
 							.find(|(_, v)| v.as_str() == n)
 							.map(|(k, _)| *k)
 					};
-					let Some(codegen) = reg.codegen::<Rust>(specializer.as_str()) else {
+					let Some(codegen) = reg.codegen_of::<Rust>(native) else {
 						anyhow::bail!("no rust codegen for specializer {specializer:?}");
 					};
 					let args_struct_gen = || args_struct.clone();

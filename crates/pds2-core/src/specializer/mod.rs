@@ -294,8 +294,11 @@ impl NativeCodegenCtx<'_, Rust> {
 			None => self.this(),
 		}
 	}
+	pub fn io(&self) -> (rust::Import, rust::Import, rust::Import) {
+		pds_io()
+	}
 	pub fn input(&self) -> rust::Tokens {
-		quote!($(rust::import("crate::pds", "Input"))$(self.lt()))
+		quote!($(self.io().0)$(self.lt()))
 	}
 	pub fn derive(&self) -> rust::Tokens {
 		let extra = self
@@ -598,6 +601,28 @@ impl Registry {
 	}
 	pub fn codegen<T: LanguageTokens>(&self, name: &str) -> Option<&dyn NativeCodegen<T>> {
 		T::storage(self).get(name).map(|b| b.as_ref())
+	}
+	pub fn layout_of(&self, native: &mir::NativeType) -> Option<&dyn NativeLayout> {
+		self.layout(native.specializer.as_ref()?.0.as_str())
+	}
+	pub fn codegen_of<T: LanguageTokens>(
+		&self,
+		native: &mir::NativeType,
+	) -> Option<&dyn NativeCodegen<T>> {
+		self.codegen::<T>(native.specializer.as_ref()?.0.as_str())
+	}
+	pub fn value_model_of(&self, native: &mir::NativeType) -> Option<&dyn ValueModel> {
+		self.value_model(native.specializer.as_ref()?.0.as_str())
+	}
+	pub fn encoder_of<E: ?Sized + 'static>(
+		&self,
+		_native: &mir::NativeType,
+		name: &str,
+	) -> Option<&E> {
+		self.encoder::<E>(name)
+	}
+	pub fn has_encoder_of(&self, _native: &mir::NativeType, name: &str) -> bool {
+		self.has_encoder(name)
 	}
 	pub fn specializers(&self) -> BTreeSet<&str> {
 		self.asthir
