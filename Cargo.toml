@@ -11,8 +11,10 @@ members = [
 	"crates/pds2-specializer-protobuf",
 	"crates/pds2-specializer-csn1",
 	"crates/pds2-specializer-bifrostlink",
+	"crates/pds2-specializer-asn1",
 	"crates/lang-tests",
 	"crates/csn1-tests",
+	"crates/asn1-tests",
 	"crates/pds-bytes-runtime",
 	"crates/pds-bits-runtime",
 	"crates/protobuf-descriptor",
@@ -28,6 +30,7 @@ pds-bits-runtime = { path = "crates/pds-bits-runtime", version = "0.1.1" }
 pds-bytes-runtime = { path = "crates/pds-bytes-runtime", version = "0.1.3" }
 pds2-cli = { path = "crates/pds2-cli", version = "0.2.2" }
 pds2-core = { path = "crates/pds2-core", version = "0.2.2" }
+pds2-specializer-asn1 = { path = "crates/pds2-specializer-asn1", version = "0.1.0" }
 pds2-specializer-bifrostlink = { path = "crates/pds2-specializer-bifrostlink", version = "0.1.4" }
 pds2-specializer-bytes = { path = "crates/pds2-specializer-bytes", version = "0.1.4" }
 pds2-specializer-csn1 = { path = "crates/pds2-specializer-csn1", version = "0.1.4" }

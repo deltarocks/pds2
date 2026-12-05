@@ -9,6 +9,11 @@ csn1:
 	rm -rf crates/csn1-tests/src/generated
 	cargo run compile crates/csn1-tests/csn1.pds rust --to crates/csn1-tests/src/generated
 
+asn1:
+	rm -rf crates/asn1-tests/src/generated crates/asn1-tests/src/generated_ber
+	cargo run compile crates/asn1-tests/asn1.pds rust --to crates/asn1-tests/src/generated
+	cargo run -p pds2 --example ber -- compile crates/asn1-tests/asn1.pds rust --to crates/asn1-tests/src/generated_ber
+
 bifrostlink-gen:
 	rm -rf target/bifrostlink-gen
 	mkdir -p target/bifrostlink-gen
@@ -38,6 +43,6 @@ descriptor-check: descriptor-set
 	cargo run protobuf convert target/descriptor.pb --root google/protobuf/descriptor.proto --to target/descriptor.check.pds
 	diff crates/protobuf-descriptor/descriptor.pds target/descriptor.check.pds
 
-test: lang csn1 bifrostlink-gen descriptor-check
+test: lang csn1 asn1 bifrostlink-gen descriptor-check
 	cargo test --workspace
 	cd ts && deno test --allow-net --allow-read

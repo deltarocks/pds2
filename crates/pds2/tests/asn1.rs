@@ -1,0 +1,203 @@
+use std::path::Path;
+
+use anyhow::{Result, anyhow};
+use pds2_core::mir::{self, TypeMap};
+use pds2_core::specializer::Registry;
+use pds2_core::specializer::expr::Elaborator;
+use pds2_specializer_asn1::Rules;
+use pds2_specializer_bytes::Encoding;
+
+const SPEC: &str = include_str!("../../pds2-specializer-asn1/asn1.pds");
+const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
+const CONST: &str =
+	"@specializer const def_native(const) { type(Value); argument(value) => Value; body; };";
+
+fn registry(rules: Rules) -> Registry {
+	let mut reg = Registry::default();
+	pds2_specializer_bytes::register(&mut reg);
+	pds2_specializer_generic::register(&mut reg);
+	pds2_specializer_asn1::register(&mut reg, rules);
+	reg
+}
+
+fn schema(reg: &Registry) -> Result<TypeMap> {
+	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../asn1-tests/asn1.pds");
+	let ast = pds2_core::ast::load(&path)?;
+	mir::from_hir(&pds2_core::hir::parse_ast(ast, reg)?, reg)
+}
+
+fn reencode(rules: Rules, ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+	let reg = registry(rules);
+	let types = schema(&reg)?;
+	let elab = Elaborator {
+		types: &types,
+		reg: &reg,
+	};
+	let enc = Encoding::new(&elab);
+	let value = enc.decode_root(elab.resolve_name(ty)?, bytes)?;
+	enc.encode_root(&value)
+}
+
+fn compile(def: &str) -> Result<TypeMap> {
+	let reg = pds2::registry();
+	let ast =
+		pds2_core::ast::parse(&format!("{SPEC} {CONST} {def}")).map_err(|e| anyhow!("{e}"))?;
+	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
+}
+
+fn err(def: &str) -> String {
+	format!("{:#}", compile(def).expect_err("should be rejected"))
+}
+
+#[test]
+fn the_schema_compiles_under_both_rules() {
+	schema(&registry(Rules::Ber)).unwrap();
+	schema(&registry(Rules::Der)).unwrap();
+}
+
+#[test]
+fn certificates_reencode_at_compile_time() {
+	assert_eq!(
+		reencode(Rules::Der, "x509_Certificate", CERT).unwrap(),
+		CERT
+	);
+	assert_eq!(
+		reencode(Rules::Ber, "x509_Certificate", CERT).unwrap(),
+		CERT
+	);
+}
+
+#[test]
+fn ber_accepts_what_der_rejects() {
+	let cases: [(&str, &[u8], &[u8]); 10] = [
+		("boolean", b"\x01\x01\x01", b"\x01\x01\xff"),
+		("octet_string", b"\x04\x81\x01a", b"\x04\x01a"),
+		(
+			"octet_string",
+			b"\x24\x80\x04\x01a\x24\x03\x04\x01b\x00\x00",
+			b"\x04\x02ab",
+		),
+		("bit_string", b"\x03\x02\x01\xa1", b"\x03\x02\x01\xa0"),
+		(
+			"bit_string",
+			b"\x23\x08\x03\x02\x00\xf0\x03\x02\x04\xa0",
+			b"\x03\x03\x04\xf0\xa0",
+		),
+		("utc_time", b"\x17\x0b2501020304Z", b"\x17\x0b2501020304Z"),
+		(
+			"x509_AlgorithmIdentifier",
+			b"\x30\x80\x06\x01\x2a\x00\x00",
+			b"\x30\x03\x06\x01\x2a",
+		),
+		(
+			"x509_Extension",
+			b"\x30\x09\x06\x01\x2a\x01\x01\x00\x04\x01\x00",
+			b"\x30\x06\x06\x01\x2a\x04\x01\x00",
+		),
+		(
+			"Record",
+			b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05",
+			b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05",
+		),
+		(
+			"x509_RelativeDistinguishedName",
+			b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00",
+			b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00",
+		),
+	];
+	for (ty, ber, written) in cases {
+		assert_eq!(
+			reencode(Rules::Ber, ty, ber).unwrap(),
+			written,
+			"{ty} {ber:02x?}"
+		);
+		assert!(
+			reencode(Rules::Der, ty, ber).is_err(),
+			"DER accepts {ty} {ber:02x?}"
+		);
+	}
+}
+
+#[test]
+fn der_sorts_what_ber_keeps_in_order() {
+	let record = b"\x31\x07\x80\x01\x05\x83\x02\x01\xa0";
+	let declared = b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05";
+	assert_eq!(reencode(Rules::Der, "Record", record).unwrap(), record);
+	assert_eq!(reencode(Rules::Ber, "Record", record).unwrap(), declared);
+}
+
+#[test]
+fn choices_need_distinct_tags() {
+	let e = err(
+		r#"def(Bad) => choice { variant(a) => integer; variant(b) => integer; };
+		def(bad) => const(value: Bad(deserialized(b"\x02\x01\x00")));"#,
+	);
+	assert!(e.contains("can't be told apart"), "{e}");
+	let e = err(
+		r#"def(Bad) => choice { variant(a) => any; variant(b) => integer; };
+		def(bad) => const(value: Bad(deserialized(b"\x02\x01\x00")));"#,
+	);
+	assert!(e.contains("can't be told apart"), "{e}");
+}
+
+#[test]
+fn absent_members_must_not_shadow_the_next_ones() {
+	let e = err(
+		r#"def(Bad) => sequence { optional(a) => integer; default(b, value: 1) => explicit(number: 0) => integer; field(c) => integer; };
+		def(bad) => const(value: Bad(deserialized(b"\x30\x03\x02\x01\x00")));"#,
+	);
+	assert!(e.contains("may be absent"), "{e}");
+	compile(
+		r#"def(Fine) => sequence { optional(a) => explicit(number: 0) => integer; field(b) => integer; optional(c) => integer; };
+		def(fine) => const(value: Fine(deserialized(b"\x30\x03\x02\x01\x00")));"#,
+	)
+	.unwrap();
+}
+
+#[test]
+fn sets_need_distinct_tags() {
+	let e = err(
+		r#"def(Bad) => set { field(a) => integer; optional(b) => integer; };
+		def(bad) => const(value: Bad(deserialized(b"\x31\x03\x02\x01\x00")));"#,
+	);
+	assert!(e.contains("can't be told apart"), "{e}");
+	let e = err(r#"def(Bad) => set { field(a) => any; };
+		def(bad) => const(value: Bad(deserialized(b"\x31\x02\x05\x00")));"#);
+	assert!(e.contains("no tag to tell it apart"), "{e}");
+}
+
+#[test]
+fn implicit_tags_replace_a_tag() {
+	let e = err(r#"def(Pick) => choice { variant(a) => integer; };
+		def(Bad) => implicit(number: 0) => Pick;
+		def(bad) => const(value: Bad(deserialized(b"\x80\x01\x00")));"#);
+	assert!(e.contains("tag it `explicit`"), "{e}");
+	compile(
+		r#"def(Pick) => choice { variant(a) => integer; };
+		def(Fine) => explicit(number: 0) => Pick;
+		def(fine) => const(value: Fine(deserialized(b"\xa0\x03\x02\x01\x00")));"#,
+	)
+	.unwrap();
+}
+
+#[test]
+fn only_asn1_types_nest() {
+	let e = err(r#"@scalar u8 @encoding be def_native(u8);
+		def(Bad) => sequence { field(a) => u8; };
+		def(bad) => const(value: Bad(deserialized(b"\x30\x01\x00")));"#);
+	assert!(e.contains("is not an ASN.1 type"), "{e}");
+}
+
+#[test]
+fn values_are_checked_at_compile_time() {
+	let e = err(r#"def(bad) => const(value: octet_string(serialized(printable_string("a@b"))));"#);
+	assert!(e.contains("is not a valid"), "{e}");
+	let e = err(r#"def(bad) => const(value: octet_string(serialized(object_identifier("3.1"))));"#);
+	assert!(e.contains("not an object identifier"), "{e}");
+	let e = err(r#"def(bad) => const(value: octet_string(serialized(utc_time("2501020304Z"))));"#);
+	assert!(e.contains("is not a valid"), "{e}");
+	let e = err(
+		r#"def(bad) => const(value: integer(deserialized(b"\x02\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00")));"#,
+	);
+	assert!(e.contains("doesn't fit"), "{e}");
+}

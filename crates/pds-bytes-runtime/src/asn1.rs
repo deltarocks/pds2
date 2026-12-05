@@ -1,0 +1,1027 @@
+use crate::{Error, Input, Output, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Class {
+	Universal,
+	Application,
+	Context,
+	Private,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Tag {
+	pub class: Class,
+	pub number: u32,
+}
+
+impl Tag {
+	pub const fn new(class: Class, number: u32) -> Self {
+		Tag { class, number }
+	}
+	pub const fn universal(number: u32) -> Self {
+		Tag::new(Class::Universal, number)
+	}
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+	Utf8,
+	Numeric,
+	Printable,
+	Ia5,
+	Visible,
+	Universal,
+	Bmp,
+	UtcTime,
+	GeneralizedTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+pub struct BitString {
+	bytes: Vec<u8>,
+	unused: u8,
+}
+
+impl BitString {
+	pub fn new(bytes: Vec<u8>, unused: u8) -> Option<Self> {
+		let fits =
+			unused < 8 && (unused == 0 || bytes.last().is_some_and(|b| b & low(unused) == 0));
+		fits.then_some(BitString { bytes, unused })
+	}
+	pub fn from_bytes(bytes: Vec<u8>) -> Self {
+		BitString { bytes, unused: 0 }
+	}
+	pub fn from_bits(bits: &[bool]) -> Self {
+		let mut bytes = vec![0u8; bits.len().div_ceil(8)];
+		for (i, _) in bits.iter().enumerate().filter(|(_, b)| **b) {
+			bytes[i / 8] |= 0x80 >> (i % 8);
+		}
+		BitString {
+			bytes,
+			unused: ((8 - bits.len() % 8) % 8) as u8,
+		}
+	}
+	pub fn bytes(&self) -> &[u8] {
+		&self.bytes
+	}
+	pub fn unused(&self) -> u8 {
+		self.unused
+	}
+	pub fn len(&self) -> usize {
+		self.bytes.len() * 8 - usize::from(self.unused)
+	}
+	pub fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+	pub fn get(&self, i: usize) -> Option<bool> {
+		(i < self.len()).then(|| self.bytes[i / 8] & (0x80 >> (i % 8)) != 0)
+	}
+}
+
+fn low(bits: u8) -> u8 {
+	((1u16 << bits) - 1) as u8
+}
+
+const EOC: Tag = Tag::universal(0);
+const MAX_DEPTH: usize = 64;
+const OCTET_STRING: Tag = Tag::universal(4);
+const BIT_STRING: Tag = Tag::universal(3);
+
+pub fn identifier(tag: Tag, constructed: bool) -> Vec<u8> {
+	let class = match tag.class {
+		Class::Universal => 0x00,
+		Class::Application => 0x40,
+		Class::Context => 0x80,
+		Class::Private => 0xc0,
+	} | if constructed { 0x20 } else { 0 };
+	if tag.number < 31 {
+		return vec![class | tag.number as u8];
+	}
+	let mut out = vec![class | 0x1f];
+	let groups = (32 - tag.number.leading_zeros()).div_ceil(7);
+	for i in (0..groups).rev() {
+		let more = if i == 0 { 0 } else { 0x80 };
+		out.push(((tag.number >> (7 * i)) & 0x7f) as u8 | more);
+	}
+	out
+}
+
+pub fn read_identifier(input: &Input) -> Result<(Tag, bool)> {
+	let first = input.read()?;
+	let class = match first >> 6 {
+		0 => Class::Universal,
+		1 => Class::Application,
+		2 => Class::Context,
+		_ => Class::Private,
+	};
+	let constructed = first & 0x20 != 0;
+	let mut number = u32::from(first & 0x1f);
+	if number == 0x1f {
+		if input.peek()? == 0x80 {
+			return Err(Error::InvalidValue);
+		}
+		number = 0;
+		loop {
+			let b = input.read()?;
+			if number > u32::MAX >> 7 {
+				return Err(Error::TooLargeInteger);
+			}
+			number = (number << 7) | u32::from(b & 0x7f);
+			if b & 0x80 == 0 {
+				break;
+			}
+		}
+		if number < 31 {
+			return Err(Error::InvalidValue);
+		}
+	}
+	Ok((Tag { class, number }, constructed))
+}
+
+fn read_len(input: &Input, der: bool) -> Result<Option<usize>> {
+	let first = input.read()?;
+	match first {
+		0..0x80 => return Ok(Some(usize::from(first))),
+		0x80 if der => return Err(Error::InvalidValue),
+		0x80 => return Ok(None),
+		0xff => return Err(Error::InvalidValue),
+		_ => {}
+	}
+	let mut len = 0usize;
+	for i in 0..first & 0x7f {
+		let b = input.read()?;
+		if der && i == 0 && b == 0 {
+			return Err(Error::InvalidValue);
+		}
+		if len > usize::MAX >> 8 {
+			return Err(Error::TooLargeInteger);
+		}
+		len = (len << 8) | usize::from(b);
+	}
+	if der && len < 0x80 {
+		return Err(Error::InvalidValue);
+	}
+	Ok(Some(len))
+}
+
+fn indefinite_len(input: &Input) -> Result<usize> {
+	let start = input.offset();
+	let mut depth = 0usize;
+	loop {
+		let at = input.offset();
+		let (tag, constructed) = read_identifier(input)?;
+		let len = read_len(input, false)?;
+		if tag == EOC {
+			if constructed || len != Some(0) {
+				return Err(Error::InvalidValue);
+			}
+			if depth == 0 {
+				input.rewind(start);
+				return Ok(at - start);
+			}
+			depth -= 1;
+			continue;
+		}
+		match len {
+			Some(n) => {
+				input.bytes(n)?;
+			}
+			None if constructed => {
+				depth += 1;
+				if depth > MAX_DEPTH {
+					return Err(Error::TooDeep);
+				}
+			}
+			None => return Err(Error::InvalidValue),
+		}
+	}
+}
+
+fn content<'i>(input: &Input<'i>, constructed: bool, der: bool) -> Result<Input<'i>> {
+	match read_len(input, der)? {
+		Some(n) => input.take(n),
+		None if constructed => {
+			let n = indefinite_len(input)?;
+			let content = input.take(n)?;
+			input.bytes(2)?;
+			Ok(content)
+		}
+		None => Err(Error::InvalidValue),
+	}
+}
+
+pub fn peek(input: &Input) -> Result<Option<Tag>> {
+	if input.remaining() == 0 {
+		return Ok(None);
+	}
+	let at = input.offset();
+	let tag = read_identifier(input);
+	input.rewind(at);
+	Ok(Some(tag?.0))
+}
+
+pub fn tag(input: &Input) -> Result<Tag> {
+	peek(input)?.ok_or_else(|| input.short(1))
+}
+
+pub fn peek_in(input: &Input, tags: &[Tag]) -> Result<bool> {
+	Ok(peek(input)?.is_some_and(|t| tags.contains(&t)))
+}
+
+pub fn done(input: &Input) -> Result<()> {
+	match input.remaining() {
+		0 => Ok(()),
+		_ => Err(Error::InvalidValue),
+	}
+}
+
+pub fn constructed(constructed: bool) -> Result<()> {
+	match constructed {
+		true => Ok(()),
+		false => Err(Error::InvalidValue),
+	}
+}
+
+pub fn primitive(constructed: bool) -> Result<()> {
+	match constructed {
+		false => Ok(()),
+		true => Err(Error::InvalidValue),
+	}
+}
+
+pub fn tlv_with<'i>(input: &Input<'i>, tag: Tag, der: bool) -> Result<(bool, Input<'i>)> {
+	let (got, constructed) = read_identifier(input)?;
+	if got != tag {
+		return Err(Error::InvalidValue);
+	}
+	Ok((constructed, content(input, constructed, der)?))
+}
+
+pub fn raw_with<'i>(input: &Input<'i>, der: bool) -> Result<&'i [u8]> {
+	let start = input.offset();
+	let (_, constructed) = read_identifier(input)?;
+	content(input, constructed, der)?;
+	let end = input.offset();
+	input.rewind(start);
+	input.bytes(end - start)
+}
+
+fn validate(input: &Input, der: bool, depth: usize) -> Result<()> {
+	if depth > MAX_DEPTH {
+		return Err(Error::TooDeep);
+	}
+	while input.remaining() > 0 {
+		let (_, constructed) = read_identifier(input)?;
+		let inner = content(input, constructed, der)?;
+		if constructed {
+			validate(&inner, der, depth + 1)?;
+		}
+	}
+	Ok(())
+}
+
+pub fn any_with(input: &Input, der: bool) -> Result<Vec<u8>> {
+	let raw = raw_with(input, der)?;
+	validate(&Input::new(raw), der, 0)?;
+	Ok(raw.to_vec())
+}
+
+pub fn write_any_with(output: &mut Output, v: &[u8], der: bool) -> Result<()> {
+	let input = Input::new(v);
+	raw_with(&input, der)?;
+	done(&input)?;
+	validate(&Input::new(v), der, 0)?;
+	output.write(v);
+	Ok(())
+}
+
+pub fn len_size(len: usize) -> usize {
+	match len {
+		0..0x80 => 1,
+		_ => 1 + (usize::BITS - len.leading_zeros()).div_ceil(8) as usize,
+	}
+}
+
+pub fn tlv_size(identifier: usize, len: usize) -> usize {
+	identifier + len_size(len) + len
+}
+
+pub fn write_header(output: &mut Output, identifier: &[u8], len: usize) {
+	output.write(identifier);
+	if len < 0x80 {
+		output.write(&[len as u8]);
+		return;
+	}
+	let bytes = len.to_be_bytes();
+	let skip = (len.leading_zeros() / 8) as usize;
+	output.write(&[0x80 | (bytes.len() - skip) as u8]);
+	output.write(&bytes[skip..]);
+}
+
+pub fn encoded(f: impl FnOnce(&mut Output) -> Result<()>) -> Result<Vec<u8>> {
+	let mut out = Output::new();
+	f(&mut out)?;
+	Ok(out.into_inner())
+}
+
+pub fn boolean_with(input: &Input, constructed: bool, der: bool) -> Result<bool> {
+	primitive(constructed)?;
+	let [b] = input.exact::<1>()?;
+	done(input)?;
+	if der && b != 0 && b != 0xff {
+		return Err(Error::InvalidValue);
+	}
+	Ok(b != 0)
+}
+
+pub fn write_boolean(output: &mut Output, v: bool) {
+	output.write(&[if v { 0xff } else { 0 }]);
+}
+
+fn minimal(bytes: &[u8]) -> Result<()> {
+	match bytes {
+		[] => Err(Error::InvalidValue),
+		[0, b, ..] if b & 0x80 == 0 => Err(Error::InvalidValue),
+		[0xff, b, ..] if b & 0x80 != 0 => Err(Error::InvalidValue),
+		_ => Ok(()),
+	}
+}
+
+pub fn integer(input: &Input, constructed: bool) -> Result<i128> {
+	primitive(constructed)?;
+	let bytes = input.rest();
+	minimal(bytes)?;
+	if bytes.len() > 16 {
+		return Err(Error::TooLargeInteger);
+	}
+	let fill = if bytes[0] & 0x80 != 0 { 0xff } else { 0 };
+	let mut buf = [fill; 16];
+	buf[16 - bytes.len()..].copy_from_slice(bytes);
+	Ok(i128::from_be_bytes(buf))
+}
+
+pub fn integer_size(v: i128) -> usize {
+	let sign = if v < 0 { !v } else { v };
+	(128 - sign.leading_zeros() as usize) / 8 + 1
+}
+
+pub fn write_integer(output: &mut Output, v: i128) {
+	let bytes = v.to_be_bytes();
+	output.write(&bytes[16 - integer_size(v)..]);
+}
+
+pub fn big_integer(input: &Input, constructed: bool) -> Result<Vec<u8>> {
+	primitive(constructed)?;
+	let bytes = input.rest();
+	minimal(bytes)?;
+	Ok(bytes.to_vec())
+}
+
+pub fn write_big_integer(output: &mut Output, v: &[u8]) -> Result<()> {
+	minimal(v)?;
+	output.write(v);
+	Ok(())
+}
+
+pub fn null(input: &Input, constructed: bool) -> Result<()> {
+	primitive(constructed)?;
+	done(input)
+}
+
+fn segments(
+	input: &Input,
+	tag: Tag,
+	depth: usize,
+	each: &mut dyn FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+	if depth > MAX_DEPTH {
+		return Err(Error::TooDeep);
+	}
+	while input.remaining() > 0 {
+		let (constructed, segment) = tlv_with(input, tag, false)?;
+		match constructed {
+			true => segments(&segment, tag, depth + 1, each)?,
+			false => each(segment.rest())?,
+		}
+	}
+	Ok(())
+}
+
+pub fn octets_with(input: &Input, constructed: bool, der: bool) -> Result<Vec<u8>> {
+	if !constructed {
+		return Ok(input.rest().to_vec());
+	}
+	if der {
+		return Err(Error::InvalidValue);
+	}
+	let mut out = Vec::new();
+	segments(input, OCTET_STRING, 0, &mut |s| {
+		out.extend_from_slice(s);
+		Ok(())
+	})?;
+	Ok(out)
+}
+
+fn bit_segment(content: &[u8], der: bool) -> Result<BitString> {
+	let (&unused, bytes) = content.split_first().ok_or(Error::InvalidValue)?;
+	if unused > 7 || (bytes.is_empty() && unused != 0) {
+		return Err(Error::InvalidValue);
+	}
+	let mut bytes = bytes.to_vec();
+	if let Some(last) = bytes.last_mut()
+		&& *last & low(unused) != 0
+	{
+		if der {
+			return Err(Error::InvalidValue);
+		}
+		*last &= !low(unused);
+	}
+	Ok(BitString { bytes, unused })
+}
+
+pub fn bit_string_with(input: &Input, constructed: bool, der: bool) -> Result<BitString> {
+	if !constructed {
+		return bit_segment(input.rest(), der);
+	}
+	if der {
+		return Err(Error::InvalidValue);
+	}
+	let mut out = BitString::default();
+	segments(input, BIT_STRING, 0, &mut |s| {
+		if out.unused != 0 {
+			return Err(Error::InvalidValue);
+		}
+		let s = bit_segment(s, false)?;
+		out.bytes.extend_from_slice(&s.bytes);
+		out.unused = s.unused;
+		Ok(())
+	})?;
+	Ok(out)
+}
+
+pub fn bit_string_size(v: &BitString) -> usize {
+	1 + v.bytes.len()
+}
+
+pub fn write_bit_string(output: &mut Output, v: &BitString) {
+	output.write(&[v.unused]);
+	output.write(&v.bytes);
+}
+
+fn subidentifiers(bytes: &[u8]) -> Result<Vec<u128>> {
+	if bytes.is_empty() {
+		return Err(Error::InvalidValue);
+	}
+	let mut out = Vec::new();
+	let mut acc = 0u128;
+	let mut fresh = true;
+	for &b in bytes {
+		if fresh && b == 0x80 {
+			return Err(Error::InvalidValue);
+		}
+		if acc >> 121 != 0 {
+			return Err(Error::TooLargeInteger);
+		}
+		acc = (acc << 7) | u128::from(b & 0x7f);
+		fresh = b & 0x80 == 0;
+		if fresh {
+			out.push(acc);
+			acc = 0;
+		}
+	}
+	match fresh {
+		true => Ok(out),
+		false => Err(Error::InvalidValue),
+	}
+}
+
+fn dotted(arcs: impl Iterator<Item = u128>) -> String {
+	arcs.map(|a| a.to_string()).collect::<Vec<_>>().join(".")
+}
+
+pub fn oid(input: &Input, constructed: bool) -> Result<String> {
+	primitive(constructed)?;
+	let ids = subidentifiers(input.rest())?;
+	let (first, rest) = ids.split_first().expect("subidentifiers are not empty");
+	let (a, b) = match *first {
+		n @ 0..40 => (0, n),
+		n @ 40..80 => (1, n - 40),
+		n => (2, n - 80),
+	};
+	Ok(dotted([a, b].into_iter().chain(rest.iter().copied())))
+}
+
+pub fn relative_oid(input: &Input, constructed: bool) -> Result<String> {
+	primitive(constructed)?;
+	Ok(dotted(subidentifiers(input.rest())?.into_iter()))
+}
+
+fn arcs(s: &str) -> Option<Vec<u128>> {
+	s.split('.')
+		.map(|a| {
+			let canonical = a == "0" || (!a.is_empty() && !a.starts_with('0'));
+			let digits = a.bytes().all(|b| b.is_ascii_digit());
+			(canonical && digits).then(|| a.parse().ok()).flatten()
+		})
+		.collect()
+}
+
+fn oid_subidentifiers(s: &str) -> Option<Vec<u128>> {
+	let arcs = arcs(s)?;
+	let [a, b, rest @ ..] = arcs.as_slice() else {
+		return None;
+	};
+	if *a > 2 || (*a < 2 && *b >= 40) {
+		return None;
+	}
+	let first = (a * 40).checked_add(*b)?;
+	Some(std::iter::once(first).chain(rest.iter().copied()).collect())
+}
+
+fn subidentifier_size(n: u128) -> usize {
+	(128 - (n | 1).leading_zeros() as usize).div_ceil(7)
+}
+
+fn write_subidentifiers(output: &mut Output, ids: &[u128]) {
+	for &n in ids {
+		let size = subidentifier_size(n);
+		for i in (0..size).rev() {
+			let more = if i == 0 { 0 } else { 0x80 };
+			output.write(&[((n >> (7 * i)) & 0x7f) as u8 | more]);
+		}
+	}
+}
+
+pub fn oid_size(v: &str) -> usize {
+	oid_subidentifiers(v).map_or(0, |ids| ids.into_iter().map(subidentifier_size).sum())
+}
+
+pub fn write_oid(output: &mut Output, v: &str) -> Result<()> {
+	write_subidentifiers(output, &oid_subidentifiers(v).ok_or(Error::InvalidValue)?);
+	Ok(())
+}
+
+pub fn relative_oid_size(v: &str) -> usize {
+	arcs(v).map_or(0, |ids| ids.into_iter().map(subidentifier_size).sum())
+}
+
+pub fn write_relative_oid(output: &mut Output, v: &str) -> Result<()> {
+	write_subidentifiers(output, &arcs(v).ok_or(Error::InvalidValue)?);
+	Ok(())
+}
+
+fn digits(b: &[u8]) -> Option<u32> {
+	b.iter().try_fold(0u32, |acc, d| {
+		d.is_ascii_digit().then(|| acc * 10 + u32::from(d - b'0'))
+	})
+}
+
+fn clock(b: &[u8]) -> bool {
+	let field = |i: usize, max: u32| digits(&b[i..i + 2]).is_some_and(|n| n <= max);
+	let date = digits(&b[0..2]).is_some_and(|m| (1..=12).contains(&m))
+		&& digits(&b[2..4]).is_some_and(|d| (1..=31).contains(&d));
+	date && field(4, 23) && (b.len() < 8 || field(6, 59)) && (b.len() < 10 || field(8, 60))
+}
+
+fn offset(b: &[u8], minutes: bool) -> bool {
+	match b.len() {
+		2 => !minutes && digits(b).is_some_and(|h| h <= 23),
+		4 => digits(&b[..2]).is_some_and(|h| h <= 23) && digits(&b[2..]).is_some_and(|m| m <= 59),
+		_ => false,
+	}
+}
+
+fn utc_time(s: &str, der: bool) -> bool {
+	let b = s.as_bytes();
+	let (body, zone) = match b.iter().position(|c| matches!(c, b'+' | b'-')) {
+		Some(at) => (&b[..at], offset(&b[at + 1..], true)),
+		None => match b.strip_suffix(b"Z") {
+			Some(body) => (body, true),
+			None => return false,
+		},
+	};
+	let sized = match der {
+		true => b.last() == Some(&b'Z') && body.len() == 12,
+		false => matches!(body.len(), 10 | 12),
+	};
+	sized && zone && digits(&body[..2]).is_some() && clock(&body[2..])
+}
+
+fn generalized_time(s: &str, der: bool) -> bool {
+	let b = s.as_bytes();
+	let (body, zone) = match b.iter().position(|c| matches!(c, b'+' | b'-')) {
+		Some(at) => (&b[..at], !der && offset(&b[at + 1..], false)),
+		None => match b.strip_suffix(b"Z") {
+			Some(body) => (body, true),
+			None => (b, !der),
+		},
+	};
+	let (main, fraction) = match body.iter().position(|c| matches!(c, b'.' | b',')) {
+		Some(at) => (&body[..at], Some((body[at], &body[at + 1..]))),
+		None => (body, None),
+	};
+	let fraction = match fraction {
+		None => true,
+		Some((sep, f)) => {
+			!f.is_empty()
+				&& f.iter().all(u8::is_ascii_digit)
+				&& (!der || (sep == b'.' && f.last() != Some(&b'0')))
+		}
+	};
+	let sized = match der {
+		true => main.len() == 14,
+		false => matches!(main.len(), 10 | 12 | 14),
+	};
+	sized && zone && fraction && digits(&main[..4]).is_some() && clock(&main[4..])
+}
+
+fn allowed(kind: Kind, c: char) -> bool {
+	match kind {
+		Kind::Numeric => c.is_ascii_digit() || c == ' ',
+		Kind::Printable => c.is_ascii_alphanumeric() || " '()+,-./:=?".contains(c),
+		Kind::Ia5 => c.is_ascii(),
+		Kind::Visible => (' '..='~').contains(&c),
+		Kind::Bmp => u32::from(c) <= 0xffff,
+		Kind::Utf8 | Kind::Universal | Kind::UtcTime | Kind::GeneralizedTime => true,
+	}
+}
+
+fn valid(s: &str, kind: Kind, der: bool) -> bool {
+	match kind {
+		Kind::UtcTime => utc_time(s, der),
+		Kind::GeneralizedTime => generalized_time(s, der),
+		kind => s.chars().all(|c| allowed(kind, c)),
+	}
+}
+
+fn units(bytes: &[u8], width: usize) -> Option<String> {
+	if !bytes.len().is_multiple_of(width) {
+		return None;
+	}
+	bytes
+		.chunks(width)
+		.map(|c| char::from_u32(c.iter().fold(0u32, |acc, b| (acc << 8) | u32::from(*b))))
+		.collect()
+}
+
+pub fn string_with(input: &Input, constructed: bool, kind: Kind, der: bool) -> Result<String> {
+	let bytes = octets_with(input, constructed, der)?;
+	let s = match kind {
+		Kind::Bmp => units(&bytes, 2),
+		Kind::Universal => units(&bytes, 4),
+		_ => String::from_utf8(bytes).ok(),
+	};
+	s.filter(|s| valid(s, kind, der)).ok_or(Error::InvalidValue)
+}
+
+pub fn string_size(v: &str, kind: Kind) -> usize {
+	match kind {
+		Kind::Bmp => v.chars().count() * 2,
+		Kind::Universal => v.chars().count() * 4,
+		_ => v.len(),
+	}
+}
+
+pub fn write_string_with(output: &mut Output, v: &str, kind: Kind, der: bool) -> Result<()> {
+	if !valid(v, kind, der) {
+		return Err(Error::InvalidValue);
+	}
+	match kind {
+		Kind::Bmp => v
+			.chars()
+			.for_each(|c| output.write(&(c as u16).to_be_bytes())),
+		Kind::Universal => v
+			.chars()
+			.for_each(|c| output.write(&u32::from(c).to_be_bytes())),
+		_ => output.write(v.as_bytes()),
+	}
+	Ok(())
+}
+
+pub fn write_set_of_with(output: &mut Output, mut parts: Vec<Vec<u8>>, der: bool) {
+	if der {
+		parts.sort();
+	}
+	parts.iter().for_each(|p| output.write(p));
+}
+
+pub fn write_set_with(output: &mut Output, mut parts: Vec<Vec<u8>>, der: bool) {
+	if der {
+		parts.sort_by_key(|p| read_identifier(&Input::new(p)).ok().map(|(t, _)| t));
+	}
+	parts.iter().for_each(|p| output.write(p));
+}
+
+pub fn set_order_with(last: &mut Option<Tag>, tag: Tag, der: bool) -> Result<()> {
+	if der && last.is_some_and(|l| l >= tag) {
+		return Err(Error::InvalidValue);
+	}
+	*last = Some(tag);
+	Ok(())
+}
+
+pub fn set_of_item_with<'i>(
+	input: &Input<'i>,
+	prev: &mut Option<&'i [u8]>,
+	der: bool,
+) -> Result<&'i [u8]> {
+	let item = raw_with(input, der)?;
+	if der && prev.is_some_and(|p| p > item) {
+		return Err(Error::InvalidValue);
+	}
+	*prev = Some(item);
+	Ok(item)
+}
+
+pub fn default_encoded_with(der: bool) -> Result<()> {
+	match der {
+		true => Err(Error::InvalidValue),
+		false => Ok(()),
+	}
+}
+
+macro_rules! rules {
+	($name:ident, $der:literal) => {
+		pub mod $name {
+			use super::{BitString, Kind, Tag};
+			use crate::{Input, Output, Result};
+
+			pub fn tlv<'i>(input: &Input<'i>, tag: Tag) -> Result<(bool, Input<'i>)> {
+				super::tlv_with(input, tag, $der)
+			}
+			pub fn any(input: &Input) -> Result<Vec<u8>> {
+				super::any_with(input, $der)
+			}
+			pub fn write_any(output: &mut Output, v: &[u8]) -> Result<()> {
+				super::write_any_with(output, v, $der)
+			}
+			pub fn boolean(input: &Input, constructed: bool) -> Result<bool> {
+				super::boolean_with(input, constructed, $der)
+			}
+			pub fn octets(input: &Input, constructed: bool) -> Result<Vec<u8>> {
+				super::octets_with(input, constructed, $der)
+			}
+			pub fn bit_string(input: &Input, constructed: bool) -> Result<BitString> {
+				super::bit_string_with(input, constructed, $der)
+			}
+			pub fn string(input: &Input, constructed: bool, kind: Kind) -> Result<String> {
+				super::string_with(input, constructed, kind, $der)
+			}
+			pub fn write_string(output: &mut Output, v: &str, kind: Kind) -> Result<()> {
+				super::write_string_with(output, v, kind, $der)
+			}
+			pub fn write_set(output: &mut Output, parts: Vec<Vec<u8>>) {
+				super::write_set_with(output, parts, $der)
+			}
+			pub fn write_set_of(output: &mut Output, parts: Vec<Vec<u8>>) {
+				super::write_set_of_with(output, parts, $der)
+			}
+			pub fn set_order(last: &mut Option<Tag>, tag: Tag) -> Result<()> {
+				super::set_order_with(last, tag, $der)
+			}
+			pub fn set_of_item<'i>(
+				input: &Input<'i>,
+				prev: &mut Option<&'i [u8]>,
+			) -> Result<&'i [u8]> {
+				super::set_of_item_with(input, prev, $der)
+			}
+			pub fn default_encoded() -> Result<()> {
+				super::default_encoded_with($der)
+			}
+		}
+	};
+}
+
+rules!(ber, false);
+rules!(der, true);
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn written(f: impl FnOnce(&mut Output)) -> Vec<u8> {
+		let mut out = Output::new();
+		f(&mut out);
+		out.into_inner()
+	}
+
+	#[test]
+	fn identifiers_use_the_high_tag_form_from_31() {
+		assert_eq!(identifier(Tag::universal(16), true), [0x30]);
+		assert_eq!(identifier(Tag::new(Class::Context, 3), true), [0xa3]);
+		assert_eq!(
+			identifier(Tag::new(Class::Application, 31), false),
+			[0x5f, 0x1f]
+		);
+		assert_eq!(
+			identifier(Tag::new(Class::Private, 201), false),
+			[0xdf, 0x81, 0x49]
+		);
+		let input = Input::new(&[0xdf, 0x81, 0x49]);
+		assert_eq!(
+			read_identifier(&input).unwrap(),
+			(Tag::new(Class::Private, 201), false)
+		);
+		assert!(read_identifier(&Input::new(&[0x1f, 0x80, 0x49])).is_err());
+		assert!(read_identifier(&Input::new(&[0x1f, 0x1e])).is_err());
+	}
+
+	#[test]
+	fn lengths_are_minimal_under_der_only() {
+		assert_eq!(written(|o| write_header(o, &[4], 0x7f)), [4, 0x7f]);
+		assert_eq!(written(|o| write_header(o, &[4], 0x80)), [4, 0x81, 0x80]);
+		assert_eq!(
+			written(|o| write_header(o, &[4], 0x1234)),
+			[4, 0x82, 0x12, 0x34]
+		);
+		assert_eq!(len_size(0x80), 2);
+		assert_eq!(len_size(0x1234), 3);
+		let long = [0x04, 0x81, 0x01, 0xaa];
+		assert_eq!(
+			tlv_with(&Input::new(&long), Tag::universal(4), false)
+				.unwrap()
+				.1
+				.rest(),
+			[0xaa]
+		);
+		assert!(tlv_with(&Input::new(&long), Tag::universal(4), true).is_err());
+		let padded = [0x04, 0x82, 0x00, 0x81, 0xaa];
+		assert!(tlv_with(&Input::new(&padded), Tag::universal(4), false).is_err());
+	}
+
+	#[test]
+	fn indefinite_lengths_are_ber_only_and_nest() {
+		let bytes = [
+			0x30, 0x80, 0x30, 0x80, 0x02, 0x01, 0x05, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0xff,
+		];
+		let input = Input::new(&bytes);
+		let (constructed, content) = tlv_with(&input, Tag::universal(16), false).unwrap();
+		assert!(constructed);
+		assert_eq!(content.rest(), &bytes[2..11]);
+		assert_eq!(input.rest(), [0xff]);
+		assert!(tlv_with(&Input::new(&bytes), Tag::universal(16), true).is_err());
+		assert!(
+			tlv_with(
+				&Input::new(&[0x04, 0x80, 0x00, 0x00]),
+				Tag::universal(4),
+				false
+			)
+			.is_err()
+		);
+	}
+
+	#[test]
+	fn integers_are_minimal_twos_complement() {
+		for (v, bytes) in [
+			(0i128, &[0x00][..]),
+			(127, &[0x7f]),
+			(128, &[0x00, 0x80]),
+			(-128, &[0x80]),
+			(-129, &[0xff, 0x7f]),
+			(
+				u64::MAX as i128,
+				&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+			),
+		] {
+			assert_eq!(written(|o| write_integer(o, v)), bytes, "{v}");
+			assert_eq!(integer_size(v), bytes.len(), "{v}");
+			assert_eq!(integer(&Input::new(bytes), false).unwrap(), v);
+		}
+		assert!(integer(&Input::new(&[0x00, 0x7f]), false).is_err());
+		assert!(integer(&Input::new(&[0xff, 0x80]), false).is_err());
+		assert!(integer(&Input::new(&[]), false).is_err());
+	}
+
+	#[test]
+	fn constructed_strings_are_ber_only() {
+		let bytes = [
+			0x04, 0x02, 0x61, 0x62, 0x24, 0x80, 0x04, 0x01, 0x63, 0x00, 0x00,
+		];
+		assert_eq!(
+			octets_with(&Input::new(&bytes), true, false).unwrap(),
+			b"abc"
+		);
+		assert!(octets_with(&Input::new(&bytes), true, true).is_err());
+		let bits = [0x03, 0x02, 0x00, 0xf0, 0x03, 0x02, 0x04, 0xa0];
+		let v = bit_string_with(&Input::new(&bits), true, false).unwrap();
+		assert_eq!((v.bytes(), v.unused(), v.len()), (&[0xf0, 0xa0][..], 4, 12));
+		let early = [0x03, 0x02, 0x04, 0xf0, 0x03, 0x02, 0x00, 0xa0];
+		assert!(bit_string_with(&Input::new(&early), true, false).is_err());
+	}
+
+	#[test]
+	fn unused_bits_are_zero_under_der() {
+		assert!(bit_string_with(&Input::new(&[0x04, 0xf1]), false, true).is_err());
+		let v = bit_string_with(&Input::new(&[0x04, 0xf1]), false, false).unwrap();
+		assert_eq!(v, BitString::new(vec![0xf0], 4).unwrap());
+		assert!(bit_string_with(&Input::new(&[0x01]), false, false).is_err());
+		assert_eq!(
+			BitString::from_bits(&[true, false, true]),
+			BitString::new(vec![0xa0], 5).unwrap()
+		);
+	}
+
+	#[test]
+	fn object_identifiers_are_dotted() {
+		let rsa = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+		assert_eq!(
+			oid(&Input::new(&rsa), false).unwrap(),
+			"1.2.840.113549.1.1.11"
+		);
+		assert_eq!(
+			written(|o| write_oid(o, "1.2.840.113549.1.1.11").unwrap()),
+			rsa
+		);
+		assert_eq!(oid_size("1.2.840.113549.1.1.11"), rsa.len());
+		assert_eq!(
+			oid(&Input::new(&[0x88, 0x37, 0x03]), false).unwrap(),
+			"2.999.3"
+		);
+		assert_eq!(
+			written(|o| write_oid(o, "2.999.3").unwrap()),
+			[0x88, 0x37, 0x03]
+		);
+		for bad in ["1", "3.1", "1.40", "1.02", "1..2", "1.2.x"] {
+			assert!(write_oid(&mut Output::new(), bad).is_err(), "{bad}");
+		}
+		assert!(oid(&Input::new(&[0x2a, 0x80, 0x01]), false).is_err());
+		assert!(oid(&Input::new(&[0x2a, 0x86]), false).is_err());
+		assert_eq!(
+			relative_oid(&Input::new(&[0x08, 0x81, 0x00]), false).unwrap(),
+			"8.128"
+		);
+	}
+
+	#[test]
+	fn strings_keep_to_their_alphabets() {
+		let ok = |s: &str, kind| write_string_with(&mut Output::new(), s, kind, true).is_ok();
+		assert!(ok("Example Co. (1)", Kind::Printable));
+		assert!(!ok("a@b", Kind::Printable));
+		assert!(ok("a@b", Kind::Ia5));
+		assert!(!ok("12a", Kind::Numeric));
+		assert_eq!(
+			written(|o| write_string_with(o, "hé", Kind::Bmp, true).unwrap()),
+			[0, 0x68, 0, 0xe9]
+		);
+		assert_eq!(
+			string_with(&Input::new(&[0, 0x68, 0, 0xe9]), false, Kind::Bmp, true).unwrap(),
+			"hé"
+		);
+		assert_eq!(string_size("hé", Kind::Universal), 8);
+		assert!(string_with(&Input::new(&[0xd8, 0x00]), false, Kind::Bmp, true).is_err());
+	}
+
+	#[test]
+	fn times_are_canonical_under_der() {
+		assert!(utc_time("250102030405Z", true));
+		assert!(!utc_time("2501020304Z", true));
+		assert!(utc_time("2501020304Z", false));
+		assert!(utc_time("250102030405+0130", false));
+		assert!(!utc_time("250102030405+0130", true));
+		assert!(!utc_time("251302030405Z", false));
+		assert!(generalized_time("20250102030405Z", true));
+		assert!(generalized_time("20250102030405.25Z", true));
+		assert!(!generalized_time("20250102030405.250Z", true));
+		assert!(!generalized_time("20250102030405,25Z", true));
+		assert!(generalized_time("20250102030405,250Z", false));
+		assert!(generalized_time("2025010203", false));
+		assert!(generalized_time("2025010203-05", false));
+		assert!(!generalized_time("20250102030405", true));
+	}
+
+	#[test]
+	fn der_orders_sets_and_set_ofs() {
+		let parts = vec![vec![0x81, 0x00], vec![0x02, 0x01, 0x05], vec![0x80, 0x00]];
+		assert_eq!(
+			written(|o| write_set_with(o, parts.clone(), true)),
+			[0x02, 0x01, 0x05, 0x80, 0x00, 0x81, 0x00]
+		);
+		assert_eq!(
+			written(|o| write_set_with(o, parts, false)),
+			[0x81, 0x00, 0x02, 0x01, 0x05, 0x80, 0x00]
+		);
+		let parts = vec![vec![0x04, 0x01, 0x02], vec![0x04, 0x01, 0x01]];
+		assert_eq!(
+			written(|o| write_set_of_with(o, parts, true)),
+			[0x04, 0x01, 0x01, 0x04, 0x01, 0x02]
+		);
+		let mut last = None;
+		set_order_with(&mut last, Tag::universal(2), true).unwrap();
+		assert!(set_order_with(&mut last, Tag::universal(2), true).is_err());
+		let bytes = [0x04, 0x01, 0x02, 0x04, 0x01, 0x01];
+		let input = Input::new(&bytes);
+		let mut prev = None;
+		set_of_item_with(&input, &mut prev, true).unwrap();
+		assert!(set_of_item_with(&input, &mut prev, true).is_err());
+	}
+
+	#[test]
+	fn any_keeps_one_whole_element() {
+		let bytes = [0x30, 0x03, 0x02, 0x01, 0x05, 0xff];
+		let input = Input::new(&bytes);
+		assert_eq!(any_with(&input, true).unwrap(), &bytes[..5]);
+		assert!(write_any_with(&mut Output::new(), &bytes, true).is_err());
+		assert!(write_any_with(&mut Output::new(), &[0x30, 0x03, 0x02, 0x81, 0x01], true).is_err());
+		assert!(write_any_with(&mut Output::new(), &bytes[..5], true).is_ok());
+	}
+}
