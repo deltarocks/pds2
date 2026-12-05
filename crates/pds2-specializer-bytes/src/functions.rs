@@ -36,10 +36,11 @@ impl Function for Deserialized {
 			e => cx.operand(e.clone())?,
 		};
 		let bytes = match bytes {
-			Expr::Const(Value::Bytes(b))
-			| Expr::Construct(_, Construction::Literal(Value::Bytes(b))) => b,
-			Expr::Const(Value::String(s))
-			| Expr::Construct(_, Construction::Literal(Value::String(s))) => s.into_bytes(),
+			Expr::Const(v) | Expr::Construct(_, Construction::Literal(v))
+				if let Some(b) = v.bytes() =>
+			{
+				b
+			}
 			e => bail!("deserialized(...) takes bytes, got {}", describe(&e)),
 		};
 		let enc = Encoding::new(cx);

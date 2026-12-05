@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use crate::{
 	ast::{
-		BaseFieldRef, Block, FieldRef, FieldRefSegment, Ident, Item, ItemArgs, ParseValue,
+		BaseFieldRef, Block, FieldRef, FieldRefSegment, Ident, Item, ItemArgs, ParseValue, Path,
 		Statement, Value,
 	},
 	hir::{
 		BodyDecl, BodyField, BodyItemDecl, Expr, Function, NamespaceItem, NativeType, Reference,
 		ReferenceKind, Value as HirValue,
 	},
-	specializer::Registry,
+	specializer::{Registry, expr::CONCAT},
 };
 
 use super::{IdGenerator, Namespace, Type, TypeKind};
@@ -62,12 +62,22 @@ fn const_value(value: Value) -> Result<HirValue> {
 		Value::Int(i) => HirValue::Number(i),
 		Value::Float(f) => HirValue::Float(f),
 		Value::Bytes(b) => HirValue::Bytes(b),
+		Value::Bits(b) => HirValue::Bits(b),
+		Value::Nibbles(n) => HirValue::Nibbles(n),
+		Value::HexBytes(b) => HirValue::Bytes(b),
 		Value::String { string, .. } => HirValue::String(string),
 		Value::Item(item) => match item.simple_name().as_ref().map(Ident::as_str) {
 			Some("true") => HirValue::Bool(true),
 			Some("false") => HirValue::Bool(false),
 			_ => bail!("expected a constant, got {item:?}"),
 		},
+		Value::Concat(items) => {
+			let items = items
+				.into_iter()
+				.map(const_value)
+				.collect::<Result<Vec<_>>>()?;
+			HirValue::concat(&items).ok_or_else(|| anyhow!("`..` joins strings, got {items:?}"))?
+		}
 		other => bail!("expected a constant, got {other:?}"),
 	})
 }
@@ -91,6 +101,23 @@ pub fn arg_value(value: Value) -> Result<Expr> {
 			Expr::Binary(op, Box::new(arg_value(*a)?), Box::new(arg_value(*b)?))
 		}
 		Value::List(items) => Expr::List(items.into_iter().map(arg_value).collect::<Result<_>>()?),
+		Value::Concat(items) => {
+			let items = items
+				.into_iter()
+				.map(arg_value)
+				.collect::<Result<Vec<_>>>()?;
+			let constants = items
+				.iter()
+				.map(|e| match e {
+					Expr::Const(v) => Some(v.clone()),
+					_ => None,
+				})
+				.collect::<Option<Vec<_>>>();
+			match constants.and_then(|c| HirValue::concat(&c)) {
+				Some(v) => Expr::Const(v),
+				None => Expr::Call(Path::new_simple(Ident::new(CONCAT)), items),
+			}
+		}
 		Value::Record(fields) => record(fields)?,
 		Value::Item(item) if item.block.is_empty() && !item.args.is_empty() => {
 			let operand = match item.args.positional_count() {

@@ -45,9 +45,13 @@ rule value() -> Value
 	= s:string_block() { Value::String { is_block: true, string: s } }
 	/ s:string_singleline() { Value::String { is_block: false, string: s } }
 	/ "b\"" b:byteChar()* "\"" _ { Value::Bytes(b.concat()) }
-	/ "0x" i:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) { Value::Int(i128::from_str_radix(i, 16).unwrap()) }
+	/ "'b" b:$(['0' | '1']+) { Value::Bits(b.bytes().map(|c| c == b'1').collect()) }
+	/ "'h" h:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) { Value::Nibbles(nibbles(h)) }
+	/ "'x" h:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) {? hex_bytes(h) }
+	/ s:$("-"?) "0x" i:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) {? int(s, i, 16) }
+	/ s:$("-"?) "0b" i:$(['0' | '1']+) {? int(s, i, 2) }
 	/ f:float() { Value::Float(Float(f)) }
-	/ i:$("-"? ['0'..='9']+) { Value::Int(i.parse().unwrap()) }
+	/ i:$("-"? ['0'..='9']+) {? int("", i, 10) }
 	/ "[" _ items:(e:expr() _ {e}) ** ("," _) ("," _)? "]" _ { Value::List(items) }
 	/ "(" _ fields:recordField() ** ("," _) ("," _)? ")" _ {?
 		let mut seen = BTreeSet::new();
@@ -99,6 +103,8 @@ rule itemArg() -> (Option<Ident>, Value)
 pub rule expr_root() -> Value
 	= _ e:expr() _ { e }
 rule expr() -> Value = precedence!{
+	x:(@) _ ".." !("/" !"/") _ y:@ { concat(x, y) }
+	--
 	x:(@) _ "+" _ y:@ { Value::Binary(BinOp::Add, Box::new(x), Box::new(y)) }
 	x:(@) _ "-" _ y:@ { Value::Binary(BinOp::Sub, Box::new(x), Box::new(y)) }
 	--
@@ -159,7 +165,10 @@ rule baseIdent() -> Ident
 	= quiet! { chars:$(['0'..='9' | 'a'..='z' | 'A'..='Z' | '_']+) _ { Ident(chars.into())} }
 	/ expected!("identifier")
 
-rule _ = quiet! { (whitespace() / eol())* }
+rule _ = quiet! { (whitespace() / eol() / comment())* }
+
+rule comment()
+	= "//" (!eolChar() [_])*
 
 rule whitespace()
 	= [' ' | '\t']
@@ -169,6 +178,36 @@ rule eol()
 	= "\n"
 	/ "\r\n"
 }
+}
+
+fn concat(x: Value, y: Value) -> Value {
+	let items = |v: Value| match v {
+		Value::Concat(items) => items,
+		v => vec![v],
+	};
+	let mut out = items(x);
+	out.extend(items(y));
+	Value::Concat(out)
+}
+
+fn nibbles(digits: &str) -> Vec<u8> {
+	digits
+		.chars()
+		.filter_map(|c| c.to_digit(16))
+		.map(|d| d as u8)
+		.collect()
+}
+
+fn hex_bytes(digits: &str) -> Result<Value, &'static str> {
+	crate::bitstring::pack(&crate::bitstring::unpack(&nibbles(digits), 4), 8)
+		.map(Value::HexBytes)
+		.ok_or("an even number of hex digits")
+}
+
+fn int(sign: &str, digits: &str, radix: u32) -> Result<Value, &'static str> {
+	i128::from_str_radix(&format!("{sign}{digits}"), radix)
+		.map(Value::Int)
+		.or(Err("an integer that fits in 128 bits"))
 }
 
 pub fn parse(input: &str) -> Result<Block, ParseError<LineCol>> {

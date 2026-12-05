@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod bitstring;
 pub mod dedup;
 pub mod definition;
 pub mod format;

@@ -132,7 +132,36 @@ pub enum Value {
 	Bool(bool),
 	String(String),
 	Bytes(Vec<u8>),
+	Bits(Vec<bool>),
+	Nibbles(Vec<u8>),
 	UnionDescriminator(Ident),
+}
+impl Value {
+	pub fn bits(&self) -> Option<Vec<bool>> {
+		match self {
+			Value::Bits(b) => Some(b.clone()),
+			Value::Nibbles(n) => Some(crate::bitstring::unpack(n, 4)),
+			Value::Bytes(b) => Some(crate::bitstring::unpack(b, 8)),
+			_ => None,
+		}
+	}
+
+	pub fn concat(items: &[Value]) -> Option<Value> {
+		use crate::bitstring::{Joined, Piece, join};
+		let pieces = items
+			.iter()
+			.map(|v| match v {
+				Value::String(s) => Some(Piece::Text(s.clone())),
+				v => v.bits().map(Piece::Bits),
+			})
+			.collect::<Option<Vec<_>>>()?;
+		Some(match join(pieces) {
+			Joined::Text(s) => Value::String(s),
+			Joined::Bytes(b) => Value::Bytes(b),
+			Joined::Nibbles(n) => Value::Nibbles(n),
+			Joined::Bits(b) => Value::Bits(b),
+		})
+	}
 }
 impl Traverse for Value {
 	fn traverse(

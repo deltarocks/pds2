@@ -41,6 +41,8 @@ impl Value {
 			hir::Value::Number(n) => Self::Signed(*n),
 			hir::Value::Float(f) => Self::Float(f.0),
 			hir::Value::Bytes(b) => Self::Bytes(b.clone()),
+			hir::Value::Bits(b) => Self::Bits(b.clone()),
+			hir::Value::Nibbles(n) => Self::Nibbles(n.clone()),
 			hir::Value::Bool(b) => Self::Bool(*b),
 			hir::Value::String(s) => Self::String(s.clone()),
 			hir::Value::UnionDescriminator(ident) => Self::UnionDescriminator(ident.clone()),

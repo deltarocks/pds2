@@ -406,3 +406,66 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 		"root::p3::New(d: -0.0)\n"
 	);
 }
+
+#[test]
+fn aligned_bit_and_nibble_strings_are_bytes() {
+	for literal in ["'x020708", "'h020708", "'b000000100000011100001000"] {
+		constant(&format!(
+			"def(c) => const(value: Counted(deserialized({literal})));"
+		))
+		.unwrap();
+	}
+	for literal in ["'h0", "'b0000001"] {
+		let e = err(&format!(
+			"def(c) => const(value: Counted(deserialized({literal})));"
+		));
+		assert!(e.contains("takes bytes"), "{e}");
+	}
+	let schema = format!("{DECL} @scalar bytes @encoding raw def_native(raw);");
+	let reg = pds2::registry();
+	for literal in ["'x0a0b", "'h0a0b", "'b0000101000001011", "b\"\\x0a\\x0b\""] {
+		let bytes = pds2_cli::encode(&schema, Some("raw"), literal, &reg).unwrap();
+		assert_eq!(bytes, [0x0a, 0x0b], "{literal}");
+	}
+	let e = pds2_cli::encode(&schema, Some("raw"), "'h0a0", &reg).unwrap_err();
+	assert!(format!("{e:#}").contains("can't be written as"), "{e:#}");
+}
+
+#[test]
+fn strings_join_and_promote() {
+	let schema =
+		format!("{DECL} @scalar bytes @encoding raw def_native(raw); fn(pad, x) => x .. 'x08;");
+	let reg = pds2::registry();
+	let encode = |ty: &str, value: &str| pds2_cli::encode(&schema, Some(ty), value, &reg);
+	for (value, bytes) in [
+		("\"ab\"", vec![0x61, 0x62]),
+		("\"ab\" .. 'x00", vec![0x61, 0x62, 0]),
+		("'b101 .. 'b00001", vec![0xa1]),
+		("'h0 .. 'b1 .. 'b111", vec![0x0f]),
+		("'x01 .. 'h2 .. 'h3", vec![0x01, 0x23]),
+	] {
+		assert_eq!(encode("raw", value).unwrap(), bytes, "{value}");
+	}
+	assert_eq!(encode("text", "\"a\" .. \"b\"").unwrap(), b"ab");
+	for (ty, value, message) in [
+		("text", "'x6162", "can't be written as"),
+		("text", "\"a\" .. 'x62", "can't be written as"),
+		("raw", "'b101 .. 'b1", "can't be written as"),
+		("raw", "\"a\" .. 1", "`..` joins strings"),
+	] {
+		let e = format!("{:#}", encode(ty, value).unwrap_err());
+		assert!(e.contains(message), "{value}: {e}");
+	}
+	let mut defs = schema.clone();
+	for (name, input) in [
+		("folded", "'x02 .. 'h0708"),
+		("elaborated", "serialized(u8(2)) .. 'x0708"),
+		("inlined", "pad('x0207)"),
+	] {
+		defs.push_str(&format!(
+			" def({name}) => const(value: Counted(deserialized({input})));"
+		));
+	}
+	let ast = pds2_core::ast::parse(&defs).unwrap();
+	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
+}

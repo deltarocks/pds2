@@ -548,6 +548,9 @@ impl Registry {
 		insert(&mut self.functions, "function", name, Box::new(function));
 	}
 	pub fn function(&self, name: &str) -> Option<&dyn Function> {
+		if name == expr::CONCAT {
+			return Some(&expr::Concat);
+		}
 		self.functions.get(name).map(|b| b.as_ref())
 	}
 	pub fn register_definition(&mut self, name: &str, definition: impl Definition + 'static) {

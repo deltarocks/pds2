@@ -65,6 +65,7 @@ def_native(optional) {
 	type(Value);
 	argument(present);
 	argument(absent);
+	argument(lh);
 	body;
 };
 
@@ -73,11 +74,13 @@ def_native(repeated) {
 	type(Value);
 	argument(more);
 	argument(end);
+	argument(lh);
 	body;
 };
 
 @specializer choice
 def_native(choice) {
+	argument(lh);
 	body {
 		item(variant) {
 			argument(bits);
@@ -89,6 +92,7 @@ def_native(choice) {
 @specializer fixed
 def_native(fixed) {
 	argument(bits);
+	argument(lh);
 	body;
 };
 
@@ -115,11 +119,11 @@ def(bit) => flag(size: 1);
 
 def(lh) {
 	type(Value);
-} => optional(present: "H", absent: "L") => Value;
+} => optional(present: 'b1, absent: 'b0, lh: true) => Value;
 
-def(lhFlag) => choice {
-	variant(L, bits: "L");
-	variant(H, bits: "H");
+def(lhFlag) => choice(lh: true) {
+	variant(L, bits: 'b0);
+	variant(H, bits: 'b1);
 };
 
 namespace(rr) {
@@ -149,19 +153,39 @@ namespace(rr) {
 
 def(Synthetic) => padded => container {
 	field(kind) => choice {
-		variant(small, bits: "0") => uint8(size: 3);
-		variant(large, bits: "10") => uint16(size: 12);
-		variant(none, bits: "11");
+		variant(small, bits: 'b0) => uint8(size: 3);
+		variant(large, bits: 'b10) => uint16(size: 12);
+		variant(none, bits: 'b11);
 	};
-	field(header) => fixed(bits: "101");
+	field(header) => fixed(bits: 'b101);
 	field(n) => uint8(size: 2);
 	field(items) => array(count: ../n) => uint8(size: 4);
 	field(reserved) => spare(size: 2);
-	field(deltas) => repeated(more: "1", end: "0") => int8(size: 5);
+	field(deltas) => repeated(more: 'b1, end: 'b0) => int8(size: 5);
 	field(flag) => bit;
 };
 
-def(si3_fixture) => const(value: rr::Si3RestOctets(deserialized_bits(b"\x8a\x5f\x63\xab")));
+def(si3_fixture) => const(value: rr::Si3RestOctets(deserialized_bits(
+	'b1 // selection_parameter: H, present
+	.. (
+		'b0 // cbq: 0
+		.. 'b001010 // cell_reselect_offset: 10
+		.. 'b010 // temporary_offset: 2
+		.. 'b11111 // penalty_time: 31
+	)
+	.. 'b0 // power_offset: L, absent
+	.. 'b1 // si2ter_indicator: H
+	.. 'b1 // early_classmark_sending_control: L
+	.. 'b0 // scheduling_where: L, absent
+	.. 'b0 // gprs_indicator: H, present
+	.. (
+		'b011 // ra_colour: 3
+		.. 'b1 // si13_position: 1
+	)
+	.. 'b0 // early_classmark_sending_restriction_3g: L
+	.. 'b1 // si2quater_position: L, absent
+	.. 'b01011 // spare padding
+)));
 
 def(synthetic_fixture) => const(value: Synthetic((
 	kind: (large: 0xabc),
