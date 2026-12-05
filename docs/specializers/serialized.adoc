@@ -30,6 +30,9 @@ rejects a native whose encoder writes bits. `@encoding` picks another encoder
 for a specialized native too, so one specializer's generated code can be shared
 by several wire formats: `@specializer container @encoding bits_container`
 generates a `container` and encodes it as bits at compile time.
+The encoding also decides whether a native's generated code reads bytes or bits,
+see xref:csn1.adoc#_bits_inside_bytes[Bits inside bytes]; `serialized` crosses
+into bits only through a crossing native.
 
 Scalars choose one of the encodings `pds2-specializer-bytes` registers:
 

@@ -26,6 +26,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<JavaScript>("const", Const);
 	reg.register_value("const", Const);
 	register_encoder(reg, "const", Const);
+	reg.set_domain("const", pds2_core::specializer::Domain::Inherit);
 	register_terminated(reg, "terminated");
 }
 

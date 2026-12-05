@@ -1,9 +1,10 @@
 use genco::lang::Rust;
-use pds2_core::specializer::{Facets, Registry};
+use pds2_core::specializer::{Domain, Facets, Registry, Wire};
 use pds2_specializer_protodef::Array;
 use pds2_specializer_protodef::container::Container;
 
 mod choice;
+mod cross;
 mod natives;
 mod pattern;
 pub mod wire;
@@ -56,6 +57,32 @@ fn register_facets(reg: &mut Facets) {
 
 	register_encoder(reg, "bits_container", wire::Container);
 	register_encoder(reg, "bits_array", wire::Array);
+
+	reg.register_asthir("bits", cross::Bits);
+	reg.register_layout("bits", cross::Bits);
+	reg.register_codegen::<Rust>("bits", cross::Bits);
+	reg.register_value("bits", cross::Bits);
+	pds2_specializer_bytes::register_encoder(reg, "bits", cross::Bits);
+	reg.set_domain(
+		"bits",
+		Domain::Cross {
+			outer: Wire::Bytes,
+			inner: Wire::Bits,
+		},
+	);
+
+	reg.register_asthir("octets", cross::Octets);
+	reg.register_layout("octets", cross::Octets);
+	reg.register_codegen::<Rust>("octets", cross::Octets);
+	reg.register_value("octets", cross::Octets);
+	register_encoder(reg, "octets", cross::Octets);
+	reg.set_domain(
+		"octets",
+		Domain::Cross {
+			outer: Wire::Bits,
+			inner: Wire::Bytes,
+		},
+	);
 }
 
 pub fn register(reg: &mut Registry) {

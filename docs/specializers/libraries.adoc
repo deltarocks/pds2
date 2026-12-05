@@ -9,7 +9,7 @@ syntax and encoders into a `Registry` by name:
 | Crate | Provides
 
 | `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, and the `serialized`, `deserialized` functions
-| `pds2-specializer-csn1` | the bit `Encoder`, `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, encodings `bits_container`, `bits_array`, and the `serialized_bits`, `deserialized_bits` functions
+| `pds2-specializer-csn1` | the bit `Encoder`, `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, encodings `bits_container`, `bits_array`, and the `serialized_bits`, `deserialized_bits` functions
 | `pds2-specializer-generic` | `const`, `terminated`
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
@@ -61,7 +61,7 @@ do. Items of a prelude that the schema doesn't reach are left out.
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
 | `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`
 | `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`
-| `specializer:csn1` | bit `container` and `array`, `flag` and `uint8` to `int64`, `optional`, `repeated`, `choice`, `fixed`, `spare`, `padded`, `padded_to`
+| `specializer:csn1` | bit `container` and `array`, `flag` and `uint8` to `int64`, `optional`, `repeated`, `choice`, `fixed`, `spare`, `padded`, `padded_to`, the crossings `bits`, `bits_to`, `octets`
 | `specializer:bifrostlink` | `resource`, `pipe`, `result`
 | `specializer:asn1_der`, `specializer:asn1_ber` | the ASN.1 natives, see xref:asn1.adoc[ASN.1]
 |===

@@ -23,6 +23,10 @@ pub trait Encoder {
 }
 
 pub fn register_encoder(reg: &mut Facets, name: &str, encoder: impl Encoder + 'static) {
+	reg.set_domain(
+		name,
+		pds2_core::specializer::Domain::On(pds2_core::specializer::Wire::Bits),
+	);
 	reg.register_encoder::<dyn Encoder>(name, Box::new(encoder));
 }
 

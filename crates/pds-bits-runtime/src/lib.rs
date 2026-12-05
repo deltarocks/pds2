@@ -1,5 +1,6 @@
 use std::cell::Cell;
 
+pub mod cross;
 pub mod csn1;
 pub mod natives;
 
@@ -91,6 +92,10 @@ impl<'i> Input<'i> {
 	pub fn rest(&self) -> Input<'i> {
 		let n = self.remaining();
 		self.take(n).expect("the remaining bits are there")
+	}
+	pub fn aligned(&self) -> Option<&'i [u8]> {
+		let at = self.position();
+		(at % 8 == 0).then(|| &self.data[at / 8..self.end / 8])
 	}
 }
 

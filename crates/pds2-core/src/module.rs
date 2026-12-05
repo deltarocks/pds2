@@ -464,6 +464,15 @@ mod tests {
 	}
 
 	#[test]
+	fn renamed_imports_format_back() {
+		let text = "import(\"./a.pds\", x, ns::y as z);\n";
+		let formatted = crate::ast::format(&crate::ast::parse(text).unwrap());
+		assert!(formatted.contains("ns::y as z"), "{formatted}");
+		let again = crate::ast::format(&crate::ast::parse(&formatted).unwrap());
+		assert_eq!(formatted, again);
+	}
+
+	#[test]
 	fn diamonds_load_once_and_cycles_terminate() {
 		let sources = load(&[
 			(

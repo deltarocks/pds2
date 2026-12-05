@@ -140,3 +140,22 @@ def_native(padded_to) {
 	argument(octets);
 	body;
 };
+
+@specializer bits
+def_native(bits) {
+	type(Value);
+	body;
+};
+
+@specializer bits
+def_native(bits_to) {
+	type(Value);
+	argument(octets);
+	body;
+};
+
+@specializer octets
+def_native(octets) {
+	type(Value);
+	body;
+};

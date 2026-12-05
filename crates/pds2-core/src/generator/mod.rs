@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::PathBuf};
 use crate::mir;
 use crate::specializer::Registry;
 
-mod boxing;
+pub(crate) mod boxing;
 pub mod common;
 mod imports;
 pub mod layout;

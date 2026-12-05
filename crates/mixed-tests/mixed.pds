@@ -1,0 +1,47 @@
+import("specializer:bytes", u8, u16);
+import("specializer:protobuf", bytes);
+import("specializer:protodef", container);
+import("specializer:csn1", container as bits_container, uint8, flag, optional, padded_to, bits, bits_to, octets);
+import("specializer:generic", const);
+
+def(RestOctets) => padded_to(octets: 4) => bits_container {
+	field(present) => optional(present: 'b1, absent: 'b0) => uint8(size: 3);
+	field(word) => octets => u16;
+	field(tail) => flag(size: 1);
+};
+
+def(Frame) => container {
+	field(kind) => u8;
+	field(rest) => bits_to(octets: 4) => RestOctets;
+	field(packed) => bits => bits_container {
+		field(a) => uint8(size: 3);
+		field(b) => octets => u16;
+	};
+	field(trailer) => u16;
+};
+
+fn(frame, kind) => Frame((
+	kind: kind,
+	rest: (present: 5, word: 0xbeef, tail: true),
+	packed: (a: 5, b: 0x1234),
+	trailer: 0xcafe,
+));
+
+def(frame_value) => const(value: frame(7));
+
+def(frame_bytes) => const(value: bytes(serialized(frame(7))));
+
+def(frame_roundtrip) => const(value: Frame(deserialized(serialized(frame(7)))));
+
+import("./extra.pds", Holder);
+
+namespace(ns) {
+	def(Foo) => container {
+		field(a) => u8;
+	};
+};
+
+def(Both) => container {
+	field(mine) => ns::Foo;
+	field(theirs) => Holder;
+};

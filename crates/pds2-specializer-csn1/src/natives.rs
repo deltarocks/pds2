@@ -18,7 +18,7 @@ use crate::pattern::{literal, pattern_arg, prefix_free, size_arg};
 use crate::wire::{Encoder, Encoding, Input, Output, choose, read, skip};
 
 pub fn runtime(item: &str) -> rust::Tokens {
-	quote!($(rust::import("crate::pds::csn1", item)))
+	quote!($(rust::import("crate::pds::bits::csn1", item)))
 }
 
 pub fn invalid() -> rust::Tokens {

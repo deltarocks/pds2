@@ -3,9 +3,10 @@
 
 `pds2-specializer-csn1` describes CSN.1 (3GPP TS 24.007 Annex B), the bit-level
 notation of GSM/GPRS messages such as the rest octets of TS 44.018. Its
-generated code runs on `pds-bits-runtime`: a crate wires it as `pub mod pds {
-pub use pds_bits_runtime::*; }`. There `Input`, `Output`, `size_of` and the
-`needed` shortfall hint count bits, reads and writes are MSB first, and
+generated code runs on `pds-bits-runtime` next to `pds-bytes-runtime`: a crate
+wires both as `pub mod pds { pub use pds_bytes_runtime::*; pub use
+pds_bits_runtime as bits; }`, and bit types use `crate::pds::bits`. There
+`Input`, `Output`, `size_of` and the `needed` shortfall hint count bits, reads and writes are MSB first, and
 `Output::into_inner` fills the last octet with zeros. Only Rust is generated.
 
 Bit patterns are bit strings like `'b01`; nibble and byte strings (`'h2`,
@@ -50,3 +51,43 @@ def(Si3RestOctets) => padded_to(octets: 4) => container {
 
 `specializer:csn1` declares every CSN.1 native; `crates/csn1-tests` holds the SI 3
 rest octets of TS 44.018; `just csn1` generates its code.
+
+== Bits inside bytes
+
+A type reads and writes either bits or bytes, by the encoding of its native:
+the natives of `specializer:csn1` write bits, those of the byte libraries
+bytes, `const` and aliases what their value writes, and `void` both. A type
+holds only types of its own kind, except through the crossings
+`specializer:csn1` declares:
+
+[cols="1,1,3"]
+|===
+| Native | Holds | Wire
+
+| `bits => T` | bits in bytes | `T`, then zeros up to the next octet; reading takes the octets `T` reached, so a `padded` inside takes all the rest: use `bits_to` or `padded_to` there
+| `bits_to(octets: n) => T` | bits in bytes | `T` in exactly `n` octets, zero filled; `T` reads only those
+| `octets => T` | bytes in bits | the octets of `T` at any bit position; reading realigns them when the position isn't a multiple of 8
+|===
+
+A field of the other kind without a crossing fails to compile and names the
+crossing to put before it. `size_of` and the `needed` hint convert between the
+units at a crossing, and `serialized`, `deserialized` and their bit counterparts
+cross the same way at compile time.
+
+[source,pds]
+----
+import("specializer:bytes", u8, u16);
+import("specializer:protodef", container);
+import("specializer:csn1", container as bits_container, uint8, bits, octets);
+
+def(Frame) => container {
+    field(kind) => u8;
+    field(packed) => bits => bits_container {
+        field(a) => uint8(size: 3);
+        field(b) => octets => u16;
+    };
+};
+----
+
+`crates/mixed-tests` mixes both kinds in one message; `just mixed` generates its
+code.

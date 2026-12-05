@@ -19,7 +19,7 @@ use super::recursion;
 use super::split::{Layout, Split};
 use super::views;
 use crate::specializer::expr::Elaborator;
-use crate::specializer::{LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar};
+use crate::specializer::{LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, Wire};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::Rust;
 
@@ -277,8 +277,11 @@ impl<'a> RustMeta<'a> {
 		self.inlining.borrow_mut().remove(&type_id);
 		ty
 	}
-	fn io(&self, _type_id: TypeId) -> (rust::Import, rust::Import, rust::Import) {
-		crate::specializer::pds_io()
+	fn wire(&self, type_id: TypeId) -> Wire {
+		crate::mir::domain::wire(self.types, self.reg, type_id).unwrap_or(Wire::Bytes)
+	}
+	fn io(&self, type_id: TypeId) -> (rust::Import, rust::Import, rust::Import) {
+		crate::specializer::io(self.wire(type_id))
 	}
 	fn name_str(&self, type_id: TypeId) -> String {
 		assert!(type_id.is_valid());
@@ -1347,6 +1350,7 @@ fn emit(
 						type_name: meta.nominal_name(*id),
 						declared: &declared,
 						move_only: meta.move_only.contains(id),
+						wire: meta.wire(*id),
 					};
 					let into_view = || -> Result<Tokens> {
 						codegen

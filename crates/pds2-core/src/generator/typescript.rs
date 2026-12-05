@@ -539,6 +539,14 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 							.find(|(_, v)| v.as_str() == n)
 							.map(|(k, _)| *k)
 					};
+					if crate::mir::domain::wire(input, reg, *id)
+						== Some(crate::specializer::Wire::Bits)
+					{
+						anyhow::bail!(
+							"{} reads and writes bits, TypeScript has no bits runtime",
+							input[*id].name.readable_name()
+						);
+					}
 					let Some(codegen) = reg.codegen_of::<JavaScript>(native) else {
 						anyhow::bail!("no typescript codegen for specializer {specializer:?}");
 					};
@@ -580,6 +588,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 							type_name: None,
 							declared: &Default::default(),
 							move_only: false,
+							wire: crate::specializer::Wire::Bytes,
 						})
 						.with_context(|| format!("typescript codegen for {:?}", ty.name))?
 				}
