@@ -15,7 +15,7 @@ use pds2_core::specializer::reflect::{
 };
 use pds2_core::specializer::{
 	AstHir, BoxCost, Embed, LowerCx, Members, Names, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	SlotVisitor, VALUE, ViewPolicy, byte_scalar, construct_vec, into_view_vec, list_value,
+	SlotVisitor, VALUE, ViewPolicy, Wire, byte_scalar, construct_vec, into_view_vec, list_value,
 	param_ty, pds_io, specialization_use, vec_of_value, view_vec, visit_fields,
 	visit_specialization,
 };
@@ -542,7 +542,10 @@ impl NativeCodegen<Rust> for Array {
 		};
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let min = Encoding::new(ctx.elab).min_size(value);
+		let min = match ctx.wire {
+			Wire::Bytes => Encoding::new(ctx.elab).min_size(value),
+			Wire::Bits => 0,
+		};
 		let expect = match min {
 			0 => None,
 			1 => Some(quote!(input.expect(count)?;)),

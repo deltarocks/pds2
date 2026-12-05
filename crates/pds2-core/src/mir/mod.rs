@@ -1,3 +1,4 @@
+pub mod domain;
 mod expr;
 mod from_hir;
 pub use expr::{Construction, Expr};

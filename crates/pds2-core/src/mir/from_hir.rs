@@ -228,5 +228,6 @@ pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut out = TypeMap(out.into_iter().collect());
 	super::pass::resolve_types(&mut out)?;
 	super::pass::elaborate(&mut out, reg)?;
+	super::domain::check(&out, reg)?;
 	Ok(out)
 }

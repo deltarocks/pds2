@@ -1,0 +1,12 @@
+import("specializer:bytes", u16);
+import("specializer:protodef", container);
+
+namespace(ns) {
+	def(Foo) => container {
+		field(b) => u16;
+	};
+};
+
+def(Holder) => container {
+	field(foo) => ns::Foo;
+};

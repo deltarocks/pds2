@@ -14,7 +14,7 @@ use pds2_core::specializer::eval::{Scope, Target, Val, const_eq};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::{
 	AstHir, BoxCost, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	SlotVisitor, ViewPolicy,
+	SlotVisitor, ViewPolicy, Wire,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
@@ -314,7 +314,10 @@ impl NativeCodegen<Rust> for Container {
 	}
 	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
 		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed container"))?;
-		let min = Encoding::new(ctx.elab).min_size(ctx.id);
+		let min = match ctx.wire {
+			Wire::Bytes => Encoding::new(ctx.elab).min_size(ctx.id),
+			Wire::Bits => 0,
+		};
 		let expect = (min > 0).then(|| quote!(input.expect($(min.to_string()))?;));
 		let names = ctx.names;
 		let (_, poutput, presult) = ctx.io();

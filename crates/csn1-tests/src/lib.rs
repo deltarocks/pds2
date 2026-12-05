@@ -12,10 +12,11 @@
 
 pub mod generated;
 pub mod pds {
-	pub use pds_bits_runtime::*;
+	pub use pds_bits_runtime as bits;
+	pub use pds_bytes_runtime::*;
 }
 pub mod pds_native {
-	pub use pds_bits_runtime::natives::pds_void;
+	pub use pds_bytes_runtime::natives::pds_void;
 }
 
 #[cfg(test)]
@@ -24,7 +25,8 @@ mod tests {
 	use crate::generated::{
 		LhFlag, si3_fixture, synthetic, synthetic_fixture, synthetic_roundtrip,
 	};
-	use crate::pds::{Error, Input, Output, Result};
+	use crate::pds::bits::{Input, Output};
+	use crate::pds::{Error, Result};
 
 	fn roundtrip<T: PartialEq + std::fmt::Debug>(
 		de: fn(&mut Input) -> Result<T>,

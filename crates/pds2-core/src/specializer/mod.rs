@@ -198,6 +198,8 @@ pub struct NativeCodegenCtx<'a, L: Lang> {
 	pub type_name: Option<&'a str>,
 	pub declared: &'a Cell<bool>,
 	pub move_only: bool,
+	/// the wire this native reads and writes, see [`Domain`]
+	pub wire: Wire,
 }
 
 pub struct LowerCx<'a, L: Lang> {
@@ -295,7 +297,7 @@ impl NativeCodegenCtx<'_, Rust> {
 		}
 	}
 	pub fn io(&self) -> (rust::Import, rust::Import, rust::Import) {
-		pds_io()
+		io(self.wire)
 	}
 	pub fn input(&self) -> rust::Tokens {
 		quote!($(self.io().0)$(self.lt()))
@@ -515,8 +517,24 @@ pub trait Function {
 	) -> Result<Option<mir::Expr>>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Wire {
+	Bytes,
+	Bits,
+}
+
+/// How a native's encoding relates to the wire: it reads and writes `Wire`
+/// itself, takes the wire of its `Value`, or holds a `Value` of the other wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Domain {
+	On(Wire),
+	Inherit,
+	Cross { outer: Wire, inner: Wire },
+}
+
 #[derive(Default)]
 pub struct Facets {
+	domains: HashMap<String, Domain>,
 	asthir: HashMap<String, Box<dyn AstHir>>,
 	layout: HashMap<String, Box<dyn NativeLayout>>,
 	codegen_rust: HashMap<String, Box<dyn NativeCodegen<Rust>>>,
@@ -544,6 +562,12 @@ impl Facets {
 	}
 	pub fn has_encoder(&self, name: &str) -> bool {
 		self.encoders.contains_key(name)
+	}
+	pub fn set_domain(&mut self, name: &str, domain: Domain) {
+		self.domains.insert(name.to_owned(), domain);
+	}
+	pub fn domain(&self, name: &str) -> Option<Domain> {
+		self.domains.get(name).copied()
 	}
 	pub fn register_value(&mut self, name: &str, model: impl ValueModel + 'static) {
 		insert(&mut self.value, "value model", name, Box::new(model));
@@ -731,6 +755,12 @@ impl Registry {
 	pub fn has_encoder_of(&self, native: &mir::NativeType, name: &str) -> bool {
 		self.has_encoder_in(library(native), name)
 	}
+	pub fn domain_of(&self, native: &mir::NativeType, name: &str) -> Option<Domain> {
+		library(native)
+			.and_then(|l| self.libraries.get(l))
+			.and_then(|l| l.domain(name))
+			.or_else(|| self.global.domain(name))
+	}
 	pub fn all_specializers(&self) -> Vec<(Option<&str>, &str)> {
 		let global = self.global.specializers().into_iter().map(|n| (None, n));
 		let libraries = self.libraries.iter().flat_map(|(l, lib)| {
@@ -754,6 +784,18 @@ pub fn param_ty(ctx: &NativeCodegenCtx<Rust>, id: TypeId) -> rust::Tokens {
 	} else {
 		quote!(usize)
 	}
+}
+
+pub fn io(wire: Wire) -> (rust::Import, rust::Import, rust::Import) {
+	let module = match wire {
+		Wire::Bytes => "crate::pds",
+		Wire::Bits => "crate::pds::bits",
+	};
+	(
+		rust::import(module, "Input"),
+		rust::import(module, "Output"),
+		rust::import("crate::pds", "Result"),
+	)
 }
 
 /// the `crate::pds` IO types every generated module uses

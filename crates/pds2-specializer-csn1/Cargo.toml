@@ -9,5 +9,7 @@ description = "PDS2 specializer for CSN.1"
 anyhow.workspace = true
 genco.workspace = true
 pds-bits-runtime.workspace = true
+pds-bytes-runtime.workspace = true
 pds2-core.workspace = true
+pds2-specializer-bytes.workspace = true
 pds2-specializer-protodef.workspace = true

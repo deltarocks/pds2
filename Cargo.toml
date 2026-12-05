@@ -15,6 +15,7 @@ members = [
 	"crates/lang-tests",
 	"crates/csn1-tests",
 	"crates/asn1-tests",
+	"crates/mixed-tests",
 	"crates/pds-bytes-runtime",
 	"crates/pds-bits-runtime",
 	"crates/protobuf-descriptor",
