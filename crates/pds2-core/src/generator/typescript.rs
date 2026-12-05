@@ -155,6 +155,14 @@ pub(crate) fn literal(types: &TypeMap, value: &Value, ty: TypeId) -> Tokens {
 		Value::Bool(b) => quote!($(b.to_string())),
 		Value::Float(f) => quote!($(format!("{f:?}"))),
 		Value::Bytes(b) => bytes(b),
+		Value::Bits(b) => {
+			let text: String = b.iter().map(|b| if *b { '1' } else { '0' }).collect();
+			quote!($(quoted(text)))
+		}
+		Value::Nibbles(n) => {
+			let text: String = n.iter().map(|d| format!("{d:x}")).collect();
+			quote!($(quoted(text)))
+		}
 		Value::String(s) if scalar == Some(Scalar::Bytes) => bytes(s.as_bytes()),
 		Value::String(s) => quote!($(quoted(s.as_str()))),
 		Value::UnionDescriminator(id) => {

@@ -29,6 +29,7 @@ pub fn canonical(v: &Value) -> Value {
 			})
 		}
 		Value::List(xs) => Value::List(xs.iter().map(canonical).collect()),
+		Value::Concat(xs) => Value::Concat(xs.iter().map(canonical).collect()),
 		Value::Record(fs) => {
 			Value::Record(fs.iter().map(|(n, x)| (n.clone(), canonical(x))).collect())
 		}
@@ -75,6 +76,7 @@ fn item_paths(v: &Value, out: &mut Vec<Path>) {
 			}
 		}
 		Value::List(xs) => xs.iter().for_each(|x| item_paths(x, out)),
+		Value::Concat(xs) => xs.iter().for_each(|x| item_paths(x, out)),
 		Value::Record(fs) => fs.iter().for_each(|(_, x)| item_paths(x, out)),
 		Value::Binary(_, a, b) => {
 			item_paths(a, out);
@@ -307,6 +309,7 @@ fn rewrite_value(v: &mut Value, map: &dyn Fn(&Path) -> Option<Path>, head: bool)
 			rewrite_references(&mut item.block, map);
 		}
 		Value::List(items) => items.iter_mut().for_each(|x| rewrite_value(x, map, false)),
+		Value::Concat(items) => items.iter_mut().for_each(|x| rewrite_value(x, map, false)),
 		Value::Record(fields) => fields
 			.iter_mut()
 			.for_each(|(_, x)| rewrite_value(x, map, false)),

@@ -178,6 +178,24 @@ impl Value {
 				}
 				out.push_string(bytes_literal(b));
 			}
+			Value::Bits(b) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_string(bits_literal(b));
+			}
+			Value::Nibbles(n) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_string(nibbles_literal(n));
+			}
+			Value::HexBytes(b) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_string(hex_bytes_literal(b));
+			}
 			Value::List(items) => {
 				if let Some(before_block) = before_block {
 					out.push_info(before_block);
@@ -198,7 +216,8 @@ impl Value {
 					out.push_info(before_block);
 				}
 				let operand = |out: &mut PrintItems, v: &Value, right: bool| {
-					let paren = matches!(v, Value::Binary(inner, ..) if inner.precedence() < op.precedence() || (right && inner.precedence() == op.precedence()));
+					let paren = matches!(v, Value::Concat(_))
+						|| matches!(v, Value::Binary(inner, ..) if inner.precedence() < op.precedence() || (right && inner.precedence() == op.precedence()));
 					if paren {
 						out.push_str_runtime_width_computed("(");
 					}
@@ -212,6 +231,24 @@ impl Value {
 				out.push_str_runtime_width_computed(op.symbol());
 				out.push_str_runtime_width_computed(" ");
 				operand(out, b, true);
+			}
+			Value::Concat(items) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				for (i, v) in items.iter().enumerate() {
+					if i > 0 {
+						out.push_str_runtime_width_computed(" .. ");
+					}
+					let paren = matches!(v, Value::Concat(_));
+					if paren {
+						out.push_str_runtime_width_computed("(");
+					}
+					v.print(out, None);
+					if paren {
+						out.push_str_runtime_width_computed(")");
+					}
+				}
 			}
 			Value::Internal(i) => {
 				if let Some(before_block) = before_block {
@@ -246,6 +283,22 @@ fn string_literal(string: &str) -> String {
 	}
 	s.push('"');
 	s
+}
+
+fn bits_literal(bits: &[bool]) -> String {
+	"'b".chars()
+		.chain(bits.iter().map(|b| if *b { '1' } else { '0' }))
+		.collect()
+}
+
+fn nibbles_literal(nibbles: &[u8]) -> String {
+	let digits: String = nibbles.iter().map(|d| format!("{d:x}")).collect();
+	format!("'h{digits}")
+}
+
+fn hex_bytes_literal(bytes: &[u8]) -> String {
+	let digits: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+	format!("'x{digits}")
 }
 
 fn bytes_literal(bytes: &[u8]) -> String {
@@ -342,6 +395,9 @@ fn value_width(v: &Value, budget: usize) -> Option<usize> {
 		Value::Int(n) => text(format!("{n:?}"))?,
 		Value::Float(f) => text(format!("{:?}", f.0))?,
 		Value::Bytes(b) => text(bytes_literal(b))?,
+		Value::Bits(b) => text(bits_literal(b))?,
+		Value::Nibbles(n) => text(nibbles_literal(n))?,
+		Value::HexBytes(b) => text(hex_bytes_literal(b))?,
 		Value::Internal(i) => i.chars().count() + 6,
 		Value::List(items) => {
 			let entries: Vec<_> = items.iter().map(|v| (None, v)).collect();
@@ -364,6 +420,7 @@ fn value_width(v: &Value, budget: usize) -> Option<usize> {
 		}
 		Value::Binary(op, a, b) => {
 			let paren = |v: &Value, right: bool| match v {
+				Value::Concat(_) => 2,
 				Value::Binary(inner, ..)
 					if inner.precedence() < op.precedence()
 						|| (right && inner.precedence() == op.precedence()) =>
@@ -375,6 +432,14 @@ fn value_width(v: &Value, budget: usize) -> Option<usize> {
 			let a = value_width(a, budget)? + paren(a, false);
 			let b = value_width(b, budget)? + paren(b, true);
 			a + b + op.symbol().len() + 2
+		}
+		Value::Concat(items) => {
+			let mut total = 4 * items.len().saturating_sub(1);
+			for v in items {
+				total +=
+					value_width(v, budget)? + if matches!(v, Value::Concat(_)) { 2 } else { 0 };
+			}
+			total
 		}
 	};
 	(width <= budget).then_some(width)
@@ -515,6 +580,9 @@ mod tests {
 			"def(a) => x(v: (name: \"n\", weight: -1.5, big: 1e300, tags: [a, (b: 2)], empty: ()));",
 			"def(a) => x(v: T(raw: b\"\\x12\\x02q\\\"\\\\\", xs: []));",
 			"def(a) => x(v: \"q\\\"\\\\\\n\\t\\0\\u{1b}\");",
+			"def(a) => x(bits: 'b0101, b01: [b1, 'b1]);",
+			"def(a) => x(nibbles: 'h0af, bytes: 'x00ff1a);",
+			"def(a) => x(v: \"a\" .. 'x00 .. ../n .. (1 + 2) * 3, w: (\"a\" .. \"b\") + 1);",
 		] {
 			let out = super::format(&crate::ast::parse(src).unwrap());
 			assert_eq!(squash(&out), squash(src));
@@ -526,5 +594,48 @@ mod tests {
 		assert!(crate::ast::parse_expr("\"\\q\"").is_err());
 		assert!(crate::ast::parse("def(a) => x(v: (k: 1, k: 2));").is_err());
 		assert!(crate::ast::parse("def(a) => x(k: 1, k: 2);").is_err());
+		let commented = "// head\ndef(a) => x( // args\n\tv: 'b1 // one\n\t.. 'b0 ..// two\n\t'b1,\n\tw: ../n, // up\n); // tail";
+		assert_eq!(
+			squash(&super::format(&crate::ast::parse(commented).unwrap())),
+			squash("def(a) => x(v: 'b1 .. 'b0 .. 'b1, w: ../n);")
+		);
+		assert!(
+			crate::ast::parse("def(a) => x(v: \"a//b\");")
+				.is_ok_and(|b| super::format(&b).contains("a//b"))
+		);
+		for (src, n) in [
+			("0b1011", 11),
+			("-0b1", -1),
+			("0xafafa0", 0xafafa0),
+			("-0x10", -16),
+			("-170141183460469231731687303715884105728", i128::MIN),
+		] {
+			assert!(
+				matches!(crate::ast::parse_expr(src), Ok(crate::ast::Value::Int(v)) if v == n),
+				"{src}"
+			);
+		}
+		assert!(matches!(
+			crate::ast::parse_expr("'b0110"),
+			Ok(crate::ast::Value::Bits(b)) if b == [false, true, true, false]
+		));
+		assert!(matches!(
+			crate::ast::parse_expr("b0110"),
+			Ok(crate::ast::Value::Item(_))
+		));
+		assert!(crate::ast::parse_expr("'b012").is_err());
+		assert!(matches!(
+			crate::ast::parse_expr("'hA0f"),
+			Ok(crate::ast::Value::Nibbles(n)) if n == [0xa, 0, 0xf]
+		));
+		assert!(matches!(
+			crate::ast::parse_expr("'xA00f"),
+			Ok(crate::ast::Value::HexBytes(b)) if b == [0xa0, 0x0f]
+		));
+		assert!(crate::ast::parse_expr("'xa0f").is_err());
+		assert!(crate::ast::parse_expr("'h").is_err());
+		assert!(crate::ast::parse_expr("'hag").is_err());
+		assert!(crate::ast::parse_expr("'b").is_err());
+		assert!(crate::ast::parse_expr("0x1ffffffffffffffffffffffffffffffff").is_err());
 	}
 }

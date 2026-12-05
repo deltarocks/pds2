@@ -30,6 +30,17 @@ Integer arithmetic wraps on overflow in every generated language. Operators and
 casts are not items, so they add no `../` level: references inside an
 expression resolve where the argument is written.
 
+== Concatenation
+
+`a .. b` joins strings of any kind and binds looser than arithmetic. Text and
+text give text. Once anything else is involved, text joins as its UTF-8 bytes
+and the result is the widest kind its total length lines up with: bytes for a
+multiple of 8 bits, nibbles for a multiple of 4, bits otherwise, so `'b101 ..
+'b00001` is the byte `'xa1` and `'x01 .. 'h2` is the nibbles `'h012`.
+Concatenation is evaluated at compile time; its operands are literals,
+constant function results like `serialized(...)` or function parameters bound
+to such values.
+
 == Values of schema types
 
 Records, lists and bare names build values of any type that has a value syntax.
@@ -41,14 +52,14 @@ explicit `type(...)`; `type(a: 1, b: 2)` is short for `type((a: 1, b: 2))`.
 | Type | Written as
 
 | integer, float, `bool` scalar | `42`, `-1.5`, `true`
-| `@scalar string` / `@scalar bytes` | `"text"` / `b"\x01"` (bytes also take a string)
+| `@scalar string` / `@scalar bytes` | `"text"` / `b"\x01"` (bytes also take a string, and byte-aligned bit or nibble strings)
 | `void` | `()`
 | `container`, `message`, `bitfield` | `(field: value, ...)`; virtual fields are left out, message fields other than `field` may be left out
 | `array`, `terminated`, `entityMetadataLoop`, `topBitSetTerminatedArray`, `repeated` field | `[a, b, c]`
 | `option` | the value itself, or `none`
 | `union` | `variant` without a value, `(variant: value)` with one, a tag value, or `(default: tag)`
 | `bitflags` | the set flags, `[flag, ...]`
-| `buffer` / `pstring` | `b"..."` / `"..."`
+| `buffer` / `pstring` | `b"..."` or a byte-aligned bit string / `"..."`
 | `registryEntryHolder` | `(id: 7)` or `(<body field>: value)`
 | `registryEntryHolderSet` | `(ids: [1, 2])` or `(<body field>: value)`
 | `const` | its value

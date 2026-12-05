@@ -8,26 +8,28 @@ pub use pds_bits_runtime::*; }`. There `Input`, `Output`, `size_of` and the
 `needed` shortfall hint count bits, reads and writes are MSB first, and
 `Output::into_inner` fills the last octet with zeros. Only Rust is generated.
 
-Bit strings are written with `0`, `1`, `L` and `H`. `L` is the bit the padding
-pattern `0x2b` has at that position of the message, `H` the other one, so the
-same `L` reads `0` at bit 0 and `1` at bit 2.
+Bit patterns are bit strings like `'b01`; nibble and byte strings (`'h2`,
+`'x2b`) work too. With `lh: true` on `optional`, `choice`, `repeated` or `fixed`
+they are `L`/`H` bits instead: `0` is `L`, the bit the padding pattern `0x2b`
+has at that position of the message, `1` is `H`, the other one, so the same
+`'b0` reads `0` at bit 0 and `1` at bit 2.
 
 [cols="1,2,3"]
 |===
 | Specializer | CSN.1 | Value
 
 | `uint`, `argument(size)` | `<x : bit(n)>` | the declared `@scalar`: unsigned, two's complement for a signed one, `bool` for one bit; wider values fail to serialize
-| `optional(present: "1", absent: "0") => T` | `{ 0 \| 1 <x> }`, `{ L \| H <x> }` | `Option<T>`, written as for `option`
-| `choice { variant(name, bits: "01") => T; }` | `{ 00 <a> \| 01 <b> \| 1 }` | an enum, written as a union; arms without a type carry nothing
-| `repeated(more: "1", end: "0") => T` | `{ 1 <x> } ** 0` | a list
-| `fixed(bits: "0101")` | bits in a sequence | `()`; other bits fail to deserialize
+| `optional(present: 'b1, absent: 'b0) => T` | `{ 0 \| 1 <x> }`, with `lh: true` `{ L \| H <x> }` | `Option<T>`, written as for `option`
+| `choice { variant(name, bits: 'b01) => T; }` | `{ 00 <a> \| 01 <b> \| 1 }` | an enum, written as a union; arms without a type carry nothing
+| `repeated(more: 'b1, end: 'b0) => T` | `{ 1 <x> } ** 0` | a list
+| `fixed(bits: 'b0101)` | bits in a sequence | `()`; other bits fail to deserialize
 | `spare(size: n)` | spare bits | `()`; writes zeros, reads anything
 | `padded`, `type(Value)` | `<x> <spare padding>` | `T`, followed by `L` up to the next octet; reading skips the rest of the input
 | `padded` with `argument(octets)` | rest octets of a fixed length | `T`, followed by `L` up to `octets` octets; reading takes exactly that many
 |===
 
-The arms of a `choice`, `optional` and `repeated` must be told apart by the
-first bit where they differ, which can't be a `0`/`1` against an `L`/`H`.
+The arms of a `choice`, `optional` and `repeated` must differ before one of
+them ends.
 Concatenation is a `container`, `<x> * (val(n))` an `array(count: ../n)`; they
 generate as usual and encode as bits at compile time with `@encoding
 bits_container` and `@encoding bits_array`. `serialized_bits(value)` and
@@ -37,10 +39,10 @@ bits_container` and `@encoding bits_array`. `serialized_bits(value)` and
 [source,pds]
 ----
 @scalar u8 @specializer uint def_native(uint8) { argument(size); body; };
-@specializer optional def_native(optional) { type(Value); argument(present); argument(absent); body; };
+@specializer optional def_native(optional) { type(Value); argument(present); argument(absent); argument(lh); body; };
 @specializer padded def_native(padded_to) { type(Value); argument(octets); body; };
 
-def(lh) { type(Value); } => optional(present: "H", absent: "L") => Value;
+def(lh) { type(Value); } => optional(present: 'b1, absent: 'b0, lh: true) => Value;
 
 def(Si3RestOctets) => padded_to(octets: 4) => container {
     field(power_offset) => lh => uint8(size: 2);

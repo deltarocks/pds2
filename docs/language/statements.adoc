@@ -38,15 +38,17 @@ def_native(array) { /* ... */ };
 |===
 | Kind | Example
 
-| Int       | `42`, `0x10`
+| Int       | `42`, `0x10`, `0b1010`
 | Float     | `-1.5`, `2e-3`
 | String    | `"hello"`, `"""\n...\n"""`
-| Bytes     | `b"\x08\x01"`
+| Bytes     | `b"\x08\x01"`, `'x0801`
+| Bits      | `'b0101`
+| Nibbles   | `'h0af`
 | Item      | `field(name) => u8`
 | Reference | `./foo`, `../../bar/@size`, `./$length`
 | Record    | `(x: 1, y: 2)`, `point(x: 1, y: 2)`
 | List      | `[1, 2, 3]`
-| Expression | `../len - 1`, `u16(../n) * 2` (argument values only, see xref:expressions.adoc[Expressions])
+| Expression | `../len - 1`, `u16(../n) * 2`, `"id" .. 'x00` (argument values only, see xref:expressions.adoc[Expressions])
 |===
 
 == Items

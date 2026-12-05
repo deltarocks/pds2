@@ -15,7 +15,7 @@ use pds2_core::specializer::{
 };
 
 use crate::natives::{invalid, no_view, runtime};
-use crate::pattern::{literal, pattern, prefix_free};
+use crate::pattern::{lh_arg, literal, pattern, prefix_free};
 use crate::wire::{Encoder, Encoding, Input, Output, choose};
 
 pub struct Choice;
@@ -27,14 +27,19 @@ pub struct Arm<'a> {
 }
 
 pub fn arms(native: &mir::NativeType) -> Result<Vec<Arm<'_>>> {
+	let lh = lh_arg(native)?;
 	let arms = native
 		.body
 		.iter()
 		.zip(native.fields.iter())
 		.map(|(item, (name, ty))| {
 			let bits = match item.constant("bits") {
-				Some(Value::String(s)) => pattern(s)?,
-				other => bail!("choice arm {name:?} needs a `bits` string, got {other:?}"),
+				Some(v) if let Some(b) = v.bits() => {
+					pattern(&b, lh).with_context(|| format!("choice arm {name:?}"))?
+				}
+				other => {
+					bail!("choice arm {name:?} needs a `bits` bit string like 'b01, got {other:?}")
+				}
 			};
 			Ok(Arm { name, bits, ty })
 		})
@@ -55,8 +60,8 @@ impl AstHir for Choice {
 		for f in ctx.body {
 			let name = f.expect_name()?;
 			ensure!(
-				matches!(f.constant("bits"), Some(hir::Value::String(_))),
-				"choice arm {name:?} needs a `bits` string"
+				f.constant("bits").and_then(hir::Value::bits).is_some(),
+				"choice arm {name:?} needs a `bits` bit string like 'b01"
 			);
 			let ty =
 				f.ty.clone()

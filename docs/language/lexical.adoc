@@ -13,7 +13,25 @@ sequence of statements; each statement is a chain of values terminated with `;`.
 
 == Numbers
 
-Decimal (`42`, `-1`), hexadecimal (`0x2a`) or floating point (`-1.5`, `1e300`).
+Decimal (`42`, `-1`), hexadecimal (`0x2a`, `-0xff`), binary (`0b101010`) or
+floating point (`-1.5`, `1e300`). Hexadecimal and binary are only spellings of an
+integer, not separate types.
+
+== Bit strings
+
+Written as Verilog's unsized literals, the length is the number of digits,
+leading zeros included:
+
+* bits: `'b` followed by `0` and `1`, `'b01001`
+* nibbles: `'h` followed by hex digits, `'h0af`
+* bytes: `'x` followed by an even number of hex digits, `'x0aff`, the same
+  value as `b"\x0a\xff"`
+
+They are views of one bit sequence, and one is accepted where another is
+expected when its length lines up: bytes and nibbles always work as bits, bytes
+as nibbles, bits as nibbles when their length is a multiple of 4, and bits or
+nibbles as bytes when it is a multiple of 8. A text string works as bytes, its
+UTF-8 encoding; bytes never work as text.
 
 == Strings
 
@@ -31,4 +49,6 @@ line
 
 == Comments
 
-There are no comment tokens. Use doc attributes (`@!doc "..."`) for human notes.
+`//` starts a comment that runs to the end of the line. The parser drops
+comments, so `pds2 format` doesn't keep them; notes that should survive go in doc
+attributes (`@!doc "..."`).

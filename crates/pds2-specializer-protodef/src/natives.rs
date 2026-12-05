@@ -1657,10 +1657,7 @@ impl ValueModel for Buffer {
 		value: &Expr,
 	) -> Result<Construction> {
 		match value {
-			Expr::Const(Value::Bytes(b)) => Ok(Construction::Literal(Value::Bytes(b.clone()))),
-			Expr::Const(Value::String(s)) => {
-				Ok(Construction::Literal(Value::Bytes(s.as_bytes().to_vec())))
-			}
+			Expr::Const(v) if let Some(b) = v.bytes() => Ok(Construction::Literal(Value::Bytes(b))),
 			v => bail!(
 				"{} is written as bytes `b\"...\"`, got {}",
 				cx.name(id),

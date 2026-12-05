@@ -24,15 +24,38 @@ fn the_schema_compiles() {
 #[test]
 fn choices_must_tell_their_arms_apart() {
 	let e = err(
-		r#"def(Bad) => choice { variant(a, bits: "0"); variant(b, bits: "01"); };
+		r#"def(Bad) => choice { variant(a, bits: 'b0); variant(b, bits: 'b01); };
 		def(bad) => const(value: Bad(deserialized_bits(b"\x00")));"#,
 	);
 	assert!(e.contains("can't be told apart"), "{e}");
 	let e = err(
-		r#"def(Bad) => choice { variant(a, bits: "L"); variant(b, bits: "1"); };
+		r#"def(Bad) => choice(lh: true) { variant(a, bits: 'b1); variant(b, bits: 'b10); };
 		def(bad) => const(value: Bad(deserialized_bits(b"\x00")));"#,
 	);
 	assert!(e.contains("can't be told apart"), "{e}");
+}
+
+#[test]
+fn nibble_and_byte_strings_are_bit_patterns() {
+	compile(
+		r#"def(Wide) => choice { variant(a, bits: 'h0); variant(b, bits: 'x80); variant(c, bits: 'b1 .. 'b1); };
+		def(w) => const(value: Wide(deserialized_bits('x80)));"#,
+	)
+	.unwrap();
+	let e = err(
+		r#"def(Bad) => choice { variant(a, bits: 'h8); variant(b, bits: 'b1000); };
+		def(bad) => const(value: Bad(deserialized_bits(b"\x00")));"#,
+	);
+	assert!(e.contains("can't be told apart"), "{e}");
+}
+
+#[test]
+fn patterns_are_bit_strings() {
+	let e = err(r#"def(Bad) => choice { variant(a, bits: "0"); variant(b, bits: "1"); };"#);
+	assert!(e.contains("bit string like 'b01"), "{e}");
+	let e = err(r#"def(Bad) => fixed(bits: "01");
+		def(bad) => const(value: Bad(deserialized_bits(b"\x00")));"#);
+	assert!(e.contains("bit string like 'b01"), "{e}");
 }
 
 #[test]

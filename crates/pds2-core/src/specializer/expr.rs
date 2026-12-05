@@ -60,6 +60,8 @@ pub fn source(e: &Expr) -> Result<ast::Value> {
 			is_block: false,
 		},
 		Expr::Const(Value::Bytes(b)) => ast::Value::Bytes(b.clone()),
+		Expr::Const(Value::Bits(b)) => ast::Value::Bits(b.clone()),
+		Expr::Const(Value::Nibbles(n)) => ast::Value::Nibbles(n.clone()),
 		Expr::Const(Value::UnionDescriminator(n)) => name(n.as_str()),
 		Expr::Record(fields) => ast::Value::Record(
 			fields
@@ -73,11 +75,17 @@ pub fn source(e: &Expr) -> Result<ast::Value> {
 }
 
 impl Scalar {
-	pub fn accepts(&self, value: &Value) -> bool {
+	pub fn literal(&self, value: &Value) -> Option<Value> {
+		if let (Scalar::Bytes, Some(bytes)) = (self, value.bytes()) {
+			return Some(Value::Bytes(bytes));
+		}
+		self.accepts(value).then(|| value.clone())
+	}
+
+	fn accepts(&self, value: &Value) -> bool {
 		match (self, value) {
 			(Scalar::Bool, v) => matches!(v, Value::Bool(_)),
-			(Scalar::String, v) => matches!(v, Value::String(_)),
-			(Scalar::Bytes, v) => matches!(v, Value::Bytes(_) | Value::String(_)),
+			(Scalar::String | Scalar::Bytes, v) => matches!(v, Value::String(_)),
 			(Scalar::F32 | Scalar::F64, v) => {
 				matches!(v, Value::Signed(_) | Value::Unsigned(_) | Value::Float(_))
 			}
@@ -102,6 +110,29 @@ impl Scalar {
 	}
 }
 
+pub const CONCAT: &str = "..";
+
+pub struct Concat;
+
+impl Function for Concat {
+	fn call(&self, cx: &Elaborator, _ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>> {
+		let mut values = Vec::new();
+		for arg in args {
+			let e = match arg {
+				Expr::Call(..) => cx.elaborate(arg.clone())?,
+				e => cx.operand(e.clone())?,
+			};
+			match e {
+				Expr::Const(v) | Expr::Construct(_, Construction::Literal(v)) => values.push(v),
+				e => bail!("`..` joins strings, got {}", describe(&e)),
+			}
+		}
+		let joined =
+			Value::concat(&values).ok_or_else(|| anyhow!("`..` joins strings, got {values:?}"))?;
+		Ok(Some(Expr::Const(joined)))
+	}
+}
+
 pub fn describe(e: &Expr) -> String {
 	match e {
 		Expr::Const(v) | Expr::Construct(_, Construction::Literal(v)) => format!("{v:?}"),
@@ -117,6 +148,9 @@ pub fn value_eq(a: &Value, b: &Value) -> bool {
 		Value::Unsigned(n) => i128::try_from(*n).ok(),
 		_ => None,
 	};
+	if let (Some(a), Some(b)) = (a.bits(), b.bits()) {
+		return a == b;
+	}
 	match (a, b) {
 		(Value::Bool(a), Value::Bool(b)) => a == b,
 		(Value::String(a), Value::String(b)) => a == b,
@@ -176,7 +210,7 @@ impl Elaborator<'_> {
 			Construction::Record(vec![])
 		} else if let Some(s) = scalar_of(self.types, id) {
 			match value {
-				Expr::Const(v) if s.accepts(v) => Construction::Literal(v.clone()),
+				Expr::Const(v) if let Some(v) = s.literal(v) => Construction::Literal(v),
 				v => bail!("{} can't be written as {}", self.name(id), describe(v)),
 			}
 		} else {
