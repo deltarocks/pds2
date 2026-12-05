@@ -3,20 +3,20 @@
 use crate::pds::csn1::{skip_padding, write_padding};
 use crate::pds::{Input, Output, Result};
 
-pub type Ty = super::Synthetic10;
+pub type Ty = super::SyntheticValue;
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::synthetic_10::serialize(_0, output)?;
+	super::synthetic_value::serialize(_0, output)?;
 	write_padding(output);
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let v = super::synthetic_10::deserialize(input)?;
+	let v = super::synthetic_value::deserialize(input)?;
 	skip_padding(input);
 	Ok(v)
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::synthetic_10::size_of(_0).next_multiple_of(8)
+	super::synthetic_value::size_of(_0).next_multiple_of(8)
 }

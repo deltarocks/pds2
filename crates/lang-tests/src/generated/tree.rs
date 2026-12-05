@@ -11,8 +11,8 @@ pub struct Tree {
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&_0.n, output)?;
-	super::array::sized_0::check_count(&_0.children, &_0.n)?;
-	super::array::sized_0::serialize(&_0.children, output)?;
+	super::tree_array_sized::check_count(&_0.children, &_0.n)?;
+	super::tree_array_sized::serialize(&_0.children, output)?;
 	Ok(())
 }
 
@@ -20,7 +20,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
 	let f_n = super::u8::deserialize(input)?;
 	let f_children =
-		super::array::sized_0::deserialize(input, super::array::sized_0::Args { count: &f_n })?;
+		super::tree_array_sized::deserialize(input, super::tree_array_sized::Args { count: &f_n })?;
 	Ok(Ty {
 		n: f_n,
 		children: f_children,
@@ -28,7 +28,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.n) + super::array::sized_0::size_of(&_0.children)
+	super::u8::size_of(&_0.n) + super::tree_array_sized::size_of(&_0.children)
 }
 
 pub type Ty = Tree;

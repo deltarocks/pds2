@@ -6,10 +6,10 @@ pub type Ty = super::Holders;
 
 pub fn value() -> Ty {
 	super::Holders {
-		by_id: super::Holders0::Id(7_i32),
-		inline: super::Holders1::Inline(513_u16),
-		ids: super::Holders2::Ids(vec![1_i32, 300_i32]),
-		named: super::Holders3::Named(String::from("tag")),
+		by_id: super::HoldersById::Id(7_i32),
+		inline: super::HoldersInline::Inline(513_u16),
+		ids: super::HoldersIds::Ids(vec![1_i32, 300_i32]),
+		named: super::HoldersNamed::Named(String::from("tag")),
 	}
 }
 

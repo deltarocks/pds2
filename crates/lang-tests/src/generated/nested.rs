@@ -8,49 +8,52 @@ pub struct Args<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Nested {
-	pub field: super::Nested3,
-	pub elements: Vec<super::Nested4>,
-	pub arm: super::Nested7,
-	pub deep: super::Nested10,
+	pub field: super::NestedField,
+	pub elements: Vec<super::NestedElementsValue>,
+	pub arm: super::NestedArm,
+	pub deep: super::NestedDeep,
 	pub forwarded: super::Forward,
 	pub choices: Vec<super::Choice>,
-	pub wrapped: super::Wrapped0,
+	pub wrapped: super::U8Wrapped,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::nested_3::serialize(&_0.field, output)?;
-	super::array::sized_4::check_count(&_0.elements, &2.try_into().expect("constant fits"))?;
-	super::array::sized_4::serialize(&_0.elements, output)?;
-	super::nested_7::serialize(&_0.arm, output)?;
-	super::nested_10::serialize(&_0.deep, output)?;
+	super::nested_field::serialize(&_0.field, output)?;
+	super::nested_elements_value_array_sized::check_count(
+		&_0.elements,
+		&2.try_into().expect("constant fits"),
+	)?;
+	super::nested_elements_value_array_sized::serialize(&_0.elements, output)?;
+	super::nested_arm::serialize(&_0.arm, output)?;
+	super::nested_deep::serialize(&_0.deep, output)?;
 	super::forward::serialize(&_0.forwarded, output)?;
-	super::array::sized_5::check_count(&_0.choices, &2.try_into().expect("constant fits"))?;
-	super::array::sized_5::serialize(&_0.choices, output)?;
-	super::wrapped_0::serialize(&_0.wrapped, output)?;
+	super::choice_array_sized::check_count(&_0.choices, &2.try_into().expect("constant fits"))?;
+	super::choice_array_sized::serialize(&_0.choices, output)?;
+	super::u8_wrapped::serialize(&_0.wrapped, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(6)?;
-	let f_field = super::nested_3::deserialize(input, super::nested_3::Args { k: args.k })?;
-	let f_elements = super::array::sized_4::deserialize(
+	let f_field = super::nested_field::deserialize(input, super::nested_field::Args { k: args.k })?;
+	let f_elements = super::nested_elements_value_array_sized::deserialize(
 		input,
-		super::array::sized_4::Args {
+		super::nested_elements_value_array_sized::Args {
 			count: &2,
 			k: args.k,
 		},
 	)?;
-	let f_arm = super::nested_7::deserialize(input, super::nested_7::Args { k: args.k })?;
-	let f_deep = super::nested_10::deserialize(input, super::nested_10::Args { k: args.k })?;
+	let f_arm = super::nested_arm::deserialize(input, super::nested_arm::Args { k: args.k })?;
+	let f_deep = super::nested_deep::deserialize(input, super::nested_deep::Args { k: args.k })?;
 	let f_forwarded = super::forward::deserialize(input, super::forward::Args { k: args.k })?;
-	let f_choices = super::array::sized_5::deserialize(
+	let f_choices = super::choice_array_sized::deserialize(
 		input,
-		super::array::sized_5::Args {
+		super::choice_array_sized::Args {
 			count: &2,
 			k: args.k,
 		},
 	)?;
-	let f_wrapped = super::wrapped_0::deserialize(input, super::wrapped_0::Args { k: args.k })?;
+	let f_wrapped = super::u8_wrapped::deserialize(input, super::u8_wrapped::Args { k: args.k })?;
 	Ok(Ty {
 		field: f_field,
 		elements: f_elements,
@@ -63,13 +66,13 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::nested_3::size_of(&_0.field)
-		+ super::array::sized_4::size_of(&_0.elements)
-		+ super::nested_7::size_of(&_0.arm)
-		+ super::nested_10::size_of(&_0.deep)
+	super::nested_field::size_of(&_0.field)
+		+ super::nested_elements_value_array_sized::size_of(&_0.elements)
+		+ super::nested_arm::size_of(&_0.arm)
+		+ super::nested_deep::size_of(&_0.deep)
 		+ super::forward::size_of(&_0.forwarded)
-		+ super::array::sized_5::size_of(&_0.choices)
-		+ super::wrapped_0::size_of(&_0.wrapped)
+		+ super::choice_array_sized::size_of(&_0.choices)
+		+ super::u8_wrapped::size_of(&_0.wrapped)
 }
 
 pub type Ty = Nested;

@@ -10,17 +10,17 @@ pub struct Scaled {
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&_0.n, output)?;
-	super::array::sized_2::check_count(&_0.items, &(_0.n as super::U16).wrapping_mul(2_u16))?;
-	super::array::sized_2::serialize(&_0.items, output)?;
+	super::u16_array_sized::check_count(&_0.items, &(_0.n as super::U16).wrapping_mul(2_u16))?;
+	super::u16_array_sized::serialize(&_0.items, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
 	let f_n = super::u8::deserialize(input)?;
-	let f_items = super::array::sized_2::deserialize(
+	let f_items = super::u16_array_sized::deserialize(
 		input,
-		super::array::sized_2::Args {
+		super::u16_array_sized::Args {
 			count: &(f_n as super::U16).wrapping_mul(2_u16),
 		},
 	)?;
@@ -31,7 +31,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.n) + super::array::sized_2::size_of(&_0.items)
+	super::u8::size_of(&_0.n) + super::u16_array_sized::size_of(&_0.items)
 }
 
 pub type Ty = Scaled;

@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 
 use crate::ast::{FieldRefSegment, Ident};
 use crate::hir::{
-	Expr, Namespace, Reference, ReferenceKind, Traverse, TraverseSkip, Type, TypeId, TypeKind,
-	Visitor,
+	Expr, Names, Namespace, Reference, ReferenceKind, Traverse, TraverseSkip, Type, TypeId,
+	TypeKind, Visitor,
 };
 use crate::specializer::Registry;
 use anyhow::Result;
@@ -163,7 +163,7 @@ impl Visitor for ReplaceAliasedReferences<'_> {
 	}
 }
 
-pub fn replace_aliases(ir: &mut Namespace, reg: &Registry) -> Result<()> {
+pub fn replace_aliases(names: &mut Names, ir: &mut Namespace, reg: &Registry) -> Result<()> {
 	let mut aliases = BTreeMap::new();
 	loop {
 		let mut had_changed = false;
@@ -180,6 +180,9 @@ pub fn replace_aliases(ir: &mut Namespace, reg: &Registry) -> Result<()> {
 		if !had_changed {
 			break;
 		}
+	}
+	for (id, alias) in &aliases {
+		names.alias(*id, alias.target);
 	}
 	ir.retain_types(|t| !aliases.contains_key(&t.id()));
 	Ok(())

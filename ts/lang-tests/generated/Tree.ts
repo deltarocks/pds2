@@ -2,7 +2,7 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import type * as pds$Tree from "./Tree.ts";
-import * as pds$array$sized_0 from "./array/sized_0.ts";
+import * as pds$Tree_array_sized from "./Tree_array_sized.ts";
 import * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
@@ -13,16 +13,16 @@ export type Ty = {
 
 export function serialize(_0: Ty, output: Output): void {
 	pds$u8.serialize(_0.n, output);
-	pds$array$sized_0.check_count(_0.children, _0.n);
-	pds$array$sized_0.serialize(_0.children, output);
+	pds$Tree_array_sized.check_count(_0.children, _0.n);
+	pds$Tree_array_sized.serialize(_0.children, output);
 }
 
 export function deserialize(input: Input): Ty {
 	const f_n = pds$u8.deserialize(input);
-	const f_children = pds$array$sized_0.deserialize(input, { count: f_n });
+	const f_children = pds$Tree_array_sized.deserialize(input, { count: f_n });
 	return { n: f_n, children: f_children };
 }
 
 export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.n) + pds$array$sized_0.size_of(_0.children);
+	return pds$u8.size_of(_0.n) + pds$Tree_array_sized.size_of(_0.children);
 }

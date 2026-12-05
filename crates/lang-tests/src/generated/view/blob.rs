@@ -4,30 +4,30 @@ use crate::pds::{Input, Output, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Blob<'i> {
-	pub raw: super::buffer::Inline0<'i>,
+	pub raw: super::BufferInlineU8<'i>,
 	pub n: super::super::U8,
 	pub fixed: super::buffer::Sized<'i>,
-	pub name: super::Pstring0<'i>,
+	pub name: super::PstringU16<'i>,
 	pub rest: super::Bytes<'i>,
 }
 
 pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
-	super::buffer::inline_0::serialize(&_0.raw, output)?;
+	super::buffer_inline_u8::serialize(&_0.raw, output)?;
 	super::super::u8::serialize(&_0.n, output)?;
 	super::buffer::sized::check_count(&_0.fixed, &_0.n)?;
 	super::buffer::sized::serialize(&_0.fixed, output)?;
-	super::pstring_0::serialize(&_0.name, output)?;
+	super::pstring_u16::serialize(&_0.name, output)?;
 	super::bytes::serialize(&_0.rest, output)?;
 	Ok(())
 }
 
 pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 	input.expect(4)?;
-	let f_raw = super::buffer::inline_0::deserialize(input)?;
+	let f_raw = super::buffer_inline_u8::deserialize(input)?;
 	let f_n = super::super::u8::deserialize(input)?;
 	let f_fixed =
 		super::buffer::sized::deserialize(input, super::buffer::sized::Args { count: &f_n })?;
-	let f_name = super::pstring_0::deserialize(input)?;
+	let f_name = super::pstring_u16::deserialize(input)?;
 	let f_rest = super::bytes::deserialize(input)?;
 	Ok(Ty {
 		raw: f_raw,
@@ -39,19 +39,19 @@ pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 }
 
 pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
-	super::buffer::inline_0::size_of(&_0.raw)
+	super::buffer_inline_u8::size_of(&_0.raw)
 		+ super::super::u8::size_of(&_0.n)
 		+ super::buffer::sized::size_of(&_0.fixed)
-		+ super::pstring_0::size_of(&_0.name)
+		+ super::pstring_u16::size_of(&_0.name)
 		+ super::bytes::size_of(&_0.rest)
 }
 
 pub fn view<'i>(_0: &'i super::super::Blob) -> Ty<'i> {
 	Ty {
-		raw: super::buffer::inline_0::view(&_0.raw),
+		raw: super::buffer_inline_u8::view(&_0.raw),
 		n: ::core::clone::Clone::clone(&_0.n),
 		fixed: super::buffer::sized::view(&_0.fixed),
-		name: super::pstring_0::view(&_0.name),
+		name: super::pstring_u16::view(&_0.name),
 		rest: super::bytes::view(&_0.rest),
 	}
 }

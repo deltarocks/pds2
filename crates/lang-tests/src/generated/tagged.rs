@@ -5,27 +5,27 @@ use crate::pds::{Input, Output, Result};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tagged {
 	pub k: super::Kind,
-	pub v: super::Tagged14,
+	pub v: super::TaggedV,
 	pub o: Option<super::U8>,
-	pub w: super::Tagged15,
+	pub w: super::TaggedW,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::kind::serialize(&_0.k, output)?;
-	super::tagged_14::debug_assert_tag(&_0.v, &_0.k);
-	super::tagged_14::serialize(&_0.v, output)?;
-	super::option_0::serialize(&_0.o, output)?;
-	super::tagged_15::debug_assert_tag(&_0.w, &_0.o);
-	super::tagged_15::serialize(&_0.w, output)?;
+	super::tagged_v::debug_assert_tag(&_0.v, &_0.k);
+	super::tagged_v::serialize(&_0.v, output)?;
+	super::u8_option::serialize(&_0.o, output)?;
+	super::tagged_w::debug_assert_tag(&_0.w, &_0.o);
+	super::tagged_w::serialize(&_0.w, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(2)?;
 	let f_k = super::kind::deserialize(input)?;
-	let f_v = super::tagged_14::deserialize(input, super::tagged_14::Args { k: &f_k })?;
-	let f_o = super::option_0::deserialize(input)?;
-	let f_w = super::tagged_15::deserialize(input, super::tagged_15::Args { o: &f_o })?;
+	let f_v = super::tagged_v::deserialize(input, super::tagged_v::Args { k: &f_k })?;
+	let f_o = super::u8_option::deserialize(input)?;
+	let f_w = super::tagged_w::deserialize(input, super::tagged_w::Args { o: &f_o })?;
 	Ok(Ty {
 		k: f_k,
 		v: f_v,
@@ -36,9 +36,9 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 
 pub fn size_of(_0: &Ty) -> usize {
 	super::kind::size_of(&_0.k)
-		+ super::tagged_14::size_of(&_0.v)
-		+ super::option_0::size_of(&_0.o)
-		+ super::tagged_15::size_of(&_0.w)
+		+ super::tagged_v::size_of(&_0.v)
+		+ super::u8_option::size_of(&_0.o)
+		+ super::tagged_w::size_of(&_0.w)
 }
 
 pub type Ty = Tagged;

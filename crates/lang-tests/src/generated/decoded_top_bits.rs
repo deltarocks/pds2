@@ -6,11 +6,11 @@ pub type Ty = super::TopBits;
 
 pub fn value() -> Ty {
 	vec![
-		super::TopBits15 {
+		super::TopBitsValue {
 			slot: 1_u8,
 			v: 10_u16,
 		},
-		super::TopBits15 {
+		super::TopBitsValue {
 			slot: 5_u8,
 			v: 300_u16,
 		},

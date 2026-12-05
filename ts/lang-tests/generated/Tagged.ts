@@ -2,37 +2,37 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Kind from "./Kind.ts";
-import * as pds$Tagged_14 from "./Tagged_14.ts";
-import * as pds$Tagged_15 from "./Tagged_15.ts";
-import * as pds$option_0 from "./option_0.ts";
+import * as pds$Tagged_v from "./Tagged_v.ts";
+import * as pds$Tagged_w from "./Tagged_w.ts";
 import type * as pds$u8 from "./u8.ts";
+import * as pds$u8_option from "./u8_option.ts";
 import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	k: pds$Kind.Ty;
-	v: pds$Tagged_14.Ty;
+	v: pds$Tagged_v.Ty;
 	o: pds$u8.Ty | null;
-	w: pds$Tagged_15.Ty;
+	w: pds$Tagged_w.Ty;
 };
 
 export function serialize(_0: Ty, output: Output): void {
 	pds$Kind.serialize(_0.k, output);
-	pds$Tagged_14.assert_tag(_0.v, _0.k);
-	pds$Tagged_14.serialize(_0.v, output);
-	pds$option_0.serialize(_0.o, output);
-	pds$Tagged_15.assert_tag(_0.w, _0.o);
-	pds$Tagged_15.serialize(_0.w, output);
+	pds$Tagged_v.assert_tag(_0.v, _0.k);
+	pds$Tagged_v.serialize(_0.v, output);
+	pds$u8_option.serialize(_0.o, output);
+	pds$Tagged_w.assert_tag(_0.w, _0.o);
+	pds$Tagged_w.serialize(_0.w, output);
 }
 
 export function deserialize(input: Input): Ty {
 	const f_k = pds$Kind.deserialize(input);
-	const f_v = pds$Tagged_14.deserialize(input, { k: f_k });
-	const f_o = pds$option_0.deserialize(input);
-	const f_w = pds$Tagged_15.deserialize(input, { o: f_o });
+	const f_v = pds$Tagged_v.deserialize(input, { k: f_k });
+	const f_o = pds$u8_option.deserialize(input);
+	const f_w = pds$Tagged_w.deserialize(input, { o: f_o });
 	return { k: f_k, v: f_v, o: f_o, w: f_w };
 }
 
 export function size_of(_0: Ty): number {
-	return pds$Kind.size_of(_0.k) + pds$Tagged_14.size_of(_0.v) +
-		pds$option_0.size_of(_0.o) + pds$Tagged_15.size_of(_0.w);
+	return pds$Kind.size_of(_0.k) + pds$Tagged_v.size_of(_0.v) +
+		pds$u8_option.size_of(_0.o) + pds$Tagged_w.size_of(_0.w);
 }

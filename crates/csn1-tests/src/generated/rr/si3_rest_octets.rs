@@ -3,11 +3,11 @@
 use crate::pds::csn1::write_padding_to;
 use crate::pds::{Error, Input, Output, Result};
 
-pub type Ty = super::Si3RestOctets4;
+pub type Ty = super::Si3RestOctetsValue;
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	let end = output.len() + 32;
-	super::si3_rest_octets_4::serialize(_0, output)?;
+	super::si3_rest_octets_value::serialize(_0, output)?;
 	if output.len() > end {
 		return Err(Error::InvalidValue);
 	}
@@ -17,7 +17,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let input = &mut input.take(32)?;
-	super::si3_rest_octets_4::deserialize(input)
+	super::si3_rest_octets_value::deserialize(input)
 }
 
 pub fn size_of(_0: &Ty) -> usize {

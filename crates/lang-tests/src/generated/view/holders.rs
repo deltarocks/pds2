@@ -4,26 +4,26 @@ use crate::pds::{Input, Output, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holders<'i> {
-	pub by_id: super::super::Holders0,
-	pub inline: super::super::Holders1,
-	pub ids: super::Holders2<'i>,
-	pub named: super::Holders3<'i>,
+	pub by_id: super::super::HoldersById,
+	pub inline: super::super::HoldersInline,
+	pub ids: super::HoldersIds<'i>,
+	pub named: super::HoldersNamed<'i>,
 }
 
 pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
-	super::super::holders_0::serialize(&_0.by_id, output)?;
-	super::super::holders_1::serialize(&_0.inline, output)?;
-	super::holders_2::serialize(&_0.ids, output)?;
-	super::holders_3::serialize(&_0.named, output)?;
+	super::super::holders_by_id::serialize(&_0.by_id, output)?;
+	super::super::holders_inline::serialize(&_0.inline, output)?;
+	super::holders_ids::serialize(&_0.ids, output)?;
+	super::holders_named::serialize(&_0.named, output)?;
 	Ok(())
 }
 
 pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 	input.expect(4)?;
-	let f_by_id = super::super::holders_0::deserialize(input)?;
-	let f_inline = super::super::holders_1::deserialize(input)?;
-	let f_ids = super::holders_2::deserialize(input)?;
-	let f_named = super::holders_3::deserialize(input)?;
+	let f_by_id = super::super::holders_by_id::deserialize(input)?;
+	let f_inline = super::super::holders_inline::deserialize(input)?;
+	let f_ids = super::holders_ids::deserialize(input)?;
+	let f_named = super::holders_named::deserialize(input)?;
 	Ok(Ty {
 		by_id: f_by_id,
 		inline: f_inline,
@@ -33,18 +33,18 @@ pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 }
 
 pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
-	super::super::holders_0::size_of(&_0.by_id)
-		+ super::super::holders_1::size_of(&_0.inline)
-		+ super::holders_2::size_of(&_0.ids)
-		+ super::holders_3::size_of(&_0.named)
+	super::super::holders_by_id::size_of(&_0.by_id)
+		+ super::super::holders_inline::size_of(&_0.inline)
+		+ super::holders_ids::size_of(&_0.ids)
+		+ super::holders_named::size_of(&_0.named)
 }
 
 pub fn view<'i>(_0: &'i super::super::Holders) -> Ty<'i> {
 	Ty {
 		by_id: ::core::clone::Clone::clone(&_0.by_id),
 		inline: ::core::clone::Clone::clone(&_0.inline),
-		ids: super::holders_2::view(&_0.ids),
-		named: super::holders_3::view(&_0.named),
+		ids: super::holders_ids::view(&_0.ids),
+		named: super::holders_named::view(&_0.named),
 	}
 }
 
@@ -52,8 +52,8 @@ pub fn into_view<'i>(_0: &'i mut super::super::Holders) -> Ty<'i> {
 	Ty {
 		by_id: ::core::clone::Clone::clone(&mut _0.by_id),
 		inline: ::core::clone::Clone::clone(&mut _0.inline),
-		ids: super::holders_2::into_view(&mut _0.ids),
-		named: super::holders_3::into_view(&mut _0.named),
+		ids: super::holders_ids::into_view(&mut _0.ids),
+		named: super::holders_named::into_view(&mut _0.named),
 	}
 }
 

@@ -45,14 +45,17 @@ use anyhow::Result;
 use crate::{
 	ast::{BaseFieldRef, FieldRef, FieldRefSegment, Ident},
 	hir::{
-		Expr, IdGenerator, Namespace, Reference, ReferenceKind, Traverse, TraverseSkip, Type,
-		TypeKind, Visitor,
+		Expr, IdGenerator, Names, Namespace, Part, Recipe, Reference, ReferenceKind, Traverse,
+		TraverseSkip, Type, TypeId, TypeKind, Visitor,
 	},
 	specializer::Registry,
 };
 
-struct TypeReceiver {
+struct TypeReceiver<'n> {
 	id: IdGenerator,
+	names: &'n mut Names,
+	parent: TypeId,
+	slots: Vec<Ident>,
 	extracted: Vec<Type>,
 }
 
@@ -64,7 +67,13 @@ impl Visitor for HasEscapingRefs<'_> {
 	}
 }
 
-impl Visitor for TypeReceiver {
+impl Visitor for TypeReceiver<'_> {
+	fn enter(&mut self, slot: &Ident) {
+		self.slots.push(slot.clone());
+	}
+	fn leave(&mut self) {
+		self.slots.pop();
+	}
 	fn visit_type_kind(&mut self, ty: &mut TypeKind, reg: &Registry) -> Result<()> {
 		// A plain reference is already flat; re-extracting it (e.g. on the second
 		// extraction pass) would orphan its scope-rooted arguments. Only pull it out
@@ -84,6 +93,9 @@ impl Visitor for TypeReceiver {
 		ty.traverse(&mut collector, TraverseSkip::empty(), reg)?;
 
 		let id = self.id.next();
+		let parts = std::iter::once(Part::Type(self.parent, vec![]))
+			.chain(self.slots.iter().cloned().map(Part::Text));
+		self.names.derive(id, Recipe(parts.collect()));
 		let vty = mem::replace(
 			ty,
 			TypeKind::Reference(Reference {
@@ -150,10 +162,18 @@ impl Visitor for ReferenceCollector {
 	}
 }
 
-pub fn extract_nested_types(id: IdGenerator, ir: &mut Namespace, reg: &Registry) -> Result<()> {
+pub fn extract_nested_types(
+	id: IdGenerator,
+	names: &mut Names,
+	ir: &mut Namespace,
+	reg: &Registry,
+) -> Result<()> {
 	ir.derive_types(|t| {
 		let mut receiver = TypeReceiver {
 			id: id.clone(),
+			names: &mut *names,
+			parent: t.id(),
+			slots: vec![],
 			extracted: vec![],
 		};
 		t.traverse(

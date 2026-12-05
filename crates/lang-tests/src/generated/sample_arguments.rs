@@ -8,11 +8,14 @@ pub fn value() -> Ty {
 	super::Arguments {
 		k: 2_u8,
 		nested: super::Nested {
-			field: super::Nested3::Two(5_u16),
-			elements: vec![super::Nested4::Two(6_u16), super::Nested4::Two(7_u16)],
-			arm: super::Nested7::Tagged(super::Nested6::Two(8_u16)),
-			deep: super::Nested10 {
-				inner: super::Nested9 {
+			field: super::NestedField::Two(5_u16),
+			elements: vec![
+				super::NestedElementsValue::Two(6_u16),
+				super::NestedElementsValue::Two(7_u16),
+			],
+			arm: super::NestedArm::Tagged(super::NestedArmTagged::Two(8_u16)),
+			deep: super::NestedDeep {
+				inner: super::NestedDeepInner {
 					choice: super::Choice::Two(9_u16),
 				},
 			},
@@ -20,7 +23,7 @@ pub fn value() -> Ty {
 				choice: super::Choice::Two(10_u16),
 			},
 			choices: vec![super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
-			wrapped: super::Wrapped0 {
+			wrapped: super::U8Wrapped {
 				choice: super::Choice::Two(13_u16),
 				value: 14_u8,
 			},

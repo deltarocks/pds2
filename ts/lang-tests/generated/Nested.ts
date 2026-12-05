@@ -2,15 +2,15 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import type * as pds$Choice from "./Choice.ts";
+import * as pds$Choice_array_sized from "./Choice_array_sized.ts";
 import * as pds$Forward from "./Forward.ts";
-import * as pds$Nested_10 from "./Nested_10.ts";
-import * as pds$Nested_3 from "./Nested_3.ts";
-import type * as pds$Nested_4 from "./Nested_4.ts";
-import * as pds$Nested_7 from "./Nested_7.ts";
-import * as pds$Wrapped_0 from "./Wrapped_0.ts";
-import * as pds$array$sized_4 from "./array/sized_4.ts";
-import * as pds$array$sized_5 from "./array/sized_5.ts";
+import * as pds$Nested_arm from "./Nested_arm.ts";
+import * as pds$Nested_deep from "./Nested_deep.ts";
+import type * as pds$Nested_elements_Value from "./Nested_elements_Value.ts";
+import * as pds$Nested_elements_Value_array_sized from "./Nested_elements_Value_array_sized.ts";
+import * as pds$Nested_field from "./Nested_field.ts";
 import type * as pds$u8 from "./u8.ts";
+import * as pds$u8_Wrapped from "./u8_Wrapped.ts";
 import type { Input, Output } from "../pds.ts";
 
 export type Args = {
@@ -18,35 +18,38 @@ export type Args = {
 };
 
 export type Ty = {
-	field: pds$Nested_3.Ty;
-	elements: Array<pds$Nested_4.Ty>;
-	arm: pds$Nested_7.Ty;
-	deep: pds$Nested_10.Ty;
+	field: pds$Nested_field.Ty;
+	elements: Array<pds$Nested_elements_Value.Ty>;
+	arm: pds$Nested_arm.Ty;
+	deep: pds$Nested_deep.Ty;
 	forwarded: pds$Forward.Ty;
 	choices: Array<pds$Choice.Ty>;
-	wrapped: pds$Wrapped_0.Ty;
+	wrapped: pds$u8_Wrapped.Ty;
 };
 
 export function serialize(_0: Ty, output: Output): void {
-	pds$Nested_3.serialize(_0.field, output);
-	pds$array$sized_4.check_count(_0.elements, 2);
-	pds$array$sized_4.serialize(_0.elements, output);
-	pds$Nested_7.serialize(_0.arm, output);
-	pds$Nested_10.serialize(_0.deep, output);
+	pds$Nested_field.serialize(_0.field, output);
+	pds$Nested_elements_Value_array_sized.check_count(_0.elements, 2);
+	pds$Nested_elements_Value_array_sized.serialize(_0.elements, output);
+	pds$Nested_arm.serialize(_0.arm, output);
+	pds$Nested_deep.serialize(_0.deep, output);
 	pds$Forward.serialize(_0.forwarded, output);
-	pds$array$sized_5.check_count(_0.choices, 2);
-	pds$array$sized_5.serialize(_0.choices, output);
-	pds$Wrapped_0.serialize(_0.wrapped, output);
+	pds$Choice_array_sized.check_count(_0.choices, 2);
+	pds$Choice_array_sized.serialize(_0.choices, output);
+	pds$u8_Wrapped.serialize(_0.wrapped, output);
 }
 
 export function deserialize(input: Input, args: Args): Ty {
-	const f_field = pds$Nested_3.deserialize(input, { k: args.k });
-	const f_elements = pds$array$sized_4.deserialize(input, { count: 2, k: args.k });
-	const f_arm = pds$Nested_7.deserialize(input, { k: args.k });
-	const f_deep = pds$Nested_10.deserialize(input, { k: args.k });
+	const f_field = pds$Nested_field.deserialize(input, { k: args.k });
+	const f_elements = pds$Nested_elements_Value_array_sized.deserialize(
+		input,
+		{ count: 2, k: args.k },
+	);
+	const f_arm = pds$Nested_arm.deserialize(input, { k: args.k });
+	const f_deep = pds$Nested_deep.deserialize(input, { k: args.k });
 	const f_forwarded = pds$Forward.deserialize(input, { k: args.k });
-	const f_choices = pds$array$sized_5.deserialize(input, { count: 2, k: args.k });
-	const f_wrapped = pds$Wrapped_0.deserialize(input, { k: args.k });
+	const f_choices = pds$Choice_array_sized.deserialize(input, { count: 2, k: args.k });
+	const f_wrapped = pds$u8_Wrapped.deserialize(input, { k: args.k });
 	return {
 		field: f_field,
 		elements: f_elements,
@@ -59,8 +62,10 @@ export function deserialize(input: Input, args: Args): Ty {
 }
 
 export function size_of(_0: Ty): number {
-	return pds$Nested_3.size_of(_0.field) +
-		pds$array$sized_4.size_of(_0.elements) + pds$Nested_7.size_of(_0.arm) +
-		pds$Nested_10.size_of(_0.deep) + pds$Forward.size_of(_0.forwarded) +
-		pds$array$sized_5.size_of(_0.choices) + pds$Wrapped_0.size_of(_0.wrapped);
+	return pds$Nested_field.size_of(_0.field) +
+		pds$Nested_elements_Value_array_sized.size_of(_0.elements) +
+		pds$Nested_arm.size_of(_0.arm) + pds$Nested_deep.size_of(_0.deep) +
+		pds$Forward.size_of(_0.forwarded) +
+		pds$Choice_array_sized.size_of(_0.choices) +
+		pds$u8_Wrapped.size_of(_0.wrapped);
 }

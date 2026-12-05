@@ -9,18 +9,18 @@ pub struct Mapped {
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::map_0::serialize(&_0.entries, output)?;
+	super::u16_map_varint_pstring_u8::serialize(&_0.entries, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_entries = super::map_0::deserialize(input)?;
+	let f_entries = super::u16_map_varint_pstring_u8::deserialize(input)?;
 	Ok(Ty { entries: f_entries })
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::map_0::size_of(&_0.entries)
+	super::u16_map_varint_pstring_u8::size_of(&_0.entries)
 }
 
 pub type Ty = Mapped;

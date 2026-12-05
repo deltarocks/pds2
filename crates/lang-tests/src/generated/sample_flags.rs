@@ -9,13 +9,13 @@ pub fn value() -> Ty {
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::array::sized_1::serialize(_0, output)
+	super::bool_array_sized::serialize(_0, output)
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	super::array::sized_1::deserialize(input, super::array::sized_1::Args { count: &3 })
+	super::bool_array_sized::deserialize(input, super::bool_array_sized::Args { count: &3 })
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::array::sized_1::size_of(_0)
+	super::bool_array_sized::size_of(_0)
 }

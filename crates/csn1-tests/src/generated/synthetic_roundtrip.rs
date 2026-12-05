@@ -2,11 +2,11 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::{Input, Output, Result};
 
-pub type Ty = super::Synthetic10;
+pub type Ty = super::SyntheticValue;
 
 pub fn value() -> Ty {
-	super::Synthetic10 {
-		kind: super::Synthetic2::Large(2748_u16),
+	super::SyntheticValue {
+		kind: super::SyntheticValueKind::Large(2748_u16),
 		header: (),
 		n: 2_u8,
 		items: vec![3_u8, 15_u8],

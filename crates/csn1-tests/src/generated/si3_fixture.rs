@@ -2,10 +2,10 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::{Input, Output, Result};
 
-pub type Ty = super::rr::Si3RestOctets4;
+pub type Ty = super::rr::Si3RestOctetsValue;
 
 pub fn value() -> Ty {
-	super::rr::Si3RestOctets4 {
+	super::rr::Si3RestOctetsValue {
 		selection_parameter: Some(super::rr::SelectionParameter {
 			cbq: false,
 			cell_reselect_offset: 10_u8,

@@ -5,42 +5,42 @@ use crate::pds::{Input, Output, Result};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Counted<'i> {
 	// len - virtual field
-	pub data: super::array::Sized3<'i>,
+	pub data: super::U8ArraySized<'i>,
 }
 
 pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
 	super::super::u8::serialize(
-		&super::array::sized_3::virtual_size(&_0.data).wrapping_add(1_u8),
+		&super::u8_array_sized::virtual_size(&_0.data).wrapping_add(1_u8),
 		output,
 	)?;
-	super::array::sized_3::serialize(&_0.data, output)?;
+	super::u8_array_sized::serialize(&_0.data, output)?;
 	Ok(())
 }
 
 pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 	input.expect(1)?;
 	let f_len = super::super::u8::deserialize(input)?;
-	let f_data = super::array::sized_3::deserialize(
+	let f_data = super::u8_array_sized::deserialize(
 		input,
-		super::array::sized_3::Args {
+		super::u8_array_sized::Args {
 			count: &f_len.wrapping_sub(1_u8),
 		},
 	)?;
 	debug_assert!(
-		f_len == super::array::sized_3::virtual_size(&f_data).wrapping_add(1_u8),
+		f_len == super::u8_array_sized::virtual_size(&f_data).wrapping_add(1_u8),
 		"virtual field len does not match its value source",
 	);
 	Ok(Ty { data: f_data })
 }
 
 pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
-	super::super::u8::size_of(&super::array::sized_3::virtual_size(&_0.data).wrapping_add(1_u8))
-		+ super::array::sized_3::size_of(&_0.data)
+	super::super::u8::size_of(&super::u8_array_sized::virtual_size(&_0.data).wrapping_add(1_u8))
+		+ super::u8_array_sized::size_of(&_0.data)
 }
 
 pub fn view<'i>(_0: &'i super::super::Counted) -> Ty<'i> {
 	Ty {
-		data: super::array::sized_3::view(&_0.data),
+		data: super::u8_array_sized::view(&_0.data),
 	}
 }
 

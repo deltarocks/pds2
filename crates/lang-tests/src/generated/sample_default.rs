@@ -7,9 +7,9 @@ pub type Ty = super::Tagged;
 pub fn value() -> Ty {
 	super::Tagged {
 		k: super::Kind::Default(7_u8),
-		v: super::Tagged14::Z,
+		v: super::TaggedV::Z,
 		o: None,
-		w: super::Tagged15::Default(None),
+		w: super::TaggedW::Default(None),
 	}
 }
 

@@ -4,26 +4,26 @@ use crate::pds::{Input, Output, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holders {
-	pub by_id: super::Holders0,
-	pub inline: super::Holders1,
-	pub ids: super::Holders2,
-	pub named: super::Holders3,
+	pub by_id: super::HoldersById,
+	pub inline: super::HoldersInline,
+	pub ids: super::HoldersIds,
+	pub named: super::HoldersNamed,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::holders_0::serialize(&_0.by_id, output)?;
-	super::holders_1::serialize(&_0.inline, output)?;
-	super::holders_2::serialize(&_0.ids, output)?;
-	super::holders_3::serialize(&_0.named, output)?;
+	super::holders_by_id::serialize(&_0.by_id, output)?;
+	super::holders_inline::serialize(&_0.inline, output)?;
+	super::holders_ids::serialize(&_0.ids, output)?;
+	super::holders_named::serialize(&_0.named, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(4)?;
-	let f_by_id = super::holders_0::deserialize(input)?;
-	let f_inline = super::holders_1::deserialize(input)?;
-	let f_ids = super::holders_2::deserialize(input)?;
-	let f_named = super::holders_3::deserialize(input)?;
+	let f_by_id = super::holders_by_id::deserialize(input)?;
+	let f_inline = super::holders_inline::deserialize(input)?;
+	let f_ids = super::holders_ids::deserialize(input)?;
+	let f_named = super::holders_named::deserialize(input)?;
 	Ok(Ty {
 		by_id: f_by_id,
 		inline: f_inline,
@@ -33,10 +33,10 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::holders_0::size_of(&_0.by_id)
-		+ super::holders_1::size_of(&_0.inline)
-		+ super::holders_2::size_of(&_0.ids)
-		+ super::holders_3::size_of(&_0.named)
+	super::holders_by_id::size_of(&_0.by_id)
+		+ super::holders_inline::size_of(&_0.inline)
+		+ super::holders_ids::size_of(&_0.ids)
+		+ super::holders_named::size_of(&_0.named)
 }
 
 pub type Ty = Holders;
