@@ -497,6 +497,7 @@ name = "pds2-specializer-bits"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "genco",
  "pds-bits-runtime",
  "pds2-core",
 ]
@@ -506,6 +507,7 @@ name = "pds2-specializer-bytes"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "genco",
  "pds2-core",
  "tracing",
 ]

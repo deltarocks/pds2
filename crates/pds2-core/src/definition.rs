@@ -16,6 +16,7 @@ pub const BUILTIN_STATEMENTS: &[&str] = &[
 	"include",
 	"import",
 	"const",
+	"test",
 	"def",
 	"def_native",
 	"fn",
@@ -137,7 +138,10 @@ fn lower_block(
 			"import" => bail!(
 				"imports are resolved when the schema is loaded, before custom definitions are lowered"
 			),
-			"def" | "def_native" | "fn" => block.statements.push(statement),
+			"const" => bail!(
+				"`const` is expanded when the schema is loaded, before custom definitions are lowered, so a definition can't emit one"
+			),
+			"def" | "def_native" | "fn" | "test" => block.statements.push(statement),
 			name => {
 				let Some(definition) = reg.definition(name) else {
 					let mut known: Vec<&str> = reg.definition_names().collect();

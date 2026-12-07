@@ -374,7 +374,7 @@ pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> 
 		None => bail!("the value has no type, write it as `root::Type(...)` or pass --type"),
 	};
 	let (types, value) = compile_value(schema, &value, reg)?;
-	let elab = Elaborator { types: &types, reg };
+	let elab = Elaborator::new(&types, reg);
 	let serialized = mir::Callee {
 		library: Some(ast::Ident::new("bytes")),
 		name: ast::Ident::new("serialized"),
@@ -389,7 +389,7 @@ pub fn decode(schema: Schema, ty: &str, bytes: &[u8], reg: &Registry) -> Result<
 	let bytes = ast::format_value(&ast::Value::Bytes(bytes.to_vec()));
 	let (types, value) =
 		compile_value(schema, &format!("{ty}(__pds2_deserialized({bytes}))"), reg)?;
-	let elab = Elaborator { types: &types, reg };
+	let elab = Elaborator::new(&types, reg);
 	Ok(format!(
 		"{}\n",
 		ast::format_call(ty, &source(&elab.literal(&value)?)?)

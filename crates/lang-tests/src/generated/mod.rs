@@ -94,6 +94,8 @@ pub mod switched_branch;
 pub mod tagged;
 pub mod tagged_v;
 pub mod tagged_w;
+#[cfg(test)]
+mod tests;
 pub mod top_bits_value;
 pub mod top_bits_value_top_bit_set_terminated_array;
 pub mod tree;

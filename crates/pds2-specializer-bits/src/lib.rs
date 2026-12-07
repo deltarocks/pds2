@@ -6,8 +6,9 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Args, Scope, Target, Val};
+use pds2_core::specializer::expr::Traced;
 use pds2_core::specializer::expr::{Elaborator, describe};
-use pds2_core::specializer::{Facets, Function, Registry};
+use pds2_core::specializer::{CheckCx, Facets, Function, Registry, Wire, check};
 
 pub use pds_bits_runtime::{Input, Output};
 
@@ -182,6 +183,13 @@ impl Function for Serialized {
 			.context("bits::serialized(...)")?;
 		Ok(Some(Expr::Const(Value::Bytes(bytes))))
 	}
+	fn rust_check(
+		&self,
+		cx: &CheckCx<genco::lang::Rust>,
+		call: &Traced,
+	) -> Result<Option<genco::lang::rust::Tokens>> {
+		check::rust_serialized(cx, call, Wire::Bits)
+	}
 }
 
 pub struct Deserialized;
@@ -211,10 +219,18 @@ impl Function for Deserialized {
 			.with_context(|| format!("bits::deserialized(...) as {}", cx.name(ty)))?;
 		Ok(Some(value))
 	}
+	fn rust_check(
+		&self,
+		cx: &CheckCx<genco::lang::Rust>,
+		call: &Traced,
+	) -> Result<Option<genco::lang::rust::Tokens>> {
+		check::rust_deserialized(cx, call, Wire::Bits)
+	}
 }
 
 pub fn register(reg: &mut Registry) {
 	reg.library("bits")
+		.set_codec(pds2_core::specializer::Wire::Bits)
 		.register_function("serialized", Serialized)
 		.register_function("deserialized", Deserialized);
 }

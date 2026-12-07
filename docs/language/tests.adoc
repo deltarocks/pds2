@@ -1,0 +1,44 @@
+= Tests
+:order: 8
+
+`test(name) { ... }` checks values at compile time, and generates the same
+checks as tests of the generated code: Rust `#[test]` functions in `tests.rs`,
+declared as `#[cfg(test)] mod tests;` in the root `mod.rs`, and TypeScript
+`Deno.test` calls in `tests.test.ts`.
+
+[source,pds]
+----
+test(pairs) {
+    val(sample) => Pair(a: 1, b: 300);
+    equals(encodes, bytes(serialized(sample)), b"\x01\x01\x2c");
+    equals(decodes, Pair(deserialized(b"\x01\x01\x2c")), sample);
+    roundtrips(sample, sample);
+};
+----
+
+`val(name) => value` names a value for the statements after it.
+`equals(name, a, b)` holds when `a` and `b` are equal; an untyped side takes
+the type of the other, and two typed sides must have the same type.
+`roundtrips(name, value)` encodes a typed value with the `serialized` of its wire,
+of `specializer:bytes` or `specializer:bits` by the encoding of its type, decodes
+the result with `deserialized` and holds when that gives the value back.
+`rejects(name, value)` holds when evaluating `value` fails in a `serialized` or
+`deserialized` call; `rejects(name, value, "text")` also needs the error to
+contain `text`. A value that fails for another reason, like an unknown field, is
+an error of the check itself.
+
+A failing check fails compilation, naming the test, the check and both values:
+
+----
+ERROR (data: [7, 8]) is not (data: [7, 8, 0])
+   at test(codecs) equals(counted_decodes)
+----
+
+Generated tests use the values pds2 computed: every `serialized(...)` and
+`deserialized(...)` in a check is written as its compile-time result, and the
+test also runs the generated `serialize`, `deserialize` and `size_of` on the same
+value and bytes and asserts they agree, or that the generated `deserialize` fails
+where a `rejects` expects it. TypeScript tests assert with `@std/assert`, which
+the package running them depends on. A function without a runtime form, like
+`oid`, is checked at compile time only. Tests are generated without `--crates`
+and `--module`; bit types have no TypeScript runtime.

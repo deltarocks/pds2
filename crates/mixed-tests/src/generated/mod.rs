@@ -19,6 +19,8 @@ pub mod rest_octets_value_present;
 pub mod rest_octets_value_present_value;
 pub mod rest_octets_value_tail;
 pub mod rest_octets_value_word;
+#[cfg(test)]
+mod tests;
 pub mod u16;
 pub mod u8;
 

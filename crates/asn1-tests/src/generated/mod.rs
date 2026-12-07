@@ -37,6 +37,8 @@ pub mod record_id;
 pub mod record_label;
 pub mod relative_oid;
 pub mod teletex_string;
+#[cfg(test)]
+mod tests;
 pub mod tree;
 pub mod tree_child;
 pub mod utc_time;

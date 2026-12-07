@@ -19,6 +19,8 @@ pub mod synthetic_value_kind_large;
 pub mod synthetic_value_kind_small;
 pub mod synthetic_value_n;
 pub mod synthetic_value_reserved;
+#[cfg(test)]
+mod tests;
 pub mod void;
 
 pub use self::bit::Ty as Bit;

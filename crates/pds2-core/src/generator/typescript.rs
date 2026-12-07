@@ -16,7 +16,7 @@ use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, TypeMap, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, specialization_use,
+	CheckCx, LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, specialization_use,
 };
 
 type Tokens = js::Tokens;
@@ -379,10 +379,7 @@ fn literal_prec(value: &Value) -> Prec {
 fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 	let rec = |e: &Expr| lower(meta, e, from_locals);
 	let sub = |e: &Expr| lower_ex(meta, e, from_locals);
-	let elab = Elaborator {
-		types: meta.types,
-		reg: meta.reg,
-	};
+	let elab = Elaborator::new(meta.types, meta.reg);
 	let cx = LowerCx {
 		names: meta,
 		types: meta.types,
@@ -469,7 +466,7 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()> {
 	let root = TsMeta::new(input, reg)?;
 	let virtuals_used = common::virtuals_used(input);
-	let elab = Elaborator { types: input, reg };
+	let elab = Elaborator::new(input, reg);
 	let elaborated = common::elaborate(&elab)?;
 	for def in input.0.values() {
 		for e in def.exprs() {
@@ -610,6 +607,14 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		);
 	}
 
+	if let Some(tests) = test_file(&root, input, reg)? {
+		let file = std::path::PathBuf::from("tests.test.ts");
+		if output.contains_key(&file) {
+			bail!("tests.test.ts is taken by a module, rename the type that generates it");
+		}
+		output.insert(file, super::render(&tests)?);
+	}
+
 	for (path, children) in root.modules.dirs(input.0.keys().copied()) {
 		let exports = children.iter().map(|(m, is_dir)| {
 			let file = if *is_dir {
@@ -632,4 +637,69 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		);
 	}
 	Ok(())
+}
+
+fn test_value(meta: &TsMeta, e: &Expr) -> Result<Tokens> {
+	Ok(match e {
+		Expr::Const(Value::Bytes(b)) => {
+			let bytes: Vec<String> = b.iter().map(|b| format!("{b:#04x}")).collect();
+			quote!(new Uint8Array([$(bytes.join(", "))]))
+		}
+		Expr::Const(Value::String(s)) => quote!($(quoted(s.as_str()))),
+		Expr::Const(Value::Bool(b)) => quote!($(b.to_string())),
+		Expr::Const(v) => bail!("{v:?} has no type, cast one side of the check"),
+		e => lower(meta, e, false)?,
+	})
+}
+
+fn test_file(root: &TsMeta, input: &TypeMap, reg: &Registry) -> Result<Option<Tokens>> {
+	if input.1.is_empty() {
+		return Ok(None);
+	}
+	let elab = Elaborator::new(input, reg);
+	let lower_value = |e: &Expr| lower(root, e, false);
+	let assert_equals = &quote!($(js::import("@std/assert", "assertEquals")));
+	let mut tests = Vec::new();
+	for test in &input.1 {
+		let mut body: Vec<Tokens> = Vec::new();
+		let mut seen = BTreeSet::new();
+		for outcome in mir::test::evaluate(input, reg, test)? {
+			let label = outcome.label.as_str();
+			let cx = CheckCx {
+				elab: &elab,
+				names: root,
+				lower: &lower_value,
+				label,
+			};
+			for call in &outcome.calls {
+				if !seen.insert(format!("{:?} {:?} {:?}", call.callee, call.args, call.ty)) {
+					continue;
+				}
+				let Some(function) = reg.function(
+					call.callee.library.as_ref().map(Ident::as_str),
+					call.callee.name.as_str(),
+				) else {
+					continue;
+				};
+				let Some(check) = function
+					.ts_check(&cx, call)
+					.with_context(|| format!("test({}) {label}: {}", test.name(), call.callee))?
+				else {
+					continue;
+				};
+				body.push(check);
+			}
+			if let mir::test::Verdict::Equal { actual, expected } = &outcome.verdict {
+				let actual = test_value(root, actual)?;
+				let expected = test_value(root, expected)?;
+				body.push(quote!($assert_equals($actual, $expected, $(quoted(label)));));
+			}
+		}
+		tests.push(quote! {
+			Deno.test($(quoted(test.name())), () => {
+				$(for b in body join ($['\r']) => $b)
+			});
+		});
+	}
+	Ok(Some(layout::paragraphs(tests)))
 }

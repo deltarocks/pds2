@@ -1,6 +1,7 @@
 pub mod domain;
 mod expr;
 mod from_hir;
+pub mod test;
 pub use expr::{Callee, Construction, Expr};
 pub use from_hir::from_hir;
 use std::{cell::Cell, collections::BTreeMap, ops::Index};
@@ -155,7 +156,7 @@ impl Value {
 }
 
 #[derive(Debug)]
-pub struct TypeMap(pub BTreeMap<TypeId, Definition>);
+pub struct TypeMap(pub BTreeMap<TypeId, Definition>, pub Vec<test::Test>);
 impl Index<TypeId> for TypeMap {
 	type Output = Definition;
 

@@ -205,6 +205,7 @@ pub fn register(reg: &mut Registry) {
 	let library = reg.library("bytes");
 	library
 		.set_prelude(include_str!("../prelude.pds"))
+		.set_codec(pds2_core::specializer::Wire::Bytes)
 		.register_function("serialized", Serialized)
 		.register_function("deserialized", Deserialized);
 	register_facets(library);

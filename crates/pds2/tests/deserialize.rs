@@ -86,10 +86,7 @@ fn roundtrip(schema: &str, ty: &str, bytes: &[u8]) -> String {
 fn minimum_wire_sizes_are_known_at_compile_time() {
 	let reg = pds2::registry();
 	let types = constant("").unwrap();
-	let elab = pds2_core::specializer::expr::Elaborator {
-		types: &types,
-		reg: &reg,
-	};
+	let elab = pds2_core::specializer::expr::Elaborator::new(&types, &reg);
 	let enc = pds2_specializer_bytes::Encoding::new(&elab);
 	let min = |name: &str| enc.min_size(elab.resolve_name(name).unwrap());
 	assert_eq!(min("u16"), 2);
@@ -103,12 +100,11 @@ fn minimum_wire_sizes_are_known_at_compile_time() {
 #[test]
 fn deserialized_values_take_their_type_from_context() {
 	constant("const(c) => Counted(deserialized(b\"\\x02\\x07\\x08\"));").unwrap();
-	constant("const(c) => [deserialized(b\"\\x00\"), (dot: (x: 1, y: 2))] => array(count: 2) => Shape;")
-		.unwrap();
 	constant(
-		"const(c) => Shape(deserialized(serialized(Shape((dot: (x: -1, y: 2))))));",
+		"const(c) => [deserialized(b\"\\x00\"), (dot: (x: 1, y: 2))] => array(count: 2) => Shape;",
 	)
 	.unwrap();
+	constant("const(c) => Shape(deserialized(serialized(Shape((dot: (x: -1, y: 2))))));").unwrap();
 	constant("const(c) => deserialized(b\"\\x07\") => u8;").unwrap();
 	let e = err("const(c) => serialized(deserialized(b\"\\x00\")) => u8;");
 	assert!(e.contains("needs a type"), "{e}");
@@ -438,15 +434,10 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 #[test]
 fn aligned_bit_and_nibble_strings_are_bytes() {
 	for literal in ["'x020708", "'h020708", "'b000000100000011100001000"] {
-		constant(&format!(
-			"const(c) => Counted(deserialized({literal}));"
-		))
-		.unwrap();
+		constant(&format!("const(c) => Counted(deserialized({literal}));")).unwrap();
 	}
 	for literal in ["'h0", "'b0000001"] {
-		let e = err(&format!(
-			"const(c) => Counted(deserialized({literal}));"
-		));
+		let e = err(&format!("const(c) => Counted(deserialized({literal}));"));
 		assert!(e.contains("takes bytes"), "{e}");
 	}
 	let schema = format!("{DECL} @scalar bytes @encoding bytes::raw def_native(raw);");

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
 	ast::{
@@ -6,8 +6,8 @@ use crate::{
 		ParseValue, Path, Statement, Value,
 	},
 	hir::{
-		BodyDecl, BodyField, BodyItemDecl, Expr, Function, NamespaceItem, NativeType, Reference,
-		ReferenceKind, Value as HirValue,
+		BodyDecl, BodyField, BodyItemDecl, Check, CheckKind, Expr, Function, NamespaceItem,
+		NativeType, Reference, ReferenceKind, Test, Value as HirValue,
 	},
 	specializer::{Registry, expr::CONCAT},
 };
@@ -508,6 +508,7 @@ impl Namespace {
 	pub(crate) fn from_ast(value: Block) -> Result<Self> {
 		let mut out = BTreeMap::new();
 		let mut functions = BTreeMap::new();
+		let mut tests = BTreeMap::new();
 		let root = value.root;
 		for statement in value.statements {
 			let (attrs, item, mut items) = statement.pop_item()?;
@@ -517,6 +518,22 @@ impl Namespace {
 				ensure!(
 					functions.insert(name.clone(), function).is_none(),
 					"function is already defined: {name:?}"
+				);
+				continue;
+			}
+
+			if item
+				.name
+				.simple_name()
+				.is_some_and(|n| n.as_str() == "test")
+			{
+				ensure!(items.is_empty(), "a test is written `test(name) {{ ... }}`");
+				let name: Ident = item.args.arg(0, "test name")?;
+				item.args.verify_unused()?;
+				let test = Test::from_ast(item.block).with_context(|| format!("test({name:?})"))?;
+				ensure!(
+					tests.insert(name.clone(), test).is_none(),
+					"test is already defined: {name:?}"
 				);
 				continue;
 			}
@@ -853,6 +870,7 @@ impl Namespace {
 								items,
 								functions: BTreeMap::new(),
 								overloads: true,
+								tests: BTreeMap::new(),
 							}),
 						)
 					}
@@ -891,6 +909,109 @@ impl Namespace {
 			items: out,
 			functions,
 			overloads: false,
+			tests,
 		})
+	}
+}
+
+fn substitute(value: &mut Value, vals: &[(Ident, Value)], used: &mut BTreeSet<Ident>) {
+	if let Value::Item(item) = value
+		&& item.args.is_empty()
+		&& item.block.is_empty()
+		&& let Some(name) = item.name.simple_name()
+		&& let Some((_, bound)) = vals.iter().rev().find(|(n, _)| *n == name)
+	{
+		used.insert(name);
+		*value = bound.clone();
+		return;
+	}
+	match value {
+		Value::List(items) | Value::Concat(items) => {
+			for v in items {
+				substitute(v, vals, used);
+			}
+		}
+		Value::Record(fields) => {
+			for (_, v) in fields {
+				substitute(v, vals, used);
+			}
+		}
+		Value::Binary(_, a, b) => {
+			substitute(a, vals, used);
+			substitute(b, vals, used);
+		}
+		Value::Item(Item { args, .. }) | Value::FunctionCall(_, args) => {
+			for v in args.values_mut() {
+				substitute(v, vals, used);
+			}
+		}
+		_ => {}
+	}
+}
+
+impl Test {
+	fn from_ast(block: Block) -> Result<Test> {
+		let mut vals: Vec<(Ident, Value)> = Vec::new();
+		let used = std::cell::RefCell::new(BTreeSet::new());
+		let mut checks: Vec<Check> = Vec::new();
+		for statement in block.statements {
+			let (_attrs, item, items) = statement.pop_item()?;
+			let statement = item.name.expect_simple_name()?;
+			let value = |i: usize, what: &str| -> Result<Value> {
+				let mut v: Value = item.args.arg(i, what)?;
+				substitute(&mut v, &vals, &mut used.borrow_mut());
+				Ok(v)
+			};
+			if statement.as_str() == "val" {
+				let name: Ident = item.args.arg(0, "val name")?;
+				item.args.verify_unused()?;
+				let [bound] = items.as_slice() else {
+					bail!("a val is written `val(name) => value`");
+				};
+				let mut bound = bound.clone();
+				substitute(&mut bound, &vals, &mut used.borrow_mut());
+				ensure!(
+					!vals.iter().any(|(n, _)| *n == name),
+					"val {name:?} declared twice"
+				);
+				vals.push((name, bound));
+				continue;
+			}
+			ensure!(items.is_empty(), "{statement:?} has no `=>`");
+			let label: Ident = item.args.arg(0, "check name")?;
+			let kind = match statement.as_str() {
+				"equals" => CheckKind::Equals(
+					arg_value(value(1, "first value")?)?,
+					arg_value(value(2, "second value")?)?,
+				),
+				"roundtrips" => CheckKind::Roundtrips(arg_value(value(1, "value")?)?),
+				"rejects" => {
+					let message: Option<String> = match item.args.positional().get(2) {
+						None => None,
+						Some(Value::String { string, .. }) => Some(string.clone()),
+						Some(v) => {
+							bail!("rejects takes the expected error text as a string, got {v:?}")
+						}
+					};
+					if message.is_some() {
+						let _: Value = item.args.arg(2, "expected error")?;
+					}
+					CheckKind::Rejects(arg_value(value(1, "value")?)?, message)
+				}
+				s => bail!(
+					"unknown test statement {s:?}, a test holds `val`, `equals`, `roundtrips` and `rejects`"
+				),
+			};
+			item.args.verify_unused()?;
+			ensure!(
+				checks.iter().all(|c| c.label != label),
+				"check {label:?} declared twice"
+			);
+			checks.push(Check { label, kind });
+		}
+		if let Some((name, _)) = vals.iter().find(|(n, _)| !used.borrow().contains(n)) {
+			bail!("val {name:?} is never used");
+		}
+		Ok(Test { checks })
 	}
 }

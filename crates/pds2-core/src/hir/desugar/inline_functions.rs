@@ -282,6 +282,22 @@ fn inline_ns(
 			}
 		}
 	}
+	for (name, test) in ns.tests.iter_mut() {
+		let mut sites = CallSites {
+			inliner,
+			scope: Scope {
+				ns: path.clone(),
+				generics: HashSet::new(),
+				hygienic: false,
+			},
+		};
+		for check in test.checks.iter_mut() {
+			for e in check.exprs_mut() {
+				e.traverse(&mut sites, TraverseSkip::empty(), reg)
+					.with_context(|| format!("test({name:?})"))?;
+			}
+		}
+	}
 	Ok(())
 }
 

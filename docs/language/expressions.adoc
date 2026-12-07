@@ -127,7 +127,9 @@ import("specializer:bits", serialized as serialized_bits);
 
 A library registers them with
 `reg.library("bytes").register_function("serialized", Serialized)`. `..` is
-built in and needs no import.
+built in and needs no import. `Function::rust_check` and `ts_check` give a call a
+runtime check in generated xref:tests.adoc[tests], and `Library::set_codec(wire)`
+marks the library whose `serialized` and `deserialized` `roundtrips` uses.
 
 == User functions
 

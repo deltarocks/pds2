@@ -49,10 +49,7 @@ fn union_tags_compare_by_construction_or_cast() {
 	let reg = pds2::registry();
 	let ast = pds2_core::ast::parse(SRC).unwrap();
 	let types = mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
-	let elab = Elaborator {
-		types: &types,
-		reg: &reg,
-	};
+	let elab = Elaborator::new(&types, &reg);
 	let (id, _) = types
 		.0
 		.iter()

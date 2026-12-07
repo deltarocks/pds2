@@ -161,9 +161,50 @@ pub fn value_eq(a: &Value, b: &Value) -> bool {
 	}
 }
 
+#[derive(Debug, Clone)]
+pub struct Traced {
+	pub callee: mir::Callee,
+	pub args: Vec<Expr>,
+	pub ty: Option<TypeId>,
+	pub result: std::result::Result<Expr, String>,
+}
+
 pub struct Elaborator<'a> {
 	pub types: &'a TypeMap,
 	pub reg: &'a Registry,
+	pub trace: Option<&'a std::cell::RefCell<Vec<Traced>>>,
+}
+
+impl<'a> Elaborator<'a> {
+	pub fn new(types: &'a TypeMap, reg: &'a Registry) -> Self {
+		Elaborator {
+			types,
+			reg,
+			trace: None,
+		}
+	}
+
+	fn traced(
+		&self,
+		callee: &mir::Callee,
+		args: &[Expr],
+		ty: Option<TypeId>,
+		result: &Result<Option<Expr>>,
+	) {
+		let result = match result {
+			Ok(Some(e)) => Ok(e.clone()),
+			Ok(None) => return,
+			Err(e) => Err(format!("{e:#}")),
+		};
+		if let Some(trace) = self.trace {
+			trace.borrow_mut().push(Traced {
+				callee: callee.clone(),
+				args: args.to_vec(),
+				ty,
+				result,
+			});
+		}
+	}
 }
 
 impl Elaborator<'_> {
@@ -193,10 +234,10 @@ impl Elaborator<'_> {
 
 	pub fn build(&self, ty: TypeId, value: &Expr) -> Result<Expr> {
 		if let Expr::Call(f, args) = value {
-			let e = self
-				.function(f)?
-				.call(self, Some(ty), args)?
-				.ok_or_else(|| anyhow!("{f}(...) can't be built as {}", self.name(ty)))?;
+			let called = self.function(f)?.call(self, Some(ty), args);
+			self.traced(f, args, Some(ty), &called);
+			let e =
+				called?.ok_or_else(|| anyhow!("{f}(...) can't be built as {}", self.name(ty)))?;
 			return self.typed(e, ty);
 		}
 		let id = self.resolve(ty);
@@ -462,7 +503,11 @@ impl Elaborator<'_> {
 			},
 			Expr::Cast(e, to) => self.cast(*e, to)?,
 			Expr::Typed(e, ty) => self.coerce(*e, ty)?,
-			Expr::Call(f, args) => match self.function(&f)?.call(self, None, &args)? {
+			Expr::Call(f, args) => match {
+				let called = self.function(&f)?.call(self, None, &args);
+				self.traced(&f, &args, None, &called);
+				called?
+			} {
 				Some(e) => e,
 				None => bail!("{f}(...) needs a type, write it as `Type(...)`"),
 			},

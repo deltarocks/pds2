@@ -25,10 +25,7 @@ fn schema(root: &str, reg: &Registry) -> Result<TypeMap> {
 fn reencode(root: &str, ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
 	let reg = pds2::registry();
 	let types = schema(root, &reg)?;
-	let elab = Elaborator {
-		types: &types,
-		reg: &reg,
-	};
+	let elab = Elaborator::new(&types, &reg);
 	let enc = Encoding::new(&elab);
 	let value = enc.decode_root(elab.resolve_name(ty)?, bytes)?;
 	enc.encode_root(&value)
@@ -54,53 +51,6 @@ fn the_schema_compiles_under_both_rules() {
 fn certificates_reencode_at_compile_time() {
 	assert_eq!(reencode(DER, "x509_Certificate", CERT).unwrap(), CERT);
 	assert_eq!(reencode(BER, "x509_Certificate", CERT).unwrap(), CERT);
-}
-
-#[test]
-fn ber_accepts_what_der_rejects() {
-	let cases: [(&str, &[u8], &[u8]); 10] = [
-		("boolean", b"\x01\x01\x01", b"\x01\x01\xff"),
-		("octet_string", b"\x04\x81\x01a", b"\x04\x01a"),
-		(
-			"octet_string",
-			b"\x24\x80\x04\x01a\x24\x03\x04\x01b\x00\x00",
-			b"\x04\x02ab",
-		),
-		("bit_string", b"\x03\x02\x01\xa1", b"\x03\x02\x01\xa0"),
-		(
-			"bit_string",
-			b"\x23\x08\x03\x02\x00\xf0\x03\x02\x04\xa0",
-			b"\x03\x03\x04\xf0\xa0",
-		),
-		("utc_time", b"\x17\x0b2501020304Z", b"\x17\x0b2501020304Z"),
-		(
-			"x509_AlgorithmIdentifier",
-			b"\x30\x80\x06\x01\x2a\x00\x00",
-			b"\x30\x03\x06\x01\x2a",
-		),
-		(
-			"x509_Extension",
-			b"\x30\x09\x06\x01\x2a\x01\x01\x00\x04\x01\x00",
-			b"\x30\x06\x06\x01\x2a\x04\x01\x00",
-		),
-		(
-			"Record",
-			b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05",
-			b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05",
-		),
-		(
-			"x509_RelativeDistinguishedName",
-			b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00",
-			b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00",
-		),
-	];
-	for (ty, ber, written) in cases {
-		assert_eq!(reencode(BER, ty, ber).unwrap(), written, "{ty} {ber:02x?}");
-		assert!(
-			reencode(DER, ty, ber).is_err(),
-			"DER accepts {ty} {ber:02x?}"
-		);
-	}
 }
 
 #[test]
@@ -177,9 +127,7 @@ fn only_asn1_types_nest() {
 fn values_are_checked_at_compile_time() {
 	let e = err(r#"const(bad) => octet_string(serialized(printable_string("a@b")));"#);
 	assert!(e.contains("is not a valid"), "{e}");
-	let e = err(
-		r#"const(bad) => octet_string(serialized(object_identifier(oid("3.1"))));"#,
-	);
+	let e = err(r#"const(bad) => octet_string(serialized(object_identifier(oid("3.1"))));"#);
 	assert!(e.contains("[3, 1] is not a valid object_identifier"), "{e}");
 	let e = err(r#"const(bad) => object_identifier(oid("1.02"));"#);
 	assert!(e.contains("is not dotted arcs"), "{e}");

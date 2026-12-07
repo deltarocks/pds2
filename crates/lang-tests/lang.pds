@@ -436,3 +436,17 @@ const(decoded_split) => Branch(
 const(switched_branch) => Branch(root: (id: 1), middle: (m: 5));
 
 const(decoded_switch) => Branch(deserialized(b"\x0a\x02\x08\x01\x42\x02\x08\x01\x32\x02\x08\x02\x42\x02\x10\x05"));
+
+test(codecs) {
+	val(counted) => Counted(data: [7, 8]);
+	equals(counted_decodes, Counted(deserialized(b"\x03\x07\x08")), counted);
+	roundtrips(counted, counted);
+	rejects(counted_short, Counted(deserialized(b"\x05\x07")));
+	val(choices) => Choices(k: 2, picked: (two: 9), fixed: (two: 7));
+	equals(choices_encode, bytes(serialized(choices)), b"\x02\x00\x09\x00\x07");
+	roundtrips(choices, choices);
+	roundtrips(tagged, Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4)));
+	roundtrips(packed, Packed(x: -3, y: 4000));
+	roundtrips(flags, Flags([a, c]));
+	roundtrips(holders, Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")));
+};

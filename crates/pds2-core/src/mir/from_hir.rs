@@ -161,7 +161,7 @@ impl Field {
 }
 
 impl Expr {
-	fn from_hir(hir: &hir::Expr) -> Self {
+	pub(crate) fn from_hir(hir: &hir::Expr) -> Self {
 		match hir {
 			hir::Expr::Field(field_ref) => Expr::Field(Field::from_hir(field_ref)),
 			hir::Expr::Const(value) => Expr::Const(Value::from_hir(value)),
@@ -229,9 +229,12 @@ pub fn from_hir_internal(
 pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut out = HashMap::new();
 	from_hir_internal(hir, &mut Vec::new(), 0, &mut out)?;
-	let mut out = TypeMap(out.into_iter().collect());
+	let mut tests = Vec::new();
+	super::test::collect(hir, &mut Vec::new(), &mut tests);
+	let mut out = TypeMap(out.into_iter().collect(), tests);
 	super::pass::resolve_types(&mut out)?;
 	super::pass::elaborate(&mut out, reg)?;
 	super::domain::check(&out, reg)?;
+	super::test::check(&out, reg)?;
 	Ok(out)
 }
