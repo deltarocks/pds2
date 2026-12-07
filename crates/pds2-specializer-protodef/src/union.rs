@@ -183,7 +183,7 @@ impl Upgrade for Union {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("union".to_owned()),
+			specializer: Some("protodef::union".to_owned()),
 			default: NativeSigVariant {
 				accepts_body: Some(
 					"item(variant) { argument(match); type(Value) => void; }; item(default) { anonymous; type(Value) => void; };",

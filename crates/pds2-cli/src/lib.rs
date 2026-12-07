@@ -333,8 +333,7 @@ fn namespace_docs(block: &ast::Block) -> BTreeMap<String, String> {
 }
 
 const VALUE_DEF: &str = "__pds2_value";
-const VALUE_NATIVE: &str =
-	"@specializer const def_native(__pds2_const) { type(Value); argument(value) => Value; body; };";
+const VALUE_NATIVE: &str = "@specializer generic::const def_native(__pds2_const) { type(Value); argument(value) => Value; body; };";
 
 fn root_block(loader: &FsLoader, root: &ModuleSpec) -> Result<ast::Block> {
 	let ModuleSpec::File(path) = root else {

@@ -1,21 +1,21 @@
 = Specializer libraries
 :order: 1
 
-Specializers come from libraries, each registering its specializers, value
-syntax and encoders into a `Registry` by name:
+Specializers come from crates, each registering its specializers, value syntax
+and encoders into a `Registry` as one or more named libraries:
 
 [cols="1,3"]
 |===
 | Crate | Provides
 
 | `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, and the `serialized`, `deserialized` functions
-| `pds2-specializer-csn1` | the bit `Encoder`, `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, encodings `bits_container`, `bits_array`, and the `serialized_bits`, `deserialized_bits` functions
+| `pds2-specializer-csn1` | the bit `Encoder`, `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, its own `container` and `array` encoded as bits, and the `serialized_bits`, `deserialized_bits` functions
 | `pds2-specializer-generic` | `const`, `terminated`
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
 | `pds2-specializer-bifrostlink` | the `service` definition, `resource`, `pipe` and `result`, for bifrostlink RPC
-| `pds2-specializer-asn1` | the `asn1_*` specializers of the ASN.1 natives, globally for DER and as the libraries `asn1_der` and `asn1_ber` (xref:asn1.adoc[ASN.1])
+| `pds2-specializer-asn1` | the `asn1_*` specializers of the ASN.1 natives, as the libraries `asn1_der` and `asn1_ber` (xref:asn1.adoc[ASN.1])
 |===
 
 `pds2-core` holds the language, the compiler and the generators. `pds2-cli`
@@ -44,13 +44,15 @@ fn main() {
 }
 ----
 
-Registering the same name twice panics. A library also registers specializer
-libraries under a name, each with facets and a prelude of `def_native`s that a
-schema imports as `specializer:<name>` (`Registry::library`). Natives declared
-by the prelude, or written `@specializer <name>::<specializer>`, use the facets
-of that library before the global ones, so libraries implementing the same
-form for different encoding rules load together, as `asn1_der` and `asn1_ber`
-do. Items of a prelude that the schema doesn't reach are left out.
+Registering the same name twice in a library panics. A library
+(`Registry::library`) holds facets and a prelude of `def_native`s that a schema
+imports as `specializer:<name>`. A native uses the facets of one library: the
+one whose prelude declares it, or the one its attributes name,
+`@specializer <library>::<specializer>` or `@encoding <library>::<encoding>`;
+the other attribute may leave it out. A native outside a prelude that names no
+library, or names two, is an error. Libraries implementing the same form for
+different encoding rules load together, as `asn1_der` and `asn1_ber` do. Items
+of a prelude that the schema doesn't reach are left out.
 
 [cols="1,3"]
 |===

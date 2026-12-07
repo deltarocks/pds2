@@ -180,7 +180,7 @@ impl Traverse for Value {
 pub struct NativeType {
 	pub specializer: Option<Ident>,
 	/// the specializer library that declared this native (`specializer:<library>` or
-	/// `@specializer library::name`); its facets win over the global ones
+	/// `@specializer library::name`), the only facets it uses
 	pub library: Option<Ident>,
 	/// The overload this type is. A `def_native` without `variant(..)` blocks declares
 	/// the single `default` variant; one with overloads is split by `from_ast` into a

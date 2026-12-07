@@ -81,7 +81,7 @@ def(path) => const(value: [empty, (dot: (x: 1, y: 2))]) => array(count: 2) => sh
 
 [source,pds]
 ----
-@specializer const
+@specializer generic::const
 def_native(const) { type(Value); argument(value) => Value; body; };
 ----
 

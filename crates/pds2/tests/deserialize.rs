@@ -6,26 +6,26 @@ use protobuf_descriptor::generated::google::protobuf::file_descriptor_set as fil
 use protobuf_descriptor::pds::{Input, Output};
 
 const DECL: &str = r#"
-	@scalar u8 @encoding be def_native(u8);
-	@scalar i8 @encoding be def_native(i8);
-	@scalar u16 @encoding le def_native(u16);
-	@scalar i32 @encoding zigzag def_native(sint);
-	@scalar f32 @encoding le def_native(f32);
-	@scalar f64 @encoding be def_native(f64);
-	@scalar bool @encoding be def_native(bool);
-	@scalar string @encoding raw def_native(text);
-	@specializer array
+	@scalar u8 @encoding bytes::be def_native(u8);
+	@scalar i8 @encoding bytes::be def_native(i8);
+	@scalar u16 @encoding bytes::le def_native(u16);
+	@scalar i32 @encoding bytes::zigzag def_native(sint);
+	@scalar f32 @encoding bytes::le def_native(f32);
+	@scalar f64 @encoding bytes::be def_native(f64);
+	@scalar bool @encoding bytes::be def_native(bool);
+	@scalar string @encoding bytes::raw def_native(text);
+	@specializer protodef::array
 	def_native(array) { type(Value); variant(sized) { argument(count); virtual_field(size) => u8; }; variant(inline) { type(Count); }; };
-	@specializer option
+	@specializer protodef::option
 	def_native(option) { type(Value); };
-	@specializer container
+	@specializer protodef::container
 	def_native(container) {
 		body {
 			item(field) { type(Value); };
 			item(virtual_field) { argument(value); type(Value); };
 		};
 	};
-	@specializer union
+	@specializer protodef::union
 	def_native(union) {
 		body {
 			item(variant) { argument(match); type(Value) => void; };
@@ -35,7 +35,7 @@ const DECL: &str = r#"
 		variant(inline) { type(Tag); };
 	};
 	def_native(void) { is_void; };
-	@specializer const
+	@specializer generic::const
 	def_native(const) { type(Value); argument(value) => Value; body; };
 	def(Counted) => container {
 		virtual_field(len, value: ./data/@size) => u8;
@@ -450,7 +450,7 @@ fn aligned_bit_and_nibble_strings_are_bytes() {
 		));
 		assert!(e.contains("takes bytes"), "{e}");
 	}
-	let schema = format!("{DECL} @scalar bytes @encoding raw def_native(raw);");
+	let schema = format!("{DECL} @scalar bytes @encoding bytes::raw def_native(raw);");
 	let reg = pds2::registry();
 	for literal in ["'x0a0b", "'h0a0b", "'b0000101000001011", "b\"\\x0a\\x0b\""] {
 		let bytes =
@@ -464,8 +464,9 @@ fn aligned_bit_and_nibble_strings_are_bytes() {
 
 #[test]
 fn strings_join_and_promote() {
-	let schema =
-		format!("{DECL} @scalar bytes @encoding raw def_native(raw); fn(pad, x) => x .. 'x08;");
+	let schema = format!(
+		"{DECL} @scalar bytes @encoding bytes::raw def_native(raw); fn(pad, x) => x .. 'x08;"
+	);
 	let reg = pds2::registry();
 	let encode = |ty: &str, value: &str| {
 		pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some(ty), value, &reg)

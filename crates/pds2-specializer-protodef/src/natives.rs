@@ -264,7 +264,7 @@ impl Upgrade for Bitfield {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("bitfield".to_owned()),
+			specializer: Some("protodef::bitfield".to_owned()),
 			default: NativeSigVariant {
 				accepts_body: Some("item(field) { argument(size); argument(signed) => false; };"),
 				..Default::default()
@@ -413,7 +413,7 @@ impl Upgrade for Bitflags {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("bitflags".to_owned()),
+			specializer: Some("protodef::bitflags".to_owned()),
 			default: NativeSigVariant {
 				accepts_body: Some("item(flag);"),
 				value_generic: true,
@@ -696,7 +696,7 @@ impl Upgrade for Array {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("array".to_owned()),
+			specializer: Some("protodef::array".to_owned()),
 			is_void: false,
 			scalar: None,
 			encoding: None,
@@ -1134,7 +1134,7 @@ impl Upgrade for Buffer {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("buffer".to_owned()),
+			specializer: Some("protodef::buffer".to_owned()),
 			variants: BTreeMap::from_iter([
 				(
 					"inline".to_owned(),
@@ -1283,7 +1283,7 @@ impl Upgrade for OptionP {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("option".to_owned()),
+			specializer: Some("protodef::option".to_owned()),
 			default: NativeSigVariant {
 				value_generic: true,
 				..Default::default()
@@ -1405,7 +1405,7 @@ impl Upgrade for PString {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("pstring".to_owned()),
+			specializer: Some("protodef::pstring".to_owned()),
 			default: NativeSigVariant {
 				generics: BTreeSet::from_iter(["Count".to_owned()]),
 				..Default::default()

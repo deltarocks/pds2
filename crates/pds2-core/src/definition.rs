@@ -295,7 +295,7 @@ mod tests {
 		}
 	}
 
-	const NATIVES: &str = "@scalar u8 @encoding be def_native(u8);";
+	const NATIVES: &str = "@scalar u8 def_native(u8);";
 
 	fn registry() -> Registry {
 		let mut reg = Registry::default();

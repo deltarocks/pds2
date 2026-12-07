@@ -202,7 +202,6 @@ fn register_facets(reg: &mut Facets) {
 }
 
 pub fn register(reg: &mut Registry) {
-	register_facets(reg);
 	reg.register_function("serialized", Serialized);
 	reg.register_function("deserialized", Deserialized);
 	let library = reg.library("bytes");

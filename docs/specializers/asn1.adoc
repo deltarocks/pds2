@@ -40,7 +40,7 @@ def(TBSCertificate) => sequence {
 | Native | ASN.1 | Value
 
 | `boolean` | BOOLEAN | `bool`
-| `integer`, `big_integer` | INTEGER | `i64`; a native of any integer `@scalar` with `@specializer asn1_integer` works the same, and values it can't hold fail to deserialize. `big_integer` holds the minimal big endian two's complement octets, for serial numbers and moduli
+| `integer`, `big_integer` | INTEGER | `i64`; a native of any integer `@scalar` with `@specializer asn1_der::asn1_integer` (`asn1_ber::` for BER) works the same, and values it can't hold fail to deserialize. `big_integer` holds the minimal big endian two's complement octets, for serial numbers and moduli
 | `enumerated { value(name, number: n); }` | ENUMERATED | an enum; other numbers fail to deserialize
 | `null` | NULL | `()`
 | `bit_string` | BIT STRING | `asn1::BitString`, written as a bit string like `'b0101`

@@ -109,7 +109,6 @@ fn register_rules(reg: &mut Facets, rules: Rules) {
 const PRELUDE: &str = include_str!("../asn1.pds");
 
 pub fn register(reg: &mut Registry) {
-	register_rules(reg, Rules::Der);
 	for (name, rules) in [("asn1_der", Rules::Der), ("asn1_ber", Rules::Ber)] {
 		let library = reg.library(name);
 		library.set_prelude(PRELUDE);

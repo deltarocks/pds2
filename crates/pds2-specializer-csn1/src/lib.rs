@@ -55,8 +55,8 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_value("padded", Padded);
 	register_encoder(reg, "padded", Padded);
 
-	register_encoder(reg, "bits_container", wire::Container);
-	register_encoder(reg, "bits_array", wire::Array);
+	register_encoder(reg, "container", wire::Container);
+	register_encoder(reg, "array", wire::Array);
 
 	reg.register_asthir("bits", cross::Bits);
 	reg.register_layout("bits", cross::Bits);
@@ -86,7 +86,6 @@ fn register_facets(reg: &mut Facets) {
 }
 
 pub fn register(reg: &mut Registry) {
-	register_facets(reg);
 	reg.register_function("serialized_bits", wire::SerializedBits);
 	reg.register_function("deserialized_bits", wire::DeserializedBits);
 	let library = reg.library("csn1");
