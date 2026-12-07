@@ -8,8 +8,7 @@ use pds2_specializer_bytes::Encoding;
 
 const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
 const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, relative_oid, oid);
-import("specializer:bytes", serialized, deserialized);
-import("specializer:generic", const);"#;
+import("specializer:bytes", serialized, deserialized);"#;
 
 const DER: &str = "der.pds";
 const BER: &str = "ber.pds";
@@ -116,12 +115,12 @@ fn der_sorts_what_ber_keeps_in_order() {
 fn choices_need_distinct_tags() {
 	let e = err(
 		r#"def(Bad) => choice { variant(a) => integer; variant(b) => integer; };
-		def(bad) => const(value: Bad(deserialized(b"\x02\x01\x00")));"#,
+		const(bad) => Bad(deserialized(b"\x02\x01\x00"));"#,
 	);
 	assert!(e.contains("can't be told apart"), "{e}");
 	let e = err(
 		r#"def(Bad) => choice { variant(a) => any; variant(b) => integer; };
-		def(bad) => const(value: Bad(deserialized(b"\x02\x01\x00")));"#,
+		const(bad) => Bad(deserialized(b"\x02\x01\x00"));"#,
 	);
 	assert!(e.contains("can't be told apart"), "{e}");
 }
@@ -130,12 +129,12 @@ fn choices_need_distinct_tags() {
 fn absent_members_must_not_shadow_the_next_ones() {
 	let e = err(
 		r#"def(Bad) => sequence { optional(a) => integer; default(b, value: 1) => explicit(number: 0) => integer; field(c) => integer; };
-		def(bad) => const(value: Bad(deserialized(b"\x30\x03\x02\x01\x00")));"#,
+		const(bad) => Bad(deserialized(b"\x30\x03\x02\x01\x00"));"#,
 	);
 	assert!(e.contains("may be absent"), "{e}");
 	compile(
 		r#"def(Fine) => sequence { optional(a) => explicit(number: 0) => integer; field(b) => integer; optional(c) => integer; };
-		def(fine) => const(value: Fine(deserialized(b"\x30\x03\x02\x01\x00")));"#,
+		const(fine) => Fine(deserialized(b"\x30\x03\x02\x01\x00"));"#,
 	)
 	.unwrap();
 }
@@ -144,11 +143,11 @@ fn absent_members_must_not_shadow_the_next_ones() {
 fn sets_need_distinct_tags() {
 	let e = err(
 		r#"def(Bad) => set { field(a) => integer; optional(b) => integer; };
-		def(bad) => const(value: Bad(deserialized(b"\x31\x03\x02\x01\x00")));"#,
+		const(bad) => Bad(deserialized(b"\x31\x03\x02\x01\x00"));"#,
 	);
 	assert!(e.contains("can't be told apart"), "{e}");
 	let e = err(r#"def(Bad) => set { field(a) => any; };
-		def(bad) => const(value: Bad(deserialized(b"\x31\x02\x05\x00")));"#);
+		const(bad) => Bad(deserialized(b"\x31\x02\x05\x00"));"#);
 	assert!(e.contains("no tag to tell it apart"), "{e}");
 }
 
@@ -156,12 +155,12 @@ fn sets_need_distinct_tags() {
 fn implicit_tags_replace_a_tag() {
 	let e = err(r#"def(Pick) => choice { variant(a) => integer; };
 		def(Bad) => implicit(number: 0) => Pick;
-		def(bad) => const(value: Bad(deserialized(b"\x80\x01\x00")));"#);
+		const(bad) => Bad(deserialized(b"\x80\x01\x00"));"#);
 	assert!(e.contains("tag it `explicit`"), "{e}");
 	compile(
 		r#"def(Pick) => choice { variant(a) => integer; };
 		def(Fine) => explicit(number: 0) => Pick;
-		def(fine) => const(value: Fine(deserialized(b"\xa0\x03\x02\x01\x00")));"#,
+		const(fine) => Fine(deserialized(b"\xa0\x03\x02\x01\x00"));"#,
 	)
 	.unwrap();
 }
@@ -170,31 +169,31 @@ fn implicit_tags_replace_a_tag() {
 fn only_asn1_types_nest() {
 	let e = err(r#"@scalar u8 @encoding bytes::be def_native(u8);
 		def(Bad) => sequence { field(a) => u8; };
-		def(bad) => const(value: Bad(deserialized(b"\x30\x01\x00")));"#);
+		const(bad) => Bad(deserialized(b"\x30\x01\x00"));"#);
 	assert!(e.contains("is not an ASN.1 type"), "{e}");
 }
 
 #[test]
 fn values_are_checked_at_compile_time() {
-	let e = err(r#"def(bad) => const(value: octet_string(serialized(printable_string("a@b"))));"#);
+	let e = err(r#"const(bad) => octet_string(serialized(printable_string("a@b")));"#);
 	assert!(e.contains("is not a valid"), "{e}");
 	let e = err(
-		r#"def(bad) => const(value: octet_string(serialized(object_identifier(oid("3.1")))));"#,
+		r#"const(bad) => octet_string(serialized(object_identifier(oid("3.1"))));"#,
 	);
 	assert!(e.contains("[3, 1] is not a valid object_identifier"), "{e}");
-	let e = err(r#"def(bad) => const(value: object_identifier(oid("1.02")));"#);
+	let e = err(r#"const(bad) => object_identifier(oid("1.02"));"#);
 	assert!(e.contains("is not dotted arcs"), "{e}");
-	let e = err(r#"def(bad) => const(value: object_identifier("1.2"));"#);
+	let e = err(r#"const(bad) => object_identifier("1.2");"#);
 	assert!(
 		e.contains("is written as `oid(\"1.2.3\")` or a list of arcs"),
 		"{e}"
 	);
-	let e = err(r#"def(bad) => const(value: relative_oid([]));"#);
+	let e = err(r#"const(bad) => relative_oid([]);"#);
 	assert!(e.contains("is not a valid relative_oid"), "{e}");
-	let e = err(r#"def(bad) => const(value: octet_string(serialized(utc_time("2501020304Z"))));"#);
+	let e = err(r#"const(bad) => octet_string(serialized(utc_time("2501020304Z")));"#);
 	assert!(e.contains("is not a valid"), "{e}");
 	let e = err(
-		r#"def(bad) => const(value: integer(deserialized(b"\x02\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00")));"#,
+		r#"const(bad) => integer(deserialized(b"\x02\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00"));"#,
 	);
 	assert!(e.contains("doesn't fit"), "{e}");
 }
@@ -210,8 +209,8 @@ fn object_identifiers_print_and_read_back() {
 	assert_eq!(again, der, "{text}");
 	let types = compile(
 		r#"def(Id) => object_identifier;
-		def(id) => const(value: Id(oid("2.999.3")));
-		def(id_der) => const(value: octet_string(serialized(Id(oid("2.999.3")))));"#,
+		const(id) => Id(oid("2.999.3"));
+		const(id_der) => octet_string(serialized(Id(oid("2.999.3"))));"#,
 	)
 	.unwrap();
 	let value = |name: &str| {

@@ -56,7 +56,7 @@ rest octets of TS 44.018; `just csn1` generates its code.
 
 A type reads and writes either bits or bytes, by the encoding of its native:
 the natives of `specializer:csn1` write bits, those of the byte libraries
-bytes, `const` and aliases what their value writes, and `void` both. A type
+bytes, constants and aliases what their value writes, and `void` both. A type
 holds only types of its own kind, except through the crossings
 `specializer:csn1` declares:
 

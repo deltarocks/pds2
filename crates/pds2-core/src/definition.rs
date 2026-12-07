@@ -15,6 +15,7 @@ pub const BUILTIN_STATEMENTS: &[&str] = &[
 	"package",
 	"include",
 	"import",
+	"const",
 	"def",
 	"def_native",
 	"fn",

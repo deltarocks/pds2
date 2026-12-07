@@ -19,8 +19,6 @@ import(
 	enum,
 );
 
-import("specializer:generic", const);
-
 namespace(google) {
 	namespace(protobuf) {
 		def(DescriptorProto) => message {

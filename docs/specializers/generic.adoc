@@ -1,7 +1,8 @@
 = Generic
 :order: 4
 
-`specializer:generic` declares `const` and `terminated`.
+`specializer:generic` declares `terminated`, and implements the constants of
+`const(name) => value`, see xref:../language/expressions.adoc[Expressions].
 
 The `terminated` specializer reads elements until the next value of `end`'s
 declared type equals `end`, and writes `end` after the last element:

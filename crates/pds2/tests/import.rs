@@ -291,6 +291,7 @@ fn every_prelude_compiles() {
 					_ => None,
 				}
 			})
+			.filter(|n| (library, n.as_str()) != ("generic", "const"))
 			.collect();
 		let schema = format!("import(\"specializer:{library}\", {});", names.join(", "));
 		compile(&[("root.pds", &schema)])
@@ -353,10 +354,9 @@ fn library_functions_are_imported() {
 			"root.pds",
 			r#"import("specializer:bytes", u8);
 			import("specializer:protobuf", bytes);
-			import("specializer:generic", const);
 			import("specializer:bits", serialized as serialized_bits);
 			import("./lib.pds", packed);
-			def(one) => const(value: bytes(packed(u8(1))));"#,
+			const(one) => bytes(packed(u8(1)));"#,
 		),
 	])
 	.unwrap();
@@ -367,8 +367,8 @@ fn library_functions_are_imported() {
 	assert!(value.contains("Literal(Bytes([1]))"), "{value}");
 	let e = err(&[(
 		"root.pds",
-		r#"import("specializer:bytes", u8); import("specializer:generic", const);
-		def(one) => const(value: serialized(u8(1)));"#,
+		r#"import("specializer:bytes", u8);
+		const(one) => serialized(u8(1));"#,
 	)]);
 	assert!(
 		e.contains("`serialized(...)` with 1 values is not a declared or imported function, import it from specializer:bits or specializer:bytes"),

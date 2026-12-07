@@ -377,7 +377,7 @@ impl Function {
 			}
 			ensure!(
 				!params.is_empty(),
-				"fn takes at least one parameter, write a constant as `def(name) => const(value: ...)`"
+				"fn takes at least one parameter, write a constant as `const(name) => value`"
 			);
 			let mut body = arg_value(items.remove(0)).context("body")?;
 			mark_params(&mut body, &params).context("body")?;

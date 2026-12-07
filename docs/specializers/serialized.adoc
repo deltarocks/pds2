@@ -69,8 +69,8 @@ bytes are a `b"..."` literal, a string or a `serialized(...)`:
 
 [source,pds]
 ----
-def(origin) => const(value: shape(deserialized(b"\x01\x00\x00")));
-def(same) => const(value: shape(deserialized(serialized(shape((dot: (x: 0, y: 0)))))));
+const(origin) => shape(deserialized(b"\x01\x00\x00"));
+const(same) => shape(deserialized(serialized(shape((dot: (x: 0, y: 0))))));
 ----
 
 Decoding reads every byte, the way generated `deserialize` does, and rejects
