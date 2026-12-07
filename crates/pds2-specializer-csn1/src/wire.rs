@@ -8,18 +8,25 @@ use pds2_core::specializer::expr::describe;
 use pds2_core::specializer::reflect::{count_arg, list_of, native_variant, use_of};
 use pds2_specializer_protodef::container;
 
+use crate::pattern::Pattern;
+
 pub use pds2_specializer_bits::{Encoder, Encoding, Input, Output, read, register_encoder, skip};
 
-pub fn choose(input: &Input, patterns: &[&[u8]]) -> Result<usize> {
+pub fn choose(input: &Input, patterns: &[&Pattern]) -> Result<usize> {
 	let at = input.position();
 	let shown = || {
 		patterns
 			.iter()
-			.map(|p| String::from_utf8_lossy(p).into_owned())
+			.map(|p| p.shown())
 			.collect::<Vec<_>>()
 			.join(" | ")
 	};
-	pds_bits_runtime::csn1::choose(input, patterns).map_err(|e| match e {
+	let strs: Vec<_> = patterns.iter().map(|p| p.bitslice()).collect();
+	let chosen = match patterns.first().is_some_and(|p| p.lh()) {
+		true => pds_bits_runtime::csn1::choose_lh(input, &strs),
+		false => pds_bits_runtime::csn1::choose(input, &strs),
+	};
+	chosen.map_err(|e| match e {
 		pds_bits_runtime::Error::NotEnoughData => {
 			anyhow!("bit {at}: the input ends inside {{ {} }}", shown())
 		}

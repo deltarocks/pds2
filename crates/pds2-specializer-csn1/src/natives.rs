@@ -14,7 +14,7 @@ use pds2_core::specializer::{
 	visit_specialization,
 };
 
-use crate::pattern::{literal, pattern_arg, prefix_free, size_arg};
+use crate::pattern::{Pattern, pattern_arg, prefix_free, size_arg};
 use crate::wire::{Encoder, Encoding, Input, Output, choose, read, skip};
 
 pub fn runtime(item: &str) -> rust::Tokens {
@@ -198,7 +198,7 @@ impl Encoder for Uint {
 
 pub struct Optional;
 
-fn optional_patterns(native: &mir::NativeType) -> Result<(Vec<u8>, Vec<u8>)> {
+fn optional_patterns(native: &mir::NativeType) -> Result<(Pattern, Pattern)> {
 	let present = pattern_arg(native, "present")?;
 	let absent = pattern_arg(native, "absent")?;
 	prefix_free(&[
@@ -270,8 +270,8 @@ impl NativeCodegen<Rust> for Optional {
 		let read_value = ctx.slot_new(&slot, quote!($(ctx.deserialize_call(value_use))?));
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let (p, a) = (&literal(&present), &literal(&absent));
-		let write = &runtime("write_pattern");
+		let (p, a) = (&present.literal(), &absent.literal());
+		let write = &present.writer();
 		Ok(quote! {
 			$((ctx.args_struct)())
 
@@ -291,7 +291,7 @@ impl NativeCodegen<Rust> for Optional {
 			}
 
 			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
-				Ok(match $(runtime("choose"))(input, &[$p, $a])? {
+				Ok(match $(present.chooser())(input, &[$p, $a])? {
 					0 => Some($read_value),
 					_ => None,
 				})
@@ -319,11 +319,11 @@ impl Encoder for Optional {
 		let (present, absent) = optional_patterns(v.native)?;
 		match v.c {
 			Construction::Wrap(inner) => {
-				csn1::write_pattern(out, &present);
+				present.write(out);
 				cx.encode_use(use_of(v.native, VALUE)?, inner, &v.scope(), out)
 			}
 			_ => {
-				csn1::write_pattern(out, &absent);
+				absent.write(out);
 				Ok(())
 			}
 		}
@@ -343,7 +343,7 @@ impl Encoder for Optional {
 
 pub struct Repeated;
 
-fn repeated_patterns(native: &mir::NativeType) -> Result<(Vec<u8>, Vec<u8>)> {
+fn repeated_patterns(native: &mir::NativeType) -> Result<(Pattern, Pattern)> {
 	let more = pattern_arg(native, "more")?;
 	let end = pattern_arg(native, "end")?;
 	prefix_free(&[(&Ident::new("more"), &more), (&Ident::new("end"), &end)])?;
@@ -397,8 +397,8 @@ impl NativeCodegen<Rust> for Repeated {
 		let value = value_use.target;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let (m, e) = (&literal(&more), &literal(&end));
-		let write = &runtime("write_pattern");
+		let (m, e) = (&more.literal(), &end.literal());
+		let write = &more.writer();
 		Ok(quote! {
 			$((ctx.args_struct)())
 
@@ -415,7 +415,7 @@ impl NativeCodegen<Rust> for Repeated {
 
 			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				let mut out = Vec::new();
-				while $(runtime("choose"))(input, &[$m, $e])? == 0 {
+				while $(more.chooser())(input, &[$m, $e])? == 0 {
 					out.push($(ctx.deserialize_call(value_use))?);
 				}
 				Ok(out)
@@ -440,11 +440,11 @@ impl Encoder for Repeated {
 		let (more, end) = repeated_patterns(v.native)?;
 		let value = use_of(v.native, VALUE)?;
 		for (i, item) in list_of(v.c)?.iter().enumerate() {
-			csn1::write_pattern(out, &more);
+			more.write(out);
 			cx.encode_use(value, item, &v.scope(), out)
 				.with_context(|| format!("item {i}"))?;
 		}
-		csn1::write_pattern(out, &end);
+		end.write(out);
 		Ok(())
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &Input) -> Result<Construction> {
@@ -496,19 +496,19 @@ impl NativeCodegen<Rust> for Fixed {
 		let bits = pattern_arg(ctx.native, "bits")?;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let p = &literal(&bits);
+		let p = &bits.literal();
 		Ok(quote! {
 			$((ctx.args_struct)())
 
 			pub type Ty = ();
 
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
-				$(runtime("write_pattern"))(output, $p);
+				$(bits.writer())(output, $p);
 				Ok(())
 			}
 
 			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
-				if $(runtime("accept"))(input, $p)? {
+				if $(bits.acceptor())(input, $p)? {
 					Ok(())
 				} else {
 					Err($(invalid()))
@@ -527,7 +527,7 @@ impl Encoder for Fixed {
 		pattern_arg(native, "bits").map_or(0, |b| b.len())
 	}
 	fn encode(&self, _cx: &Encoding, v: &Val, out: &mut Output) -> Result<()> {
-		csn1::write_pattern(out, &pattern_arg(v.native, "bits")?);
+		pattern_arg(v.native, "bits")?.write(out);
 		Ok(())
 	}
 	fn decode(&self, _cx: &Encoding, t: &Target, input: &Input) -> Result<Construction> {

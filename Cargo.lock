@@ -463,6 +463,7 @@ dependencies = [
  "dprint-core",
  "genco",
  "heck",
+ "pds-bytes-runtime",
  "peg",
  "relative-path",
  "tracing",

@@ -1,5 +1,6 @@
 use crate::ast::{BinOp, FieldRef, Float, Ident, Path};
 use crate::specializer::Registry;
+use pds_bytes_runtime::{BitVec, NibbleVec};
 use std::{cell::Cell, collections::BTreeMap};
 mod from_ast;
 pub use crate::module::parse_program;
@@ -171,22 +172,22 @@ pub enum Value {
 	Bool(bool),
 	String(String),
 	Bytes(Vec<u8>),
-	Bits(Vec<bool>),
-	Nibbles(Vec<u8>),
+	Bits(BitVec),
+	Nibbles(NibbleVec),
 	UnionDescriminator(Ident),
 }
 impl Value {
-	pub fn bits(&self) -> Option<Vec<bool>> {
+	pub fn bits(&self) -> Option<BitVec> {
 		match self {
 			Value::Bits(b) => Some(b.clone()),
-			Value::Nibbles(n) => Some(crate::bitstring::unpack(n, 4)),
-			Value::Bytes(b) => Some(crate::bitstring::unpack(b, 8)),
+			Value::Nibbles(n) => Some(BitVec::from(n)),
+			Value::Bytes(b) => Some(BitVec::from_bytes(b.clone())),
 			_ => None,
 		}
 	}
 
 	pub fn concat(items: &[Value]) -> Option<Value> {
-		use crate::bitstring::{Joined, Piece, join};
+		use pds_bytes_runtime::bitstring::{Joined, Piece, join};
 		let pieces = items
 			.iter()
 			.map(|v| match v {

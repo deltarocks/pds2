@@ -1,17 +1,72 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use genco::lang::rust;
 use genco::prelude::*;
+use pds_bits_runtime::{BitSlice, BitVec, Output, csn1};
 use pds2_core::ast::Ident;
 use pds2_core::hir;
 use pds2_core::mir;
 
-pub fn pattern(bits: &[bool], lh: bool) -> Result<Vec<u8>> {
-	ensure!(
-		!bits.is_empty(),
-		"a CSN.1 bit string needs at least one bit"
-	);
-	let (zero, one) = if lh { (b'L', b'H') } else { (b'0', b'1') };
-	Ok(bits.iter().map(|b| if *b { one } else { zero }).collect())
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pattern {
+	bits: BitVec,
+	lh: bool,
+}
+
+impl Pattern {
+	pub fn new(bits: BitVec, lh: bool) -> Result<Pattern> {
+		ensure!(
+			!bits.is_empty(),
+			"a CSN.1 bit string needs at least one bit"
+		);
+		Ok(Pattern { bits, lh })
+	}
+	pub fn len(&self) -> usize {
+		self.bits.len()
+	}
+	pub fn lh(&self) -> bool {
+		self.lh
+	}
+	pub fn bitslice(&self) -> BitSlice<'_> {
+		self.bits.as_bitslice()
+	}
+	pub fn write(&self, out: &mut Output) {
+		match self.lh {
+			true => csn1::write_lh(out, self.bitslice()),
+			false => csn1::write_bits(out, self.bitslice()),
+		}
+	}
+	pub fn shown(&self) -> String {
+		let (zero, one) = if self.lh { ('L', 'H') } else { ('0', '1') };
+		self.bits
+			.iter()
+			.map(|b| if b { one } else { zero })
+			.collect()
+	}
+	pub fn literal(&self) -> rust::Tokens {
+		let text: String = self
+			.bits
+			.iter()
+			.map(|b| if b { '1' } else { '0' })
+			.collect();
+		quote!($(rust::import("crate::pds::bits", "bits"))!($(quoted(text))))
+	}
+	pub fn writer(&self) -> rust::Tokens {
+		runtime(if self.lh { "write_lh" } else { "write_bits" })
+	}
+	pub fn chooser(&self) -> rust::Tokens {
+		runtime(if self.lh { "choose_lh" } else { "choose" })
+	}
+	pub fn acceptor(&self) -> rust::Tokens {
+		runtime(if self.lh { "accept_lh" } else { "accept" })
+	}
+}
+
+fn runtime(item: &str) -> rust::Tokens {
+	quote!($(rust::import("crate::pds::bits::csn1", item)))
+}
+
+pub fn pattern(bits: BitVec, lh: bool) -> Result<Pattern> {
+	Pattern::new(bits, lh)
 }
 
 fn const_arg<'n>(native: &'n mir::NativeType, name: &str) -> Option<&'n hir::Value> {
@@ -30,9 +85,9 @@ pub fn lh_arg(native: &mir::NativeType) -> Result<bool> {
 	}
 }
 
-pub fn pattern_arg(native: &mir::NativeType, name: &str) -> Result<Vec<u8>> {
+pub fn pattern_arg(native: &mir::NativeType, name: &str) -> Result<Pattern> {
 	match const_arg(native, name) {
-		Some(v) if let Some(b) = v.bits() => pattern(&b, lh_arg(native)?),
+		Some(v) if let Some(b) = v.bits() => pattern(b, lh_arg(native)?),
 		Some(v) => bail!("`{name}` should be a bit string like 'b01, got {v:?}"),
 		None => bail!("`{name}` should be a constant bit string"),
 	}
@@ -48,22 +103,18 @@ pub fn size_arg(native: &mir::NativeType, name: &str) -> Result<usize> {
 	}
 }
 
-pub fn prefix_free(arms: &[(&Ident, &[u8])]) -> Result<()> {
+pub fn prefix_free(arms: &[(&Ident, &Pattern)]) -> Result<()> {
 	for (i, (an, a)) in arms.iter().enumerate() {
 		for (bn, b) in &arms[i + 1..] {
 			ensure!(
-				a.iter().zip(*b).any(|(x, y)| x != y),
+				a.bits.iter().zip(b.bits.iter()).any(|(x, y)| x != y),
 				"{an:?} ({}) and {bn:?} ({}) can't be told apart: one starts the other",
-				String::from_utf8_lossy(a),
-				String::from_utf8_lossy(b)
+				a.shown(),
+				b.shown()
 			);
 		}
 	}
 	Ok(())
-}
-
-pub fn literal(p: &[u8]) -> rust::Tokens {
-	quote!($(format!("b\"{}\"", String::from_utf8_lossy(p))))
 }
 
 #[cfg(test)]
@@ -73,12 +124,21 @@ mod tests {
 	#[test]
 	fn arms_are_told_apart_by_their_first_differing_bit() {
 		let (a, b, c) = (Ident::new("a"), Ident::new("b"), Ident::new("c"));
-		assert!(prefix_free(&[(&a, b"0"), (&b, b"10"), (&c, b"11")]).is_ok());
-		assert!(prefix_free(&[(&a, b"L"), (&b, b"H0"), (&c, b"H1")]).is_ok());
-		assert!(prefix_free(&[(&a, b"0"), (&b, b"01")]).is_err());
-		assert!(prefix_free(&[(&a, b"1"), (&b, b"1")]).is_err());
-		assert_eq!(pattern(&[true, false, true], false).unwrap(), b"101");
-		assert_eq!(pattern(&[false, true], true).unwrap(), b"LH");
-		assert!(pattern(&[], false).is_err());
+		let p = |bits: &[bool], lh| Pattern::new(BitVec::from_bits(bits), lh).unwrap();
+		let (zero, one) = (p(&[false], false), p(&[true], false));
+		assert!(
+			prefix_free(&[
+				(&a, &zero),
+				(&b, &p(&[true, false], false)),
+				(&c, &p(&[true, true], false))
+			])
+			.is_ok()
+		);
+		assert!(prefix_free(&[(&a, &zero), (&b, &p(&[false, true], false))]).is_err());
+		assert!(prefix_free(&[(&a, &one), (&b, &one)]).is_err());
+		assert_eq!(p(&[true, false, true], false).shown(), "101");
+		assert_eq!(p(&[false, true], true).shown(), "LH");
+		assert_eq!(p(&[true; 9], false).bitslice().len(), 9);
+		assert!(Pattern::new(BitVec::default(), false).is_err());
 	}
 }

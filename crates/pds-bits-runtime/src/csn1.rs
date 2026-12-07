@@ -1,4 +1,4 @@
-use crate::{Error, Input, Output, Result};
+use crate::{BitSlice, Error, Input, Output, Result};
 
 pub const PAD: u8 = 0x2b;
 
@@ -6,35 +6,29 @@ pub fn pad_bit(position: usize) -> bool {
 	(PAD >> (7 - position % 8)) & 1 == 1
 }
 
-pub fn symbol(position: usize, s: u8) -> bool {
-	match s {
-		b'0' => false,
-		b'1' => true,
-		b'L' => pad_bit(position),
-		b'H' => !pad_bit(position),
-		_ => unreachable!("{:?} is not a CSN.1 bit", s as char),
-	}
+fn symbol(position: usize, bit: bool, lh: bool) -> bool {
+	bit ^ (lh && pad_bit(position))
 }
 
-fn prefix(input: &Input, pattern: &[u8]) -> std::result::Result<bool, usize> {
-	for (i, &s) in pattern.iter().enumerate() {
+fn prefix(input: &Input, pattern: BitSlice, lh: bool) -> std::result::Result<bool, usize> {
+	for (i, expected) in pattern.iter().enumerate() {
 		if input.remaining() == 0 {
 			return Err(pattern.len() - i);
 		}
 		let at = input.position();
 		let bit = input.read_bit().map_err(|_| pattern.len() - i)?;
-		if bit != symbol(at, s) {
+		if bit != symbol(at, expected, lh) {
 			return Ok(false);
 		}
 	}
 	Ok(true)
 }
 
-pub fn choose(input: &Input, patterns: &[&[u8]]) -> Result<usize> {
+fn choose_with(input: &Input, patterns: &[BitSlice], lh: bool) -> Result<usize> {
 	let at = input.offset();
 	let mut missing = 0;
 	for (i, pattern) in patterns.iter().enumerate() {
-		match prefix(input, pattern) {
+		match prefix(input, *pattern, lh) {
 			Ok(true) => return Ok(i),
 			Ok(false) => {}
 			Err(n) => missing = missing.max(input.offset() - at + n),
@@ -48,18 +42,40 @@ pub fn choose(input: &Input, patterns: &[&[u8]]) -> Result<usize> {
 	}
 }
 
-pub fn accept(input: &Input, pattern: &[u8]) -> Result<bool> {
-	match choose(input, &[pattern]) {
+pub fn choose(input: &Input, patterns: &[BitSlice]) -> Result<usize> {
+	choose_with(input, patterns, false)
+}
+
+pub fn choose_lh(input: &Input, patterns: &[BitSlice]) -> Result<usize> {
+	choose_with(input, patterns, true)
+}
+
+fn accepted(chosen: Result<usize>) -> Result<bool> {
+	match chosen {
 		Ok(_) => Ok(true),
 		Err(Error::InvalidValue) => Ok(false),
 		Err(e) => Err(e),
 	}
 }
 
-pub fn write_pattern(output: &mut Output, pattern: &[u8]) {
-	for &s in pattern {
-		let bit = symbol(output.len(), s);
+pub fn accept(input: &Input, pattern: BitSlice) -> Result<bool> {
+	accepted(choose(input, &[pattern]))
+}
+
+pub fn accept_lh(input: &Input, pattern: BitSlice) -> Result<bool> {
+	accepted(choose_lh(input, &[pattern]))
+}
+
+pub fn write_bits(output: &mut Output, bits: BitSlice) {
+	for bit in bits.iter() {
 		output.write_bit(bit);
+	}
+}
+
+pub fn write_lh(output: &mut Output, bits: BitSlice) {
+	for bit in bits.iter() {
+		let position = output.len();
+		output.write_bit(symbol(position, bit, true));
 	}
 }
 
@@ -93,14 +109,15 @@ mod tests {
 	#[test]
 	fn l_and_h_follow_the_padding_pattern() {
 		let mut out = Output::new();
-		write_pattern(&mut out, b"LLLLLLLL");
-		write_pattern(&mut out, b"HHHHHHHH");
-		write_pattern(&mut out, b"0L1H");
-		assert_eq!(out.into_inner(), [0x2b, 0xd4, 0b0011_0000]);
+		write_lh(&mut out, crate::bits!("00000000"));
+		write_lh(&mut out, crate::bits!("11111111"));
+		write_bits(&mut out, crate::bits!("01"));
+		write_lh(&mut out, crate::bits!("01"));
+		assert_eq!(out.into_inner(), [0x2b, 0xd4, 0b0111_0000]);
 		let input = Input::new(&[0x2b, 0x2b]);
 		input.skip(3).unwrap();
-		assert!(accept(&input, b"LLL").unwrap());
-		assert!(!accept(&input, b"H").unwrap());
+		assert!(accept_lh(&input, crate::bits!("000")).unwrap());
+		assert!(!accept_lh(&input, crate::bits!("1")).unwrap());
 		assert_eq!(input.offset(), 6);
 	}
 
@@ -116,16 +133,23 @@ mod tests {
 	#[test]
 	fn choose_tells_mismatch_from_shortage() {
 		let input = Input::new(&[0b0110_0000]);
-		assert_eq!(choose(&input, &[b"1", b"00", b"01"]).unwrap(), 2);
+		assert_eq!(
+			choose(
+				&input,
+				&[crate::bits!("1"), crate::bits!("00"), crate::bits!("01")]
+			)
+			.unwrap(),
+			2
+		);
 		assert_eq!(input.offset(), 2);
 		assert!(matches!(
-			choose(&input, &[b"0", b"11"]),
+			choose(&input, &[crate::bits!("0"), crate::bits!("11")]),
 			Err(Error::InvalidValue)
 		));
 		assert_eq!(input.offset(), 2);
 		let input = Input::with_len(&[0b1100_0000], 2);
 		assert!(matches!(
-			choose(&input, &[b"0", b"111"]),
+			choose(&input, &[crate::bits!("0"), crate::bits!("111")]),
 			Err(Error::NotEnoughData)
 		));
 		assert_eq!(input.needed(), 3);

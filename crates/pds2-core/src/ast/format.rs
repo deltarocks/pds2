@@ -1,3 +1,4 @@
+use pds_bytes_runtime::{BitVec, NibbleVec};
 use std::cell::Cell;
 
 use dprint_core::formatting::condition_helpers;
@@ -291,13 +292,13 @@ fn string_literal(string: &str) -> String {
 	s
 }
 
-fn bits_literal(bits: &[bool]) -> String {
+fn bits_literal(bits: &BitVec) -> String {
 	"'b".chars()
-		.chain(bits.iter().map(|b| if *b { '1' } else { '0' }))
+		.chain(bits.iter().map(|b| if b { '1' } else { '0' }))
 		.collect()
 }
 
-fn nibbles_literal(nibbles: &[u8]) -> String {
+fn nibbles_literal(nibbles: &NibbleVec) -> String {
 	let digits: String = nibbles.iter().map(|d| format!("{d:x}")).collect();
 	format!("'h{digits}")
 }
@@ -631,7 +632,7 @@ mod tests {
 		}
 		assert!(matches!(
 			crate::ast::parse_expr("'b0110"),
-			Ok(crate::ast::Value::Bits(b)) if b == [false, true, true, false]
+			Ok(crate::ast::Value::Bits(b)) if b == pds_bytes_runtime::BitVec::from_bits(&[false, true, true, false])
 		));
 		assert!(matches!(
 			crate::ast::parse_expr("b0110"),
@@ -640,7 +641,7 @@ mod tests {
 		assert!(crate::ast::parse_expr("'b012").is_err());
 		assert!(matches!(
 			crate::ast::parse_expr("'hA0f"),
-			Ok(crate::ast::Value::Nibbles(n)) if n == [0xa, 0, 0xf]
+			Ok(crate::ast::Value::Nibbles(n)) if n == pds_bytes_runtime::NibbleVec::from_nibbles(&[0xa, 0, 0xf])
 		));
 		assert!(matches!(
 			crate::ast::parse_expr("'xA00f"),

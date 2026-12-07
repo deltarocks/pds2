@@ -92,6 +92,7 @@ fn normalize<'a>(mut parts: Vec<&'a str>, path: &'a str) -> Result<String> {
 
 pub trait SourceLoader {
 	fn load(&self, path: &str) -> Result<String>;
+	fn load_bytes(&self, path: &str) -> Result<Vec<u8>>;
 }
 
 pub struct FsLoader {
@@ -114,6 +115,10 @@ impl SourceLoader for FsLoader {
 		let file = self.base.join(path);
 		std::fs::read_to_string(&file).with_context(|| file.display().to_string())
 	}
+	fn load_bytes(&self, path: &str) -> Result<Vec<u8>> {
+		let file = self.base.join(path);
+		std::fs::read(&file).with_context(|| file.display().to_string())
+	}
 }
 
 impl SourceLoader for BTreeMap<String, String> {
@@ -122,6 +127,9 @@ impl SourceLoader for BTreeMap<String, String> {
 			.cloned()
 			.ok_or_else(|| anyhow!("file {path:?} not found"))
 	}
+	fn load_bytes(&self, path: &str) -> Result<Vec<u8>> {
+		Ok(self.load(path)?.into_bytes())
+	}
 }
 
 pub struct NoFiles;
@@ -129,6 +137,9 @@ pub struct NoFiles;
 impl SourceLoader for NoFiles {
 	fn load(&self, path: &str) -> Result<String> {
 		bail!("{path:?} can't be read: files are only read when the schema is read from a file")
+	}
+	fn load_bytes(&self, path: &str) -> Result<Vec<u8>> {
+		self.load(path).map(String::into_bytes)
 	}
 }
 
@@ -219,6 +230,7 @@ fn import_decl(item: &Item, from: &ModuleSpec) -> Result<ImportDecl> {
 
 struct Expander<'l> {
 	loader: &'l dyn SourceLoader,
+	reg: &'l Registry,
 	stack: Vec<ModuleSpec>,
 }
 
@@ -304,8 +316,30 @@ impl Expander<'_> {
 				.simple_name()
 				.is_some_and(|n| n.as_str() == "include")
 		{
-			let inner = spec.include(&included_file(item)?)?;
-			*value = self.included(&inner)?;
+			let parser: Option<String> = match item
+				.args
+				.named_values()
+				.find(|(n, _)| n.as_str() == "parser")
+			{
+				None => None,
+				Some((_, Value::String { string, .. })) => Some(string.clone()),
+				Some((_, v)) => bail!("include parser is a name string like \"bytes\", got {v:?}"),
+			};
+			ensure!(
+				item.args
+					.named_values()
+					.all(|(n, _)| n.as_str() == "parser"),
+				"include takes a file and `parser:`"
+			);
+			ensure!(item.block.statements.is_empty(), "include has no block");
+			let [Value::String { string: file, .. }] = item.args.positional() else {
+				bail!("include takes one file name string");
+			};
+			let inner = spec.include(file)?;
+			*value = match parser {
+				None => self.included(&inner)?,
+				Some(parser) => self.parsed(&inner, &parser)?,
+			};
 			return Ok(());
 		}
 		match value {
@@ -331,6 +365,24 @@ impl Expander<'_> {
 			_ => {}
 		}
 		Ok(())
+	}
+
+	fn parsed(&self, spec: &ModuleSpec, parser: &str) -> Result<Value> {
+		let ModuleSpec::File(path) = spec else {
+			bail!("{spec} can't be included");
+		};
+		let found = self.reg.parser(parser).ok_or_else(|| {
+			let mut known: Vec<&str> = self.reg.parser_names().collect();
+			known.sort_unstable();
+			anyhow!(
+				"no parser {parser:?} is registered (known: {})",
+				known.join(", ")
+			)
+		})?;
+		let data = self.loader.load_bytes(path)?;
+		found
+			.parse(&data)
+			.with_context(|| format!("{spec} through parser {parser:?}"))
 	}
 
 	fn included(&mut self, spec: &ModuleSpec) -> Result<Value> {
@@ -382,6 +434,19 @@ impl Expander<'_> {
 				imports.push(import_decl(item, spec)?);
 				continue;
 			}
+			if head_named(&statement, "test").is_some() {
+				for value in &mut statement.items {
+					if let Value::Item(item) = value {
+						for inner in &mut item.block.statements {
+							for value in &mut inner.items {
+								self.expression(value, spec)?;
+							}
+						}
+					}
+				}
+				block.statements.push(statement);
+				continue;
+			}
 			for value in &mut statement.items {
 				if let Value::Item(item) = value {
 					self.block(&mut item.block, spec, imports)?;
@@ -402,6 +467,7 @@ fn read(
 	let mut imports = Vec::new();
 	let mut expander = Expander {
 		loader,
+		reg,
 		stack: Vec::new(),
 	};
 	let block = match (spec, root) {

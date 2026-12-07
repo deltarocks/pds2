@@ -45,8 +45,8 @@ rule value() -> Value
 	= s:string_block() { Value::String { is_block: true, string: s } }
 	/ s:string_singleline() { Value::String { is_block: false, string: s } }
 	/ "b\"" b:byteChar()* "\"" _ { Value::Bytes(b.concat()) }
-	/ "'b" b:$(['0' | '1']+) { Value::Bits(b.bytes().map(|c| c == b'1').collect()) }
-	/ "'h" h:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) { Value::Nibbles(nibbles(h)) }
+	/ "'b" b:$(['0' | '1']+) { Value::Bits(BitVec::from_bits(&b.bytes().map(|c| c == b'1').collect::<Vec<_>>())) }
+	/ "'h" h:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) { Value::Nibbles(NibbleVec::from_nibbles(&nibbles(h))) }
 	/ "'x" h:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) {? hex_bytes(h) }
 	/ s:$("-"?) "0x" i:$(['0'..='9' | 'a'..='f' | 'A'..='F']+) {? int(s, i, 16) }
 	/ s:$("-"?) "0b" i:$(['0' | '1']+) {? int(s, i, 2) }
@@ -201,7 +201,8 @@ fn nibbles(digits: &str) -> Vec<u8> {
 }
 
 fn hex_bytes(digits: &str) -> Result<Value, &'static str> {
-	crate::bitstring::pack(&crate::bitstring::unpack(&nibbles(digits), 4), 8)
+	NibbleVec::from_nibbles(&nibbles(digits))
+		.to_bytes()
 		.map(Value::HexBytes)
 		.ok_or("an even number of hex digits")
 }

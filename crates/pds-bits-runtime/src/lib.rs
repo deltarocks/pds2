@@ -4,6 +4,7 @@ pub mod cross;
 pub mod csn1;
 pub mod natives;
 
+pub use pds_bytes_runtime::{BitSlice, BitVec, bits};
 pub use pds_bytes_runtime::{Error, Result, stack};
 
 pub struct Input<'i> {

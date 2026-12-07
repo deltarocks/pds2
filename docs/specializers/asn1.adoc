@@ -43,7 +43,7 @@ def(TBSCertificate) => sequence {
 | `integer`, `big_integer` | INTEGER | `i64`; a native of any integer `@scalar` with `@specializer asn1_der::asn1_integer` (`asn1_ber::` for BER) works the same, and values it can't hold fail to deserialize. `big_integer` holds the minimal big endian two's complement octets, for serial numbers and moduli
 | `enumerated { value(name, number: n); }` | ENUMERATED | an enum; other numbers fail to deserialize
 | `null` | NULL | `()`
-| `bit_string` | BIT STRING | `asn1::BitString`, written as a bit string like `'b0101`
+| `bit_string` | BIT STRING | `BitVec` of the runtime, written as a bit string like `'b0101`
 | `octet_string` | OCTET STRING | bytes
 | `object_identifier`, `relative_oid` | OBJECT IDENTIFIER, RELATIVE-OID | `asn1::Oid`, `asn1::RelativeOid`: `u128` arcs, parsed and printed dotted (`FromStr`, `TryFrom<&str>`, `Display`); written `oid("1.2.840.113549")` or as the list of arcs `[1, 2, 840, 113549]`. Under `2` the second arc may exceed 39, as in `2.999.3`
 | `utf8_string`, `numeric_string`, `printable_string`, `ia5_string`, `visible_string`, `bmp_string`, `universal_string` | character strings | a string checked against its alphabet; `bmp_string` and `universal_string` are UCS-2 and UCS-4 on the wire
