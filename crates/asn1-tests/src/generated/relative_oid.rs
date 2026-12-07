@@ -3,7 +3,7 @@
 use crate::pds::asn1::der;
 use crate::pds::{Input, Output, Result, asn1};
 
-pub type Ty = String;
+pub type Ty = asn1::RelativeOid;
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	asn1::write_header(output, &[0x0d], content_size(_0));
@@ -22,7 +22,7 @@ pub fn size_of(_0: &Ty) -> usize {
 }
 
 pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
-	asn1::write_relative_oid(output, _0)
+	asn1::write_relative_oid(output, _0); Ok(())
 }
 
 pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {

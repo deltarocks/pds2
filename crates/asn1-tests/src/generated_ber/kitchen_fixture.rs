@@ -14,7 +14,8 @@ pub fn value() -> Ty {
 		numeric: String::from("12 3"),
 		teletex: vec![233_u8],
 		when: String::from("20250102030405.5Z"),
-		relative: String::from("8.128"),
+		relative: asn1::RelativeOid::new(vec![8, 128]).unwrap(),
+		example: asn1::Oid::new(vec![2, 999, 3]).unwrap(),
 		app: vec![1_u8],
 		private: 300_i64,
 		records: vec![

@@ -59,12 +59,16 @@ fn register_rules(reg: &mut Facets, rules: Rules) {
 		("asn1_boolean", Prim::Boolean),
 		("asn1_integer", Prim::Integer),
 		("asn1_octet_string", Prim::OctetString),
-		("asn1_object_identifier", Prim::Oid),
-		("asn1_relative_oid", Prim::RelativeOid),
 		("asn1_string", Prim::String),
 		("asn1_any", Prim::Any),
 	] {
 		specializer(reg, name, Primitive { prim, rules });
+	}
+	for (name, prim) in [
+		("asn1_object_identifier", Prim::Oid),
+		("asn1_relative_oid", Prim::RelativeOid),
+	] {
+		valued(reg, name, Primitive { prim, rules });
 	}
 	valued(
 		reg,
@@ -111,7 +115,9 @@ const PRELUDE: &str = include_str!("../asn1.pds");
 pub fn register(reg: &mut Registry) {
 	for (name, rules) in [("asn1_der", Rules::Der), ("asn1_ber", Rules::Ber)] {
 		let library = reg.library(name);
-		library.set_prelude(PRELUDE);
+		library
+			.set_prelude(PRELUDE)
+			.register_function("oid", primitive::OidFunction);
 		register_rules(library, rules);
 	}
 }

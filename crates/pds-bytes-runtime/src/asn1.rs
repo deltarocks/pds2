@@ -495,11 +495,106 @@ fn subidentifiers(bytes: &[u8]) -> Result<Vec<u128>> {
 	}
 }
 
-fn dotted(arcs: impl Iterator<Item = u128>) -> String {
-	arcs.map(|a| a.to_string()).collect::<Vec<_>>().join(".")
+fn dotted(f: &mut std::fmt::Formatter<'_>, arcs: &[u128]) -> std::fmt::Result {
+	for (i, arc) in arcs.iter().enumerate() {
+		if i > 0 {
+			f.write_str(".")?;
+		}
+		write!(f, "{arc}")?;
+	}
+	Ok(())
 }
 
-pub fn oid(input: &Input, constructed: bool) -> Result<String> {
+fn arcs(s: &str) -> Result<Vec<u128>> {
+	s.split('.')
+		.map(|a| {
+			let canonical = a == "0" || (!a.is_empty() && !a.starts_with('0'));
+			let digits = a.bytes().all(|b| b.is_ascii_digit());
+			match canonical && digits {
+				true => a.parse().map_err(|_| Error::TooLargeInteger),
+				false => Err(Error::InvalidValue),
+			}
+		})
+		.collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Oid(Vec<u128>);
+
+impl Oid {
+	pub fn new(arcs: Vec<u128>) -> Result<Oid> {
+		match arcs.as_slice() {
+			[0 | 1, 0..40, ..] => Ok(Oid(arcs)),
+			[2, b, ..] if b.checked_add(80).is_some() => Ok(Oid(arcs)),
+			_ => Err(Error::InvalidValue),
+		}
+	}
+	pub fn arcs(&self) -> &[u128] {
+		&self.0
+	}
+	fn subidentifiers(&self) -> Vec<u128> {
+		let mut ids = self.0[1..].to_vec();
+		ids[0] += self.0[0] * 40;
+		ids
+	}
+}
+
+impl std::fmt::Display for Oid {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		dotted(f, &self.0)
+	}
+}
+
+impl std::str::FromStr for Oid {
+	type Err = Error;
+	fn from_str(s: &str) -> Result<Oid> {
+		Oid::new(arcs(s)?)
+	}
+}
+
+impl TryFrom<&str> for Oid {
+	type Error = Error;
+	fn try_from(s: &str) -> Result<Oid> {
+		s.parse()
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RelativeOid(Vec<u128>);
+
+impl RelativeOid {
+	pub fn new(arcs: Vec<u128>) -> Result<RelativeOid> {
+		match arcs.is_empty() {
+			true => Err(Error::InvalidValue),
+			false => Ok(RelativeOid(arcs)),
+		}
+	}
+	pub fn arcs(&self) -> &[u128] {
+		&self.0
+	}
+}
+
+impl std::fmt::Display for RelativeOid {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		dotted(f, &self.0)
+	}
+}
+
+impl std::str::FromStr for RelativeOid {
+	type Err = Error;
+	fn from_str(s: &str) -> Result<RelativeOid> {
+		RelativeOid::new(arcs(s)?)
+	}
+}
+
+impl TryFrom<&str> for RelativeOid {
+	type Error = Error;
+	fn try_from(s: &str) -> Result<RelativeOid> {
+		s.parse()
+	}
+}
+
+pub fn oid(input: &Input, constructed: bool) -> Result<Oid> {
 	primitive(constructed)?;
 	let ids = subidentifiers(input.rest())?;
 	let (first, rest) = ids.split_first().expect("subidentifiers are not empty");
@@ -508,34 +603,15 @@ pub fn oid(input: &Input, constructed: bool) -> Result<String> {
 		n @ 40..80 => (1, n - 40),
 		n => (2, n - 80),
 	};
-	Ok(dotted([a, b].into_iter().chain(rest.iter().copied())))
+	Ok(Oid([a, b]
+		.into_iter()
+		.chain(rest.iter().copied())
+		.collect()))
 }
 
-pub fn relative_oid(input: &Input, constructed: bool) -> Result<String> {
+pub fn relative_oid(input: &Input, constructed: bool) -> Result<RelativeOid> {
 	primitive(constructed)?;
-	Ok(dotted(subidentifiers(input.rest())?.into_iter()))
-}
-
-fn arcs(s: &str) -> Option<Vec<u128>> {
-	s.split('.')
-		.map(|a| {
-			let canonical = a == "0" || (!a.is_empty() && !a.starts_with('0'));
-			let digits = a.bytes().all(|b| b.is_ascii_digit());
-			(canonical && digits).then(|| a.parse().ok()).flatten()
-		})
-		.collect()
-}
-
-fn oid_subidentifiers(s: &str) -> Option<Vec<u128>> {
-	let arcs = arcs(s)?;
-	let [a, b, rest @ ..] = arcs.as_slice() else {
-		return None;
-	};
-	if *a > 2 || (*a < 2 && *b >= 40) {
-		return None;
-	}
-	let first = (a * 40).checked_add(*b)?;
-	Some(std::iter::once(first).chain(rest.iter().copied()).collect())
+	Ok(RelativeOid(subidentifiers(input.rest())?))
 }
 
 fn subidentifier_size(n: u128) -> usize {
@@ -552,22 +628,20 @@ fn write_subidentifiers(output: &mut Output, ids: &[u128]) {
 	}
 }
 
-pub fn oid_size(v: &str) -> usize {
-	oid_subidentifiers(v).map_or(0, |ids| ids.into_iter().map(subidentifier_size).sum())
+pub fn oid_size(v: &Oid) -> usize {
+	v.subidentifiers().into_iter().map(subidentifier_size).sum()
 }
 
-pub fn write_oid(output: &mut Output, v: &str) -> Result<()> {
-	write_subidentifiers(output, &oid_subidentifiers(v).ok_or(Error::InvalidValue)?);
-	Ok(())
+pub fn write_oid(output: &mut Output, v: &Oid) {
+	write_subidentifiers(output, &v.subidentifiers());
 }
 
-pub fn relative_oid_size(v: &str) -> usize {
-	arcs(v).map_or(0, |ids| ids.into_iter().map(subidentifier_size).sum())
+pub fn relative_oid_size(v: &RelativeOid) -> usize {
+	v.0.iter().copied().map(subidentifier_size).sum()
 }
 
-pub fn write_relative_oid(output: &mut Output, v: &str) -> Result<()> {
-	write_subidentifiers(output, &arcs(v).ok_or(Error::InvalidValue)?);
-	Ok(())
+pub fn write_relative_oid(output: &mut Output, v: &RelativeOid) {
+	write_subidentifiers(output, &v.0);
 }
 
 fn digits(b: &[u8]) -> Option<u32> {
@@ -924,32 +998,39 @@ mod tests {
 	#[test]
 	fn object_identifiers_are_dotted() {
 		let rsa = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
-		assert_eq!(
-			oid(&Input::new(&rsa), false).unwrap(),
-			"1.2.840.113549.1.1.11"
-		);
-		assert_eq!(
-			written(|o| write_oid(o, "1.2.840.113549.1.1.11").unwrap()),
-			rsa
-		);
-		assert_eq!(oid_size("1.2.840.113549.1.1.11"), rsa.len());
+		let rsa_oid: Oid = "1.2.840.113549.1.1.11".parse().unwrap();
+		assert_eq!(oid(&Input::new(&rsa), false).unwrap(), rsa_oid);
+		assert_eq!(written(|o| write_oid(o, &rsa_oid)), rsa);
+		assert_eq!(oid_size(&rsa_oid), rsa.len());
+		let example = Oid::try_from("2.999.3").unwrap();
 		assert_eq!(
 			oid(&Input::new(&[0x88, 0x37, 0x03]), false).unwrap(),
-			"2.999.3"
+			example
 		);
+		assert_eq!(example.to_string(), "2.999.3");
+		assert_eq!(written(|o| write_oid(o, &example)), [0x88, 0x37, 0x03]);
+		let arc = |n: u128| Oid::new(vec![1, 2, n]).unwrap();
+		assert_eq!(written(|o| write_oid(o, &arc(128))), [0x2a, 0x81, 0x00]);
 		assert_eq!(
-			written(|o| write_oid(o, "2.999.3").unwrap()),
-			[0x88, 0x37, 0x03]
+			written(|o| write_oid(o, &arc(16384))),
+			[0x2a, 0x81, 0x80, 0x00]
 		);
-		for bad in ["1", "3.1", "1.40", "1.02", "1..2", "1.2.x"] {
-			assert!(write_oid(&mut Output::new(), bad).is_err(), "{bad}");
+		let uuid = arc(u128::MAX);
+		let mut bytes = written(|o| write_oid(o, &uuid));
+		assert_eq!(bytes.len(), oid_size(&uuid));
+		assert_eq!(oid(&Input::new(&bytes), false).unwrap(), uuid);
+		bytes[1] = 0x80;
+		assert!(oid(&Input::new(&bytes), false).is_err());
+		for bad in ["1", "3.1", "1.40", "1.02", "1..2", "1.2.x", ""] {
+			assert!(bad.parse::<Oid>().is_err(), "{bad}");
 		}
+		assert!(Oid::new(vec![2, u128::MAX]).is_err());
 		assert!(oid(&Input::new(&[0x2a, 0x80, 0x01]), false).is_err());
 		assert!(oid(&Input::new(&[0x2a, 0x86]), false).is_err());
-		assert_eq!(
-			relative_oid(&Input::new(&[0x08, 0x81, 0x00]), false).unwrap(),
-			"8.128"
-		);
+		let relative = relative_oid(&Input::new(&[0x08, 0x81, 0x00]), false).unwrap();
+		assert_eq!(relative.to_string(), "8.128");
+		assert_eq!(relative_oid_size(&relative), 3);
+		assert!(RelativeOid::new(vec![]).is_err());
 	}
 
 	#[test]

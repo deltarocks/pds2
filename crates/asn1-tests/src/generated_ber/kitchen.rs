@@ -14,6 +14,7 @@ pub struct Kitchen {
 	pub teletex: super::TeletexString,
 	pub when: super::GeneralizedTime,
 	pub relative: super::RelativeOid,
+	pub example: super::ObjectIdentifier,
 	pub app: super::OctetString,
 	pub private: super::Integer,
 	pub records: Vec<super::Record>,
@@ -47,6 +48,7 @@ pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::teletex_string::serialize(&_0.teletex, output)?;
 	super::generalized_time::serialize(&_0.when, output)?;
 	super::relative_oid::serialize(&_0.relative, output)?;
+	super::object_identifier::serialize(&_0.example, output)?;
 	super::kitchen_app::serialize(&_0.app, output)?;
 	super::kitchen_private::serialize(&_0.private, output)?;
 	super::kitchen_records::serialize(&_0.records, output)?;
@@ -68,6 +70,7 @@ pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
 	let f_teletex = super::teletex_string::deserialize(input)?;
 	let f_when = super::generalized_time::deserialize(input)?;
 	let f_relative = super::relative_oid::deserialize(input)?;
+	let f_example = super::object_identifier::deserialize(input)?;
 	let f_app = super::kitchen_app::deserialize(input)?;
 	let f_private = super::kitchen_private::deserialize(input)?;
 	let f_records = super::kitchen_records::deserialize(input)?;
@@ -86,6 +89,7 @@ pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
 		teletex: f_teletex,
 		when: f_when,
 		relative: f_relative,
+		example: f_example,
 		app: f_app,
 		private: f_private,
 		records: f_records,
@@ -105,6 +109,7 @@ pub fn content_size(_0: &Ty) -> usize {
 	n += super::teletex_string::size_of(&_0.teletex);
 	n += super::generalized_time::size_of(&_0.when);
 	n += super::relative_oid::size_of(&_0.relative);
+	n += super::object_identifier::size_of(&_0.example);
 	n += super::kitchen_app::size_of(&_0.app);
 	n += super::kitchen_private::size_of(&_0.private);
 	n += super::kitchen_records::size_of(&_0.records);
