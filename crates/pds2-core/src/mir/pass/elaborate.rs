@@ -89,10 +89,7 @@ fn expected(types: &TypeMap, def: &Definition) -> Vec<Option<TypeId>> {
 pub fn elaborate(types: &mut TypeMap, reg: &Registry) -> Result<()> {
 	let mut done = Vec::new();
 	{
-		let elab = Elaborator {
-			types: &*types,
-			reg,
-		};
+		let elab = Elaborator::new(&*types, reg);
 		for (id, def) in &types.0 {
 			let mut out = Vec::new();
 			for (e, ty) in def.exprs().into_iter().zip(expected(types, def)) {

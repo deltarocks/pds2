@@ -1,8 +1,10 @@
 use anyhow::{Context as _, Result, bail};
+use genco::lang::rust;
 use pds2_core::hir::TypeId;
+use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir::{Construction, Expr, Value};
-use pds2_core::specializer::Function;
-use pds2_core::specializer::expr::{Elaborator, describe};
+use pds2_core::specializer::expr::{Elaborator, Traced, describe};
+use pds2_core::specializer::{CheckCx, Function, Wire, check};
 
 use crate::Encoding;
 
@@ -18,6 +20,16 @@ impl Function for Serialized {
 			.encode_root(&value)
 			.context("serialized(...)")?;
 		Ok(Some(Expr::Const(Value::Bytes(bytes))))
+	}
+	fn rust_check(
+		&self,
+		cx: &CheckCx<genco::lang::Rust>,
+		call: &Traced,
+	) -> Result<Option<rust::Tokens>> {
+		check::rust_serialized(cx, call, Wire::Bytes)
+	}
+	fn ts_check(&self, cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
+		check::ts_serialized(cx, call)
 	}
 }
 
@@ -60,5 +72,15 @@ impl Function for Deserialized {
 			);
 		}
 		Ok(Some(value))
+	}
+	fn rust_check(
+		&self,
+		cx: &CheckCx<genco::lang::Rust>,
+		call: &Traced,
+	) -> Result<Option<rust::Tokens>> {
+		check::rust_deserialized(cx, call, Wire::Bytes)
+	}
+	fn ts_check(&self, cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
+		check::ts_deserialized(cx, call)
 	}
 }

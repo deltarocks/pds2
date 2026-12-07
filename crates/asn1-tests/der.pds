@@ -6,3 +6,16 @@ import("specializer:bytes", serialized, deserialized);
 def_native(int8);
 
 include("types.pds");
+
+test(der_rejects_what_ber_accepts) {
+	rejects(boolean_not_ff, boolean(deserialized(b"\x01\x01\x01")));
+	rejects(long_length, octet_string(deserialized(b"\x04\x81\x01a")));
+	rejects(constructed_octets, octet_string(deserialized(b"\x24\x80\x04\x01a\x24\x03\x04\x01b\x00\x00")));
+	rejects(unused_bits_set, bit_string(deserialized(b"\x03\x02\x01\xa1")));
+	rejects(constructed_bits, bit_string(deserialized(b"\x23\x08\x03\x02\x00\xf0\x03\x02\x04\xa0")));
+	rejects(time_without_seconds, utc_time(deserialized(b"\x17\x0b2501020304Z")));
+	rejects(indefinite_sequence, x509::AlgorithmIdentifier(deserialized(b"\x30\x80\x06\x01\x2a\x00\x00")));
+	rejects(default_written, x509::Extension(deserialized(b"\x30\x09\x06\x01\x2a\x01\x01\x00\x04\x01\x00")));
+	rejects(set_out_of_order, Record(deserialized(b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05")));
+	rejects(set_of_out_of_order, x509::RelativeDistinguishedName(deserialized(b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00")));
+};

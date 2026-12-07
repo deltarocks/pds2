@@ -8,12 +8,13 @@ use genco::Tokens;
 use genco::lang::{Lang, Rust, rust};
 use genco::prelude::*;
 
+pub mod check;
 pub mod eval;
 pub mod expr;
 pub mod reflect;
 pub mod ts;
 
-use expr::{Elaborator, ValueModel};
+use expr::{Elaborator, Traced, ValueModel};
 
 use crate::ast::Ident;
 use crate::definition::{BUILTIN_STATEMENTS, Definition};
@@ -508,6 +509,13 @@ pub fn into_view_vec(ctx: &NativeCodegenCtx<Rust>, value: TypeId) -> rust::Token
 	))
 }
 
+pub struct CheckCx<'a, L: Lang> {
+	pub label: &'a str,
+	pub elab: &'a Elaborator<'a>,
+	pub names: &'a dyn Names<L>,
+	pub lower: &'a dyn Fn(&mir::Expr) -> Result<Tokens<L>>,
+}
+
 pub trait Function {
 	fn call(
 		&self,
@@ -515,6 +523,16 @@ pub trait Function {
 		ty: Option<TypeId>,
 		args: &[mir::Expr],
 	) -> Result<Option<mir::Expr>>;
+	fn rust_check(&self, _cx: &CheckCx<Rust>, _call: &Traced) -> Result<Option<rust::Tokens>> {
+		Ok(None)
+	}
+	fn ts_check(
+		&self,
+		_cx: &CheckCx<JavaScript>,
+		_call: &Traced,
+	) -> Result<Option<Tokens<JavaScript>>> {
+		Ok(None)
+	}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -618,6 +636,7 @@ pub struct Library {
 	prelude: Option<&'static str>,
 	helpers: BTreeMap<String, Vec<&'static str>>,
 	functions: BTreeMap<String, Box<dyn Function>>,
+	codec: Option<Wire>,
 }
 
 impl Library {
@@ -631,6 +650,10 @@ impl Library {
 			.entry(specializer.to_owned())
 			.or_default()
 			.extend(names);
+		self
+	}
+	pub fn set_codec(&mut self, wire: Wire) -> &mut Self {
+		self.codec = Some(wire);
 		self
 	}
 	pub fn register_function(
@@ -709,6 +732,12 @@ impl Registry {
 				.get(name)
 				.map(|b| b.as_ref()),
 		}
+	}
+	pub fn codec(&self, wire: Wire) -> Option<&str> {
+		self.libraries
+			.iter()
+			.find(|(_, l)| l.codec == Some(wire))
+			.map(|(n, _)| n.as_str())
 	}
 	pub fn functions_in(&self, library: &str) -> impl Iterator<Item = &str> {
 		self.libraries

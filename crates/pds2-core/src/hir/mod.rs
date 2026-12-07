@@ -44,10 +44,39 @@ pub struct Function {
 	pub body: Expr,
 }
 
+#[derive(Debug, Clone)]
+pub struct Test {
+	pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+	pub label: Ident,
+	pub kind: CheckKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum CheckKind {
+	Equals(Expr, Expr),
+	Roundtrips(Expr),
+	Rejects(Expr, Option<String>),
+}
+
+impl Check {
+	pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+		match &mut self.kind {
+			CheckKind::Equals(a, b) => vec![a, b],
+			CheckKind::Roundtrips(e) => vec![e],
+			CheckKind::Rejects(e, _) => vec![e],
+		}
+	}
+}
+
 #[derive(Debug)]
 pub struct Namespace {
 	pub items: BTreeMap<Ident, NamespaceItem>,
 	pub functions: BTreeMap<Ident, Function>,
+	pub tests: BTreeMap<Ident, Test>,
 	pub overloads: bool,
 }
 impl Namespace {
@@ -80,7 +109,7 @@ impl Namespace {
 			ns.retain_types(&mut cond as &mut dyn FnMut(&mut Type) -> bool);
 		}
 		self.items.retain(|_, t| match t {
-			NamespaceItem::Inner(i) => !i.items.is_empty(),
+			NamespaceItem::Inner(i) => !i.items.is_empty() || !i.tests.is_empty(),
 			NamespaceItem::Type(t) => cond(t),
 		});
 	}
@@ -121,6 +150,14 @@ impl Traverse for Namespace {
 			match v {
 				NamespaceItem::Inner(_) => res.with_context(|| format!("namespace({n:?})"))?,
 				NamespaceItem::Type(_) => res.with_context(|| format!("def({n:?})"))?,
+			}
+		}
+		for (n, test) in self.tests.iter_mut() {
+			for check in test.checks.iter_mut() {
+				for e in check.exprs_mut() {
+					e.traverse(visitor, skip, reg)
+						.with_context(|| format!("test({n:?})"))?;
+				}
 			}
 		}
 		Ok(())

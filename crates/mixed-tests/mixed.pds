@@ -44,3 +44,8 @@ def(Both) => container {
 	field(mine) => ns::Foo;
 	field(theirs) => Holder;
 };
+
+test(frame) {
+	roundtrips(frame, frame(7));
+	equals(encodes, bytes(serialized(frame(7))), 'x07dbeefb2ba24680cafe);
+};

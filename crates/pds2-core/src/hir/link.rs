@@ -6,7 +6,7 @@ use heck::ToUpperCamelCase;
 use crate::ast::{Ident, Path};
 use crate::definition::DefinitionUse;
 use crate::hir::{
-	Expr, Namespace, NamespaceItem, Reference, ReferenceKind, Type, TypeId, TypeKind,
+	CheckKind, Expr, Namespace, NamespaceItem, Reference, ReferenceKind, Type, TypeId, TypeKind,
 };
 use crate::module::{ImportName, ModuleSpec};
 use crate::specializer::Registry;
@@ -537,6 +537,21 @@ impl Linker<'_> {
 			})()
 			.with_context(|| format!("fn {name:?}"))?;
 		}
+		for (name, test) in ns.tests.iter_mut() {
+			let scope = Scope {
+				module,
+				current: path,
+				generics: HashSet::new(),
+				hygienic: false,
+			};
+			for check in test.checks.iter_mut() {
+				let label = check.label.clone();
+				for e in check.exprs_mut() {
+					self.expr(e, &scope)
+						.with_context(|| format!("test({name:?}) {label:?}"))?;
+				}
+			}
+		}
 		for (name, item) in ns.items.iter_mut() {
 			match item {
 				NamespaceItem::Inner(inner) => {
@@ -565,6 +580,23 @@ impl Linker<'_> {
 			dst.functions.insert(merged_name(path), f);
 			path.pop();
 		}
+		for (name, test) in src.tests {
+			let base = match dst.tests.contains_key(&name) {
+				false => name,
+				true => Ident::new(&format!(
+					"{}{}",
+					name.as_str(),
+					self.specs[module].stem().to_upper_camel_case()
+				)),
+			};
+			let mut to = base.clone();
+			let mut n = 2;
+			while dst.tests.contains_key(&to) {
+				to = Ident::new(&format!("{}_{n}", base.as_str()));
+				n += 1;
+			}
+			dst.tests.insert(to, test);
+		}
 		for (name, item) in src.items {
 			path.push(name);
 			let to = merged_name(path);
@@ -575,6 +607,7 @@ impl Linker<'_> {
 							items: BTreeMap::new(),
 							functions: BTreeMap::new(),
 							overloads: inner.overloads,
+							tests: BTreeMap::new(),
 						})
 					});
 					let NamespaceItem::Inner(entry) = entry else {
@@ -684,6 +717,26 @@ pub struct LinkInfo {
 	opaque: Vec<Collision>,
 }
 
+fn test_refs(ns: &Namespace, out: &mut Vec<TypeId>) {
+	for test in ns.tests.values() {
+		for check in &test.checks {
+			match &check.kind {
+				CheckKind::Equals(a, b) => {
+					expr_refs(a, out);
+					expr_refs(b, out);
+				}
+				CheckKind::Roundtrips(e) => expr_refs(e, out),
+				CheckKind::Rejects(e, _) => expr_refs(e, out),
+			}
+		}
+	}
+	for item in ns.items.values() {
+		if let NamespaceItem::Inner(inner) = item {
+			test_refs(inner, out);
+		}
+	}
+}
+
 fn resolved_refs(t: &TypeKind, out: &mut Vec<TypeId>) {
 	match t {
 		TypeKind::Reference(r) => {
@@ -780,6 +833,7 @@ impl LinkInfo {
 			.filter(|(_, (p, _))| !self.library_owned(p))
 			.map(|(id, _)| *id)
 			.collect();
+		test_refs(ns, &mut pending);
 		let mut kept = HashSet::new();
 		while let Some(id) = pending.pop() {
 			if !kept.insert(id) {
@@ -920,6 +974,7 @@ pub fn link(
 		items: BTreeMap::new(),
 		functions: BTreeMap::new(),
 		overloads: false,
+		tests: BTreeMap::new(),
 	};
 	let mut definitions = Vec::new();
 	let mut modules: Vec<Option<Module>> = modules.into_iter().map(Some).collect();

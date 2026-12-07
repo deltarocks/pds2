@@ -18,7 +18,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::{
 	ast::{Ident, Path},
-	hir::{Namespace, NativeType, Reference, ReferenceKind, Type, TypeKind, id_generator::TypeId},
+	hir::{
+		Expr, Namespace, NativeType, Reference, ReferenceKind, Type, TypeKind, id_generator::TypeId,
+	},
 };
 
 /// Declared shape of one native overload, used to match a use-site against it.
@@ -209,6 +211,14 @@ impl Namespace {
 				crate::hir::NamespaceItem::Type(t) => {
 					t.resolve_paths_to_ids(paths)
 						.with_context(|| format!("item {:?}", n))?;
+				}
+			}
+		}
+		for (n, test) in self.tests.iter_mut() {
+			for check in test.checks.iter_mut() {
+				for t in check.exprs_mut().into_iter().flat_map(Expr::types_mut) {
+					t.resolve_paths_to_ids(paths)
+						.with_context(|| format!("test {n:?}"))?;
 				}
 			}
 		}

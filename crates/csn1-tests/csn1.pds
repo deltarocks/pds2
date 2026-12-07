@@ -92,3 +92,17 @@ const(synthetic_roundtrip) => Synthetic(deserialized(serialized(Synthetic((
 	deltas: [-16, 15, -1],
 	flag: true,
 )))));
+
+test(synthetic) {
+	val(value) => Synthetic((
+		kind: (large: 0xabc),
+		header: (),
+		n: 2,
+		items: [3, 15],
+		reserved: (),
+		deltas: [-16, 15, -1],
+		flag: true,
+	));
+	roundtrips(value, value);
+	rejects(leftover, Synthetic(deserialized(b"\x00\x00\x00\x00\x00\x00")));
+};

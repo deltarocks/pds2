@@ -6,3 +6,16 @@ import("specializer:bytes", serialized, deserialized);
 def_native(int8);
 
 include("types.pds");
+
+test(ber_writes_what_der_writes) {
+	equals(boolean_not_ff, serialized(boolean(deserialized(b"\x01\x01\x01"))), b"\x01\x01\xff");
+	equals(long_length, serialized(octet_string(deserialized(b"\x04\x81\x01a"))), b"\x04\x01a");
+	equals(constructed_octets, serialized(octet_string(deserialized(b"\x24\x80\x04\x01a\x24\x03\x04\x01b\x00\x00"))), b"\x04\x02ab");
+	equals(unused_bits_set, serialized(bit_string(deserialized(b"\x03\x02\x01\xa1"))), b"\x03\x02\x01\xa0");
+	equals(constructed_bits, serialized(bit_string(deserialized(b"\x23\x08\x03\x02\x00\xf0\x03\x02\x04\xa0"))), b"\x03\x03\x04\xf0\xa0");
+	equals(time_without_seconds, serialized(utc_time(deserialized(b"\x17\x0b2501020304Z"))), b"\x17\x0b2501020304Z");
+	equals(indefinite_sequence, serialized(x509::AlgorithmIdentifier(deserialized(b"\x30\x80\x06\x01\x2a\x00\x00"))), b"\x30\x03\x06\x01\x2a");
+	equals(default_written, serialized(x509::Extension(deserialized(b"\x30\x09\x06\x01\x2a\x01\x01\x00\x04\x01\x00"))), b"\x30\x06\x06\x01\x2a\x04\x01\x00");
+	equals(set_out_of_order, serialized(Record(deserialized(b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05"))), b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05");
+	equals(set_of_out_of_order, serialized(x509::RelativeDistinguishedName(deserialized(b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00"))), b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00");
+};

@@ -1,6 +1,7 @@
 use genco::lang::rust::import;
 use genco::prelude::*;
 use genco::quote;
+use heck::ToSnakeCase as _;
 use rust::Tokens;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +20,9 @@ use super::recursion;
 use super::split::{Layout, Split};
 use super::views;
 use crate::specializer::expr::Elaborator;
-use crate::specializer::{LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, Wire};
+use crate::specializer::{
+	CheckCx, LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, Wire,
+};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::Rust;
 
@@ -807,10 +810,7 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 	let rec = |e: &Expr| lower(meta, e, from_locals);
 	let sub = |e: &Expr| lower_ex(meta, e, from_locals);
 	let owned = meta.owned_meta();
-	let elab = Elaborator {
-		types: meta.types,
-		reg: meta.reg,
-	};
+	let elab = Elaborator::new(meta.types, meta.reg);
 	let cx = LowerCx {
 		names: &owned,
 		types: meta.types,
@@ -928,7 +928,28 @@ pub fn generate(
 			));
 		}
 	}
+	let tests = match &meta.layout {
+		None => test_file(&meta, input, reg)?,
+		Some(_) => None,
+	};
+	if tests.is_some() {
+		more.entry((None, vec![])).or_default().mods.push((
+			"tests".to_owned(),
+			quote!(
+				#[cfg(test)]
+				mod tests;
+			),
+		));
+	}
 	emit(&meta, input, reg, &ids, "", &mut extras, more, output)?;
+	if let Some(tests) = tests {
+		let file = std::path::PathBuf::from("tests.rs");
+		ensure!(
+			!output.contains_key(&file),
+			"tests.rs is taken by a module, rename the type that generates it"
+		);
+		output.insert(file, super::render(&tests)?);
+	}
 	if let Some((view_meta, view_ids, view_more)) = plan {
 		emit(
 			&view_meta,
@@ -1188,7 +1209,7 @@ fn emit(
 	output: &mut GeneratorOutput,
 ) -> Result<()> {
 	let virtuals_used = common::virtuals_used(input);
-	let elab = Elaborator { types: input, reg };
+	let elab = Elaborator::new(input, reg);
 	let elaborated = common::elaborate(&elab)?;
 	for id in ids {
 		let def = &input[*id];
@@ -1423,4 +1444,79 @@ fn emit(
 		);
 	}
 	mod_files(meta, ids, &exports, &reexports, dir, extras, more, output)
+}
+
+fn test_value(meta: &RustMeta, e: &Expr) -> Result<Tokens> {
+	Ok(match e {
+		Expr::Const(Value::Bytes(b)) => {
+			let bytes: Vec<String> = b.iter().map(|b| format!("{b:#04x}")).collect();
+			quote!(Vec::<u8>::from([$(bytes.join(", "))]))
+		}
+		Expr::Const(Value::String(s)) => quote!(String::from($(quoted(s.as_str())))),
+		Expr::Const(Value::Bool(b)) => quote!($(b.to_string())),
+		Expr::Const(v) => bail!("{v:?} has no type, cast one side of the check"),
+		e => lower(meta, e, false)?,
+	})
+}
+
+fn test_file(meta: &RustMeta, input: &TypeMap, reg: &Registry) -> Result<Option<Tokens>> {
+	if input.1.is_empty() {
+		return Ok(None);
+	}
+	let meta = meta.at(Loc {
+		krate: None,
+		path: vec!["tests".to_owned()],
+	});
+	let elab = Elaborator::new(input, reg);
+	let lower_value = |e: &Expr| lower(&meta, e, false);
+	let mut fns = Vec::new();
+	for test in &input.1 {
+		let name = test
+			.path
+			.iter()
+			.map(|s| naming::escape(&s.as_str().to_snake_case()))
+			.collect::<Vec<_>>()
+			.join("_");
+		let mut body: Vec<Tokens> = Vec::new();
+		let mut seen = BTreeSet::new();
+		for outcome in mir::test::evaluate(input, reg, test)? {
+			let label = outcome.label.as_str();
+			let cx = CheckCx {
+				elab: &elab,
+				names: &meta,
+				lower: &lower_value,
+				label,
+			};
+			for call in &outcome.calls {
+				if !seen.insert(format!("{:?} {:?} {:?}", call.callee, call.args, call.ty)) {
+					continue;
+				}
+				let Some(function) = reg.function(
+					call.callee.library.as_ref().map(Ident::as_str),
+					call.callee.name.as_str(),
+				) else {
+					continue;
+				};
+				let Some(check) = function
+					.rust_check(&cx, call)
+					.with_context(|| format!("test({}) {label}: {}", test.name(), call.callee))?
+				else {
+					continue;
+				};
+				body.push(check);
+			}
+			if let mir::test::Verdict::Equal { actual, expected } = &outcome.verdict {
+				let actual = test_value(&meta, actual)?;
+				let expected = test_value(&meta, expected)?;
+				body.push(quote!(assert_eq!($actual, $expected, $(quoted(label)));));
+			}
+		}
+		fns.push(quote! {
+			#[test]
+			fn $name() {
+				$(for b in body join ($['\r']) => $b)
+			}
+		});
+	}
+	Ok(Some(layout::paragraphs(fns)))
 }

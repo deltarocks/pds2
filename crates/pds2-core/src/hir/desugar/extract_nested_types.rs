@@ -162,12 +162,56 @@ impl Visitor for ReferenceCollector {
 	}
 }
 
+fn extract_test_types(id: &IdGenerator, names: &mut Names, ns: &mut Namespace) {
+	let mut extracted = Vec::new();
+	for (name, test) in ns.tests.iter_mut() {
+		for check in test.checks.iter_mut() {
+			let label = check.label.clone();
+			for t in check.exprs_mut().into_iter().flat_map(Expr::types_mut) {
+				if matches!(t, TypeKind::Reference(_)) {
+					continue;
+				}
+				let new = id.next();
+				names.derive(
+					new,
+					Recipe(vec![Part::Text(name.clone()), Part::Text(label.clone())]),
+				);
+				let kind = mem::replace(
+					t,
+					TypeKind::Reference(Reference {
+						ty: ReferenceKind::Resolved(new),
+						args: vec![],
+						types: BTreeMap::new(),
+						body: vec![],
+					}),
+				);
+				extracted.push(Type {
+					param_types: BTreeMap::new(),
+					_id: Cell::new(new),
+					types: BTreeMap::new(),
+					params: vec![],
+					kind,
+					export: false,
+					derives: Vec::new(),
+				});
+			}
+		}
+	}
+	ns.add_types(extracted);
+	for item in ns.items.values_mut() {
+		if let crate::hir::NamespaceItem::Inner(inner) = item {
+			extract_test_types(id, names, inner);
+		}
+	}
+}
+
 pub fn extract_nested_types(
 	id: IdGenerator,
 	names: &mut Names,
 	ir: &mut Namespace,
 	reg: &Registry,
 ) -> Result<()> {
+	extract_test_types(&id, names, ir);
 	ir.derive_types(|t| {
 		let mut receiver = TypeReceiver {
 			id: id.clone(),
