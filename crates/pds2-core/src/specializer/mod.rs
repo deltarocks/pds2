@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::lang::JavaScript;
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::Tokens;
 use genco::lang::{Lang, Rust, rust};
 use genco::prelude::*;
@@ -40,6 +40,7 @@ pub struct Projection {
 	pub fields: Vec<(Ident, hir::TypeKind)>,
 	pub virtual_fields: Vec<(Ident, hir::TypeKind)>,
 	pub arg_virtuals: Vec<Ident>,
+	pub unused: Vec<Ident>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -180,7 +181,6 @@ pub struct NativeCodegenCtx<'a, L: Lang> {
 	pub params: &'a [(Ident, TypeId)],
 	pub names: &'a dyn Names<L>,
 	/// resolve a top-level type by name (e.g. `u8` for raw byte IO)
-	pub resolve: &'a dyn Fn(&str) -> Option<TypeId>,
 	/// the `pub struct Args<'a> { ... }` declaration for this def's params (empty
 	/// tokens when there are none)
 	pub args_struct: &'a dyn Fn() -> Tokens<L>,
@@ -217,6 +217,16 @@ impl<L: Lang> NativeCodegenCtx<'_, L> {
 	}
 	pub fn specialization(&self, name: &str) -> Result<TypeId> {
 		Ok(self.specialization_use(name)?.target)
+	}
+	pub fn helper(&self, name: &str, scalar: Scalar) -> Result<TypeId> {
+		let id = self.specialization(name)?;
+		ensure!(
+			self.names.scalar(id) == Some(scalar),
+			"`{name}` is {}, it has to be a `@scalar {}`",
+			self.types[id].name.readable_name(),
+			format!("{scalar:?}").to_lowercase()
+		);
+		Ok(id)
 	}
 	pub fn boxed(&self, slot: &Ident) -> bool {
 		self.names.boxed(self.id, slot)
@@ -634,7 +644,6 @@ impl Facets {
 pub struct Library {
 	facets: Facets,
 	prelude: Option<&'static str>,
-	helpers: BTreeMap<String, Vec<&'static str>>,
 	functions: BTreeMap<String, Box<dyn Function>>,
 	codec: Option<Wire>,
 }
@@ -643,13 +652,6 @@ impl Library {
 	pub fn set_prelude(&mut self, prelude: &'static str) -> &mut Self {
 		assert!(self.prelude.is_none(), "the library prelude is set twice");
 		self.prelude = Some(prelude);
-		self
-	}
-	pub fn add_helpers(&mut self, specializer: &str, names: &[&'static str]) -> &mut Self {
-		self.helpers
-			.entry(specializer.to_owned())
-			.or_default()
-			.extend(names);
 		self
 	}
 	pub fn set_codec(&mut self, wire: Wire) -> &mut Self {
@@ -699,12 +701,6 @@ impl Registry {
 	}
 	pub fn prelude(&self, library: &str) -> Option<&'static str> {
 		self.libraries.get(library)?.prelude
-	}
-	pub fn helpers(&self, library: &str) -> impl Iterator<Item = (&str, &[&'static str])> {
-		self.libraries
-			.get(library)
-			.into_iter()
-			.flat_map(|l| l.helpers.iter().map(|(s, n)| (s.as_str(), n.as_slice())))
 	}
 	fn facets(&self, library: Option<&str>) -> Option<&Facets> {
 		self.libraries.get(library?).map(|l| &l.facets)

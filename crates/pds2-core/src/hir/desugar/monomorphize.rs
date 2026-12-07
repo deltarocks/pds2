@@ -122,7 +122,12 @@ impl Visitor for FindGenericTypeReferences<'_> {
 			}
 		} else if !usage.is_empty() || self.natives.contains(&ty) {
 			let pending = self.id.next_pending();
-			self.names.derive(pending.id(), recipe(ty, &usage));
+			let named: BTreeMap<Ident, TypeKind> = usage
+				.iter()
+				.filter(|(n, _)| !self.names.omitted(ty).is_some_and(|o| o.contains(*n)))
+				.map(|(n, t)| (n.clone(), t.clone()))
+				.collect();
+			self.names.derive(pending.id(), recipe(ty, &named));
 			value.ty = ReferenceKind::Resolved(pending.id());
 			value.types = BTreeMap::new();
 			let name = format!("mono of {value:?}");
@@ -235,8 +240,9 @@ impl Visitor for ImplementMonomorphized<'_> {
 					self.generic_types
 						.insert(pending.id(), format!("{pending_name} {types:?}"));
 				}
-				self.created
-					.push(Type::new(pending, captured_params, kind, still_unset));
+				let mut created = Type::new(pending, captured_params, kind, still_unset);
+				created.names_target = ty.names_target;
+				self.created.push(created);
 			}
 			*self.created_new = true;
 		}

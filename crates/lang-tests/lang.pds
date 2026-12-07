@@ -1,14 +1,23 @@
 import("specializer:bytes", u8, i8, u16, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes, double, message, enum);
 import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union);
-import("specializer:minecraft_data", registryEntryHolder, registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
+import("specializer:minecraft_data", minecraft_data_registryEntryHolder, minecraft_data_registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
 import("specializer:generic", terminated);
 
 @scalar i32 @encoding bytes::varint64 @protobuf varint
 def_native(varint);
 
+def(registryEntryHolder) {
+	names_target;
+} => minecraft_data_registryEntryHolder(Id: varint);
+
+def(registryEntryHolderSet) {
+	names_target;
+} => minecraft_data_registryEntryHolderSet(Id: varint);
+
 @specializer protodef::buffer
-def_native(buffer) {
+def_native(lang_buffer) {
+	type(Byte);
 	variant(inline) {
 		type(Count);
 	};
@@ -17,6 +26,10 @@ def_native(buffer) {
 		argument(count);
 	};
 };
+
+def(buffer) {
+	names_target;
+} => lang_buffer(Byte: u8);
 
 @specializer protodef::array
 def_native(array) {

@@ -1,4 +1,4 @@
-import("specializer:bytes", void, varint, u8, bool);
+import("specializer:bytes", void, varint, bool, u8, u16, u32, u64, i8, i16, i32, i64);
 
 @specializer container
 def_native(container) {
@@ -46,7 +46,8 @@ def_native(array) {
 };
 
 @specializer buffer
-def_native(buffer) {
+def_native(protodef_buffer) {
+	type(Byte);
 	variant(inline) {
 		type(Count);
 	};
@@ -57,17 +58,37 @@ def_native(buffer) {
 };
 
 @specializer option
-def_native(option) {
+def_native(protodef_option) {
 	type(Value);
+	type(Present);
 };
+
+def(option) {
+	type(Value);
+	names_target;
+} => protodef_option(Present: bool) => Value;
 
 @specializer pstring
-def_native(pstring) {
+def_native(protodef_pstring) {
 	type(Count);
+	type(Byte);
 };
 
+def(pstring) {
+	type(Count);
+	names_target;
+} => protodef_pstring(Count: Count, Byte: u8);
+
 @specializer bitfield
-def_native(bitfield) {
+def_native(protodef_bitfield) {
+	type(U8);
+	type(U16);
+	type(U32);
+	type(U64);
+	type(I8);
+	type(I16);
+	type(I32);
+	type(I64);
 	body {
 		item(field) {
 			argument(size);
@@ -77,8 +98,9 @@ def_native(bitfield) {
 };
 
 @specializer bitflags
-def_native(bitflags) {
+def_native(protodef_bitflags) {
 	type(Value);
+	type(Flag);
 	body {
 		item(flag);
 	};
@@ -90,3 +112,16 @@ def_native(map) {
 	type(Key);
 	type(Value);
 };
+
+def(buffer) {
+	names_target;
+} => protodef_buffer(Byte: u8);
+
+def(bitfield) {
+	names_target;
+} => protodef_bitfield(U8: u8, U16: u16, U32: u32, U64: u64, I8: i8, I16: i16, I32: i32, I64: i64);
+
+def(bitflags) {
+	type(Value);
+	names_target;
+} => protodef_bitflags(Flag: bool) => Value;

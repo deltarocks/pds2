@@ -22,12 +22,16 @@ def_native(array) {
 === Body declarations
 
 A native that takes a `{ ... }` body at its use-sites declares the body's items
-with `body { item(kind) { ... }; ... }`:
+with `body { item(kind) { ... }; ... }`, as the raw `bitfield` of
+`specializer:protodef` does (its `bitfield` alias binds the field types `U8` to
+`I64`):
 
 [source,pds]
 ----
-@specializer protodef::bitfield
-def_native(bitfield) {
+@specializer bitfield
+def_native(protodef_bitfield) {
+    type(U8); type(U16); type(U32); type(U64);
+    type(I8); type(I16); type(I32); type(I64);
     body {
         item(field) {
             argument(size);

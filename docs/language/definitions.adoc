@@ -34,6 +34,30 @@ def(choice) {
 def(fixed) => choice(kind: 1);
 ----
 
+A `def` that is one reference, an alias, passes on what a use site adds:
+arguments and types it doesn't declare, and a body. An alias of an overloaded
+native that doesn't pick a variant itself picks one at each use site from what
+that use site adds, and can't be used without it. Adding what the alias already
+sets is an error. An alias that every use passes something through isn't
+generated on its own, unless it has `export;`.
+
+[source,pds]
+----
+def(cont) => container;
+def(buf) => buffer;
+
+def(Msg) => cont {
+    field(n) => u8;
+    field(data) => buf(count: ../n);
+};
+----
+
+An alias with `names_target;` in its block names what it produces after itself:
+the native it reaches is named like the alias, and the types the alias binds
+are left out of the names of its instances, so `option => u8` through
+`def(option) { type(Value); names_target; } => protodef_option(Present: bool) => Value;`
+generates `u8_option`. Library preludes declare their aliases this way.
+
 The declared type may be a type parameter. A use-site that doesn't bind it takes
 it from the argument's value when that value has a written type, i.e. contains
 a cast, so `terminated(end: u8(0))` is short for `terminated(End: u8, end: 0)`:

@@ -89,3 +89,30 @@ fn upgraded_versions_share_imports_in_deduplicated_packages() {
 	);
 	assert!(e.contains("already defined"), "{e}");
 }
+
+#[test]
+fn local_natives_bind_their_helpers() {
+	let text = upgraded(json!({
+		"types": {
+			"u8": "native",
+			"container": "native",
+			"buffer": "native",
+			"Entry": ["container", [{ "name": "data", "type": ["buffer", { "countType": "u8" }] }]]
+		}
+	}));
+	assert!(
+		text.contains("def_native(buffer_native)") && text.contains("Entry"),
+		"{text}"
+	);
+	assert!(text.contains("=> buffer_native(Byte: u8);"), "{text}");
+	let reg = pds2::registry();
+	let ast = pds2_core::ast::parse(&text).unwrap();
+	let types = mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
+	let mut out = pds2_core::generator::GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &[]).unwrap();
+	assert!(
+		out.contains_key(&std::path::PathBuf::from("buffer_inline_u8.rs")),
+		"{:?}",
+		out.keys()
+	);
+}

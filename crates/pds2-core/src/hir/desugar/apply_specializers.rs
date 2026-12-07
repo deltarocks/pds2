@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, Result, anyhow};
 
 use crate::{
-	ast::{Ident, Path},
+	ast::Ident,
 	hir::{
 		BodyDecl, Expr, HirSpecializerCtx, NamespaceItem, NativeType, Reference, ReferenceKind,
 		Traverse, TraverseSkip, TypeId, TypeKind, Visitor,
@@ -27,8 +27,7 @@ use crate::{
 
 use super::super::Namespace;
 
-/// Collect, for the whole tree: every type's absolute path -> id, and which ids are
-/// body-accepting specializer natives (id -> (specializer name, overload variant)).
+/// Templates of the body-accepting specializer natives in the whole tree, by type id.
 struct Template {
 	library: Option<Ident>,
 	specializer: Ident,
@@ -39,28 +38,11 @@ struct Template {
 	attrs: BTreeMap<Ident, Vec<Ident>>,
 }
 
-fn collect(
-	ns: &Namespace,
-	path: &mut Vec<Ident>,
-	by_path: &mut HashMap<Path, TypeId>,
-	spec: &mut HashMap<TypeId, Template>,
-) {
-	for (name, item) in &ns.items {
+fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
+	for item in ns.items.values() {
 		match item {
-			NamespaceItem::Inner(inner) => {
-				path.push(name.clone());
-				collect(inner, path, by_path, spec);
-				path.pop();
-			}
+			NamespaceItem::Inner(inner) => collect(inner, spec),
 			NamespaceItem::Type(t) => {
-				by_path.insert(
-					Path {
-						absolute: true,
-						path: path.clone(),
-						item: name.clone(),
-					},
-					t.id(),
-				);
 				if let TypeKind::Native(NativeType {
 					library,
 					specializer: Some(s),
@@ -90,7 +72,6 @@ fn collect(
 }
 
 struct Apply<'a> {
-	by_path: &'a HashMap<Path, TypeId>,
 	spec: &'a HashMap<TypeId, Template>,
 }
 
@@ -145,26 +126,17 @@ impl Visitor for Apply<'_> {
 			}
 		}
 
-		let resolve = |n: &str| {
-			self.by_path
-				.get(&Path {
-					absolute: true,
-					path: vec![],
-					item: Ident::new(n),
-				})
-				.copied()
-		};
 		let ctx = HirSpecializerCtx {
 			variant,
 			body: &r.body,
 			types: &r.types,
 			args: &r.args,
-			resolve: &resolve,
 		};
 		let Projection {
 			fields,
 			virtual_fields,
 			arg_virtuals,
+			unused,
 		} = specializer
 			.project(&ctx)
 			.with_context(|| format!("specializer {name:?}"))?;
@@ -172,6 +144,7 @@ impl Visitor for Apply<'_> {
 		let specialization = r
 			.types
 			.iter()
+			.filter(|(k, _)| !unused.contains(k))
 			.map(|(k, v)| (k.clone(), v.clone()))
 			.collect();
 		// keep the consumed body around: codegen needs its metadata (sizes, flags)
@@ -198,22 +171,14 @@ impl Visitor for Apply<'_> {
 }
 
 pub fn apply_specializers(ns: &mut Namespace, reg: &Registry) -> Result<()> {
-	let mut by_path = HashMap::new();
 	let mut spec = HashMap::new();
-	collect(ns, &mut Vec::new(), &mut by_path, &mut spec);
+	collect(ns, &mut spec);
 
 	if spec.is_empty() {
 		return Ok(());
 	}
 
-	ns.traverse(
-		&mut Apply {
-			by_path: &by_path,
-			spec: &spec,
-		},
-		TraverseSkip::DFS,
-		reg,
-	)
+	ns.traverse(&mut Apply { spec: &spec }, TraverseSkip::DFS, reg)
 }
 
 #[cfg(test)]

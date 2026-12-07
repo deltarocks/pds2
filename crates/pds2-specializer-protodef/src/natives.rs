@@ -15,8 +15,8 @@ use pds2_core::specializer::reflect::{
 };
 use pds2_core::specializer::{
 	AstHir, BoxCost, Embed, LowerCx, Members, Names, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	SlotVisitor, VALUE, ViewPolicy, Wire, byte_scalar, construct_vec, into_view_vec, list_value,
-	param_ty, pds_io, specialization_use, vec_of_value, view_vec, visit_fields,
+	Projection, SlotVisitor, VALUE, ViewPolicy, Wire, byte_scalar, construct_vec, into_view_vec,
+	list_value, param_ty, pds_io, specialization_use, vec_of_value, view_vec, visit_fields,
 	visit_specialization,
 };
 use pds2_specializer_bytes::reflect::{
@@ -143,8 +143,9 @@ pub fn bitfield_entries(body: &[mir::BodyItem]) -> Result<Vec<BitfieldEntry>> {
 }
 
 impl AstHir for Bitfield {
-	fn fields(&self, ctx: &HirSpecializerCtx) -> Result<Vec<(Ident, hir::TypeKind)>> {
-		ctx.body
+	fn project(&self, ctx: &HirSpecializerCtx) -> Result<Projection> {
+		let entries = ctx
+			.body
 			.iter()
 			.map(|f| {
 				let size = match f.constant("size") {
@@ -155,10 +156,25 @@ impl AstHir for Bitfield {
 					Some(hir::Value::Bool(b)) => Some(*b),
 					_ => None,
 				};
-				let e = bitfield_entry(f.expect_name()?, size, signed)?;
-				Ok((e.name.clone(), ctx.native(&e.prim())?))
+				bitfield_entry(f.expect_name()?, size, signed)
 			})
-			.collect()
+			.collect::<Result<Vec<_>>>()?;
+		let widths: Vec<String> = entries.iter().map(|e| e.prim().to_uppercase()).collect();
+		let fields = entries
+			.iter()
+			.zip(&widths)
+			.map(|(e, w)| Ok((e.name.clone(), ctx.helper(w)?)))
+			.collect::<Result<_>>()?;
+		let unused = ["U16", "U32", "U64", "I8", "I16", "I32", "I64"]
+			.into_iter()
+			.filter(|w| !widths.iter().any(|used| used == w))
+			.map(Ident::new)
+			.collect();
+		Ok(Projection {
+			fields,
+			unused,
+			..Default::default()
+		})
 	}
 }
 
@@ -189,7 +205,7 @@ impl NativeCodegen<Rust> for Bitfield {
 			"bitfield does not pack into whole bytes: {total} bits"
 		);
 		let bytes = total / 8;
-		let u8id = (ctx.resolve)("u8").ok_or_else(|| anyhow!("bitfield needs the `u8` native"))?;
+		let u8id = ctx.helper("U8", pds2_core::specializer::Scalar::U8)?;
 		let (pinput, poutput, presult) = pds_io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 
@@ -323,7 +339,7 @@ pub struct Bitflags;
 
 impl AstHir for Bitflags {
 	fn fields(&self, ctx: &HirSpecializerCtx) -> Result<Vec<(Ident, hir::TypeKind)>> {
-		let bool_ty = ctx.native("bool")?;
+		let bool_ty = ctx.helper("Flag")?;
 		ctx.body
 			.iter()
 			.map(|f| Ok((f.expect_name()?.clone(), bool_ty.clone())))
@@ -1046,7 +1062,7 @@ impl NativeCodegen<Rust> for Buffer {
 		};
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let u8id = (ctx.resolve)("u8").ok_or_else(|| anyhow!("buffer needs the `u8` native"))?;
+		let u8id = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
 		let (_, poutput, presult) = pds_io();
 		let (poutput, presult) = (&poutput, &presult);
 		let check_size = check_size(ctx);
@@ -1196,8 +1212,7 @@ impl NativeCodegen<Rust> for OptionP {
 		let value_slot = Ident::new(VALUE);
 		let ty = quote!(Option<$(ctx.slot_ty(&value_slot, value))>);
 		let read_value = ctx.slot_new(&value_slot, quote!($(ctx.deserialize_call(value_use))?));
-		let boolean =
-			(ctx.resolve)("bool").ok_or_else(|| anyhow!("option needs the `bool` native"))?;
+		let boolean = ctx.helper("Present", pds2_core::specializer::Scalar::Bool)?;
 		let (_, poutput, presult) = pds_io();
 		let (poutput, presult) = (&poutput, &presult);
 		let lt = &ctx.lt();
@@ -1334,7 +1349,7 @@ impl NativeCodegen<Rust> for PString {
 		let ty = self
 			.inline_ty(ctx.id, ctx.native, ctx.names)
 			.context("pstring type")?;
-		let u8id = (ctx.resolve)("u8").ok_or_else(|| anyhow!("pstring needs the `u8` native"))?;
+		let u8id = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
 		let (pinput, poutput, presult) = pds_io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		let perror = &rust::import("crate::pds", "Error");
@@ -1423,11 +1438,11 @@ fn counted_min_size(cx: &Encoding, native: &mir::NativeType) -> usize {
 }
 
 impl Encoder for OptionP {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, _native: &mir::NativeType) -> usize {
-		cx.min_size_of("bool")
+	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+		specialization_use(native, "Present").map_or(0, |p| cx.min_size(p.target))
 	}
 	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let boolean = cx.resolve_name("bool")?;
+		let boolean = use_of(v.native, "Present")?.target;
 		let present = matches!(v.c, Construction::Wrap(_));
 		cx.encode(
 			&cx.elab.build(boolean, &Expr::Const(Value::Bool(present)))?,
@@ -1440,7 +1455,7 @@ impl Encoder for OptionP {
 		Ok(())
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let present = cx.decode(cx.resolve_name("bool")?, &Args::new(), input)?;
+		let present = cx.decode(use_of(t.native, "Present")?.target, &Args::new(), input)?;
 		Ok(match int_of(&present) {
 			Some(0) => Construction::Variant(Ident::new("none"), vec![]),
 			Some(_) => Construction::Wrap(Box::new(cx.decode_use(
@@ -1523,7 +1538,7 @@ impl Encoder for Bitfield {
 			.rev()
 			.map(|i| (acc >> (i * 8)) as u8)
 			.collect();
-		encode_bytes(cx, &bytes, out)
+		encode_bytes(cx, use_of(v.native, "U8")?.target, &bytes, out)
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
 		let entries = bitfield_entries(&t.native.body)?;
@@ -1532,9 +1547,14 @@ impl Encoder for Bitfield {
 			total.is_multiple_of(8),
 			"bitfield does not pack into whole bytes: {total} bits"
 		);
-		let acc = decode_bytes(cx, (total / 8) as usize, input)?
-			.into_iter()
-			.fold(0u128, |acc, b| (acc << 8) | u128::from(b));
+		let acc = decode_bytes(
+			cx,
+			use_of(t.native, "U8")?.target,
+			(total / 8) as usize,
+			input,
+		)?
+		.into_iter()
+		.fold(0u128, |acc, b| (acc << 8) | u128::from(b));
 		let mut shift = total;
 		let mut fields = Vec::new();
 		for e in &entries {
@@ -1696,12 +1716,15 @@ impl Encoder for Buffer {
 		} else {
 			count_arg(v, bytes.len())?;
 		}
-		encode_bytes(cx, bytes, out)
+		encode_bytes(cx, use_of(v.native, "Byte")?.target, bytes, out)
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
 		let n = decode_count(cx, t, input)?;
 		Ok(Construction::Literal(Value::Bytes(decode_bytes(
-			cx, n, input,
+			cx,
+			use_of(t.native, "Byte")?.target,
+			n,
+			input,
 		)?)))
 	}
 }
@@ -1738,12 +1761,17 @@ impl Encoder for PString {
 		let n = cx.number(count.target, bytes.len() as i128)?;
 		cx.encode_use(count, &n, &v.scope(), out)
 			.context("length")?;
-		encode_bytes(cx, bytes, out)
+		encode_bytes(cx, use_of(v.native, "Byte")?.target, bytes, out)
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
 		let count = use_of(t.native, "Count")?;
 		let n = cx.decode_use(count, &t.scope(), input).context("length")?;
-		let bytes = decode_bytes(cx, cx.count(&n).context("length")?, input)?;
+		let bytes = decode_bytes(
+			cx,
+			use_of(t.native, "Byte")?.target,
+			cx.count(&n).context("length")?,
+			input,
+		)?;
 		let s =
 			String::from_utf8(bytes).map_err(|e| anyhow!("{} is not UTF-8: {e}", cx.name(t.id)))?;
 		Ok(Construction::Literal(Value::String(s)))

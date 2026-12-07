@@ -713,7 +713,6 @@ struct Collision {
 pub struct LinkInfo {
 	library_items: HashSet<Vec<Ident>>,
 	library_namespaces: HashSet<Vec<Ident>>,
-	helpers: HashMap<(Ident, Ident), Vec<Vec<Ident>>>,
 	opaque: Vec<Collision>,
 }
 
@@ -846,18 +845,6 @@ impl LinkInfo {
 				resolved_refs(t, &mut pending);
 			}
 			resolved_refs(&t.kind, &mut pending);
-			if let TypeKind::Native(n) = &t.kind
-				&& let (Some(library), Some(specializer)) = (&n.library, &n.specializer)
-			{
-				for path in self
-					.helpers
-					.get(&(library.clone(), specializer.clone()))
-					.into_iter()
-					.flatten()
-				{
-					pending.extend(by_path.get(path.as_slice()));
-				}
-			}
 		}
 		let dropped: HashSet<Vec<Ident>> = types
 			.iter()
@@ -999,22 +986,9 @@ pub fn link(
 		linker.insert(&mut out, m.ns, i, &mut Vec::new());
 		definitions.extend(m.definitions);
 	}
-	let mut helpers: HashMap<(Ident, Ident), Vec<Vec<Ident>>> = HashMap::new();
-	for spec in &linker.specs {
-		let ModuleSpec::Library(name) = spec else {
-			continue;
-		};
-		for (specializer, names) in reg.helpers(name) {
-			helpers
-				.entry((Ident::new(name), Ident::new(specializer)))
-				.or_default()
-				.extend(names.iter().map(|n| vec![Ident::new(n)]));
-		}
-	}
 	let info = LinkInfo {
 		library_items: linker.library_items,
 		library_namespaces: linker.library_namespaces,
-		helpers,
 		opaque: linker.opaque,
 	};
 	Ok((out, definitions, info))

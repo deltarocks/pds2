@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use genco::prelude::*;
 use pds2_core::lang::JavaScript;
 
@@ -235,8 +235,7 @@ impl NativeCodegen<JavaScript> for OptionP {
 			quote!(_0)
 		};
 		let read = ctx.slot_new(&slot, ctx.deserialize_call(value_use));
-		let boolean =
-			(ctx.resolve)("bool").ok_or_else(|| anyhow!("option needs the `bool` native"))?;
+		let boolean = ctx.helper("Present", pds2_core::specializer::Scalar::Bool)?;
 		let (pinput, poutput) = (
 			&pds_type(ctx.names, "Input"),
 			&pds_type(ctx.names, "Output"),
@@ -431,7 +430,7 @@ impl NativeCodegen<JavaScript> for Bitfield {
 			bail!("bitfield does not pack into whole bytes: {total} bits");
 		}
 		let bytes = (total / 8).to_string();
-		let u8id = (ctx.resolve)("u8").ok_or_else(|| anyhow!("bitfield needs the `u8` native"))?;
+		let u8id = ctx.helper("U8", pds2_core::specializer::Scalar::U8)?;
 		let (pinput, poutput) = (
 			&pds_type(ctx.names, "Input"),
 			&pds_type(ctx.names, "Output"),

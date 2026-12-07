@@ -18,7 +18,8 @@ const DECL: &str = r#"
 	@specializer protodef::array
 	def_native(array) { type(Value); variant(sized) { argument(count); virtual_field(size) => u8; }; variant(inline) { type(Count); }; };
 	@specializer protodef::option
-	def_native(option) { type(Value); };
+	def_native(raw_option) { type(Value); type(Present); };
+	def(option) { type(Value); names_target; } => raw_option(Present: bool) => Value;
 	@specializer protodef::container
 	def_native(container) {
 		body {

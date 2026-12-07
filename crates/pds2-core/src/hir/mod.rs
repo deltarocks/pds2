@@ -651,6 +651,7 @@ pub struct Type {
 	/// trivial alias that `replace_aliases` would otherwise dissolve
 	pub export: bool,
 	pub derives: Vec<Ident>,
+	pub names_target: bool,
 }
 impl Traverse for Type {
 	fn traverse(
@@ -719,6 +720,7 @@ impl Type {
 			kind,
 			export: false,
 			derives: Vec::new(),
+			names_target: false,
 		}
 	}
 	pub fn id(&self) -> TypeId {
@@ -746,20 +748,14 @@ pub struct HirSpecializerCtx<'a> {
 	pub types: &'a BTreeMap<Ident, TypeKind>,
 	/// value arguments of the reference
 	pub args: &'a [(Ident, Expr)],
-	/// resolve a top-level native type by name to its id
-	pub resolve: &'a dyn Fn(&str) -> Option<TypeId>,
 }
 
 impl HirSpecializerCtx<'_> {
-	/// A resolved reference to a top-level native type, by name.
-	pub fn native(&self, name: &str) -> Result<TypeKind> {
-		let id = (self.resolve)(name).ok_or_else(|| anyhow!("native type {name:?} not found"))?;
-		Ok(TypeKind::Reference(Reference {
-			ty: ReferenceKind::Resolved(id),
-			args: vec![],
-			types: BTreeMap::new(),
-			body: vec![],
-		}))
+	pub fn helper(&self, name: &str) -> Result<TypeKind> {
+		self.types
+			.get(&Ident::new(name))
+			.cloned()
+			.ok_or_else(|| anyhow!("needs the helper type `{name}`, bind it as `{name}: <type>`"))
 	}
 }
 

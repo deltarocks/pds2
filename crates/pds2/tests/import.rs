@@ -285,7 +285,7 @@ fn every_prelude_compiles() {
 			.iter()
 			.filter_map(|s| {
 				let head = s.head()?;
-				(head.head_name() == Some("def_native")).then_some(())?;
+				matches!(head.head_name(), Some("def_native" | "def")).then_some(())?;
 				match head.args.positional().first()? {
 					pds2_core::ast::Value::Item(i) => Some(i.name.item.as_str().to_owned()),
 					_ => None,

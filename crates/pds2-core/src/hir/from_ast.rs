@@ -295,6 +295,7 @@ pub fn desugar(ns: &mut Namespace, reg: &Registry) -> Result<()> {
 	let mut names = super::Names::new(ns);
 
 	super::desugar::rewrite_paths_to_absolute(ns);
+	super::desugar::forward_aliases(ns, &mut names, reg).context("forwarding aliases")?;
 	super::desugar::resolve_paths_to_ids(ns).context("resolving paths")?;
 	super::desugar::infer_generics(ns, reg).context("inferring generics")?;
 
@@ -394,6 +395,7 @@ impl Type {
 		let mut param_types = BTreeMap::new();
 		let mut types = BTreeMap::new();
 		let mut export = false;
+		let mut names_target = false;
 		let mut derives = Vec::new();
 		for stmt in block.statements {
 			let (_attrs, item, mut items) = stmt.pop_item()?;
@@ -411,6 +413,12 @@ impl Type {
 					item.args.verify_unused()?;
 					ensure!(!export, "export set twice");
 					export = true;
+				}
+				"names_target" => {
+					ensure!(items.is_empty(), "names_target has no items");
+					item.args.verify_unused()?;
+					ensure!(!names_target, "names_target set twice");
+					names_target = true;
 				}
 				"derive" => {
 					ensure!(items.is_empty(), "derive has no items");
@@ -455,6 +463,7 @@ impl Type {
 			kind: TypeKind::from_ast(value, items)?,
 			export,
 			derives,
+			names_target,
 		})
 	}
 }
@@ -769,6 +778,7 @@ impl Namespace {
 								param_types: self.param_types,
 								export: false,
 								derives: Vec::new(),
+								names_target: false,
 							}
 						}
 					}

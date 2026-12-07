@@ -74,10 +74,6 @@ impl<'a> Encoding<'a> {
 		n
 	}
 
-	pub fn min_size_of(&self, name: &str) -> usize {
-		self.resolve_name(name).map_or(0, |id| self.min_size(id))
-	}
-
 	pub fn skip(&self, what: String) {
 		*self.skipped.borrow_mut().entry(what).or_default() += 1;
 	}

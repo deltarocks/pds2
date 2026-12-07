@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 
 use super::eval::{Val, record_field};
@@ -172,7 +174,7 @@ pub struct Traced {
 pub struct Elaborator<'a> {
 	pub types: &'a TypeMap,
 	pub reg: &'a Registry,
-	pub trace: Option<&'a std::cell::RefCell<Vec<Traced>>>,
+	pub trace: Option<&'a RefCell<Vec<Traced>>>,
 }
 
 impl<'a> Elaborator<'a> {
