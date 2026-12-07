@@ -87,6 +87,7 @@ def(Kitchen) => sequence {
 	field(teletex) => teletex_string;
 	field(when) => generalized_time;
 	field(relative) => relative_oid;
+	field(example) => object_identifier;
 	field(app) => implicit(number: 40, class: application) => octet_string;
 	field(private) => explicit(number: 5, class: private) => implicit(number: 7) => integer;
 	field(records) => set_of => Record;
@@ -109,7 +110,8 @@ fn(kitchen, pick) => Kitchen((
 	numeric: "12 3",
 	teletex: b"\xe9",
 	when: "20250102030405.5Z",
-	relative: "8.128",
+	relative: oid("8.128"),
+	example: oid("2.999.3"),
 	app: b"\x01",
 	private: 300,
 	records: [
@@ -133,7 +135,8 @@ def(kitchen_roundtrip) => const(value: Kitchen(deserialized(serialized(Kitchen(
 	numeric: "",
 	teletex: b"",
 	when: "20250102030405Z",
-	relative: "1",
+	relative: [1],
+	example: oid("2.25.340282366920938463463374607431768211455"),
 	app: b"",
 	private: -1,
 	records: [],

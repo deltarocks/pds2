@@ -55,14 +55,14 @@ mod tests {
 		let tbs = &cert.tbs_certificate;
 		assert_eq!(tbs.version, 2);
 		assert_eq!(tbs.serial_number.len(), 20);
-		assert_eq!(tbs.signature.algorithm, "1.2.840.10045.4.3.2");
+		assert_eq!(tbs.signature.algorithm.to_string(), "1.2.840.10045.4.3.2");
 		assert_eq!(tbs.signature.parameters, None);
 		let Name::RdnSequence(subject) = &tbs.subject;
-		assert_eq!(subject[2][0].attribute_type, "2.5.4.3");
+		assert_eq!(subject[2][0].attribute_type.to_string(), "2.5.4.3");
 		assert_eq!(subject[2][0].attribute_value, b"\x0c\x11pds2 asn1 fixture");
 		assert!(matches!(&tbs.validity.not_after, Time::UtcTime(t) if t.len() == 13));
 		let key = &tbs.subject_public_key_info;
-		assert_eq!(key.algorithm.algorithm, "1.2.840.10045.2.1");
+		assert_eq!(key.algorithm.algorithm.to_string(), "1.2.840.10045.2.1");
 		assert_eq!(
 			key.algorithm.parameters.as_deref(),
 			Some(&b"\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07"[..])
@@ -74,18 +74,18 @@ mod tests {
 			),
 			(520, 0x04)
 		);
-		let extensions: Vec<(&str, bool)> = tbs
+		let extensions: Vec<(String, bool)> = tbs
 			.extensions
 			.iter()
 			.flatten()
-			.map(|e| (e.extn_id.as_str(), e.critical))
+			.map(|e| (e.extn_id.to_string(), e.critical))
 			.collect();
 		assert_eq!(
 			extensions,
 			[
-				("2.5.29.14", false),
-				("2.5.29.35", false),
-				("2.5.29.19", true)
+				("2.5.29.14".to_owned(), false),
+				("2.5.29.35".to_owned(), false),
+				("2.5.29.19".to_owned(), true)
 			]
 		);
 	}
@@ -100,7 +100,7 @@ mod tests {
 		);
 		assert_eq!(
 			&der[..24],
-			b"\x30\x63\x01\x01\xff\x02\x01\xfe\x05\x00\x13\x02Hi\x1e\x02\x00\xe9\x12\x0412 3"
+			b"\x30\x68\x01\x01\xff\x02\x01\xfe\x05\x00\x13\x02Hi\x1e\x02\x00\xe9\x12\x0412 3"
 		);
 		let back = decode(g::kitchen::deserialize, &der).unwrap();
 		assert_eq!(
@@ -109,6 +109,8 @@ mod tests {
 		);
 		assert_eq!(back.records[1].color, Color::Blue);
 		assert_eq!(back.pick, kitchen.pick);
+		assert_eq!(back.example.to_string(), "2.999.3");
+		assert!(der.windows(5).any(|w| w == b"\x06\x03\x88\x37\x03"));
 		assert_eq!(back.trailer.as_deref(), Some(&b"\x05\x00"[..]));
 		let roundtrip = g::kitchen_roundtrip::value();
 		let bytes = encode(g::kitchen::serialize, g::kitchen::size_of, &roundtrip);
@@ -173,8 +175,8 @@ mod tests {
 		)
 		.unwrap();
 		assert_eq!(
-			(algorithm.algorithm.as_str(), algorithm.parameters),
-			("1.2", None)
+			(algorithm.algorithm.to_string(), algorithm.parameters),
+			("1.2".to_owned(), None)
 		);
 		assert!(
 			decode(
@@ -232,7 +234,7 @@ mod tests {
 	fn invalid_values_fail_to_serialize() {
 		let mut out = Output::new();
 		assert!(g::printable_string::serialize(&"a@b".to_owned(), &mut out).is_err());
-		assert!(g::object_identifier::serialize(&"3.1".to_owned(), &mut out).is_err());
+		assert!("3.1".parse::<crate::pds::asn1::Oid>().is_err());
 		assert!(g::big_integer::serialize(&vec![0x00, 0x01], &mut out).is_err());
 		assert!(g::any::serialize(&vec![0x05, 0x01], &mut out).is_err());
 		assert!(decode(g::int8::deserialize, b"\x02\x02\x01\x00").is_err());

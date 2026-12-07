@@ -31,11 +31,9 @@ def_native(bit_string);
 @specializer asn1_octet_string
 def_native(octet_string);
 
-@scalar string
 @specializer asn1_object_identifier
 def_native(object_identifier);
 
-@scalar string
 @specializer asn1_relative_oid
 def_native(relative_oid);
 

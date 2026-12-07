@@ -7,7 +7,7 @@ use pds2_core::specializer::expr::Elaborator;
 use pds2_specializer_bytes::Encoding;
 
 const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
-const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time);
+const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, relative_oid, oid);
 import("specializer:bytes", serialized, deserialized);
 import("specializer:generic", const);"#;
 
@@ -178,12 +178,56 @@ fn only_asn1_types_nest() {
 fn values_are_checked_at_compile_time() {
 	let e = err(r#"def(bad) => const(value: octet_string(serialized(printable_string("a@b"))));"#);
 	assert!(e.contains("is not a valid"), "{e}");
-	let e = err(r#"def(bad) => const(value: octet_string(serialized(object_identifier("3.1"))));"#);
-	assert!(e.contains("not an object identifier"), "{e}");
+	let e = err(
+		r#"def(bad) => const(value: octet_string(serialized(object_identifier(oid("3.1")))));"#,
+	);
+	assert!(e.contains("[3, 1] is not a valid object_identifier"), "{e}");
+	let e = err(r#"def(bad) => const(value: object_identifier(oid("1.02")));"#);
+	assert!(e.contains("is not dotted arcs"), "{e}");
+	let e = err(r#"def(bad) => const(value: object_identifier("1.2"));"#);
+	assert!(
+		e.contains("is written as `oid(\"1.2.3\")` or a list of arcs"),
+		"{e}"
+	);
+	let e = err(r#"def(bad) => const(value: relative_oid([]));"#);
+	assert!(e.contains("is not a valid relative_oid"), "{e}");
 	let e = err(r#"def(bad) => const(value: octet_string(serialized(utc_time("2501020304Z"))));"#);
 	assert!(e.contains("is not a valid"), "{e}");
 	let e = err(
 		r#"def(bad) => const(value: integer(deserialized(b"\x02\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00")));"#,
 	);
 	assert!(e.contains("doesn't fit"), "{e}");
+}
+
+#[test]
+fn object_identifiers_print_and_read_back() {
+	let reg = pds2::registry();
+	let schema = format!("{IMPORTS} def(Id) => object_identifier;");
+	let der = b"\x06\x03\x88\x37\x03";
+	let text = pds2_cli::decode(pds2_cli::Schema::Text(&schema), "Id", der, &reg).unwrap();
+	let again = pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, &text, &reg).unwrap();
+	assert_eq!(text, "Id([2, 999, 3])\n");
+	assert_eq!(again, der, "{text}");
+	let types = compile(
+		r#"def(Id) => object_identifier;
+		def(id) => const(value: Id(oid("2.999.3")));
+		def(id_der) => const(value: octet_string(serialized(Id(oid("2.999.3")))));"#,
+	)
+	.unwrap();
+	let value = |name: &str| {
+		let def = types
+			.0
+			.values()
+			.find(|d| d.name.readable_name() == name)
+			.unwrap();
+		let mir::TypeKind::Native(n) = &def.kind else {
+			panic!("{name} is a const");
+		};
+		format!("{:?}", n.ref_args)
+	};
+	assert!(
+		value("id_der").contains("Bytes([6, 3, 136, 55, 3])"),
+		"{}",
+		value("id_der")
+	);
 }

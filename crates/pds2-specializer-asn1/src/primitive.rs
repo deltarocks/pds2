@@ -9,7 +9,8 @@ use pds2_core::specializer::eval::{Target, Val, int_of, wrap};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::reflect::{bytes_of, string_of};
 use pds2_core::specializer::{
-	AstHir, LowerCx, NativeCodegen, NativeCodegenCtx, NativeLayout, Scalar, SlotVisitor, pds_io,
+	AstHir, Function, LowerCx, NativeCodegen, NativeCodegenCtx, NativeLayout, Scalar, SlotVisitor,
+	pds_io,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
@@ -90,6 +91,51 @@ fn kind_name(k: Kind) -> &'static str {
 	}
 }
 
+fn arc(e: &Expr) -> Option<u128> {
+	match e {
+		Expr::Const(Value::Unsigned(n)) => Some(*n),
+		Expr::Const(Value::Signed(n)) => u128::try_from(*n).ok(),
+		_ => None,
+	}
+}
+
+fn arc_list(arcs: &[u128]) -> Construction {
+	Construction::List(
+		arcs.iter()
+			.map(|a| Expr::Const(Value::Unsigned(*a)))
+			.collect(),
+	)
+}
+
+fn arcs_of(c: &Construction) -> Result<Vec<u128>> {
+	let Construction::List(items) = c else {
+		bail!("an object identifier is a list of arcs, got {c:?}");
+	};
+	items
+		.iter()
+		.map(|e| arc(e).ok_or_else(|| anyhow!("{} is not an arc", describe(e))))
+		.collect()
+}
+
+pub struct OidFunction;
+
+impl Function for OidFunction {
+	fn call(&self, cx: &Elaborator, _ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>> {
+		let [dotted] = args else {
+			bail!("`oid(\"1.2.3\")` takes one string");
+		};
+		let dotted = match cx.operand(dotted.clone())? {
+			Expr::Const(Value::String(s)) => s,
+			e => bail!("oid(...) takes a dotted string, got {}", describe(&e)),
+		};
+		let arcs = dotted
+			.parse::<asn1::RelativeOid>()
+			.map_err(|_| anyhow!("{dotted:?} is not dotted arcs like \"1.2.3\""))?;
+		let arcs = arcs.arcs().iter().map(|a| Expr::Const(Value::Unsigned(*a)));
+		Ok(Some(Expr::List(arcs.collect())))
+	}
+}
+
 impl Primitive {
 	fn shape(&self, native: &mir::NativeType) -> Result<Shape> {
 		let s = scalar(native);
@@ -106,8 +152,8 @@ impl Primitive {
 			(Prim::OctetString, Some(Scalar::Bytes)) | (Prim::String, Some(Scalar::Bytes)) => {
 				Shape::Octets
 			}
-			(Prim::Oid, Some(Scalar::String)) => Shape::Oid,
-			(Prim::RelativeOid, Some(Scalar::String)) => Shape::RelativeOid,
+			(Prim::Oid, None) => Shape::Oid,
+			(Prim::RelativeOid, None) => Shape::RelativeOid,
 			(Prim::String, Some(Scalar::String)) => {
 				Shape::Text(string_kind(native)?.kind.ok_or_else(|| {
 					anyhow!(
@@ -147,6 +193,32 @@ impl ValueModel for Primitive {
 			(Prim::BitString, Expr::Const(v)) if let Some(bits) = v.bits() => {
 				Ok(Construction::Literal(Value::Bits(bits)))
 			}
+			(Prim::Oid | Prim::RelativeOid, Expr::List(items)) => {
+				let arcs = items
+					.iter()
+					.enumerate()
+					.map(|(i, e)| {
+						arc(&cx.operand(e.clone())?).ok_or_else(|| {
+							anyhow!(
+								"arc {i} of {} is not a non-negative integer, got {}",
+								cx.name(id),
+								describe(e)
+							)
+						})
+					})
+					.collect::<Result<Vec<_>>>()?;
+				let valid = match self.prim {
+					Prim::Oid => asn1::Oid::new(arcs.clone()).is_ok(),
+					_ => asn1::RelativeOid::new(arcs.clone()).is_ok(),
+				};
+				ensure!(valid, "{arcs:?} is not a valid {}", cx.name(id));
+				Ok(arc_list(&arcs))
+			}
+			(Prim::Oid | Prim::RelativeOid, v) => bail!(
+				"{} is written as `oid(\"1.2.3\")` or a list of arcs, got {}",
+				cx.name(id),
+				describe(v)
+			),
 			(Prim::Null, v) => bail!("{} is written as `()`, got {}", cx.name(id), describe(v)),
 			(_, v) => bail!(
 				"{} is written as a bit string like 'b0101, got {}",
@@ -173,6 +245,14 @@ impl NativeCodegen<Rust> for Primitive {
 					.map(|b| if *b { "true" } else { "false" })
 					.collect();
 				Ok(quote!($(asn1())::BitString::from_bits(&[$(bits.join(", "))])))
+			}
+			(Prim::Oid | Prim::RelativeOid, c) => {
+				let arcs: Vec<String> = arcs_of(c)?.iter().map(u128::to_string).collect();
+				let ty = match self.prim {
+					Prim::Oid => "Oid",
+					_ => "RelativeOid",
+				};
+				Ok(quote!($(asn1())::$ty::new(vec![$(arcs.join(", "))]).unwrap()))
 			}
 			(p, c) => bail!("ASN.1 {p:?} has no construction {c:?}"),
 		}
@@ -255,17 +335,17 @@ impl NativeCodegen<Rust> for Primitive {
 				},
 			),
 			Shape::Oid => (
-				quote!(String),
+				quote!($a::Oid),
 				Body {
-					ser: quote!($a::write_oid(output, _0)),
+					ser: quote!($a::write_oid(output, _0); Ok(())),
 					de: quote!($a::oid(input, constructed)),
 					size: quote!($a::oid_size(_0)),
 				},
 			),
 			Shape::RelativeOid => (
-				quote!(String),
+				quote!($a::RelativeOid),
 				Body {
-					ser: quote!($a::write_relative_oid(output, _0)),
+					ser: quote!($a::write_relative_oid(output, _0); Ok(())),
 					de: quote!($a::relative_oid(input, constructed)),
 					size: quote!($a::relative_oid_size(_0)),
 				},
@@ -337,14 +417,22 @@ impl Encoder for Primitive {
 			},
 			Shape::Octets => bytes_of(v.c)?.to_vec(),
 			Shape::Oid => {
-				let s = string_of(v.c)?;
-				written(|o| asn1::write_oid(o, s))
-					.with_context(|| format!("{s:?} is not an object identifier"))?
+				let arcs = arcs_of(v.c)?;
+				let oid = asn1::Oid::new(arcs.clone())
+					.map_err(|_| anyhow!("{arcs:?} is not an object identifier"))?;
+				written(|o| {
+					asn1::write_oid(o, &oid);
+					Ok(())
+				})?
 			}
 			Shape::RelativeOid => {
-				let s = string_of(v.c)?;
-				written(|o| asn1::write_relative_oid(o, s))
-					.with_context(|| format!("{s:?} is not a relative object identifier"))?
+				let arcs = arcs_of(v.c)?;
+				let oid = asn1::RelativeOid::new(arcs.clone())
+					.map_err(|_| anyhow!("{arcs:?} is not a relative object identifier"))?;
+				written(|o| {
+					asn1::write_relative_oid(o, &oid);
+					Ok(())
+				})?
 			}
 			Shape::Text(k) => {
 				let s = string_of(v.c)?;
@@ -385,8 +473,8 @@ impl Encoder for Primitive {
 				Value::Bits(bits_of(&el.read(|i, c| asn1::bit_string_with(i, c, der))?))
 			}
 			Shape::Octets => Value::Bytes(el.read(|i, c| asn1::octets_with(i, c, der))?),
-			Shape::Oid => Value::String(el.read(asn1::oid)?),
-			Shape::RelativeOid => Value::String(el.read(asn1::relative_oid)?),
+			Shape::Oid => return Ok(arc_list(el.read(asn1::oid)?.arcs())),
+			Shape::RelativeOid => return Ok(arc_list(el.read(asn1::relative_oid)?.arcs())),
 			Shape::Text(k) => Value::String(el.read(|i, c| asn1::string_with(i, c, k, der))?),
 			Shape::Any => unreachable!("handled above"),
 		};
