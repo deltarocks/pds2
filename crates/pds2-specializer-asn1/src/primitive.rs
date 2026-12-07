@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds_bytes_runtime::Input as Rt;
-use pds_bytes_runtime::asn1::{self, BitString, Kind};
+use pds_bytes_runtime::asn1::{self, Kind};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, int_of, wrap};
@@ -240,11 +240,10 @@ impl NativeCodegen<Rust> for Primitive {
 		match (self.prim, c) {
 			(Prim::Null, _) => Ok(quote!(())),
 			(Prim::BitString, Construction::Literal(v)) if let Some(bits) = v.bits() => {
-				let bits: Vec<&str> = bits
-					.iter()
-					.map(|b| if *b { "true" } else { "false" })
-					.collect();
-				Ok(quote!($(asn1())::BitString::from_bits(&[$(bits.join(", "))])))
+				let text: String = bits.iter().map(|b| if b { '1' } else { '0' }).collect();
+				let string = rust::import("crate::pds", "BitVec");
+				let macro_ = rust::import("crate::pds", "bits");
+				Ok(quote!($string::from($macro_!($(quoted(text))))))
 			}
 			(Prim::Oid | Prim::RelativeOid, c) => {
 				let arcs: Vec<String> = arcs_of(c)?.iter().map(u128::to_string).collect();
@@ -319,7 +318,7 @@ impl NativeCodegen<Rust> for Primitive {
 				},
 			),
 			Shape::BitString => (
-				quote!($a::BitString),
+				quote!($(rust::import("crate::pds", "BitVec"))),
 				Body {
 					ser: quote!($a::write_bit_string(output, _0); Ok(())),
 					de: quote!($r::bit_string(input, constructed)),
@@ -372,10 +371,6 @@ impl NativeCodegen<Rust> for Primitive {
 	}
 }
 
-fn bits_of(b: &BitString) -> Vec<bool> {
-	(0..b.len()).map(|i| b.get(i) == Some(true)).collect()
-}
-
 impl Encoder for Primitive {
 	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
 		let der = self.rules.der();
@@ -410,7 +405,7 @@ impl Encoder for Primitive {
 			Shape::Null => vec![],
 			Shape::BitString => match v.c {
 				Construction::Literal(val) if let Some(bits) = val.bits() => written(|o| {
-					asn1::write_bit_string(o, &BitString::from_bits(&bits));
+					asn1::write_bit_string(o, &bits);
 					Ok(())
 				})?,
 				c => bail!("{name} is a bit string, got {c:?}"),
@@ -469,9 +464,7 @@ impl Encoder for Primitive {
 				el.read(asn1::null)?;
 				return Ok(Construction::Record(vec![]));
 			}
-			Shape::BitString => {
-				Value::Bits(bits_of(&el.read(|i, c| asn1::bit_string_with(i, c, der))?))
-			}
+			Shape::BitString => Value::Bits(el.read(|i, c| asn1::bit_string_with(i, c, der))?),
 			Shape::Octets => Value::Bytes(el.read(|i, c| asn1::octets_with(i, c, der))?),
 			Shape::Oid => return Ok(arc_list(el.read(asn1::oid)?.arcs())),
 			Shape::RelativeOid => return Ok(arc_list(el.read(asn1::relative_oid)?.arcs())),

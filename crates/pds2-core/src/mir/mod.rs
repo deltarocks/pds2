@@ -1,3 +1,4 @@
+use pds_bytes_runtime::{BitVec, NibbleVec};
 pub mod domain;
 mod expr;
 mod from_hir;
@@ -107,25 +108,25 @@ pub enum Value {
 	Bool(bool),
 	String(String),
 	Bytes(Vec<u8>),
-	Bits(Vec<bool>),
-	Nibbles(Vec<u8>),
+	Bits(BitVec),
+	Nibbles(NibbleVec),
 	UnionDescriminator(Ident),
 }
 
 impl Value {
-	pub fn bits(&self) -> Option<Vec<bool>> {
+	pub fn bits(&self) -> Option<BitVec> {
 		match self {
 			Value::Bits(b) => Some(b.clone()),
-			Value::Nibbles(n) => Some(crate::bitstring::unpack(n, 4)),
-			Value::Bytes(b) => Some(crate::bitstring::unpack(b, 8)),
+			Value::Nibbles(n) => Some(BitVec::from(n)),
+			Value::Bytes(b) => Some(BitVec::from_bytes(b.clone())),
 			_ => None,
 		}
 	}
 
-	pub fn nibbles(&self) -> Option<Vec<u8>> {
+	pub fn nibbles(&self) -> Option<NibbleVec> {
 		match self {
 			Value::Nibbles(n) => Some(n.clone()),
-			v => crate::bitstring::pack(&v.bits()?, 4),
+			v => v.bits()?.to_nibbles(),
 		}
 	}
 
@@ -133,12 +134,12 @@ impl Value {
 		match self {
 			Value::Bytes(b) => Some(b.clone()),
 			Value::String(s) => Some(s.as_bytes().to_vec()),
-			v => crate::bitstring::pack(&v.bits()?, 8),
+			v => v.bits()?.to_bytes(),
 		}
 	}
 
 	pub fn concat(items: &[Value]) -> Option<Value> {
-		use crate::bitstring::{Joined, Piece, join};
+		use pds_bytes_runtime::bitstring::{Joined, Piece, join};
 		let pieces = items
 			.iter()
 			.map(|v| match v {
@@ -211,5 +212,88 @@ impl std::fmt::Debug for Field {
 			write!(f, "/{:?}", item)?;
 		}
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::Value;
+	use pds_bytes_runtime::{BitVec, NibbleVec};
+
+	#[test]
+	fn values_view_each_other_when_aligned() {
+		let byte = [true, false, true, false, false, true, false, true];
+		assert_eq!(
+			Value::Bits(BitVec::from_bits(&byte)).bytes(),
+			Some(vec![0xa5])
+		);
+		assert_eq!(
+			Value::Bits(BitVec::from_bits(&byte)).nibbles(),
+			Some(NibbleVec::from_nibbles(&[0xa, 0x5]))
+		);
+		assert_eq!(Value::Bits(BitVec::from_bits(&byte[..4])).bytes(), None);
+		assert_eq!(Value::Bits(BitVec::from_bits(&byte[..3])).nibbles(), None);
+		assert_eq!(
+			Value::Nibbles(NibbleVec::from_nibbles(&[0xa, 0x5])).bytes(),
+			Some(vec![0xa5])
+		);
+		assert_eq!(
+			Value::Nibbles(NibbleVec::from_nibbles(&[0xa])).bytes(),
+			None
+		);
+		assert_eq!(
+			Value::Nibbles(NibbleVec::from_nibbles(&[0xa, 0x5])).bits(),
+			Some(BitVec::from_bits(&byte))
+		);
+		assert_eq!(
+			Value::Bytes(vec![0xa5]).nibbles(),
+			Some(NibbleVec::from_nibbles(&[0xa, 0x5]))
+		);
+		assert_eq!(
+			Value::Bytes(vec![0xa5]).bits(),
+			Some(BitVec::from_bits(&byte))
+		);
+		assert_eq!(Value::String("a".into()).bytes(), Some(vec![b'a']));
+		assert_eq!(Value::String("a".into()).bits(), None);
+	}
+
+	#[test]
+	fn joins_promote_to_the_widest_aligned_string() {
+		let join = |items: &[Value]| format!("{:?}", Value::concat(items));
+		let bits = |n: usize| Value::Bits(BitVec::from_bits(&vec![true; n]));
+		let text = |s: &str| Value::String(s.into());
+		assert_eq!(join(&[text("a"), text("b")]), "Some(String(\"ab\"))");
+		assert_eq!(
+			join(&[text("a"), Value::Bytes(vec![1])]),
+			"Some(Bytes([97, 1]))"
+		);
+		assert_eq!(join(&[bits(3), bits(5)]), "Some(Bytes([255]))");
+		assert_eq!(
+			join(&[bits(2), bits(2)]),
+			"Some(Nibbles(NibbleVec { bytes: [240], remaining: true }))"
+		);
+		assert_eq!(
+			join(&[bits(2), bits(1)]),
+			"Some(Bits(BitVec { bytes: [224], unused: 5 }))"
+		);
+		assert_eq!(
+			join(&[
+				Value::Nibbles(NibbleVec::from_nibbles(&[0xa])),
+				Value::Nibbles(NibbleVec::from_nibbles(&[0x5]))
+			]),
+			"Some(Bytes([165]))"
+		);
+		assert_eq!(
+			join(&[
+				Value::Bytes(vec![0xff]),
+				Value::Nibbles(NibbleVec::from_nibbles(&[0]))
+			]),
+			"Some(Nibbles(NibbleVec { bytes: [255, 0], remaining: true }))"
+		);
+		assert_eq!(
+			join(&[text("a"), bits(1)]),
+			"Some(Bits(BitVec { bytes: [97, 128], unused: 7 }))"
+		);
+		assert_eq!(join(&[text("a"), Value::Signed(1)]), "None");
 	}
 }

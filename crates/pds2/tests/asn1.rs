@@ -6,7 +6,6 @@ use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::Elaborator;
 use pds2_specializer_bytes::Encoding;
 
-const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
 const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, relative_oid, oid);
 import("specializer:bytes", serialized, deserialized);"#;
 
@@ -45,12 +44,6 @@ fn err(def: &str) -> String {
 fn the_schema_compiles_under_both_rules() {
 	schema(BER, &pds2::registry()).unwrap();
 	schema(DER, &pds2::registry()).unwrap();
-}
-
-#[test]
-fn certificates_reencode_at_compile_time() {
-	assert_eq!(reencode(DER, "x509_Certificate", CERT).unwrap(), CERT);
-	assert_eq!(reencode(BER, "x509_Certificate", CERT).unwrap(), CERT);
 }
 
 #[test]

@@ -1,7 +1,6 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
-use pds_bits_runtime::csn1;
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::sanitize;
 use pds2_core::generator::layout;
@@ -14,15 +13,15 @@ use pds2_core::specializer::{
 	Projection, SlotVisitor,
 };
 
-use crate::natives::{invalid, no_view, runtime};
-use crate::pattern::{lh_arg, literal, pattern, prefix_free};
+use crate::natives::{invalid, no_view};
+use crate::pattern::{Pattern, lh_arg, pattern, prefix_free};
 use crate::wire::{Encoder, Encoding, Input, Output, choose};
 
 pub struct Choice;
 
 pub struct Arm<'a> {
 	pub name: &'a Ident,
-	pub bits: Vec<u8>,
+	pub bits: Pattern,
 	pub ty: &'a mir::Type,
 }
 
@@ -35,7 +34,7 @@ pub fn arms(native: &mir::NativeType) -> Result<Vec<Arm<'_>>> {
 		.map(|(item, (name, ty))| {
 			let bits = match item.constant("bits") {
 				Some(v) if let Some(b) = v.bits() => {
-					pattern(&b, lh).with_context(|| format!("choice arm {name:?}"))?
+					pattern(b, lh).with_context(|| format!("choice arm {name:?}"))?
 				}
 				other => {
 					bail!("choice arm {name:?} needs a `bits` bit string like 'b01, got {other:?}")
@@ -45,12 +44,7 @@ pub fn arms(native: &mir::NativeType) -> Result<Vec<Arm<'_>>> {
 		})
 		.collect::<Result<Vec<_>>>()?;
 	ensure!(!arms.is_empty(), "a choice needs at least one variant");
-	prefix_free(
-		&arms
-			.iter()
-			.map(|a| (a.name, a.bits.as_slice()))
-			.collect::<Vec<_>>(),
-	)?;
+	prefix_free(&arms.iter().map(|a| (a.name, &a.bits)).collect::<Vec<_>>())?;
 	Ok(arms)
 }
 
@@ -166,14 +160,14 @@ impl NativeCodegen<Rust> for Choice {
 		let names = ctx.names;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let write = &runtime("write_pattern");
+		let write = &arms[0].bits.writer();
 		let mut decl = Vec::new();
 		let mut ser = Vec::new();
 		let mut de = Vec::new();
 		let mut size = Vec::new();
 		for (i, arm) in arms.iter().enumerate() {
 			let v = &ctx.variant(arm.name.as_str());
-			let p = &literal(&arm.bits);
+			let p = &arm.bits.literal();
 			let len = &arm.bits.len().to_string();
 			let index = i.to_string();
 			if ctx.types.is_void(arm.ty.target) {
@@ -211,8 +205,8 @@ impl NativeCodegen<Rust> for Choice {
 			}
 		}
 		let patterns =
-			quote!(&$(layout::array("[", arms.iter().map(|a| literal(&a.bits)).collect())));
-		let choose = layout::call(runtime("choose"), vec![quote!(input), patterns]);
+			quote!(&$(layout::array("[", arms.iter().map(|a| a.bits.literal()).collect())));
+		let choose = layout::call(arms[0].bits.chooser(), vec![quote!(input), patterns]);
 		Ok(quote! {
 			$((ctx.args_struct)())
 
@@ -260,7 +254,7 @@ impl Encoder for Choice {
 			.iter()
 			.find(|a| a.name == name)
 			.ok_or_else(|| anyhow!("{} has no variant {name:?}", cx.name(v.id)))?;
-		csn1::write_pattern(out, &arm.bits);
+		arm.bits.write(out);
 		match payload.as_slice() {
 			[] => Ok(()),
 			[value] => cx
@@ -271,7 +265,7 @@ impl Encoder for Choice {
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &Input) -> Result<Construction> {
 		let arms = arms(t.native)?;
-		let patterns: Vec<&[u8]> = arms.iter().map(|a| a.bits.as_slice()).collect();
+		let patterns: Vec<&Pattern> = arms.iter().map(|a| &a.bits).collect();
 		let arm = &arms[choose(input, &patterns)?];
 		if cx.types().is_void(arm.ty.target) {
 			return Ok(Construction::Variant(arm.name.clone(), vec![]));

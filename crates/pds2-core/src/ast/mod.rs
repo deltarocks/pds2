@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use genco::{lang::Rust, prelude::*, tokens::FormatInto};
+use pds_bytes_runtime::{BitVec, NibbleVec};
 use std::{
 	cell::RefCell,
 	collections::{BTreeMap, BTreeSet, HashSet},
@@ -365,8 +366,8 @@ pub enum Value {
 	Float(Float),
 	Bytes(Vec<u8>),
 	HexBytes(Vec<u8>),
-	Bits(Vec<bool>),
-	Nibbles(Vec<u8>),
+	Bits(BitVec),
+	Nibbles(NibbleVec),
 	List(Vec<Value>),
 	Record(Vec<(Ident, Value)>),
 	Item(Item),

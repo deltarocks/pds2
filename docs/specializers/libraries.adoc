@@ -8,7 +8,7 @@ and encoders into a `Registry` as one or more named libraries:
 |===
 | Crate | Provides
 
-| `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, and the `serialized`, `deserialized` functions
+| `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, the `serialized`, `deserialized` functions, and the `bytes` include parser
 | `pds2-specializer-bits` | the bit `Encoder` other libraries implement, and bit `serialized`, `deserialized` functions
 | `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
 | `pds2-specializer-generic` | `terminated`, and the constants of `const(name) => value`

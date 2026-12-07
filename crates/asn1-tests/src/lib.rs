@@ -21,7 +21,7 @@ mod tests {
 	use crate::generated::x509::{self, Name, Time};
 	use crate::generated::{self as g, Color, Pick, Record};
 	use crate::generated_ber as b;
-	use crate::pds::asn1::{self, BitString};
+	use crate::pds::{BitVec, asn1};
 	use crate::pds::{Input, Output, Result, stack};
 
 	const CERT: &[u8] = include_bytes!("../x509.der");
@@ -124,9 +124,9 @@ mod tests {
 			(fixture.id, fixture.color, fixture.label.as_deref()),
 			(5, Color::Green, None)
 		);
-		assert_eq!(fixture.flags, BitString::new(vec![0xa0], 1).unwrap());
+		assert_eq!(fixture.flags, BitVec::new(vec![0xa0], 1).unwrap());
 		let record = Record {
-			flags: BitString::from_bits(&[]),
+			flags: BitVec::from_bits(&[]),
 			color: Color::Red,
 			label: Some("a".to_owned()),
 			id: 1,
@@ -301,8 +301,8 @@ mod tests {
 	fn implicit_tags_work_through_aliases() {
 		let both = b"\x30\x08\x81\x02\x00\xff\x82\x02\x07\x80";
 		let ids = decode(g::identifiers::deserialize, both).unwrap();
-		assert_eq!(ids.plain, Some(BitString::from_bytes(vec![0xff])));
-		assert_eq!(ids.exported, Some(BitString::new(vec![0x80], 7).unwrap()));
+		assert_eq!(ids.plain, Some(BitVec::from_bytes(vec![0xff])));
+		assert_eq!(ids.exported, Some(BitVec::new(vec![0x80], 7).unwrap()));
 		assert_eq!(
 			encode(g::identifiers::serialize, g::identifiers::size_of, &ids),
 			both

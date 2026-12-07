@@ -201,7 +201,16 @@ fn register_facets(reg: &mut Facets) {
 	}
 }
 
+pub struct BytesFile;
+
+impl pds2_core::specializer::Parser for BytesFile {
+	fn parse(&self, data: &[u8]) -> Result<pds2_core::ast::Value> {
+		Ok(pds2_core::ast::Value::Bytes(data.to_vec()))
+	}
+}
+
 pub fn register(reg: &mut Registry) {
+	reg.register_parser("bytes", BytesFile);
 	let library = reg.library("bytes");
 	library
 		.set_prelude(include_str!("../prelude.pds"))

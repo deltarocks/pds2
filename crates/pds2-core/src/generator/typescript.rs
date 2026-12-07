@@ -151,7 +151,7 @@ pub(crate) fn literal(types: &TypeMap, value: &Value, ty: TypeId) -> Tokens {
 		Value::Float(f) => quote!($(format!("{f:?}"))),
 		Value::Bytes(b) => bytes(b),
 		Value::Bits(b) => {
-			let text: String = b.iter().map(|b| if *b { '1' } else { '0' }).collect();
+			let text: String = b.iter().map(|b| if b { '1' } else { '0' }).collect();
 			quote!($(quoted(text)))
 		}
 		Value::Nibbles(n) => {

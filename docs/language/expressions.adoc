@@ -89,8 +89,15 @@ its `const` native can't be imported.
 
 `include("file")` inside the value is replaced by the expression `file` holds, a
 path relative to the including file, so a data file holds just one expression.
-Included expressions may include others. This is the pds counterpart of
-protobuf's text format:
+Included expressions may include others. `include("file", parser: "name")` reads the file
+through a parser a library registered instead: `pds2-specializer-bytes`
+registers `bytes`, which gives the file's contents as a byte string, so
+`include("cert.der", parser: "bytes")` is the certificate's bytes. Includes work
+the same inside `test` blocks. A library registers a parser with
+`reg.register_parser("name", parser)`, implementing `Parser::parse(data)`.
+
+A data file holding one expression is the pds counterpart of protobuf's text
+format:
 
 [source,pds]
 ----

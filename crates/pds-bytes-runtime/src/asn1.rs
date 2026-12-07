@@ -1,4 +1,5 @@
-use crate::{Error, Input, Output, Result};
+use crate::bitstring::low;
+use crate::{BitVec, Error, Input, Output, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Class {
@@ -34,52 +35,6 @@ pub enum Kind {
 	Bmp,
 	UtcTime,
 	GeneralizedTime,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
-pub struct BitString {
-	bytes: Vec<u8>,
-	unused: u8,
-}
-
-impl BitString {
-	pub fn new(bytes: Vec<u8>, unused: u8) -> Option<Self> {
-		let fits =
-			unused < 8 && (unused == 0 || bytes.last().is_some_and(|b| b & low(unused) == 0));
-		fits.then_some(BitString { bytes, unused })
-	}
-	pub fn from_bytes(bytes: Vec<u8>) -> Self {
-		BitString { bytes, unused: 0 }
-	}
-	pub fn from_bits(bits: &[bool]) -> Self {
-		let mut bytes = vec![0u8; bits.len().div_ceil(8)];
-		for (i, _) in bits.iter().enumerate().filter(|(_, b)| **b) {
-			bytes[i / 8] |= 0x80 >> (i % 8);
-		}
-		BitString {
-			bytes,
-			unused: ((8 - bits.len() % 8) % 8) as u8,
-		}
-	}
-	pub fn bytes(&self) -> &[u8] {
-		&self.bytes
-	}
-	pub fn unused(&self) -> u8 {
-		self.unused
-	}
-	pub fn len(&self) -> usize {
-		self.bytes.len() * 8 - usize::from(self.unused)
-	}
-	pub fn is_empty(&self) -> bool {
-		self.len() == 0
-	}
-	pub fn get(&self, i: usize) -> Option<bool> {
-		(i < self.len()).then(|| self.bytes[i / 8] & (0x80 >> (i % 8)) != 0)
-	}
-}
-
-fn low(bits: u8) -> u8 {
-	((1u16 << bits) - 1) as u8
 }
 
 const EOC: Tag = Tag::universal(0);
@@ -422,7 +377,7 @@ pub fn octets_with(input: &Input, constructed: bool, der: bool) -> Result<Vec<u8
 	Ok(out)
 }
 
-fn bit_segment(content: &[u8], der: bool) -> Result<BitString> {
+fn bit_segment(content: &[u8], der: bool) -> Result<BitVec> {
 	let (&unused, bytes) = content.split_first().ok_or(Error::InvalidValue)?;
 	if unused > 7 || (bytes.is_empty() && unused != 0) {
 		return Err(Error::InvalidValue);
@@ -436,17 +391,17 @@ fn bit_segment(content: &[u8], der: bool) -> Result<BitString> {
 		}
 		*last &= !low(unused);
 	}
-	Ok(BitString { bytes, unused })
+	Ok(BitVec { bytes, unused })
 }
 
-pub fn bit_string_with(input: &Input, constructed: bool, der: bool) -> Result<BitString> {
+pub fn bit_string_with(input: &Input, constructed: bool, der: bool) -> Result<BitVec> {
 	if !constructed {
 		return bit_segment(input.rest(), der);
 	}
 	if der {
 		return Err(Error::InvalidValue);
 	}
-	let mut out = BitString::default();
+	let mut out = BitVec::default();
 	segments(input, BIT_STRING, 0, &mut |s| {
 		if out.unused != 0 {
 			return Err(Error::InvalidValue);
@@ -459,11 +414,11 @@ pub fn bit_string_with(input: &Input, constructed: bool, der: bool) -> Result<Bi
 	Ok(out)
 }
 
-pub fn bit_string_size(v: &BitString) -> usize {
+pub fn bit_string_size(v: &BitVec) -> usize {
 	1 + v.bytes.len()
 }
 
-pub fn write_bit_string(output: &mut Output, v: &BitString) {
+pub fn write_bit_string(output: &mut Output, v: &BitVec) {
 	output.write(&[v.unused]);
 	output.write(&v.bytes);
 }
@@ -817,7 +772,7 @@ pub fn default_encoded_with(der: bool) -> Result<()> {
 macro_rules! rules {
 	($name:ident, $der:literal) => {
 		pub mod $name {
-			use super::{BitString, Kind, Tag};
+			use super::{BitVec, Kind, Tag};
 			use crate::{Input, Output, Result};
 
 			pub fn tlv<'i>(input: &Input<'i>, tag: Tag) -> Result<(bool, Input<'i>)> {
@@ -835,7 +790,7 @@ macro_rules! rules {
 			pub fn octets(input: &Input, constructed: bool) -> Result<Vec<u8>> {
 				super::octets_with(input, constructed, $der)
 			}
-			pub fn bit_string(input: &Input, constructed: bool) -> Result<BitString> {
+			pub fn bit_string(input: &Input, constructed: bool) -> Result<BitVec> {
 				super::bit_string_with(input, constructed, $der)
 			}
 			pub fn string(input: &Input, constructed: bool, kind: Kind) -> Result<String> {
@@ -987,11 +942,11 @@ mod tests {
 	fn unused_bits_are_zero_under_der() {
 		assert!(bit_string_with(&Input::new(&[0x04, 0xf1]), false, true).is_err());
 		let v = bit_string_with(&Input::new(&[0x04, 0xf1]), false, false).unwrap();
-		assert_eq!(v, BitString::new(vec![0xf0], 4).unwrap());
+		assert_eq!(v, BitVec::new(vec![0xf0], 4).unwrap());
 		assert!(bit_string_with(&Input::new(&[0x01]), false, false).is_err());
 		assert_eq!(
-			BitString::from_bits(&[true, false, true]),
-			BitString::new(vec![0xa0], 5).unwrap()
+			BitVec::from_bits(&[true, false, true]),
+			BitVec::new(vec![0xa0], 5).unwrap()
 		);
 	}
 

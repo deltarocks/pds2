@@ -526,6 +526,10 @@ pub struct CheckCx<'a, L: Lang> {
 	pub lower: &'a dyn Fn(&mir::Expr) -> Result<Tokens<L>>,
 }
 
+pub trait Parser {
+	fn parse(&self, data: &[u8]) -> Result<crate::ast::Value>;
+}
+
 pub trait Function {
 	fn call(
 		&self,
@@ -689,6 +693,7 @@ impl std::ops::DerefMut for Library {
 #[derive(Default)]
 pub struct Registry {
 	libraries: BTreeMap<String, Library>,
+	parsers: HashMap<String, Box<dyn Parser>>,
 	definitions: HashMap<String, Box<dyn Definition>>,
 }
 
@@ -740,6 +745,15 @@ impl Registry {
 			.get(library)
 			.into_iter()
 			.flat_map(|l| l.functions.keys().map(String::as_str))
+	}
+	pub fn register_parser(&mut self, name: &str, parser: impl Parser + 'static) {
+		insert(&mut self.parsers, "parser", name, Box::new(parser));
+	}
+	pub fn parser(&self, name: &str) -> Option<&dyn Parser> {
+		self.parsers.get(name).map(|b| b.as_ref())
+	}
+	pub fn parser_names(&self) -> impl Iterator<Item = &str> {
+		self.parsers.keys().map(String::as_str)
 	}
 	pub fn register_definition(&mut self, name: &str, definition: impl Definition + 'static) {
 		assert!(

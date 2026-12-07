@@ -3,11 +3,14 @@
 use std::cell::Cell;
 
 pub mod asn1;
+pub mod bitstring;
 pub mod convert;
 pub mod natives;
 pub mod protobuf;
 pub mod stack;
 pub mod view;
+
+pub use bitstring::{BitSlice, BitVec, NibbleVec};
 
 pub struct Input<'i> {
 	data: &'i [u8],

@@ -19,3 +19,8 @@ test(der_rejects_what_ber_accepts) {
 	rejects(set_out_of_order, Record(deserialized(b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05")));
 	rejects(set_of_out_of_order, x509::RelativeDistinguishedName(deserialized(b"\x31\x0e\x30\x05\x06\x01\x2b\x05\x00\x30\x05\x06\x01\x2a\x05\x00")));
 };
+
+test(certificate) {
+	val(file) => include("x509.der", parser: "bytes");
+	equals(reencodes, serialized(x509::Certificate(deserialized(file))), file);
+};

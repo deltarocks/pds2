@@ -42,14 +42,31 @@ fn constants_generate_a_value() {
 	)])
 	.unwrap();
 	let file = |name: &str| &out[&std::path::PathBuf::from(name)];
-	assert!(file("answer.rs").contains("pub fn value() -> Ty"), "{}", file("answer.rs"));
-	assert!(file("pair.rs").contains("pub fn value() -> Ty"), "{}", file("pair.rs"));
-	assert!(file("ns/inner.rs").contains("pub fn value() -> Ty"), "{}", file("ns/inner.rs"));
+	assert!(
+		file("answer.rs").contains("pub fn value() -> Ty"),
+		"{}",
+		file("answer.rs")
+	);
+	assert!(
+		file("pair.rs").contains("pub fn value() -> Ty"),
+		"{}",
+		file("pair.rs")
+	);
+	assert!(
+		file("ns/inner.rs").contains("pub fn value() -> Ty"),
+		"{}",
+		file("ns/inner.rs")
+	);
 	let e = err(&[(
 		"root.pds",
-		&format!(r#"{TYPES}import("specializer:generic", const); def(answer) => const(value: u8(7));"#),
+		&format!(
+			r#"{TYPES}import("specializer:generic", const); def(answer) => const(value: u8(7));"#
+		),
 	)]);
-	assert!(e.contains("constants are declared with `const(name) => value`"), "{e}");
+	assert!(
+		e.contains("constants are declared with `const(name) => value`"),
+		"{e}"
+	);
 }
 
 #[test]
@@ -93,4 +110,34 @@ fn constants_use_the_generic_const() {
 		generate_with(&[("root.pds", "const(answer) => 1;")], &reg).expect_err("no generic")
 	);
 	assert!(e.contains("needs the `generic` specializer library"), "{e}");
+}
+
+#[test]
+fn constants_include_files_through_parsers() {
+	let parsed = generate(&[
+		(
+			"root.pds",
+			r#"import("specializer:protobuf", bytes);
+			const(blob) => bytes(include("blob.bin", parser: "bytes"));"#,
+		),
+		("blob.bin", "ab"),
+	])
+	.unwrap();
+	let inline = generate(&[(
+		"root.pds",
+		r#"import("specializer:protobuf", bytes); const(blob) => bytes(b"ab");"#,
+	)])
+	.unwrap();
+	assert_eq!(parsed, inline);
+	let e = err(&[
+		(
+			"root.pds",
+			r#"import("specializer:protobuf", bytes); const(blob) => bytes(include("blob.bin", parser: "nope"));"#,
+		),
+		("blob.bin", "ab"),
+	]);
+	assert!(
+		e.contains("no parser \"nope\" is registered (known: bytes)"),
+		"{e}"
+	);
 }
