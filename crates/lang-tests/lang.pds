@@ -2,7 +2,7 @@ import("specializer:bytes", u8, i8, u16, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes, double, message, enum);
 import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union);
 import("specializer:minecraft_data", registryEntryHolder, registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
-import("specializer:generic", terminated, const);
+import("specializer:generic", terminated);
 
 @scalar i32 @encoding bytes::varint64 @protobuf varint
 def_native(varint);
@@ -183,17 +183,17 @@ def(Tagged) {
 	};
 };
 
-def(sample_counted) => const(value: Counted(data: [7, 8]));
+const(sample_counted) => Counted(data: [7, 8]);
 
-def(sample_words) => const(value: Words([1, 0xff00]));
+const(sample_words) => Words([1, 0xff00]);
 
-def(sample_choices) => const(value: Choices(k: 2, picked: (two: 9), fixed: (two: 7)));
+const(sample_choices) => Choices(k: 2, picked: (two: 9), fixed: (two: 7));
 
-def(sample_tagged) => const(value: Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4)));
+const(sample_tagged) => Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4));
 
-def(sample_default) => const(value: Tagged(k: 7, v: z, o: none, w: (default: none)));
+const(sample_default) => Tagged(k: 7, v: z, o: none, w: (default: none));
 
-def(sample_flags) => const(value: [true, false, true]) => array(count: 3) => bool;
+const(sample_flags) => [true, false, true] => array(count: 3) => bool;
 
 def(Packed) {
 	export;
@@ -239,13 +239,11 @@ def(Mapped) {
 	field(entries) => map(Count: varint, Key: pstring(Count: u8)) => u16;
 };
 
-def(sample_mapped) => const(value: Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)]));
+const(sample_mapped) => Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)]);
 
-def(encoded_mapped) => const(
-	value: serialized(Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)])),
-) => bytes;
+const(encoded_mapped) => serialized(Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)])) => bytes;
 
-def(decoded_mapped) => const(value: Mapped(deserialized(b"\x02\x01a\x00\x01\x02bc\x02\x01")));
+const(decoded_mapped) => Mapped(deserialized(b"\x02\x01a\x00\x01\x02bc\x02\x01"));
 
 def(Holders) {
 	export;
@@ -279,86 +277,87 @@ def(TopBits) {
 	field(v) => u16;
 };
 
-def(sample_packed) => const(value: Packed(x: -3, y: 4000));
+const(sample_packed) => Packed(x: -3, y: 4000);
 
-def(encoded_packed) => const(value: serialized(Packed(x: -3, y: 4000))) => bytes;
+const(encoded_packed) => serialized(Packed(x: -3, y: 4000)) => bytes;
 
-def(sample_flagset) => const(value: Flags([a, c]));
+const(sample_flagset) => Flags([a, c]);
 
-def(encoded_flagset) => const(value: serialized(Flags([a, c]))) => bytes;
+const(encoded_flagset) => serialized(Flags([a, c])) => bytes;
 
-def(sample_blob) => const(value: Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!"));
+const(sample_blob) => Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!");
 
-def(encoded_blob) => const(
-	value: serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!")),
+const(encoded_blob) => serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!")) => bytes;
+
+const(sample_holders) => Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag"));
+
+const(encoded_holders) => serialized(
+	Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")),
 ) => bytes;
 
-def(sample_holders) => const(
-	value: Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")),
-);
+const(sample_loop) => Loop([1, 2, 254]);
 
-def(encoded_holders) => const(
-	value: serialized(
-		Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")),
-	),
-) => bytes;
+const(encoded_loop) => serialized(Loop([1, 2, 254])) => bytes;
 
-def(sample_loop) => const(value: Loop([1, 2, 254]));
+const(sample_top_bits) => TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]);
 
-def(encoded_loop) => const(value: serialized(Loop([1, 2, 254]))) => bytes;
+const(encoded_top_bits) => serialized(TopBits([(slot: 1, v: 10), (slot: 5, v: 300)])) => bytes;
 
-def(sample_top_bits) => const(value: TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]));
+const(encoded_counted) => serialized(Counted(data: [7, 8])) => bytes;
 
-def(encoded_top_bits) => const(value: serialized(TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]))) => bytes;
+const(encoded_words) => serialized(Words([1, 0xff00])) => bytes;
 
-def(encoded_counted) => const(value: serialized(Counted(data: [7, 8]))) => bytes;
+const(encoded_choices) => serialized(Choices(k: 2, picked: (two: 9), fixed: (two: 7))) => bytes;
 
-def(encoded_words) => const(value: serialized(Words([1, 0xff00]))) => bytes;
+const(encoded_tagged) => serialized(Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4))) => bytes;
 
-def(encoded_choices) => const(value: serialized(Choices(k: 2, picked: (two: 9), fixed: (two: 7)))) => bytes;
+const(encoded_default) => serialized(Tagged(k: 7, v: z, o: none, w: (default: none))) => bytes;
 
-def(encoded_tagged) => const(value: serialized(Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4)))) => bytes;
+const(encoded_widened) => serialized(Widened(n: 2, items: [1, 2, 3, 0xffff])) => bytes;
 
-def(encoded_default) => const(value: serialized(Tagged(k: 7, v: z, o: none, w: (default: none)))) => bytes;
+const(encoded_scaled) => serialized(Scaled(n: 4, items: [1, 2, 3, 0xffff, 5, 6, 7, 8])) => bytes;
 
-def(encoded_widened) => const(value: serialized(Widened(n: 2, items: [1, 2, 3, 0xffff]))) => bytes;
+const(decoded_counted) => Counted(deserialized(b"\x03\x07\x08"));
 
-def(encoded_scaled) => const(value: serialized(Scaled(n: 4, items: [1, 2, 3, 0xffff, 5, 6, 7, 8]))) => bytes;
+const(decoded_words) => Words(deserialized(b"\x00\x01\xff\x00\xff\xff"));
 
-def(decoded_counted) => const(value: Counted(deserialized(b"\x03\x07\x08")));
+const(decoded_choices) => Choices(deserialized(b"\x02\x00\x09\x00\x07"));
 
-def(decoded_words) => const(value: Words(deserialized(b"\x00\x01\xff\x00\xff\xff")));
+const(decoded_tagged) => Tagged(deserialized(b"\x02\x09\x05\x01\x03\x04"));
 
-def(decoded_choices) => const(value: Choices(deserialized(b"\x02\x00\x09\x00\x07")));
+const(decoded_default) => Tagged(deserialized(b"\x07\x00"));
 
-def(decoded_tagged) => const(value: Tagged(deserialized(b"\x02\x09\x05\x01\x03\x04")));
+const(decoded_packed) => Packed(deserialized(serialized(Packed(x: -3, y: 4000))));
 
-def(decoded_default) => const(value: Tagged(deserialized(b"\x07\x00")));
+const(decoded_flagset) => Flags(deserialized(serialized(Flags([a, c]))));
 
-def(decoded_packed) => const(value: Packed(deserialized(serialized(Packed(x: -3, y: 4000)))));
+const(decoded_blob) => Blob(deserialized(serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!"))));
 
-def(decoded_flagset) => const(value: Flags(deserialized(serialized(Flags([a, c])))));
-
-def(decoded_blob) => const(
-	value: Blob(deserialized(serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!")))),
-);
-
-def(decoded_holders) => const(
-	value: Holders(
-		deserialized(
-			serialized(Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag"))),
-		),
+const(decoded_holders) => Holders(
+	deserialized(
+		serialized(Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag"))),
 	),
 );
 
-def(decoded_loop) => const(value: Loop(deserialized(serialized(Loop([1, 2, 254])))));
+const(decoded_loop) => Loop(deserialized(serialized(Loop([1, 2, 254]))));
 
-def(decoded_top_bits) => const(
-	value: TopBits(deserialized(serialized(TopBits([(slot: 1, v: 10), (slot: 5, v: 300)])))),
+const(decoded_top_bits) => TopBits(deserialized(serialized(TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]))));
+
+const(sample_arguments) => Arguments(
+	k: 2,
+	nested: (
+		field: (two: 5),
+		elements: [(two: 6), (two: 7)],
+		arm: (tagged: (two: 8)),
+		deep: (inner: (choice: (two: 9))),
+		forwarded: (choice: (two: 10)),
+		choices: [(two: 11), (two: 12)],
+		wrapped: (choice: (two: 13), value: 14),
+	),
 );
 
-def(sample_arguments) => const(
-	value: Arguments(
+const(encoded_arguments) => serialized(
+	Arguments(
 		k: 2,
 		nested: (
 			field: (two: 5),
@@ -370,28 +369,9 @@ def(sample_arguments) => const(
 			wrapped: (choice: (two: 13), value: 14),
 		),
 	),
-);
-
-def(encoded_arguments) => const(
-	value: serialized(
-		Arguments(
-			k: 2,
-			nested: (
-				field: (two: 5),
-				elements: [(two: 6), (two: 7)],
-				arm: (tagged: (two: 8)),
-				deep: (inner: (choice: (two: 9))),
-				forwarded: (choice: (two: 10)),
-				choices: [(two: 11), (two: 12)],
-				wrapped: (choice: (two: 13), value: 14),
-			),
-		),
-	),
 ) => bytes;
 
-def(decoded_arguments) => const(
-	value: Arguments(deserialized(b"\x02\x00\x05\x00\x06\x00\x07\x00\x00\x08\x00\x09\x00\x0a\x00\x0b\x00\x0c\x00\x0d\x0e")),
-);
+const(decoded_arguments) => Arguments(deserialized(b"\x02\x00\x05\x00\x06\x00\x07\x00\x00\x08\x00\x09\x00\x0a\x00\x0b\x00\x0c\x00\x0d\x0e"));
 
 def(Leaf) {
 	export;
@@ -435,34 +415,24 @@ def(Branch) {
 	oneof(middle, number: 8, group: "side") => Twig;
 };
 
-def(sample_branch) => const(value: Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0));
+const(sample_branch) => Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0);
 
-def(encoded_branch) => const(
-	value: serialized(Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0)),
-) => bytes;
+const(encoded_branch) => serialized(Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0)) => bytes;
 
-def(decoded_branch) => const(
-	value: Branch(deserialized(serialized(Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0)))),
-);
+const(decoded_branch) => Branch(deserialized(serialized(Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0))));
 
-def(sample_zeros) => const(value: Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED));
+const(sample_zeros) => Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED);
 
-def(encoded_zeros) => const(
-	value: serialized(Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED)),
-) => bytes;
+const(encoded_zeros) => serialized(Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED)) => bytes;
 
-def(merged_branch) => const(value: Branch(root: (id: 3, tag: 4), leaf: (id: 9, tag: 7), left: (id: 2, tag: 1)));
+const(merged_branch) => Branch(root: (id: 3, tag: 4), leaf: (id: 9, tag: 7), left: (id: 2, tag: 1));
 
-def(decoded_split) => const(
-	value: Branch(
-		deserialized(
-			b"\x0a\x02\x10\x04\x0a\x02\x08\x03\x12\x02\x10\x07\x12\x02\x08\x09\x38\x05\x32\x02\x10\x01\x32\x02\x08\x02",
-		),
+const(decoded_split) => Branch(
+	deserialized(
+		b"\x0a\x02\x10\x04\x0a\x02\x08\x03\x12\x02\x10\x07\x12\x02\x08\x09\x38\x05\x32\x02\x10\x01\x32\x02\x08\x02",
 	),
 );
 
-def(switched_branch) => const(value: Branch(root: (id: 1), middle: (m: 5)));
+const(switched_branch) => Branch(root: (id: 1), middle: (m: 5));
 
-def(decoded_switch) => const(
-	value: Branch(deserialized(b"\x0a\x02\x08\x01\x42\x02\x08\x01\x32\x02\x08\x02\x42\x02\x10\x05")),
-);
+const(decoded_switch) => Branch(deserialized(b"\x0a\x02\x08\x01\x42\x02\x08\x01\x32\x02\x08\x02\x42\x02\x10\x05"));

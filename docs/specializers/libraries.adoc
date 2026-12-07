@@ -11,7 +11,7 @@ and encoders into a `Registry` as one or more named libraries:
 | `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, and the `serialized`, `deserialized` functions
 | `pds2-specializer-bits` | the bit `Encoder` other libraries implement, and bit `serialized`, `deserialized` functions
 | `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
-| `pds2-specializer-generic` | `const`, `terminated`
+| `pds2-specializer-generic` | `terminated`, and the constants of `const(name) => value`
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
@@ -61,7 +61,7 @@ of a prelude that the schema doesn't reach are left out.
 
 | `specializer:bytes` | `void`; big endian `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`; `varint` (`i32`) and `varlong` (`i64`) as LEB128; the functions `serialized`, `deserialized`
 | `specializer:bits` | the functions `serialized`, `deserialized` for bits
-| `specializer:generic` | `const`, `terminated`
+| `specializer:generic` | `terminated`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
 | `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`
 | `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`
@@ -80,7 +80,7 @@ name: a schema with its own `varint` can't also use a library item that needs
 the library's one.
 
 `compile <schema> rust` and `compile <schema> typescript` pick the generator;
-`--to`, `--const`, `--check` (generate, but write nothing) and `--print-*` go
+`--to`, `--check` (generate, but write nothing) and `--print-*` go
 before or after it, generator options (`--view`, `--crates`, `--module`, ...)
 after it. The schema is read with its `include`s expanded. Generated files are
 laid out by pds2 itself, indented with tabs, and tell formatters and linters to

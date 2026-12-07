@@ -1,5 +1,4 @@
 import("specializer:asn1_ber", boolean, integer, big_integer, enumerated, null, bit_string, octet_string, object_identifier, relative_oid, utf8_string, numeric_string, printable_string, teletex_string, ia5_string, utc_time, generalized_time, bmp_string, sequence, set, sequence_of, set_of, choice, explicit, implicit, any, oid);
-import("specializer:generic", const);
 import("specializer:bytes", serialized, deserialized);
 
 @scalar i8

@@ -9,7 +9,6 @@ use protobuf_descriptor::{
 
 const PRELUDE: &str = r#"
 import("specializer:protobuf", double, float, int64, uint64, int32, fixed64, fixed32, bool, string, bytes, uint32, sfixed32, sfixed64, sint32, sint64, message, enum);
-import("specializer:generic", const);
 "#;
 
 enum Kind<'a> {

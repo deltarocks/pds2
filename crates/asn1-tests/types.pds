@@ -95,11 +95,11 @@ def(Kitchen) => sequence {
 	optional(trailer) => any;
 };
 
-def(record_fixture) => const(value: Record(deserialized(
+const(record_fixture) => Record(deserialized(
 	'x3107 // SET, 7 octets
 	.. 'x800105 // [0] id: 5
 	.. 'x830201a0 // [3] flags: 'b1010000
-)));
+));
 
 fn(kitchen, pick) => Kitchen((
 	flag: true,
@@ -122,11 +122,11 @@ fn(kitchen, pick) => Kitchen((
 	trailer: b"\x05\x00",
 ));
 
-def(kitchen_fixture) => const(value: kitchen((nested: (nested: (text: "deep")))));
+const(kitchen_fixture) => kitchen((nested: (nested: (text: "deep"))));
 
-def(kitchen_der) => const(value: octet_string(serialized(kitchen((nested: (nested: (text: "deep")))))));
+const(kitchen_der) => octet_string(serialized(kitchen((nested: (nested: (text: "deep"))))));
 
-def(kitchen_roundtrip) => const(value: Kitchen(deserialized(serialized(Kitchen(
+const(kitchen_roundtrip) => Kitchen(deserialized(serialized(Kitchen(
 	flag: false,
 	small: 127,
 	nothing: (),
@@ -141,7 +141,7 @@ def(kitchen_roundtrip) => const(value: Kitchen(deserialized(serialized(Kitchen(
 	private: -1,
 	records: [],
 	pick: (number: 0),
-)))));
+))));
 
 def(Tree) => sequence {
 	field(leaf) => integer;

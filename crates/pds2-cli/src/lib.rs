@@ -28,10 +28,6 @@ pub struct CompileArgs {
 	#[arg(long, global = true)]
 	pub print_mir: bool,
 
-	/// Add `def(NAME) => const(value: <FILE contents>);`, FILE being a single expression
-	#[arg(long = "const", value_name = "NAME=FILE", global = true)]
-	pub consts: Vec<String>,
-
 	/// Where to write generated files to
 	#[arg(long, global = true)]
 	pub to: Option<PathBuf>,
@@ -111,13 +107,12 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 		print_ast,
 		print_hir,
 		print_mir,
-		consts,
 		to,
 		check,
 		codegen,
 	} = args;
 	let (loader, root) = FsLoader::for_file(&from)?;
-	let mut parsed = root_block(&loader, &root)?;
+	let parsed = root_block(&loader, &root)?;
 	let split = match &codegen {
 		Codegen::Rust(RustArgs {
 			crates: Some(name),
@@ -150,16 +145,6 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 		}),
 		_ => None,
 	};
-	for c in consts {
-		let (name, file) = c
-			.split_once('=')
-			.ok_or_else(|| anyhow!("--const {c:?} should be NAME=FILE"))?;
-		let value = std::fs::read_to_string(file)?;
-		ast::parse_expr(&value).map_err(|e| anyhow!("parsing {file}: {e}"))?;
-		let def = ast::parse(&format!("def({name}) => const(value: {value});"))
-			.map_err(|e| anyhow!("--const {name:?}: {e}"))?;
-		parsed.statements.extend(def.statements);
-	}
 	if print_ast {
 		dbg!(&parsed);
 	}
@@ -333,8 +318,7 @@ fn namespace_docs(block: &ast::Block) -> BTreeMap<String, String> {
 }
 
 const VALUE_DEF: &str = "__pds2_value";
-const VALUE_IMPORTS: &str = r#"import("specializer:generic", const as __pds2_const);
-import("specializer:bytes", deserialized as __pds2_deserialized);"#;
+const VALUE_IMPORT: &str = r#"import("specializer:bytes", deserialized as __pds2_deserialized);"#;
 
 fn root_block(loader: &FsLoader, root: &ModuleSpec) -> Result<ast::Block> {
 	let ModuleSpec::File(path) = root else {
@@ -362,10 +346,8 @@ fn compile_value(schema: Schema, value: &str, reg: &Registry) -> Result<(mir::Ty
 			ast::parse(text).map_err(|e| anyhow!("parsing the schema: {e}"))?,
 		),
 	};
-	let def = ast::parse(&format!(
-		"{VALUE_IMPORTS} def({VALUE_DEF}) => __pds2_const(value: {value});"
-	))
-	.map_err(|e| anyhow!("{e}"))?;
+	let def = ast::parse(&format!("{VALUE_IMPORT} const({VALUE_DEF}) => {value};"))
+		.map_err(|e| anyhow!("{e}"))?;
 	parsed.statements.extend(def.statements);
 	let types = mir::from_hir(
 		&parse_program(&root, Some(parsed), loader.as_ref(), reg)?.ns,

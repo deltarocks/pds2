@@ -62,7 +62,7 @@ explicit `type(...)`; `type(a: 1, b: 2)` is short for `type((a: 1, b: 2))`.
 | `buffer` / `pstring` | `b"..."` or a byte-aligned bit string / `"..."`
 | `registryEntryHolder` | `(id: 7)` or `(<body field>: value)`
 | `registryEntryHolderSet` | `(ids: [1, 2])` or `(<body field>: value)`
-| `const` | its value
+| constant | its value
 |===
 
 [source,pds]
@@ -73,26 +73,31 @@ def(shape) => union(Tag: u8) {
     variant(dot, match: 1) => point;
 };
 
-def(origin) => const(value: shape((dot: (x: 0, y: 0))));
-def(path) => const(value: [empty, (dot: (x: 1, y: 2))]) => array(count: 2) => shape;
+const(origin) => shape((dot: (x: 0, y: 0)));
+const(path) => [empty, (dot: (x: 1, y: 2))] => array(count: 2) => shape;
 ----
 
-`const` is implemented by the `const` specializer:
+== `const(name) => value`
+
+`const(name) => value;` declares a constant: the value is checked against its
+type at compile time and inlined where it is used, and the generated module gets
+`value()` (Rust `fn value() -> Ty`, TypeScript `function value(): Ty`) next to
+the usual `serialize`/`deserialize`/`size_of` of the type. The type is the
+value's written type, as in `shape(...)` above, or follows the value, as in
+`path`. Constants need the `generic` specializer library, which implements them;
+its `const` native can't be imported.
+
+`include("file")` inside the value is replaced by the expression `file` holds, a
+path relative to the including file, so a data file holds just one expression.
+Included expressions may include others. This is the pds counterpart of
+protobuf's text format:
 
 [source,pds]
 ----
-@specializer generic::const
-def_native(const) { type(Value); argument(value) => Value; body; };
+const(backend) => include("backend.txt");
 ----
 
-`body;` makes it compile-time: the value is checked against `Value` and inlined,
-and the generated module gets `value()` (Rust `fn value() -> Ty`, TypeScript
-`function value(): Ty`) next to the usual `serialize`/`deserialize`/`size_of` of
-`Value`. `Value` is inferred from a typed value, as for any typed argument.
-
-`pds2 compile --const NAME=FILE` adds `def(NAME) => const(value: <FILE>);` to the
-schema, so a data file holds just one expression. This is the pds counterpart of
-protobuf's text format:
+`backend.txt`:
 
 [source,pds]
 ----

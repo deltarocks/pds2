@@ -36,8 +36,6 @@ const DECL: &str = r#"
 		variant(inline) { type(Tag); };
 	};
 	def_native(void) { is_void; };
-	@specializer generic::const
-	def_native(const) { type(Value); argument(value) => Value; body; };
 	def(Counted) => container {
 		virtual_field(len, value: ./data/@size) => u8;
 		field(data) => array(count: ../len) => u8;
@@ -104,34 +102,34 @@ fn minimum_wire_sizes_are_known_at_compile_time() {
 
 #[test]
 fn deserialized_values_take_their_type_from_context() {
-	constant("def(c) => const(value: Counted(deserialized(b\"\\x02\\x07\\x08\")));").unwrap();
-	constant("def(c) => const(value: [deserialized(b\"\\x00\"), (dot: (x: 1, y: 2))]) => array(count: 2) => Shape;")
+	constant("const(c) => Counted(deserialized(b\"\\x02\\x07\\x08\"));").unwrap();
+	constant("const(c) => [deserialized(b\"\\x00\"), (dot: (x: 1, y: 2))] => array(count: 2) => Shape;")
 		.unwrap();
 	constant(
-		"def(c) => const(value: Shape(deserialized(serialized(Shape((dot: (x: -1, y: 2)))))));",
+		"const(c) => Shape(deserialized(serialized(Shape((dot: (x: -1, y: 2))))));",
 	)
 	.unwrap();
-	constant("def(c) => const(value: deserialized(b\"\\x07\")) => u8;").unwrap();
-	let e = err("def(c) => const(value: serialized(deserialized(b\"\\x00\"))) => u8;");
+	constant("const(c) => deserialized(b\"\\x07\") => u8;").unwrap();
+	let e = err("const(c) => serialized(deserialized(b\"\\x00\")) => u8;");
 	assert!(e.contains("needs a type"), "{e}");
 }
 
 #[test]
 fn deserialized_bytes_are_checked() {
-	let e = err("def(c) => const(value: Counted(deserialized(b\"\\x02\\x07\")));");
+	let e = err("const(c) => Counted(deserialized(b\"\\x02\\x07\"));");
 	assert!(e.contains("1 bytes needed, 0 left"), "{e}");
-	let e = err("def(c) => const(value: Counted(deserialized(b\"\\x01\\x07\\x08\")));");
+	let e = err("const(c) => Counted(deserialized(b\"\\x01\\x07\\x08\"));");
 	assert!(e.contains("1 bytes are left"), "{e}");
-	let e = err("def(c) => const(value: Shape(deserialized(\"\")));");
+	let e = err("const(c) => Shape(deserialized(\"\"));");
 	assert!(e.contains("byte 0: 1 bytes needed"), "{e}");
-	let e = err("def(c) => const(value: Shape(deserialized(7)));");
+	let e = err("const(c) => Shape(deserialized(7));");
 	assert!(e.contains("takes bytes"), "{e}");
-	let e = err("def(c) => const(value: Mirrored(deserialized(b\"\\x05\\x07\\x08\")));");
+	let e = err("const(c) => Mirrored(deserialized(b\"\\x05\\x07\\x08\"));");
 	assert!(
 		e.contains("virtual field n reads Signed(5), but its value source gives Signed(2)"),
 		"{e}"
 	);
-	let e = err("def(c) => const(value: Shape(deserialized(b\"\\x00\\x00\")));");
+	let e = err("const(c) => Shape(deserialized(b\"\\x00\\x00\"));");
 	assert!(e.contains("1 bytes are left after Shape"), "{e}");
 }
 
@@ -441,13 +439,13 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 fn aligned_bit_and_nibble_strings_are_bytes() {
 	for literal in ["'x020708", "'h020708", "'b000000100000011100001000"] {
 		constant(&format!(
-			"def(c) => const(value: Counted(deserialized({literal})));"
+			"const(c) => Counted(deserialized({literal}));"
 		))
 		.unwrap();
 	}
 	for literal in ["'h0", "'b0000001"] {
 		let e = err(&format!(
-			"def(c) => const(value: Counted(deserialized({literal})));"
+			"const(c) => Counted(deserialized({literal}));"
 		));
 		assert!(e.contains("takes bytes"), "{e}");
 	}
@@ -498,7 +496,7 @@ fn strings_join_and_promote() {
 		("inlined", "pad('x0207)"),
 	] {
 		defs.push_str(&format!(
-			" def({name}) => const(value: Counted(deserialized({input})));"
+			" const({name}) => Counted(deserialized({input}));"
 		));
 	}
 	let ast = pds2_core::ast::parse(&defs).unwrap();

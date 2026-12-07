@@ -4,12 +4,13 @@ use std::path::{Path as FsPath, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 
-use crate::ast::{self, Block, Ident, Item, Path, Value};
+use crate::ast::{self, Block, Ident, Item, ItemArgs, Path, Value};
 use crate::definition::DefinitionUse;
 use crate::hir::{self, link};
 use crate::specializer::Registry;
 
 const LIBRARY: &str = "specializer:";
+const CONST: &str = "<const>";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ModuleSpec {
@@ -182,7 +183,7 @@ fn import_decl(item: &Item, from: &ModuleSpec) -> Result<ImportDecl> {
 		!names.is_empty(),
 		"import {string:?} names nothing to import"
 	);
-	let names = names
+	let names: Vec<ImportName> = names
 		.iter()
 		.map(|v| {
 			let (path, local) = match v {
@@ -204,6 +205,15 @@ fn import_decl(item: &Item, from: &ModuleSpec) -> Result<ImportDecl> {
 		})
 		.collect::<Result<_>>()?;
 	let spec = from.import(string)?;
+	if spec == ModuleSpec::Library("generic".to_owned())
+		&& names
+			.iter()
+			.any(|n| n.path.simple_name().is_some_and(|p| p.as_str() == "const"))
+	{
+		bail!(
+			"constants are declared with `const(name) => value`, `const` of {spec} can't be imported"
+		);
+	}
 	Ok(ImportDecl { spec, names })
 }
 
@@ -213,7 +223,7 @@ struct Expander<'l> {
 }
 
 impl Expander<'_> {
-	fn file(&mut self, spec: &ModuleSpec, imports: &mut Vec<ImportDecl>) -> Result<Block> {
+	fn enter(&self, spec: &ModuleSpec) -> Result<()> {
 		if self.stack.contains(spec) {
 			let chain: Vec<String> = self
 				.stack
@@ -223,6 +233,11 @@ impl Expander<'_> {
 				.collect();
 			bail!("include cycle: {}", chain.join(" -> "));
 		}
+		Ok(())
+	}
+
+	fn file(&mut self, spec: &ModuleSpec, imports: &mut Vec<ImportDecl>) -> Result<Block> {
+		self.enter(spec)?;
 		let ModuleSpec::File(path) = spec else {
 			bail!("{spec} can't be included");
 		};
@@ -233,6 +248,103 @@ impl Expander<'_> {
 		self.stack.pop();
 		expanded.with_context(|| spec.to_string())?;
 		Ok(block)
+	}
+
+	fn constant(
+		&mut self,
+		statement: ast::Statement,
+		spec: &ModuleSpec,
+		imports: &mut Vec<ImportDecl>,
+	) -> Result<ast::Statement> {
+		let mut items = statement.items.into_iter();
+		let Some(Value::Item(head)) = items.next() else {
+			unreachable!("a const statement starts with `const(...)`");
+		};
+		ensure!(head.block.statements.is_empty(), "const has no block");
+		let name = match head.args.positional() {
+			[name @ Value::Item(i)]
+				if i.name.simple_name().is_some() && head.args.named_values().next().is_none() =>
+			{
+				name.clone()
+			}
+			_ => bail!("const takes one name: `const(name) => value`"),
+		};
+		let mut value = items
+			.next()
+			.ok_or_else(|| anyhow!("const needs a value: `const(name) => value`"))?;
+		self.expression(&mut value, spec)?;
+		if !imports
+			.iter()
+			.any(|i| i.names.iter().any(|n| n.local.as_str() == CONST))
+		{
+			imports.push(ImportDecl {
+				spec: ModuleSpec::Library("generic".to_owned()),
+				names: vec![ImportName {
+					path: Path::new_simple(Ident::new("const")),
+					local: Ident::new(CONST),
+				}],
+			});
+		}
+		let def = Item::simple_builder("def").argsb(ItemArgs::builder().arg(name));
+		let reference =
+			Item::simple_builder(CONST).argsb(ItemArgs::builder().named("value", value));
+		Ok(ast::Statement {
+			attributes: statement.attributes,
+			items: [def.build().into(), reference.build().into()]
+				.into_iter()
+				.chain(items)
+				.collect(),
+		})
+	}
+
+	fn expression(&mut self, value: &mut Value, spec: &ModuleSpec) -> Result<()> {
+		if let Value::Item(item) = value
+			&& item
+				.name
+				.simple_name()
+				.is_some_and(|n| n.as_str() == "include")
+		{
+			let inner = spec.include(&included_file(item)?)?;
+			*value = self.included(&inner)?;
+			return Ok(());
+		}
+		match value {
+			Value::List(items) | Value::Concat(items) => {
+				for v in items {
+					self.expression(v, spec)?;
+				}
+			}
+			Value::Record(fields) => {
+				for (_, v) in fields {
+					self.expression(v, spec)?;
+				}
+			}
+			Value::Binary(_, a, b) => {
+				self.expression(a, spec)?;
+				self.expression(b, spec)?;
+			}
+			Value::Item(Item { args, .. }) | Value::FunctionCall(_, args) => {
+				for v in args.values_mut() {
+					self.expression(v, spec)?;
+				}
+			}
+			_ => {}
+		}
+		Ok(())
+	}
+
+	fn included(&mut self, spec: &ModuleSpec) -> Result<Value> {
+		self.enter(spec)?;
+		let ModuleSpec::File(path) = spec else {
+			bail!("{spec} can't be included");
+		};
+		let text = self.loader.load(path)?;
+		let mut value = ast::parse_expr(&text).map_err(|e| anyhow!("{spec}: {e}"))?;
+		self.stack.push(spec.clone());
+		let expanded = self.expression(&mut value, spec);
+		self.stack.pop();
+		expanded.with_context(|| spec.to_string())?;
+		Ok(value)
 	}
 
 	fn block(
@@ -255,6 +367,11 @@ impl Expander<'_> {
 					block.attributes.entry(key).or_insert(value);
 				}
 				block.statements.extend(inner.statements);
+				continue;
+			}
+			if head_named(&statement, "const").is_some() {
+				let constant = self.constant(statement, spec, imports)?;
+				block.statements.push(constant);
 				continue;
 			}
 			if let Some(item) = head_named(&statement, "import") {
@@ -310,6 +427,13 @@ fn read(
 			block
 		}
 	};
+	let constants = imports
+		.iter()
+		.any(|i| i.names.iter().any(|n| n.local.as_str() == CONST));
+	ensure!(
+		!constants || reg.libraries().any(|l| l == "generic"),
+		"{spec}: `const(name) => value` needs the `generic` specializer library, which is not registered"
+	);
 	Ok(Source {
 		spec: spec.clone(),
 		user: matches!(spec, ModuleSpec::File(_)),
