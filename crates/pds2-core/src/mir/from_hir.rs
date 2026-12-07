@@ -4,8 +4,8 @@ use crate::{
 	mir::{self, FieldItem},
 	specializer::Registry,
 };
-use anyhow::Result;
-use std::collections::HashMap;
+use anyhow::{Result, anyhow, bail};
+use std::collections::{BTreeMap, HashMap};
 
 use super::{Callee, Definition, Expr, Field, NativeType, Type, TypeKind, TypeMap, Value};
 
@@ -199,18 +199,41 @@ pub fn from_hir_internal(
 	path: &mut Vec<Ident>,
 	namespaced: usize,
 	out: &mut HashMap<TypeId, Definition>,
+	deferred: &mut BTreeMap<Path, Expr>,
 ) -> Result<()> {
 	for (name, item) in hir.items.iter() {
 		path.push(name.clone());
 		match item {
 			hir::NamespaceItem::Inner(ns) => {
 				let declared = !ns.overloads && namespaced + 1 == path.len();
-				from_hir_internal(ns, path, namespaced + usize::from(declared), out)?
+				from_hir_internal(ns, path, namespaced + usize::from(declared), out, deferred)?
 			}
 			hir::NamespaceItem::Type(d) => {
 				// Template `def_native`s are compile-time only: their use-sites are
 				// inlined/monomorphized away, so they are not emitted to MIR.
 				if matches!(&d.kind, hir::TypeKind::Native(n) if n.is_template()) {
+					path.pop().expect("stack underflow");
+					continue;
+				}
+				if d.deferred {
+					let def = Definition::from_hir(Path::new(path.clone()), namespaced, d)?;
+					let TypeKind::Native(native) = def.kind else {
+						bail!("deferred {:?} should use a native taking `value`", def.name);
+					};
+					let value = native
+						.ref_args
+						.into_iter()
+						.find(|(n, _)| n.as_str() == "value")
+						.map(|(_, e)| e)
+						.or_else(|| {
+							native
+								.const_args
+								.iter()
+								.find(|(n, _)| n.as_str() == "value")
+								.map(|(_, v)| Expr::Const(Value::from_hir(v)))
+						})
+						.ok_or_else(|| anyhow!("deferred {:?} has no `value`", def.name))?;
+					deferred.insert(def.name, value);
 					path.pop().expect("stack underflow");
 					continue;
 				}
@@ -228,13 +251,11 @@ pub fn from_hir_internal(
 
 pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut out = HashMap::new();
-	from_hir_internal(hir, &mut Vec::new(), 0, &mut out)?;
-	let mut tests = Vec::new();
-	super::test::collect(hir, &mut Vec::new(), &mut tests);
-	let mut out = TypeMap(out.into_iter().collect(), tests);
+	let mut deferred = BTreeMap::new();
+	from_hir_internal(hir, &mut Vec::new(), 0, &mut out, &mut deferred)?;
+	let mut out = TypeMap(out.into_iter().collect(), deferred);
 	super::pass::resolve_types(&mut out)?;
 	super::pass::elaborate(&mut out, reg)?;
 	super::domain::check(&out, reg)?;
-	super::test::check(&out, reg)?;
 	Ok(out)
 }

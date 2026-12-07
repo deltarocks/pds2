@@ -172,6 +172,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 	}
 
 	let mir = mir::from_hir(&hir, reg)?;
+	pds2_core::definition::check(&mir, &definitions, reg)?;
 
 	if print_mir {
 		dbg!(&mir);

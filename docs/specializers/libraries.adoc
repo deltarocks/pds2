@@ -11,7 +11,7 @@ and encoders into a `Registry` as one or more named libraries:
 | `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, the `serialized`, `deserialized` functions, and the `bytes` include parser
 | `pds2-specializer-bits` | the bit `Encoder` other libraries implement, and bit `serialized`, `deserialized` functions
 | `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
-| `pds2-specializer-generic` | `terminated`, and the constants of `const(name) => value`
+| `pds2-specializer-generic` | `terminated`, the constants of `const(name) => value`, and `test` with the `quote` native its deferred values use
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
@@ -115,13 +115,18 @@ A library can register a custom definition with
 `Registry::register_definition(name, ..)`: a top level, namespace or package
 statement headed by `name` that is not a type. Before anything else is
 compiled, and after packages are deduplicated, the definition lowers the
-statement in place into ordinary statements (namespaces, `def`s) and keeps
-whatever it needs for code generation; it may read the whole schema as it was
-before lowering (`LowerCtx::root`). Lowered statements may use other
-definitions. After the types are compiled, the definition generates Rust
-appended to the `mod.rs` of the namespaces it names, seeing the final types and
+statement in place into statements of any kind and keeps whatever it needs for
+code generation; it may read the whole schema as it was before lowering
+(`LowerCtx::root`). Lowered statements are read as if they were written in the
+file: `include`s and `const`s are expanded, `import`s bind names for the whole
+file, and other definitions are lowered in turn. Paths the definition looks up
+later belong in `Lowered::paths`, which linking keeps pointing at their items.
+After the types are compiled, `Definition::check` may reject them, then the
+definition generates Rust appended to the `mod.rs` of the namespaces it names,
+or into a file module of its own (`ExtraModule::file`), seeing the final types and
 their Rust names; with `--crates` that is the module in the namespace's crate,
 which for a package written with `--module` is that module.
-`namespace`, `package`, `include`, `def`, `def_native` and `fn` can't be
-taken. `Definition::generate_typescript` adds files to the TypeScript output;
-`service` uses it, other definitions refuse TypeScript.
+`namespace`, `package`, `include`, `import`, `const`, `def`, `def_native` and
+`fn` can't be taken. `Definition::generate_typescript` adds files to the
+TypeScript output; `service` and `test` use it, other definitions refuse
+TypeScript. `test` itself is a custom definition of the `generic` library.

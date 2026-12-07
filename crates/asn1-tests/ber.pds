@@ -24,3 +24,22 @@ test(certificate) {
 	val(file) => include("x509.der", parser: "bytes");
 	equals(reencodes, serialized(x509::Certificate(deserialized(file))), file);
 };
+
+test(ber_decodes) {
+	equals(boolean_nonzero, boolean(deserialized(b"\x01\x01\x01")), boolean(true));
+	equals(long_length, octet_string(deserialized(b"\x04\x81\x01a")), octet_string(b"a"));
+	equals(segmented_octets, octet_string(deserialized(b"\x24\x80\x04\x01a\x24\x03\x04\x01b\x00\x00")), octet_string(b"ab"));
+	equals(time_without_seconds, utc_time(deserialized(b"\x17\x0b2501020304Z")), utc_time("2501020304Z"));
+	equals(
+		indefinite_parameters,
+		x509::AlgorithmIdentifier(deserialized(b"\x30\x80\x06\x01\x2a\x05\x00\x00\x00")),
+		x509::AlgorithmIdentifier(algorithm: oid("1.2"), parameters: b"\x05\x00"),
+	);
+	equals(
+		written_default,
+		x509::Extension(deserialized(b"\x30\x09\x06\x01\x2a\x01\x01\x00\x04\x01\x00")),
+		x509::Extension(extn_id: oid("1.2"), critical: false, extn_value: b"\x00"),
+	);
+	equals(set_out_of_order, Record(deserialized(b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05")), Record(id: 5, color: green, flags: 'b1010000));
+	rejects(repeated_set_member, Record(deserialized(b"\x31\x09\x80\x01\x05\x80\x01\x06\x83\x01\x00")));
+};

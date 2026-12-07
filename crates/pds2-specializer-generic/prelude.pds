@@ -12,3 +12,9 @@ def_native(terminated) {
 	argument(end) => End;
 	body;
 };
+
+@specializer quote
+def_native(quote) {
+	argument(value);
+	body;
+};

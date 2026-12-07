@@ -196,16 +196,6 @@ def(Tagged) {
 	};
 };
 
-const(sample_counted) => Counted(data: [7, 8]);
-
-const(sample_words) => Words([1, 0xff00]);
-
-const(sample_choices) => Choices(k: 2, picked: (two: 9), fixed: (two: 7));
-
-const(sample_tagged) => Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4));
-
-const(sample_default) => Tagged(k: 7, v: z, o: none, w: (default: none));
-
 const(sample_flags) => [true, false, true] => array(count: 3) => bool;
 
 def(Packed) {
@@ -252,12 +242,6 @@ def(Mapped) {
 	field(entries) => map(Count: varint, Key: pstring(Count: u8)) => u16;
 };
 
-const(sample_mapped) => Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)]);
-
-const(encoded_mapped) => serialized(Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)])) => bytes;
-
-const(decoded_mapped) => Mapped(deserialized(b"\x02\x01a\x00\x01\x02bc\x02\x01"));
-
 def(Holders) {
 	export;
 } => container {
@@ -290,101 +274,9 @@ def(TopBits) {
 	field(v) => u16;
 };
 
-const(sample_packed) => Packed(x: -3, y: 4000);
-
-const(encoded_packed) => serialized(Packed(x: -3, y: 4000)) => bytes;
-
-const(sample_flagset) => Flags([a, c]);
-
-const(encoded_flagset) => serialized(Flags([a, c])) => bytes;
-
 const(sample_blob) => Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!");
 
 const(encoded_blob) => serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!")) => bytes;
-
-const(sample_holders) => Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag"));
-
-const(encoded_holders) => serialized(
-	Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")),
-) => bytes;
-
-const(sample_loop) => Loop([1, 2, 254]);
-
-const(encoded_loop) => serialized(Loop([1, 2, 254])) => bytes;
-
-const(sample_top_bits) => TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]);
-
-const(encoded_top_bits) => serialized(TopBits([(slot: 1, v: 10), (slot: 5, v: 300)])) => bytes;
-
-const(encoded_counted) => serialized(Counted(data: [7, 8])) => bytes;
-
-const(encoded_words) => serialized(Words([1, 0xff00])) => bytes;
-
-const(encoded_choices) => serialized(Choices(k: 2, picked: (two: 9), fixed: (two: 7))) => bytes;
-
-const(encoded_tagged) => serialized(Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4))) => bytes;
-
-const(encoded_default) => serialized(Tagged(k: 7, v: z, o: none, w: (default: none))) => bytes;
-
-const(encoded_widened) => serialized(Widened(n: 2, items: [1, 2, 3, 0xffff])) => bytes;
-
-const(encoded_scaled) => serialized(Scaled(n: 4, items: [1, 2, 3, 0xffff, 5, 6, 7, 8])) => bytes;
-
-const(decoded_counted) => Counted(deserialized(b"\x03\x07\x08"));
-
-const(decoded_words) => Words(deserialized(b"\x00\x01\xff\x00\xff\xff"));
-
-const(decoded_choices) => Choices(deserialized(b"\x02\x00\x09\x00\x07"));
-
-const(decoded_tagged) => Tagged(deserialized(b"\x02\x09\x05\x01\x03\x04"));
-
-const(decoded_default) => Tagged(deserialized(b"\x07\x00"));
-
-const(decoded_packed) => Packed(deserialized(serialized(Packed(x: -3, y: 4000))));
-
-const(decoded_flagset) => Flags(deserialized(serialized(Flags([a, c]))));
-
-const(decoded_blob) => Blob(deserialized(serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!"))));
-
-const(decoded_holders) => Holders(
-	deserialized(
-		serialized(Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag"))),
-	),
-);
-
-const(decoded_loop) => Loop(deserialized(serialized(Loop([1, 2, 254]))));
-
-const(decoded_top_bits) => TopBits(deserialized(serialized(TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]))));
-
-const(sample_arguments) => Arguments(
-	k: 2,
-	nested: (
-		field: (two: 5),
-		elements: [(two: 6), (two: 7)],
-		arm: (tagged: (two: 8)),
-		deep: (inner: (choice: (two: 9))),
-		forwarded: (choice: (two: 10)),
-		choices: [(two: 11), (two: 12)],
-		wrapped: (choice: (two: 13), value: 14),
-	),
-);
-
-const(encoded_arguments) => serialized(
-	Arguments(
-		k: 2,
-		nested: (
-			field: (two: 5),
-			elements: [(two: 6), (two: 7)],
-			arm: (tagged: (two: 8)),
-			deep: (inner: (choice: (two: 9))),
-			forwarded: (choice: (two: 10)),
-			choices: [(two: 11), (two: 12)],
-			wrapped: (choice: (two: 13), value: 14),
-		),
-	),
-) => bytes;
-
-const(decoded_arguments) => Arguments(deserialized(b"\x02\x00\x05\x00\x06\x00\x07\x00\x00\x08\x00\x09\x00\x0a\x00\x0b\x00\x0c\x00\x0d\x0e"));
 
 def(Leaf) {
 	export;
@@ -428,38 +320,156 @@ def(Branch) {
 	oneof(middle, number: 8, group: "side") => Twig;
 };
 
-const(sample_branch) => Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0);
 
-const(encoded_branch) => serialized(Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0)) => bytes;
+test(counted) {
+	val(sample) => Counted(data: [7, 8]);
+	equals(encodes, bytes(serialized(sample)), b"\x03\x07\x08");
+	equals(decodes, Counted(deserialized(b"\x03\x07\x08")), sample);
+	roundtrips(sample, sample);
+	rejects(short, Counted(deserialized(b"\x05\x07")));
+	rejects(no_length, Counted(deserialized(b"\x00")));
+};
 
-const(decoded_branch) => Branch(deserialized(serialized(Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0))));
+test(widened) {
+	roundtrips(sample, Widened(n: 2, items: [1, 2, 3, 0xffff]));
+};
 
-const(sample_zeros) => Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED);
+test(scaled) {
+	roundtrips(sample, Scaled(n: 4, items: [1, 2, 3, 0xffff, 5, 6, 7, 8]));
+};
 
-const(encoded_zeros) => serialized(Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED)) => bytes;
+test(words) {
+	val(wire) => b"\x00\x01\xff\x00\xff\xff";
+	equals(inferred_decodes, Words(deserialized(wire)), Words([1, 0xff00]));
+	equals(inferred_encodes, bytes(serialized(Words([1, 0xff00]))), wire);
+	equals(bound_decodes, BoundWords(deserialized(wire)), BoundWords([1, 0xff00]));
+	equals(bound_encodes, bytes(serialized(BoundWords([1, 0xff00]))), wire);
+};
 
-const(merged_branch) => Branch(root: (id: 3, tag: 4), leaf: (id: 9, tag: 7), left: (id: 2, tag: 1));
+test(choices) {
+	val(sample) => Choices(k: 2, picked: (two: 9), fixed: (two: 7));
+	equals(encodes, bytes(serialized(sample)), b"\x02\x00\x09\x00\x07");
+	equals(decodes, Choices(deserialized(b"\x02\x00\x09\x00\x07")), sample);
+	equals(constant_tag, bytes(serialized(Choices(deserialized(b"\x01\x05\x00\x07")))), b"\x01\x05\x00\x07");
+};
 
-const(decoded_split) => Branch(
-	deserialized(
-		b"\x0a\x02\x10\x04\x0a\x02\x08\x03\x12\x02\x10\x07\x12\x02\x08\x09\x38\x05\x32\x02\x10\x01\x32\x02\x08\x02",
-	),
-);
+test(arguments) {
+	val(one) => b"\x01\x05\x06\x07\x00\x08\x09\x0a\x0b\x0c\x0d\x0e";
+	val(two) => b"\x02\x00\x05\x00\x06\x00\x07\x00\x00\x08\x00\x09\x00\x0a\x00\x0b\x00\x0c\x00\x0d\x0e";
+	equals(
+		one_decodes,
+		Arguments(deserialized(one)),
+		Arguments(
+			k: 1,
+			nested: (
+				field: (one: 5),
+				elements: [(one: 6), (one: 7)],
+				arm: (tagged: (one: 8)),
+				deep: (inner: (choice: (one: 9))),
+				forwarded: (choice: (one: 10)),
+				choices: [(one: 11), (one: 12)],
+				wrapped: (choice: (one: 13), value: 14),
+			),
+		),
+	);
+	equals(one_encodes, bytes(serialized(Arguments(deserialized(one)))), one);
+	val(sample) => Arguments(
+		k: 2,
+		nested: (
+			field: (two: 5),
+			elements: [(two: 6), (two: 7)],
+			arm: (tagged: (two: 8)),
+			deep: (inner: (choice: (two: 9))),
+			forwarded: (choice: (two: 10)),
+			choices: [(two: 11), (two: 12)],
+			wrapped: (choice: (two: 13), value: 14),
+		),
+	);
+	equals(two_decodes, Arguments(deserialized(two)), sample);
+	equals(two_encodes, bytes(serialized(sample)), two);
+	equals(
+		default_arm,
+		bytes(serialized(Arguments(deserialized(b"\x01\x05\x06\x07\x03\x09\x0a\x0b\x0c\x0d\x0e")))),
+		b"\x01\x05\x06\x07\x03\x09\x0a\x0b\x0c\x0d\x0e",
+	);
+	rejects(unknown_tag, Arguments(deserialized(b"\x03\x05\x06\x07\x00\x08\x09\x0a\x0b\x0c\x0d\x0e")));
+};
 
-const(switched_branch) => Branch(root: (id: 1), middle: (m: 5));
+test(tree) {
+	val(wire) => b"\x02\x00\x01\x00";
+	equals(decodes, Tree(deserialized(wire)), Tree(n: 2, children: [(n: 0, children: []), (n: 1, children: [(n: 0, children: [])])]));
+	equals(encodes, bytes(serialized(Tree(deserialized(wire)))), wire);
+};
 
-const(decoded_switch) => Branch(deserialized(b"\x0a\x02\x08\x01\x42\x02\x08\x01\x32\x02\x08\x02\x42\x02\x10\x05"));
+test(tagged) {
+	val(sample) => Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4));
+	equals(encodes, bytes(serialized(sample)), b"\x02\x09\x05\x01\x03\x04");
+	equals(decodes, Tagged(deserialized(b"\x02\x09\x05\x01\x03\x04")), sample);
+	val(fallback) => Tagged(k: 7, v: z, o: none, w: (default: none));
+	equals(default_encodes, bytes(serialized(fallback)), b"\x07\x00");
+	equals(default_decodes, Tagged(deserialized(b"\x07\x00")), fallback);
+	equals(unit_arm, bytes(serialized(Tagged(deserialized(b"\x01\x00")))), b"\x01\x00");
+	equals(default_w, bytes(serialized(Tagged(deserialized(b"\x02\x09\x05\x01\x06")))), b"\x02\x09\x05\x01\x06");
+	rejects(unknown_kind, Tagged(deserialized(b"\x08\x00")));
+};
 
-test(codecs) {
-	val(counted) => Counted(data: [7, 8]);
-	equals(counted_decodes, Counted(deserialized(b"\x03\x07\x08")), counted);
-	roundtrips(counted, counted);
-	rejects(counted_short, Counted(deserialized(b"\x05\x07")));
-	val(choices) => Choices(k: 2, picked: (two: 9), fixed: (two: 7));
-	equals(choices_encode, bytes(serialized(choices)), b"\x02\x00\x09\x00\x07");
-	roundtrips(choices, choices);
-	roundtrips(tagged, Tagged(k: (b: 9), v: (y: 5), o: 3, w: (p: 4)));
-	roundtrips(packed, Packed(x: -3, y: 4000));
-	roundtrips(flags, Flags([a, c]));
-	roundtrips(holders, Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")));
+test(packed) {
+	roundtrips(sample, Packed(x: -3, y: 4000));
+};
+
+test(flags) {
+	roundtrips(sample, Flags([a, c]));
+};
+
+test(blob) {
+	roundtrips(sample, Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!"));
+	rejects(short_fixed, serialized(Blob(raw: b"\x01\xff", n: 3, fixed: "ab", name: "pds", rest: b"!")));
+};
+
+test(fixed_arm) {
+	equals(four, bytes(serialized(FixedArm(four: b"\x01\x02\x03\x04"))), b"\x00\x01\x02\x03\x04");
+	rejects(three, serialized(FixedArm(four: b"\x01\x02\x03")));
+};
+
+test(mapped) {
+	val(sample) => Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)]);
+	roundtrips(sample, sample);
+	equals(decodes, Mapped(deserialized(b"\x02\x01a\x00\x01\x02bc\x02\x01")), sample);
+	rejects(duplicate_keys, Mapped(deserialized(b"\x02\x01a\x00\x01\x01a\x00\x02")));
+};
+
+test(holders) {
+	roundtrips(sample, Holders(by_id: (id: 7), inline: (data: 513), ids: (ids: [1, 300]), named: (name: "tag")));
+};
+
+test(loop) {
+	roundtrips(sample, Loop([1, 2, 254]));
+};
+
+test(top_bits) {
+	roundtrips(sample, TopBits([(slot: 1, v: 10), (slot: 5, v: 300)]));
+};
+
+test(branch) {
+	val(sample) => Branch(root: (id: 0), leaf: (id: 3, tag: 4), weight: 1.5, shade: SHADE_DARK, right: 0);
+	roundtrips(sample, sample);
+	val(zeros) => Branch(root: (id: 1, tag: 0), weight: 0.0, label: b"", shade: SHADE_UNSPECIFIED);
+	equals(defaults_are_skipped, bytes(serialized(zeros)), b"\x0a\x02\x08\x01");
+	rejects(empty, Branch(deserialized(b"")));
+	rejects(root_without_id, Branch(deserialized(b"\x0a\x02\x10\x04")));
+	equals(
+		split_fields_merge,
+		Branch(
+			deserialized(
+				b"\x0a\x02\x10\x04\x0a\x02\x08\x03\x12\x02\x10\x07\x12\x02\x08\x09\x38\x05\x32\x02\x10\x01\x32\x02\x08\x02",
+			),
+		),
+		Branch(root: (id: 3, tag: 4), leaf: (id: 9, tag: 7), left: (id: 2, tag: 1)),
+	);
+	rejects(restarted_oneof, Branch(deserialized(b"\x0a\x02\x08\x01\x32\x02\x08\x02\x38\x05\x32\x02\x10\x01")));
+	equals(
+		switched_oneof,
+		Branch(deserialized(b"\x0a\x02\x08\x01\x42\x02\x08\x01\x32\x02\x08\x02\x42\x02\x10\x05")),
+		Branch(root: (id: 1), middle: (m: 5)),
+	);
 };

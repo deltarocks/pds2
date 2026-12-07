@@ -3,6 +3,153 @@
 use crate::pds::bits::{Input, Output};
 
 #[test]
+fn si3_rest_octets() {
+	{
+		let bytes: [u8; 4] = [0x2b, 0x2b, 0x2b, 0x2b];
+		let mut input = Input::new(&bytes);
+		let value = super::rr::si3_rest_octets::deserialize(&mut input).unwrap();
+		assert!((input.remaining() == 0
+			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
+		, "padding_decodes: bits::deserialized");
+		assert_eq!(value, super::rr::Si3RestOctetsValue {
+			selection_parameter: None,
+			power_offset: None,
+			si2ter_indicator: super::LhFlag::L,
+			early_classmark_sending_control: super::LhFlag::L,
+			scheduling_where: None,
+			gprs_indicator: None,
+			early_classmark_sending_restriction_3g: super::LhFlag::L,
+			si2quater_position: None,
+		}, "padding_decodes: bits::deserialized");
+	}
+	assert_eq!(super::rr::Si3RestOctetsValue {
+		selection_parameter: None,
+		power_offset: None,
+		si2ter_indicator: super::LhFlag::L,
+		early_classmark_sending_control: super::LhFlag::L,
+		scheduling_where: None,
+		gprs_indicator: None,
+		early_classmark_sending_restriction_3g: super::LhFlag::L,
+		si2quater_position: None,
+	}, super::rr::Si3RestOctetsValue {
+		selection_parameter: None,
+		power_offset: None,
+		si2ter_indicator: super::LhFlag::L,
+		early_classmark_sending_control: super::LhFlag::L,
+		scheduling_where: None,
+		gprs_indicator: None,
+		early_classmark_sending_restriction_3g: super::LhFlag::L,
+		si2quater_position: None,
+	}, "padding_decodes");
+	{
+		let value = super::rr::Si3RestOctetsValue {
+			selection_parameter: None,
+			power_offset: None,
+			si2ter_indicator: super::LhFlag::L,
+			early_classmark_sending_control: super::LhFlag::L,
+			scheduling_where: None,
+			gprs_indicator: None,
+			early_classmark_sending_restriction_3g: super::LhFlag::L,
+			si2quater_position: None,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x2b, 0x2b, 0x2b, 0x2b];
+		super::rr::si3_rest_octets::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "padding_encodes: bits::serialized");
+		assert_eq!(super::rr::si3_rest_octets::size_of(&value).div_ceil(8), 4, "padding_encodes: bits::serialized");
+	}
+	assert_eq!(Vec::<u8>::from([0x2b, 0x2b, 0x2b, 0x2b]), Vec::<u8>::from([0x2b, 0x2b, 0x2b, 0x2b]), "padding_encodes");
+	assert_eq!(Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), "present_layout");
+	{
+		let bytes: [u8; 4] = [0x8a, 0x5f, 0x63, 0xab];
+		let mut input = Input::new(&bytes);
+		let value = super::rr::si3_rest_octets::deserialize(&mut input).unwrap();
+		assert!((input.remaining() == 0
+			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
+		, "present_decodes: bits::deserialized");
+		assert_eq!(value, super::rr::Si3RestOctetsValue {
+			selection_parameter: Some(super::rr::SelectionParameter {
+				cbq: false,
+				cell_reselect_offset: 10_u8,
+				temporary_offset: 2_u8,
+				penalty_time: 31_u8,
+			}),
+			power_offset: None,
+			si2ter_indicator: super::LhFlag::H,
+			early_classmark_sending_control: super::LhFlag::L,
+			scheduling_where: None,
+			gprs_indicator: Some(super::rr::GprsIndicator {
+				ra_colour: 3_u8,
+				si13_position: true,
+			}),
+			early_classmark_sending_restriction_3g: super::LhFlag::L,
+			si2quater_position: None,
+		}, "present_decodes: bits::deserialized");
+	}
+	assert_eq!(super::rr::Si3RestOctetsValue {
+		selection_parameter: Some(super::rr::SelectionParameter {
+			cbq: false,
+			cell_reselect_offset: 10_u8,
+			temporary_offset: 2_u8,
+			penalty_time: 31_u8,
+		}),
+		power_offset: None,
+		si2ter_indicator: super::LhFlag::H,
+		early_classmark_sending_control: super::LhFlag::L,
+		scheduling_where: None,
+		gprs_indicator: Some(super::rr::GprsIndicator {
+			ra_colour: 3_u8,
+			si13_position: true,
+		}),
+		early_classmark_sending_restriction_3g: super::LhFlag::L,
+		si2quater_position: None,
+	}, super::rr::Si3RestOctetsValue {
+		selection_parameter: Some(super::rr::SelectionParameter {
+			cbq: false,
+			cell_reselect_offset: 10_u8,
+			temporary_offset: 2_u8,
+			penalty_time: 31_u8,
+		}),
+		power_offset: None,
+		si2ter_indicator: super::LhFlag::H,
+		early_classmark_sending_control: super::LhFlag::L,
+		scheduling_where: None,
+		gprs_indicator: Some(super::rr::GprsIndicator {
+			ra_colour: 3_u8,
+			si13_position: true,
+		}),
+		early_classmark_sending_restriction_3g: super::LhFlag::L,
+		si2quater_position: None,
+	}, "present_decodes");
+	{
+		let value = super::rr::Si3RestOctetsValue {
+			selection_parameter: Some(super::rr::SelectionParameter {
+				cbq: false,
+				cell_reselect_offset: 10_u8,
+				temporary_offset: 2_u8,
+				penalty_time: 31_u8,
+			}),
+			power_offset: None,
+			si2ter_indicator: super::LhFlag::H,
+			early_classmark_sending_control: super::LhFlag::L,
+			scheduling_where: None,
+			gprs_indicator: Some(super::rr::GprsIndicator {
+				ra_colour: 3_u8,
+				si13_position: true,
+			}),
+			early_classmark_sending_restriction_3g: super::LhFlag::L,
+			si2quater_position: None,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x8a, 0x5f, 0x63, 0xab];
+		super::rr::si3_rest_octets::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "present_encodes: bits::serialized");
+		assert_eq!(super::rr::si3_rest_octets::size_of(&value).div_ceil(8), 4, "present_encodes: bits::serialized");
+	}
+	assert_eq!(Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), "present_encodes");
+}
+
+#[test]
 fn synthetic() {
 	{
 		let value = super::SyntheticValue {
@@ -14,8 +161,8 @@ fn synthetic() {
 			deltas: vec![-16_i8, 15_i8, -1_i8],
 			flag: true,
 		};
-		let expected: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
 		let mut output = Output::new();
+		let expected: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
 		super::synthetic::serialize(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "value: bits::serialized");
 		assert_eq!(super::synthetic::size_of(&value).div_ceil(8), 7, "value: bits::serialized");
@@ -23,19 +170,19 @@ fn synthetic() {
 	{
 		let bytes: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
 		let mut input = Input::new(&bytes);
-		assert_eq!(
-			super::synthetic::deserialize(&mut input).unwrap(),
-			super::SyntheticValue {
-				kind: super::SyntheticValueKind::Large(2748_u16),
-				header: (),
-				n: 2_u8,
-				items: vec![3_u8, 15_u8],
-				reserved: (),
-				deltas: vec![-16_i8, 15_i8, -1_i8],
-				flag: true,
-			},
-			"value: bits::deserialized",
-		);
+		let value = super::synthetic::deserialize(&mut input).unwrap();
+		assert!((input.remaining() == 0
+			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
+		, "value: bits::deserialized");
+		assert_eq!(value, super::SyntheticValue {
+			kind: super::SyntheticValueKind::Large(2748_u16),
+			header: (),
+			n: 2_u8,
+			items: vec![3_u8, 15_u8],
+			reserved: (),
+			deltas: vec![-16_i8, 15_i8, -1_i8],
+			flag: true,
+		}, "value: bits::deserialized");
 	}
 	assert_eq!(super::SyntheticValue {
 		kind: super::SyntheticValueKind::Large(2748_u16),
@@ -55,8 +202,62 @@ fn synthetic() {
 		flag: true,
 	}, "value");
 	{
+		let value = super::SyntheticValue {
+			kind: super::SyntheticValueKind::Large(2748_u16),
+			header: (),
+			n: 2_u8,
+			items: vec![3_u8, 15_u8],
+			reserved: (),
+			deltas: vec![-16_i8, 15_i8, -1_i8],
+			flag: true,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
+		super::synthetic::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bits::serialized");
+		assert_eq!(super::synthetic::size_of(&value).div_ceil(8), 7, "encodes: bits::serialized");
+	}
+	assert_eq!(Vec::<u8>::from([0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab]), Vec::<u8>::from([0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab]), "encodes");
+	{
+		let bytes: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
+		let mut input = Input::new(&bytes);
+		let value = super::synthetic::deserialize(&mut input).unwrap();
+		assert!((input.remaining() == 0
+			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
+		, "decodes: bits::deserialized");
+		assert_eq!(value, super::SyntheticValue {
+			kind: super::SyntheticValueKind::Large(2748_u16),
+			header: (),
+			n: 2_u8,
+			items: vec![3_u8, 15_u8],
+			reserved: (),
+			deltas: vec![-16_i8, 15_i8, -1_i8],
+			flag: true,
+		}, "decodes: bits::deserialized");
+	}
+	assert_eq!(super::SyntheticValue {
+		kind: super::SyntheticValueKind::Large(2748_u16),
+		header: (),
+		n: 2_u8,
+		items: vec![3_u8, 15_u8],
+		reserved: (),
+		deltas: vec![-16_i8, 15_i8, -1_i8],
+		flag: true,
+	}, super::SyntheticValue {
+		kind: super::SyntheticValueKind::Large(2748_u16),
+		header: (),
+		n: 2_u8,
+		items: vec![3_u8, 15_u8],
+		reserved: (),
+		deltas: vec![-16_i8, 15_i8, -1_i8],
+		flag: true,
+	}, "decodes");
+	{
 		let bytes: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		assert!(super::synthetic::deserialize(&mut input).is_err(), "leftover: bits::deserialized");
+		let accepted = super::synthetic::deserialize(&mut input).is_ok() && (input.remaining() == 0
+			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
+		;
+		assert!(!accepted, "leftover: bits::deserialized");
 	}
 }

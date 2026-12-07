@@ -375,3 +375,42 @@ fn library_functions_are_imported() {
 		"{e}"
 	);
 }
+
+#[test]
+fn tests_of_imported_files_follow_renamed_items() {
+	let program = program(&[
+		(
+			"root.pds",
+			r#"import("specializer:bytes", u8, serialized, deserialized);
+			import("specializer:protodef", container);
+			import("./nested.pds", Holder);
+			def(Foo) => container { field(a) => u8; };
+			test(shared) { equals(foo, Foo(deserialized(b"\x01")), Foo(a: 1)); };"#,
+		),
+		(
+			"nested.pds",
+			r#"import("specializer:bytes", u8, serialized, deserialized);
+			import("specializer:protodef", container);
+			def(Foo) => container { field(b) => u8; field(c) => u8; };
+			def(Holder) => container { field(foo) => Foo; };
+			test(shared) { equals(foo, Foo(deserialized(b"\x02\x03")), Foo(b: 2, c: 3)); };"#,
+		),
+	])
+	.unwrap();
+	let reg = pds2::registry();
+	let types = mir::from_hir(&program.ns, &reg).unwrap();
+	pds2_core::definition::check(&types, &program.definitions, &reg).unwrap();
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &program.definitions)
+		.unwrap();
+	let tests = &out[&PathBuf::from("tests.rs")];
+	assert!(
+		tests.contains("fn shared()") && tests.contains("fn shared_2()"),
+		"{tests}"
+	);
+	assert!(
+		tests.contains("super::foo::deserialize")
+			&& tests.contains("super::foo_nested::deserialize"),
+		"{tests}"
+	);
+}

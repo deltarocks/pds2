@@ -18,8 +18,8 @@ fn frame() {
 			},
 			trailer: 51966_u16,
 		};
-		let expected: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 		let mut output = Output::new();
+		let expected: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 		super::frame::serialize(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "frame: bytes::serialized");
 		assert_eq!(super::frame::size_of(&value), 10, "frame: bytes::serialized");
@@ -27,23 +27,21 @@ fn frame() {
 	{
 		let bytes: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 		let mut input = Input::new(&bytes);
-		assert_eq!(
-			super::frame::deserialize(&mut input).unwrap(),
-			super::Frame {
-				kind: 7_u8,
-				rest: super::RestOctetsValue {
-					present: Some(5_u8),
-					word: 48879_u16,
-					tail: true,
-				},
-				packed: super::FramePackedValue {
-					a: 5_u8,
-					b: 4660_u16,
-				},
-				trailer: 51966_u16,
+		let value = super::frame::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "frame: bytes::deserialized");
+		assert_eq!(value, super::Frame {
+			kind: 7_u8,
+			rest: super::RestOctetsValue {
+				present: Some(5_u8),
+				word: 48879_u16,
+				tail: true,
 			},
-			"frame: bytes::deserialized",
-		);
+			packed: super::FramePackedValue {
+				a: 5_u8,
+				b: 4660_u16,
+			},
+			trailer: 51966_u16,
+		}, "frame: bytes::deserialized");
 	}
 	assert_eq!(super::Frame {
 		kind: 7_u8,
@@ -84,8 +82,8 @@ fn frame() {
 			},
 			trailer: 51966_u16,
 		};
-		let expected: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 		let mut output = Output::new();
+		let expected: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 		super::frame::serialize(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
 		assert_eq!(super::frame::size_of(&value), 10, "encodes: bytes::serialized");

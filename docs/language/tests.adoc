@@ -37,8 +37,18 @@ ERROR (data: [7, 8]) is not (data: [7, 8, 0])
 Generated tests use the values pds2 computed: every `serialized(...)` and
 `deserialized(...)` in a check is written as its compile-time result, and the
 test also runs the generated `serialize`, `deserialize` and `size_of` on the same
-value and bytes and asserts they agree, or that the generated `deserialize` fails
-where a `rejects` expects it. TypeScript tests assert with `@std/assert`, which
+value and bytes and asserts they agree, or that the generated `serialize` or
+`deserialize` fails where the compile-time call fails. Like `deserialized`, a
+generated `deserialize` has to read all of its input; bit types may leave up to
+7 zero bits of padding. TypeScript tests assert with `@std/assert`, which
 the package running them depends on. A function without a runtime form, like
 `oid`, is checked at compile time only. Tests are generated without `--crates`
-and `--module`; bit types have no TypeScript runtime.
+and `--module`, in the order they are written; bit types have no TypeScript
+runtime.
+
+`test` is a custom definition of the `generic` specializer library. It lowers
+every value of its checks into a def of its own,
+`def(<test name n>) { deferred; } => quote(value: ...)`, so values are resolved
+like any def of the file, imports included. A `deferred;` def is never
+generated or evaluated: the compiler hands its `value` to the definition, which
+evaluates it when checking and generating tests.
