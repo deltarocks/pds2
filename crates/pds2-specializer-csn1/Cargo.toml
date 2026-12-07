@@ -11,5 +11,6 @@ genco.workspace = true
 pds-bits-runtime.workspace = true
 pds-bytes-runtime.workspace = true
 pds2-core.workspace = true
+pds2-specializer-bits.workspace = true
 pds2-specializer-bytes.workspace = true
 pds2-specializer-protodef.workspace = true

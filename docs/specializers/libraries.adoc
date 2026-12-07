@@ -9,7 +9,8 @@ and encoders into a `Registry` as one or more named libraries:
 | Crate | Provides
 
 | `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, and the `serialized`, `deserialized` functions
-| `pds2-specializer-csn1` | the bit `Encoder`, `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, its own `container` and `array` encoded as bits, and the `serialized_bits`, `deserialized_bits` functions
+| `pds2-specializer-bits` | the bit `Encoder` other libraries implement, and bit `serialized`, `deserialized` functions
+| `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
 | `pds2-specializer-generic` | `const`, `terminated`
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
@@ -56,9 +57,10 @@ of a prelude that the schema doesn't reach are left out.
 
 [cols="1,3"]
 |===
-| Module | Natives
+| Module | Natives and functions
 
-| `specializer:bytes` | `void`; big endian `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`; `varint` (`i32`) and `varlong` (`i64`) as LEB128
+| `specializer:bytes` | `void`; big endian `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`; `varint` (`i32`) and `varlong` (`i64`) as LEB128; the functions `serialized`, `deserialized`
+| `specializer:bits` | the functions `serialized`, `deserialized` for bits
 | `specializer:generic` | `const`, `terminated`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
 | `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`

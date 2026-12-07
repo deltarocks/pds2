@@ -8,6 +8,7 @@ use pds2_specializer_bytes::Encoding;
 
 const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
 const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time);
+import("specializer:bytes", serialized, deserialized);
 import("specializer:generic", const);"#;
 
 const DER: &str = "der.pds";

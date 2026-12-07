@@ -15,9 +15,11 @@ value: (
 ),
 ----
 
-`serialized` and `deserialized` are functions `pds2-specializer-bytes` registers, see xref:../language/expressions.adoc#functions[Functions]. Libraries for
-other wire formats register their own, like `serialized_bits` of the
-xref:csn1.adoc[CSN.1] library.
+`serialized` and `deserialized` are functions of the `bytes` library, imported
+with `import("specializer:bytes", serialized, deserialized)`, see
+xref:../language/expressions.adoc#functions[Functions]. Libraries for other wire
+formats register their own: `specializer:bits` has a `serialized` and
+`deserialized` of its own for xref:csn1.adoc[CSN.1] and other bit types.
 
 The compiler encodes each native with the encoder named by its `@encoding`
 attribute or, without one, by its `@specializer` name, both in the library of the

@@ -9,6 +9,7 @@ members = [
 	"crates/pds2-specializer-protodef",
 	"crates/pds2-specializer-minecraft-data",
 	"crates/pds2-specializer-protobuf",
+	"crates/pds2-specializer-bits",
 	"crates/pds2-specializer-csn1",
 	"crates/pds2-specializer-bifrostlink",
 	"crates/pds2-specializer-asn1",
@@ -33,6 +34,7 @@ pds2-cli = { path = "crates/pds2-cli", version = "0.2.2" }
 pds2-core = { path = "crates/pds2-core", version = "0.2.2" }
 pds2-specializer-asn1 = { path = "crates/pds2-specializer-asn1", version = "0.1.0" }
 pds2-specializer-bifrostlink = { path = "crates/pds2-specializer-bifrostlink", version = "0.1.4" }
+pds2-specializer-bits = { path = "crates/pds2-specializer-bits", version = "0.1.0" }
 pds2-specializer-bytes = { path = "crates/pds2-specializer-bytes", version = "0.1.4" }
 pds2-specializer-csn1 = { path = "crates/pds2-specializer-csn1", version = "0.1.4" }
 pds2-specializer-generic = { path = "crates/pds2-specializer-generic", version = "0.1.4" }

@@ -333,7 +333,8 @@ fn namespace_docs(block: &ast::Block) -> BTreeMap<String, String> {
 }
 
 const VALUE_DEF: &str = "__pds2_value";
-const VALUE_NATIVE: &str = "@specializer generic::const def_native(__pds2_const) { type(Value); argument(value) => Value; body; };";
+const VALUE_IMPORTS: &str = r#"import("specializer:generic", const as __pds2_const);
+import("specializer:bytes", deserialized as __pds2_deserialized);"#;
 
 fn root_block(loader: &FsLoader, root: &ModuleSpec) -> Result<ast::Block> {
 	let ModuleSpec::File(path) = root else {
@@ -362,7 +363,7 @@ fn compile_value(schema: Schema, value: &str, reg: &Registry) -> Result<(mir::Ty
 		),
 	};
 	let def = ast::parse(&format!(
-		"{VALUE_NATIVE} def({VALUE_DEF}) => __pds2_const(value: {value});"
+		"{VALUE_IMPORTS} def({VALUE_DEF}) => __pds2_const(value: {value});"
 	))
 	.map_err(|e| anyhow!("{e}"))?;
 	parsed.statements.extend(def.statements);
@@ -392,7 +393,11 @@ pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> 
 	};
 	let (types, value) = compile_value(schema, &value, reg)?;
 	let elab = Elaborator { types: &types, reg };
-	match elab.elaborate(mir::Expr::Call(ast::Ident::new("serialized"), vec![value]))? {
+	let serialized = mir::Callee {
+		library: Some(ast::Ident::new("bytes")),
+		name: ast::Ident::new("serialized"),
+	};
+	match elab.elaborate(mir::Expr::Call(serialized, vec![value]))? {
 		mir::Expr::Const(mir::Value::Bytes(bytes)) => Ok(bytes),
 		e => bail!("serialized(...) gave {e:?}, not bytes"),
 	}
@@ -400,7 +405,8 @@ pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> 
 
 pub fn decode(schema: Schema, ty: &str, bytes: &[u8], reg: &Registry) -> Result<String> {
 	let bytes = ast::format_value(&ast::Value::Bytes(bytes.to_vec()));
-	let (types, value) = compile_value(schema, &format!("{ty}(deserialized({bytes}))"), reg)?;
+	let (types, value) =
+		compile_value(schema, &format!("{ty}(__pds2_deserialized({bytes}))"), reg)?;
 	let elab = Elaborator { types: &types, reg };
 	Ok(format!(
 		"{}\n",

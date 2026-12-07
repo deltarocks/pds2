@@ -86,8 +86,6 @@ fn register_facets(reg: &mut Facets) {
 }
 
 pub fn register(reg: &mut Registry) {
-	reg.register_function("serialized_bits", wire::SerializedBits);
-	reg.register_function("deserialized_bits", wire::DeserializedBits);
 	let library = reg.library("csn1");
 	library.set_prelude(include_str!("../prelude.pds"));
 	register_facets(library);

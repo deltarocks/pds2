@@ -1,4 +1,4 @@
-import("specializer:bytes", u8, i8, u16, bool, void);
+import("specializer:bytes", u8, i8, u16, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes, double, message, enum);
 import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union);
 import("specializer:minecraft_data", registryEntryHolder, registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);

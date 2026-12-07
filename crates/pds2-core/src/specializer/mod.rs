@@ -617,6 +617,7 @@ pub struct Library {
 	facets: Facets,
 	prelude: Option<&'static str>,
 	helpers: BTreeMap<String, Vec<&'static str>>,
+	functions: BTreeMap<String, Box<dyn Function>>,
 }
 
 impl Library {
@@ -630,6 +631,19 @@ impl Library {
 			.entry(specializer.to_owned())
 			.or_default()
 			.extend(names);
+		self
+	}
+	pub fn register_function(
+		&mut self,
+		name: &str,
+		function: impl Function + 'static,
+	) -> &mut Self {
+		assert!(
+			self.functions
+				.insert(name.to_owned(), Box::new(function))
+				.is_none(),
+			"function {name:?} is registered twice"
+		);
 		self
 	}
 }
@@ -650,7 +664,6 @@ impl std::ops::DerefMut for Library {
 #[derive(Default)]
 pub struct Registry {
 	libraries: BTreeMap<String, Library>,
-	functions: HashMap<String, Box<dyn Function>>,
 	definitions: HashMap<String, Box<dyn Definition>>,
 }
 
@@ -686,14 +699,22 @@ impl Registry {
 	pub fn has_encoder_in(&self, library: Option<&str>, name: &str) -> bool {
 		self.facets(library).is_some_and(|f| f.has_encoder(name))
 	}
-	pub fn register_function(&mut self, name: &str, function: impl Function + 'static) {
-		insert(&mut self.functions, "function", name, Box::new(function));
-	}
-	pub fn function(&self, name: &str) -> Option<&dyn Function> {
-		if name == expr::CONCAT {
-			return Some(&expr::Concat);
+	pub fn function(&self, library: Option<&str>, name: &str) -> Option<&dyn Function> {
+		match library {
+			None => (name == expr::CONCAT).then_some(&expr::Concat as &dyn Function),
+			Some(library) => self
+				.libraries
+				.get(library)?
+				.functions
+				.get(name)
+				.map(|b| b.as_ref()),
 		}
-		self.functions.get(name).map(|b| b.as_ref())
+	}
+	pub fn functions_in(&self, library: &str) -> impl Iterator<Item = &str> {
+		self.libraries
+			.get(library)
+			.into_iter()
+			.flat_map(|l| l.functions.keys().map(String::as_str))
 	}
 	pub fn register_definition(&mut self, name: &str, definition: impl Definition + 'static) {
 		assert!(

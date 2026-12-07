@@ -6,6 +6,7 @@ use protobuf_descriptor::generated::google::protobuf::file_descriptor_set as fil
 use protobuf_descriptor::pds::{Input, Output};
 
 const DECL: &str = r#"
+	import("specializer:bytes", serialized, deserialized);
 	@scalar u8 @encoding bytes::be def_native(u8);
 	@scalar i8 @encoding bytes::be def_native(i8);
 	@scalar u16 @encoding bytes::le def_native(u16);

@@ -33,9 +33,9 @@ The arms of a `choice`, `optional` and `repeated` must differ before one of
 them ends.
 Concatenation is a `container`, `<x> * (val(n))` an `array(count: ../n)`: the
 `container` and `array` of `specializer:csn1` generate like protodef's and encode
-as bits at compile time. `serialized_bits(value)` and
-`deserialized_bits(bytes)` are the bit counterparts of `serialized` and
-`deserialized`.
+as bits at compile time. `specializer:bits` has the bit counterparts of
+`serialized` and `deserialized`; a schema using both renames one pair, as in
+`import("specializer:bits", serialized as serialized_bits)`.
 
 [source,pds]
 ----

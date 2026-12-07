@@ -1,4 +1,4 @@
-import("specializer:bytes", u8, u16);
+import("specializer:bytes", u8, u16, serialized, deserialized);
 import("specializer:protobuf", bytes);
 import("specializer:protodef", container);
 import("specializer:csn1", container as bits_container, uint8, flag, optional, padded_to, bits, bits_to, octets);

@@ -297,9 +297,11 @@ fn read(
 		}
 		(ModuleSpec::File(_), None) => expander.file(spec, &mut imports)?,
 		(ModuleSpec::Library(name), None) => {
-			let text = reg
-				.prelude(name)
-				.ok_or_else(|| anyhow!("no specializer library {name:?} is registered"))?;
+			ensure!(
+				reg.libraries().any(|l| l == name),
+				"no specializer library {name:?} is registered"
+			);
+			let text = reg.prelude(name).unwrap_or("");
 			let mut block = ast::parse(text).map_err(|e| anyhow!("{spec}: {e}"))?;
 			expander.stack.push(spec.clone());
 			expander

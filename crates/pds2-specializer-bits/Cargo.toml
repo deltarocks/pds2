@@ -1,0 +1,11 @@
+[package]
+name = "pds2-specializer-bits"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "PDS2 bit encoding: the bit Encoder and serialized/deserialized for bits"
+
+[dependencies]
+anyhow.workspace = true
+pds-bits-runtime.workspace = true
+pds2-core.workspace = true
