@@ -7,7 +7,7 @@ use crate::{
 use anyhow::Result;
 use std::collections::HashMap;
 
-use super::{Definition, Expr, Field, NativeType, Type, TypeKind, TypeMap, Value};
+use super::{Callee, Definition, Expr, Field, NativeType, Type, TypeKind, TypeMap, Value};
 
 impl Type {
 	fn from_hir(kind: &hir::TypeKind) -> Self {
@@ -177,9 +177,13 @@ impl Expr {
 					.collect(),
 			),
 			hir::Expr::List(items) => Expr::List(items.iter().map(Expr::from_hir).collect()),
-			hir::Expr::Call(f, args) => {
-				Expr::Call(f.item.clone(), args.iter().map(Expr::from_hir).collect())
-			}
+			hir::Expr::Call(f, args) => Expr::Call(
+				Callee {
+					library: f.path.first().cloned(),
+					name: f.item.clone(),
+				},
+				args.iter().map(Expr::from_hir).collect(),
+			),
 			hir::Expr::Cast(e, t) => {
 				Expr::Cast(Box::new(Expr::from_hir(e)), Type::from_hir(t).target)
 			}

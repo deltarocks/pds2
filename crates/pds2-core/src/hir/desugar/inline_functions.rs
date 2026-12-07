@@ -86,8 +86,11 @@ impl Inliner<'_> {
 	}
 
 	fn registered(&self, path: &Path) -> bool {
-		path.simple_name()
-			.is_some_and(|n| self.reg.function(n.as_str()).is_some())
+		!path.absolute
+			&& self
+				.reg
+				.function(path.path.first().map(Ident::as_str), path.item.as_str())
+				.is_some()
 	}
 
 	fn absolutize(&self, ty: &mut TypeKind, scope: &Scope) -> Result<()> {

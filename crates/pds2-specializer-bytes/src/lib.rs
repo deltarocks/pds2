@@ -202,9 +202,10 @@ fn register_facets(reg: &mut Facets) {
 }
 
 pub fn register(reg: &mut Registry) {
-	reg.register_function("serialized", Serialized);
-	reg.register_function("deserialized", Deserialized);
 	let library = reg.library("bytes");
-	library.set_prelude(include_str!("../prelude.pds"));
+	library
+		.set_prelude(include_str!("../prelude.pds"))
+		.register_function("serialized", Serialized)
+		.register_function("deserialized", Deserialized);
 	register_facets(library);
 }

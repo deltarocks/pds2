@@ -6,6 +6,7 @@ use pds2_specializer_protodef::UpgradeRegistry;
 pub fn registry() -> Registry {
 	let mut reg = Registry::default();
 	pds2_specializer_bytes::register(&mut reg);
+	pds2_specializer_bits::register(&mut reg);
 	pds2_specializer_generic::register(&mut reg);
 	pds2_specializer_protodef::register(&mut reg);
 	pds2_specializer_minecraft_data::register(&mut reg);

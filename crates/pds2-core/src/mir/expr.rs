@@ -12,12 +12,27 @@ pub enum Expr {
 	Const(Value),
 	Record(Vec<(Ident, Expr)>),
 	List(Vec<Expr>),
-	Call(Ident, Vec<Expr>),
+	Call(Callee, Vec<Expr>),
 	Construct(TypeId, Construction),
 	Cast(Box<Expr>, TypeId),
 	Typed(Box<Expr>, TypeId),
 	Binary(BinOp, Box<Expr>, Box<Expr>),
 	Eq(Box<Expr>, Box<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Callee {
+	pub library: Option<Ident>,
+	pub name: Ident,
+}
+
+impl std::fmt::Display for Callee {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		if let Some(library) = &self.library {
+			write!(f, "{}::", library.as_str())?;
+		}
+		f.write_str(self.name.as_str())
+	}
 }
 
 #[derive(Debug, Clone)]

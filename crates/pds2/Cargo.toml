@@ -12,6 +12,7 @@ pds2-cli.workspace = true
 pds2-core.workspace = true
 pds2-specializer-asn1.workspace = true
 pds2-specializer-bifrostlink.workspace = true
+pds2-specializer-bits.workspace = true
 pds2-specializer-bytes.workspace = true
 pds2-specializer-csn1.workspace = true
 pds2-specializer-generic.workspace = true

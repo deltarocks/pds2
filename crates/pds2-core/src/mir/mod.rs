@@ -1,7 +1,7 @@
 pub mod domain;
 mod expr;
 mod from_hir;
-pub use expr::{Construction, Expr};
+pub use expr::{Callee, Construction, Expr};
 pub use from_hir::from_hir;
 use std::{cell::Cell, collections::BTreeMap, ops::Index};
 mod pass;

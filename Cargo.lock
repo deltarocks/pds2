@@ -431,6 +431,7 @@ dependencies = [
  "pds2-core",
  "pds2-specializer-asn1",
  "pds2-specializer-bifrostlink",
+ "pds2-specializer-bits",
  "pds2-specializer-bytes",
  "pds2-specializer-csn1",
  "pds2-specializer-generic",
@@ -492,6 +493,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pds2-specializer-bits"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pds-bits-runtime",
+ "pds2-core",
+]
+
+[[package]]
 name = "pds2-specializer-bytes"
 version = "0.1.4"
 dependencies = [
@@ -509,6 +519,7 @@ dependencies = [
  "pds-bits-runtime",
  "pds-bytes-runtime",
  "pds2-core",
+ "pds2-specializer-bits",
  "pds2-specializer-bytes",
  "pds2-specializer-protodef",
 ]

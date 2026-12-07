@@ -290,7 +290,6 @@ pub fn parse_ast(ast: Block, reg: &Registry) -> Result<Namespace> {
 
 pub fn desugar(ns: &mut Namespace, reg: &Registry) -> Result<()> {
 	super::desugar::inline_functions(ns, reg).context("inlining functions")?;
-	super::desugar::resolve_calls(ns, reg).context("resolving calls")?;
 	let id = IdGenerator::new();
 	super::desugar::give_all_types_ids(id.clone(), ns, reg)?;
 	let mut names = super::Names::new(ns);

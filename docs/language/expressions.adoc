@@ -107,16 +107,22 @@ root::envoy::config::cluster::v3::Cluster(
 [#functions]
 == Functions
 
-A call `name(value)` whose `name` is a function a specializer library registered
-is evaluated at compile time instead of being read as a cast. Functions shadow
-types of the same name. A function either computes its value from its arguments
-alone, like `serialized`, or needs the type its position expects, like
-`deserialized`; the latter is an untyped literal until it gets one.
+Specializer libraries register functions next to their natives, and a schema
+imports them the same way. A call `name(value)` to an imported function is
+evaluated at compile time instead of being read as a cast. A function either
+computes its value from its arguments alone, like `serialized`, or needs the
+type its position expects, like `deserialized`; the latter is an untyped literal
+until it gets one.
 
-[source,rust]
+[source,pds]
 ----
-reg.register_function("serialized", pds2_specializer_bytes::Serialized);
+import("specializer:bytes", serialized, deserialized);
+import("specializer:bits", serialized as serialized_bits);
 ----
+
+A library registers them with
+`reg.library("bytes").register_function("serialized", Serialized)`. `..` is
+built in and needs no import.
 
 == User functions
 
@@ -146,5 +152,4 @@ The body sees only its parameters, not fields, and the names in it resolve in
 the namespace of the function, not of the call. A function may call other
 functions, but not itself, directly or through others. Calls resolve like type
 names, from the innermost namespace out; a function and an item can't share a
-name in one namespace. A function shadows a registered function of the same
-name.
+name in one namespace.

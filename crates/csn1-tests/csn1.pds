@@ -1,5 +1,6 @@
 import("specializer:csn1", container, array, flag, uint8, uint16, int8, optional, repeated, choice, fixed, spare, padded, padded_to);
 import("specializer:generic", const);
+import("specializer:bits", serialized, deserialized);
 
 def(bit) => flag(size: 1);
 
@@ -51,7 +52,7 @@ def(Synthetic) => padded => container {
 	field(flag) => bit;
 };
 
-def(si3_fixture) => const(value: rr::Si3RestOctets(deserialized_bits(
+def(si3_fixture) => const(value: rr::Si3RestOctets(deserialized(
 	'b1 // selection_parameter: H, present
 	.. (
 		'b0 // cbq: 0
@@ -83,7 +84,7 @@ def(synthetic_fixture) => const(value: Synthetic((
 	flag: true,
 )));
 
-def(synthetic_roundtrip) => const(value: Synthetic(deserialized_bits(serialized_bits(Synthetic((
+def(synthetic_roundtrip) => const(value: Synthetic(deserialized(serialized(Synthetic((
 	kind: (large: 0xabc),
 	header: (),
 	n: 2,

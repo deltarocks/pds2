@@ -26,6 +26,7 @@ enum Kind {
 	Overloads,
 	Namespace,
 	Function,
+	Registered,
 }
 
 impl Kind {
@@ -35,13 +36,14 @@ impl Kind {
 			Kind::Overloads => "overloaded native",
 			Kind::Namespace => "namespace",
 			Kind::Function => "fn",
+			Kind::Registered => "function",
 		}
 	}
 	fn is_type(self) -> bool {
 		matches!(self, Kind::Type | Kind::Opaque | Kind::Overloads)
 	}
 	fn is_callable(self) -> bool {
-		self.is_type() || self == Kind::Function
+		self.is_type() || matches!(self, Kind::Function | Kind::Registered)
 	}
 }
 
@@ -92,6 +94,21 @@ fn segments(path: &Path) -> Vec<Ident> {
 		.cloned()
 		.chain([path.item.clone()])
 		.collect()
+}
+
+fn library_call(merged: &[Ident]) -> Path {
+	let [library, name] = merged else {
+		unreachable!("library functions merge to `library::name`");
+	};
+	Path {
+		absolute: false,
+		path: vec![library.clone()],
+		item: name.clone(),
+	}
+}
+
+fn builtin(path: &Path) -> bool {
+	!path.absolute && path.path.is_empty() && path.item.as_str() == crate::specializer::expr::CONCAT
 }
 
 fn absolute(segments: &[Ident]) -> Path {
@@ -343,9 +360,28 @@ impl Linker<'_> {
 			.is_some_and(|n| scope.generics.contains(&n))
 	}
 
-	fn registered(&self, path: &Path) -> bool {
-		path.simple_name()
-			.is_some_and(|n| self.reg.function(n.as_str()).is_some())
+	fn exporters(&self, path: &Path) -> Vec<String> {
+		let Some(name) = path.simple_name() else {
+			return Vec::new();
+		};
+		self.reg
+			.libraries()
+			.filter(|l| self.reg.function(Some(l), name.as_str()).is_some())
+			.map(|l| format!("specializer:{l}"))
+			.collect()
+	}
+
+	fn exported(&self, path: &Path) -> bool {
+		!self.exporters(path).is_empty()
+	}
+
+	fn uncallable(&self, path: &Path, args: usize) -> String {
+		let libraries = self.exporters(path);
+		let hint = match libraries.as_slice() {
+			[] => String::new(),
+			l => format!(", import it from {}", l.join(" or ")),
+		};
+		format!("`{path:?}(...)` with {args} values is not a declared or imported function{hint}")
 	}
 
 	fn type_path(&self, path: &mut Path, scope: &Scope) -> Result<()> {
@@ -438,11 +474,9 @@ impl Linker<'_> {
 				}
 				match self.lookup(scope.module, scope.current, path, Kind::is_callable) {
 					Some((merged, Kind::Function)) => *path = absolute(&merged),
-					_ if self.registered(path) => {}
-					_ => bail!(
-						"`{path:?}(...)` with {} values is not a declared or registered function",
-						args.len()
-					),
+					Some((merged, Kind::Registered)) => *path = library_call(&merged),
+					_ if builtin(path) => {}
+					_ => bail!(self.uncallable(path, args.len())),
 				}
 			}
 			Expr::Cast(operand, ty) => {
@@ -455,8 +489,12 @@ impl Linker<'_> {
 				}
 				match self.lookup(scope.module, scope.current, path, Kind::is_callable) {
 					Some((merged, Kind::Function)) => *path = absolute(&merged),
-					_ if self.registered(path) => {}
+					Some((merged, Kind::Registered)) => {
+						let operand = std::mem::replace(operand.as_mut(), Expr::List(vec![]));
+						*e = Expr::Call(library_call(&merged), vec![operand]);
+					}
 					Some((merged, _)) => *path = absolute(&merged),
+					None if self.exported(path) => bail!(self.uncallable(path, 1)),
 					None if scope.hygienic => bail!("{path:?} is not a type or function"),
 					None => bail!("path not found: {path:?}"),
 				}
@@ -839,6 +877,26 @@ pub fn link(
 		renamed: vec![Vec::new(); count],
 		reg,
 	};
+	for (i, m) in modules.iter().enumerate() {
+		let ModuleSpec::Library(library) = &m.spec else {
+			continue;
+		};
+		for name in reg.functions_in(library) {
+			let name = vec![Ident::new(name)];
+			if linker.decls[i]
+				.insert(name.clone(), Kind::Registered)
+				.is_some()
+			{
+				bail!(
+					"{} declares {} and registers it as a function",
+					m.spec,
+					show(&name)
+				);
+			}
+			let merged = vec![Ident::new(library), name[0].clone()];
+			linker.merged.insert((i, name), merged);
+		}
+	}
 	for (i, m) in modules.iter().enumerate() {
 		linker
 			.bind(i, &m.imports)

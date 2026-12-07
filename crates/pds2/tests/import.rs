@@ -340,3 +340,38 @@ fn specializers_name_their_library() {
 	)])
 	.unwrap();
 }
+
+#[test]
+fn library_functions_are_imported() {
+	let types = compile(&[
+		(
+			"lib.pds",
+			r#"import("specializer:bytes", serialized as encode);
+			fn(packed, x) => encode(x);"#,
+		),
+		(
+			"root.pds",
+			r#"import("specializer:bytes", u8);
+			import("specializer:protobuf", bytes);
+			import("specializer:generic", const);
+			import("specializer:bits", serialized as serialized_bits);
+			import("./lib.pds", packed);
+			def(one) => const(value: bytes(packed(u8(1))));"#,
+		),
+	])
+	.unwrap();
+	let TypeKind::Native(one) = &named(&types, "one").kind else {
+		panic!("one is a native");
+	};
+	let value = format!("{:?}", one.ref_args);
+	assert!(value.contains("Literal(Bytes([1]))"), "{value}");
+	let e = err(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8); import("specializer:generic", const);
+		def(one) => const(value: serialized(u8(1)));"#,
+	)]);
+	assert!(
+		e.contains("`serialized(...)` with 1 values is not a declared or imported function, import it from specializer:bits or specializer:bytes"),
+		"{e}"
+	);
+}

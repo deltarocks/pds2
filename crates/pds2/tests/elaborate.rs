@@ -3,6 +3,7 @@ use anyhow::{Result, anyhow};
 use pds2_core::mir::{self, Expr, TypeKind, TypeMap, Value};
 
 const DECL: &str = r#"
+	import("specializer:bytes", serialized, deserialized);
 	@scalar u8 def_native(u8);
 	@scalar u16 def_native(u16);
 	@specializer protodef::array
@@ -235,10 +236,7 @@ fn bad_functions_are_rejected() {
 	let err = fn_error("fn(u8, n) => n;", body);
 	assert!(err.contains("both as a function and an item"), "{err}");
 	let err = fn_error("", "field(c) => array(count: nope(1, 2)) => u8;");
-	assert!(
-		err.contains("not a declared or registered function"),
-		"{err}"
-	);
+	assert!(err.contains("not a declared or imported function"), "{err}");
 }
 
 #[test]

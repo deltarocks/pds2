@@ -182,10 +182,13 @@ impl Elaborator<'_> {
 		Some((n, model))
 	}
 
-	pub fn function(&self, name: &Ident) -> Result<&dyn Function> {
+	pub fn function(&self, callee: &mir::Callee) -> Result<&dyn Function> {
 		self.reg
-			.function(name.as_str())
-			.ok_or_else(|| anyhow!("no function {name:?} is registered"))
+			.function(
+				callee.library.as_ref().map(Ident::as_str),
+				callee.name.as_str(),
+			)
+			.ok_or_else(|| anyhow!("no function `{callee}` is registered"))
 	}
 
 	pub fn build(&self, ty: TypeId, value: &Expr) -> Result<Expr> {
@@ -193,7 +196,7 @@ impl Elaborator<'_> {
 			let e = self
 				.function(f)?
 				.call(self, Some(ty), args)?
-				.ok_or_else(|| anyhow!("{f:?}(...) can't be built as {}", self.name(ty)))?;
+				.ok_or_else(|| anyhow!("{f}(...) can't be built as {}", self.name(ty)))?;
 			return self.typed(e, ty);
 		}
 		let id = self.resolve(ty);
@@ -461,7 +464,7 @@ impl Elaborator<'_> {
 			Expr::Typed(e, ty) => self.coerce(*e, ty)?,
 			Expr::Call(f, args) => match self.function(&f)?.call(self, None, &args)? {
 				Some(e) => e,
-				None => bail!("{f:?}(...) needs a type, write it as `Type(...)`"),
+				None => bail!("{f}(...) needs a type, write it as `Type(...)`"),
 			},
 			e if e.is_untyped_literal() => {
 				bail!("{} needs a type, write it as `Type(...)`", describe(&e))
