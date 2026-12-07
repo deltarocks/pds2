@@ -155,6 +155,8 @@ pub fn value_eq(a: &Value, b: &Value) -> bool {
 	}
 	match (a, b) {
 		(Value::Bool(a), Value::Bool(b)) => a == b,
+		(Value::Float(a), Value::Float(b)) => a == b,
+		(Value::Unsigned(a), Value::Unsigned(b)) => a == b,
 		(Value::String(a), Value::String(b)) => a == b,
 		(Value::UnionDescriminator(a), Value::UnionDescriminator(b)) => {
 			sanitize(a.as_str()) == sanitize(b.as_str())
