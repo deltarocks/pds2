@@ -465,14 +465,17 @@ impl<'a> DefinitionRustCtx<'a> {
 	}
 }
 
+type ExtraFiles = Vec<(Dir, crate::definition::ExtraFile, Tokens)>;
+
 fn definition_extras(
 	meta: &RustMeta,
 	reg: &Registry,
 	definitions: &[crate::definition::DefinitionUse],
-) -> Result<BTreeMap<Dir, Vec<Tokens>>> {
+) -> Result<(BTreeMap<Dir, Vec<Tokens>>, ExtraFiles)> {
 	let mut out: BTreeMap<Dir, Vec<Tokens>> = BTreeMap::new();
+	let mut files = Vec::new();
 	if definitions.is_empty() {
-		return Ok(out);
+		return Ok((out, files));
 	}
 	let ctx = DefinitionRustCtx::new(meta.clone());
 	for (name, uses) in crate::definition::group(definitions) {
@@ -484,10 +487,13 @@ fn definition_extras(
 			.with_context(|| format!("generating `{name}` definitions"))?;
 		for extra in extras {
 			let dir = ctx.namespace_dir(&extra.namespace)?;
-			out.entry(dir).or_default().push(extra.tokens);
+			match extra.file {
+				Some(file) => files.push((dir, file, extra.tokens)),
+				None => out.entry(dir).or_default().push(extra.tokens),
+			}
 		}
 	}
-	Ok(out)
+	Ok((out, files))
 }
 
 impl Names<Rust> for RustMeta<'_> {
@@ -903,7 +909,7 @@ pub fn generate(
 	definitions: &[crate::definition::DefinitionUse],
 ) -> Result<()> {
 	let meta = RustMeta::new(input, reg, split)?;
-	let mut extras = definition_extras(&meta, reg, definitions)?;
+	let (mut extras, files) = definition_extras(&meta, reg, definitions)?;
 	let ids: Vec<TypeId> = input.0.keys().copied().collect();
 	let plan = view
 		.map(|namespace| view_plan(&meta, input, reg, namespace))
@@ -928,27 +934,26 @@ pub fn generate(
 			));
 		}
 	}
-	let tests = match &meta.layout {
-		None => test_file(&meta, input, reg)?,
-		Some(_) => None,
-	};
-	if tests.is_some() {
-		more.entry((None, vec![])).or_default().mods.push((
-			"tests".to_owned(),
-			quote!(
-				#[cfg(test)]
-				mod tests;
-			),
-		));
+	for (dir, file, _) in &files {
+		more.entry(dir.clone())
+			.or_default()
+			.mods
+			.push((file.name.clone(), file.declaration.clone()));
 	}
 	emit(&meta, input, reg, &ids, "", &mut extras, more, output)?;
-	if let Some(tests) = tests {
-		let file = std::path::PathBuf::from("tests.rs");
+	for ((krate, path), file, tokens) in files {
+		let stems: Vec<&str> = path
+			.iter()
+			.map(|m| m.stem.as_str())
+			.chain([file.name.as_str()])
+			.collect();
+		let name = meta.dir_file(krate, &format!("{}.rs", stems.join("/")));
 		ensure!(
-			!output.contains_key(&file),
-			"tests.rs is taken by a module, rename the type that generates it"
+			!output.contains_key(&name),
+			"{} is taken by a module, rename the type that generates it",
+			name.display()
 		);
-		output.insert(file, super::render(&tests)?);
+		output.insert(name, super::render(&tokens)?);
 	}
 	if let Some((view_meta, view_ids, view_more)) = plan {
 		emit(
@@ -1452,24 +1457,35 @@ fn test_value(meta: &RustMeta, e: &Expr) -> Result<Tokens> {
 	})
 }
 
-fn test_file(meta: &RustMeta, input: &TypeMap, reg: &Registry) -> Result<Option<Tokens>> {
-	if input.1.is_empty() {
+pub(crate) fn test_module(
+	ctx: &DefinitionRustCtx,
+	tests: &[mir::test::Test],
+) -> Result<Option<crate::definition::ExtraModule>> {
+	if tests.is_empty() || ctx.meta.layout.is_some() {
 		return Ok(None);
 	}
-	let meta = meta.at(Loc {
+	let (input, reg) = (ctx.meta.types, ctx.meta.reg);
+	let meta = ctx.meta.at(Loc {
 		krate: None,
 		path: vec!["tests".to_owned()],
 	});
 	let elab = Elaborator::new(input, reg);
 	let lower_value = |e: &Expr| lower(&meta, e, false);
 	let mut fns = Vec::new();
-	for test in &input.1 {
-		let name = test
+	let mut names = BTreeSet::new();
+	for test in tests {
+		let base = test
 			.path
 			.iter()
 			.map(|s| naming::escape(&s.as_str().to_snake_case()))
 			.collect::<Vec<_>>()
 			.join("_");
+		let mut name = base.clone();
+		let mut n = 2;
+		while !names.insert(name.clone()) {
+			name = format!("{base}_{n}");
+			n += 1;
+		}
 		let mut body: Vec<Tokens> = Vec::new();
 		let mut seen = BTreeSet::new();
 		for outcome in mir::test::evaluate(input, reg, test)? {
@@ -1511,5 +1527,15 @@ fn test_file(meta: &RustMeta, input: &TypeMap, reg: &Registry) -> Result<Option<
 			}
 		});
 	}
-	Ok(Some(layout::paragraphs(fns)))
+	Ok(Some(crate::definition::ExtraModule {
+		namespace: vec![],
+		tokens: layout::paragraphs(fns),
+		file: Some(crate::definition::ExtraFile {
+			name: "tests".to_owned(),
+			declaration: quote!(
+				#[cfg(test)]
+				mod tests;
+			),
+		}),
+	}))
 }

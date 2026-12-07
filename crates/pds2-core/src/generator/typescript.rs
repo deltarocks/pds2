@@ -600,14 +600,6 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		);
 	}
 
-	if let Some(tests) = test_file(&root, input, reg)? {
-		let file = std::path::PathBuf::from("tests.test.ts");
-		if output.contains_key(&file) {
-			bail!("tests.test.ts is taken by a module, rename the type that generates it");
-		}
-		output.insert(file, super::render(&tests)?);
-	}
-
 	for (path, children) in root.modules.dirs(input.0.keys().copied()) {
 		let exports = children.iter().map(|(m, is_dir)| {
 			let file = if *is_dir {
@@ -645,15 +637,24 @@ fn test_value(meta: &TsMeta, e: &Expr) -> Result<Tokens> {
 	})
 }
 
-fn test_file(root: &TsMeta, input: &TypeMap, reg: &Registry) -> Result<Option<Tokens>> {
-	if input.1.is_empty() {
-		return Ok(None);
-	}
+pub(crate) fn test_file(
+	input: &TypeMap,
+	reg: &Registry,
+	tests: &[mir::test::Test],
+) -> Result<Tokens> {
+	let root = &TsMeta::new(input, reg)?;
 	let elab = Elaborator::new(input, reg);
 	let lower_value = |e: &Expr| lower(root, e, false);
 	let assert_equals = &quote!($(js::import("@std/assert", "assertEquals")));
-	let mut tests = Vec::new();
-	for test in &input.1 {
+	let mut fns = Vec::new();
+	let mut names = BTreeSet::new();
+	for test in tests {
+		let mut name = test.name();
+		let mut n = 2;
+		while !names.insert(name.clone()) {
+			name = format!("{} {n}", test.name());
+			n += 1;
+		}
 		let mut body: Vec<Tokens> = Vec::new();
 		let mut seen = BTreeSet::new();
 		for outcome in mir::test::evaluate(input, reg, test)? {
@@ -688,11 +689,11 @@ fn test_file(root: &TsMeta, input: &TypeMap, reg: &Registry) -> Result<Option<To
 				body.push(quote!($assert_equals($actual, $expected, $(quoted(label)));));
 			}
 		}
-		tests.push(quote! {
-			Deno.test($(quoted(test.name())), () => {
+		fns.push(quote! {
+			Deno.test($(quoted(&name)), () => {
 				$(for b in body join ($['\r']) => $b)
 			});
 		});
 	}
-	Ok(Some(layout::paragraphs(tests)))
+	Ok(layout::paragraphs(fns))
 }

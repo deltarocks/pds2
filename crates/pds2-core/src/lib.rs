@@ -8,14 +8,7 @@ pub mod lang;
 pub mod mir;
 pub mod module;
 pub mod specializer;
-
-pub fn prepare(
-	block: ast::Block,
-	reg: &specializer::Registry,
-) -> anyhow::Result<(ast::Block, Vec<definition::DefinitionUse>)> {
-	let block = dedup::deduplicate(block)?;
-	definition::lower(block, reg)
-}
+pub mod testing;
 
 #[macro_export]
 macro_rules! should_be_desugared {

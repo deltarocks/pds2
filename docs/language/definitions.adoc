@@ -58,6 +58,11 @@ are left out of the names of its instances, so `option => u8` through
 `def(option) { type(Value); names_target; } => protodef_option(Present: bool) => Value;`
 generates `u8_option`. Library preludes declare their aliases this way.
 
+A def with `deferred;` in its block is resolved like any other but neither
+evaluated nor generated: it uses a native taking `value`, and the compiler
+hands that value, as written, to the custom definition that emitted the def.
+`test` stores its values this way, see xref:tests.adoc[Tests].
+
 The declared type may be a type parameter. A use-site that doesn't bind it takes
 it from the argument's value when that value has a written type, i.e. contains
 a cast, so `terminated(end: u8(0))` is short for `terminated(End: u8, end: 0)`:
@@ -162,8 +167,9 @@ file name appended, `Foo` of `nested.pds` becoming `FooNested` (then
 `FooNested_2`, ...). A namespace and an item of the same path in two files, and
 a `def_native` without `@specializer` declared by two files, are errors: such a
 native is bound to runtime code by its name, so declare it once and import it.
-A file using a custom definition (`service`, `migrations`) can't have its items
-renamed.
+A file using a custom definition that keeps paths in its own data (`service`,
+`migrations`) can't have its items renamed. A definition that lists the paths
+it reads in `Lowered::paths`, like `test`, sees them renamed with their items.
 
 == Deduplicated packages
 

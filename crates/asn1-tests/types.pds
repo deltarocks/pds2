@@ -95,12 +95,6 @@ def(Kitchen) => sequence {
 	optional(trailer) => any;
 };
 
-const(record_fixture) => Record(deserialized(
-	'x3107 // SET, 7 octets
-	.. 'x800105 // [0] id: 5
-	.. 'x830201a0 // [3] flags: 'b1010000
-));
-
 fn(kitchen, pick) => Kitchen((
 	flag: true,
 	small: -2,
@@ -122,27 +116,6 @@ fn(kitchen, pick) => Kitchen((
 	trailer: b"\x05\x00",
 ));
 
-const(kitchen_fixture) => kitchen((nested: (nested: (text: "deep"))));
-
-const(kitchen_der) => octet_string(serialized(kitchen((nested: (nested: (text: "deep"))))));
-
-const(kitchen_roundtrip) => Kitchen(deserialized(serialized(Kitchen(
-	flag: false,
-	small: 127,
-	nothing: (),
-	printable: "",
-	bmp: "",
-	numeric: "",
-	teletex: b"",
-	when: "20250102030405Z",
-	relative: [1],
-	example: oid("2.25.340282366920938463463374607431768211455"),
-	app: b"",
-	private: -1,
-	records: [],
-	pick: (number: 0),
-))));
-
 def(Tree) => sequence {
 	field(leaf) => integer;
 	optional(child) => implicit(number: 0) => Tree;
@@ -157,4 +130,76 @@ def(ExportedIdentifier) {
 def(Identifiers) => sequence {
 	optional(plain) => implicit(number: 1) => UniqueIdentifier;
 	optional(exported) => implicit(number: 2) => ExportedIdentifier;
+};
+
+test(record) {
+	equals(
+		decodes,
+		Record(deserialized(
+			'x3107 // SET, 7 octets
+			.. 'x800105 // [0] id: 5
+			.. 'x830201a0 // [3] flags: 'b1010000
+		)),
+		Record(id: 5, color: green, flags: 'b1010000),
+	);
+};
+
+test(pick) {
+	equals(nested, Pick(deserialized(b"\xa1\x08\xa1\x06\x80\x04deep")), Pick(nested: (nested: (text: "deep"))));
+	equals(number, Pick(deserialized(b"\x02\x01\x07")), Pick(number: 7));
+	rejects(unknown_tag, Pick(deserialized(b"\x04\x00")));
+	rejects(trailing_in_explicit, Pick(deserialized(b"\xa1\x04\x80\x01x\x00")));
+};
+
+test(kitchen) {
+	val(wire) => include("kitchen.der", parser: "bytes");
+	equals(
+		decodes,
+		Kitchen(deserialized(wire)),
+		Kitchen((
+			flag: true,
+			small: -2,
+			nothing: (),
+			printable: "Hi",
+			bmp: "é",
+			numeric: "12 3",
+			teletex: b"\xe9",
+			when: "20250102030405.5Z",
+			relative: oid("8.128"),
+			example: oid("2.999.3"),
+			app: b"\x01",
+			private: 300,
+			records: [
+				(id: 1, color: green, flags: 'x00),
+				(id: 2, label: "two", color: blue, flags: 'b1),
+			],
+			pick: (nested: (nested: (text: "deep"))),
+			trailer: b"\x05\x00",
+		)),
+	);
+	roundtrips(
+		edges,
+		Kitchen(
+			flag: false,
+			small: 127,
+			nothing: (),
+			printable: "",
+			bmp: "",
+			numeric: "",
+			teletex: b"",
+			when: "20250102030405Z",
+			relative: [1],
+			example: oid("2.25.340282366920938463463374607431768211455"),
+			app: b"",
+			private: -1,
+			records: [],
+			pick: (number: 0),
+		),
+	);
+};
+
+test(identifiers) {
+	val(wire) => b"\x30\x08\x81\x02\x00\xff\x82\x02\x07\x80";
+	equals(decodes, Identifiers(deserialized(wire)), Identifiers(plain: 'xff, exported: 'b1));
+	equals(encodes, serialized(Identifiers(deserialized(wire))), wire);
 };

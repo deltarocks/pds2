@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::rust;
 
-use crate::ast::{Attributes, Block, Ident, Item, ParseValue, Value};
+use crate::ast::{Attributes, Block, Ident, Item, ParseValue, Path, Value};
 use crate::generator::GeneratorOutput;
 use crate::generator::rust::DefinitionRustCtx;
 use crate::mir;
@@ -16,7 +16,6 @@ pub const BUILTIN_STATEMENTS: &[&str] = &[
 	"include",
 	"import",
 	"const",
-	"test",
 	"def",
 	"def_native",
 	"fn",
@@ -33,12 +32,14 @@ pub struct LowerCtx<'a> {
 pub struct Lowered {
 	pub statements: Vec<crate::ast::Statement>,
 	pub data: Box<dyn Any>,
+	pub paths: Vec<Path>,
 }
 
 pub struct DefinitionUse {
 	pub definition: Ident,
 	pub namespace: Vec<Ident>,
 	pub data: Box<dyn Any>,
+	pub paths: Vec<Path>,
 }
 
 impl DefinitionUse {
@@ -52,6 +53,12 @@ impl DefinitionUse {
 pub struct ExtraModule {
 	pub namespace: Vec<Ident>,
 	pub tokens: rust::Tokens,
+	pub file: Option<ExtraFile>,
+}
+
+pub struct ExtraFile {
+	pub name: String,
+	pub declaration: rust::Tokens,
 }
 
 pub trait Definition {
@@ -62,6 +69,14 @@ pub trait Definition {
 		chain: Vec<Value>,
 		ctx: &LowerCtx,
 	) -> Result<Lowered>;
+	fn check(
+		&self,
+		_uses: &[&DefinitionUse],
+		_types: &mir::TypeMap,
+		_reg: &Registry,
+	) -> Result<()> {
+		Ok(())
+	}
 	fn generate_rust(
 		&self,
 		uses: &[&DefinitionUse],
@@ -71,27 +86,32 @@ pub trait Definition {
 		&self,
 		_uses: &[&DefinitionUse],
 		_types: &mir::TypeMap,
+		_reg: &Registry,
 		_output: &mut GeneratorOutput,
 	) -> Result<()> {
 		bail!("this definition has no TypeScript generator")
 	}
 }
 
-pub fn lower(mut block: Block, reg: &Registry) -> Result<(Block, Vec<DefinitionUse>)> {
+pub type Expand<'e> = dyn FnMut(&mut Block) -> Result<()> + 'e;
+
+pub fn lower(
+	mut block: Block,
+	reg: &Registry,
+	expand: &mut Expand,
+) -> Result<(Block, Vec<DefinitionUse>)> {
 	let mut uses = Vec::new();
-	if has_definitions(&block, reg) {
-		let root = block.clone();
-		lower_block(&mut block, reg, &root, &mut Vec::new(), &mut uses, 0)?;
-	} else {
-		lower_block(
-			&mut block,
-			reg,
-			&Block::default(),
-			&mut Vec::new(),
-			&mut uses,
-			0,
-		)?;
-	}
+	let root = match has_definitions(&block, reg) {
+		true => block.clone(),
+		false => Block::default(),
+	};
+	let mut cx = Lowering {
+		reg,
+		root: &root,
+		expand,
+		uses: &mut uses,
+	};
+	cx.block(&mut block, &mut Vec::new(), 0)?;
 	Ok((block, uses))
 }
 
@@ -106,86 +126,85 @@ fn has_definitions(block: &Block, reg: &Registry) -> bool {
 	})
 }
 
-fn lower_block(
-	block: &mut Block,
-	reg: &Registry,
-	root: &Block,
-	namespace: &mut Vec<Ident>,
-	uses: &mut Vec<DefinitionUse>,
-	depth: usize,
-) -> Result<()> {
-	ensure!(depth <= MAX_DEPTH, "definition expansion too deep");
-	for mut statement in std::mem::take(&mut block.statements) {
-		let Some(head) = statement.head().and_then(Item::head_name).map(Ident::new) else {
-			block.statements.push(statement);
-			continue;
-		};
-		match head.as_str() {
-			kind @ ("namespace" | "package") => {
-				if let Some(Value::Item(item)) = statement.items.first_mut() {
-					let name = item.args.positional().first().cloned().map(Ident::parse);
-					if let Some(Ok(name)) = name {
-						namespace.push(name.clone());
-						let lowered =
-							lower_block(&mut item.block, reg, root, namespace, uses, depth);
-						namespace.pop();
-						lowered.with_context(|| format!("{kind} {name:?}"))?;
-					}
-				}
+struct Lowering<'l, 'e> {
+	reg: &'l Registry,
+	root: &'l Block,
+	expand: &'l mut Expand<'e>,
+	uses: &'l mut Vec<DefinitionUse>,
+}
+
+impl Lowering<'_, '_> {
+	fn block(&mut self, block: &mut Block, namespace: &mut Vec<Ident>, depth: usize) -> Result<()> {
+		ensure!(depth <= MAX_DEPTH, "definition expansion too deep");
+		for mut statement in std::mem::take(&mut block.statements) {
+			let Some(head) = statement.head().and_then(Item::head_name).map(Ident::new) else {
 				block.statements.push(statement);
-			}
-			"include" => bail!("include is only expanded when the schema is loaded from a file"),
-			"import" => bail!(
-				"imports are resolved when the schema is loaded, before custom definitions are lowered"
-			),
-			"const" => bail!(
-				"`const` is expanded when the schema is loaded, before custom definitions are lowered, so a definition can't emit one"
-			),
-			"def" | "def_native" | "fn" | "test" => block.statements.push(statement),
-			name => {
-				let Some(definition) = reg.definition(name) else {
-					let mut known: Vec<&str> = reg.definition_names().collect();
-					known.sort_unstable();
-					let known = if known.is_empty() {
-						"none".to_owned()
-					} else {
-						known.join(", ")
+				continue;
+			};
+			match head.as_str() {
+				kind @ ("namespace" | "package") => {
+					if let Some(Value::Item(item)) = statement.items.first_mut() {
+						let name = item.args.positional().first().cloned().map(Ident::parse);
+						if let Some(Ok(name)) = name {
+							namespace.push(name.clone());
+							let lowered = self.block(&mut item.block, namespace, depth);
+							namespace.pop();
+							lowered.with_context(|| format!("{kind} {name:?}"))?;
+						}
+					}
+					block.statements.push(statement);
+				}
+				name if BUILTIN_STATEMENTS.contains(&name) => block.statements.push(statement),
+				name => {
+					let reg = self.reg;
+					let Some(definition) = reg.definition(name) else {
+						let mut known: Vec<&str> = reg.definition_names().collect();
+						known.sort_unstable();
+						let known = if known.is_empty() {
+							"none".to_owned()
+						} else {
+							known.join(", ")
+						};
+						bail!(
+							"unknown top level statement `{name}` (registered definitions: {known})"
+						);
 					};
-					bail!("unknown top level statement `{name}` (registered definitions: {known})");
-				};
-				let (attributes, item, chain) = statement.pop_item()?;
-				let label = match item.args.positional().first().and_then(Value::item) {
-					Some(arg) => format!("{name}({})", arg.name.item),
-					None => name.to_owned(),
-				};
-				let lowered = definition
-					.lower(
-						attributes,
-						item,
-						chain,
-						&LowerCtx {
-							namespace,
-							reg,
-							root,
-						},
-					)
-					.with_context(|| format!("in `{label}`"))?;
-				uses.push(DefinitionUse {
-					definition: head.clone(),
-					namespace: namespace.clone(),
-					data: lowered.data,
-				});
-				let mut inner = Block {
-					statements: lowered.statements,
-					..Default::default()
-				};
-				lower_block(&mut inner, reg, root, namespace, uses, depth + 1)
-					.with_context(|| format!("expanding `{label}`"))?;
-				block.statements.extend(inner.statements);
+					let (attributes, item, chain) = statement.pop_item()?;
+					let label = match item.args.positional().first().and_then(Value::item) {
+						Some(arg) => format!("{name}({})", arg.name.item),
+						None => name.to_owned(),
+					};
+					let lowered = definition
+						.lower(
+							attributes,
+							item,
+							chain,
+							&LowerCtx {
+								namespace,
+								reg,
+								root: self.root,
+							},
+						)
+						.with_context(|| format!("in `{label}`"))?;
+					self.uses.push(DefinitionUse {
+						definition: head.clone(),
+						namespace: namespace.clone(),
+						data: lowered.data,
+						paths: lowered.paths,
+					});
+					let mut inner = Block {
+						statements: lowered.statements,
+						..Default::default()
+					};
+					(self.expand)(&mut inner)
+						.and_then(|()| self.block(&mut inner, namespace, depth + 1))
+						.with_context(|| format!("expanding `{label}`"))?;
+					block.statements.extend(inner.statements);
+				}
 			}
 		}
+		Ok(())
 	}
-	Ok(())
 }
 
 pub fn group(uses: &[DefinitionUse]) -> BTreeMap<&str, Vec<&DefinitionUse>> {
@@ -194,6 +213,15 @@ pub fn group(uses: &[DefinitionUse]) -> BTreeMap<&str, Vec<&DefinitionUse>> {
 		out.entry(u.definition.as_str()).or_default().push(u);
 	}
 	out
+}
+
+pub fn check(types: &mir::TypeMap, uses: &[DefinitionUse], reg: &Registry) -> Result<()> {
+	for (name, uses) in group(uses) {
+		reg.definition(name)
+			.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
+			.check(&uses, types, reg)?;
+	}
+	Ok(())
 }
 
 pub fn generate_typescript(
@@ -205,7 +233,7 @@ pub fn generate_typescript(
 	for (name, uses) in group(uses) {
 		reg.definition(name)
 			.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
-			.generate_typescript(&uses, types, output)
+			.generate_typescript(&uses, types, reg, output)
 			.with_context(|| format!("generating `{name}` definitions"))?;
 	}
 	Ok(())
@@ -256,6 +284,7 @@ mod tests {
 			Ok(Lowered {
 				statements,
 				data: Box::new(name),
+				paths: Vec::new(),
 			})
 		}
 		fn generate_rust(
@@ -269,6 +298,7 @@ mod tests {
 					Ok(ExtraModule {
 						namespace: u.namespace.clone(),
 						tokens: quote!(pub const $(name.as_str().to_uppercase()): u8 = 1;),
+						file: None,
 					})
 				})
 				.collect()
@@ -289,6 +319,7 @@ mod tests {
 					std::iter::once(Value::Item(item)).chain(chain).collect(),
 				)],
 				data: Box::new(()),
+				paths: Vec::new(),
 			})
 		}
 		fn generate_rust(
@@ -312,7 +343,7 @@ mod tests {
 	fn lowers_inside_namespace() {
 		let reg = registry();
 		let block = ast::parse(&format!("{NATIVES} namespace(ns) {{ pair(x) => u8; }};")).unwrap();
-		let (lowered, uses) = super::lower(block, &reg).unwrap();
+		let (lowered, uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
 		assert_eq!(uses.len(), 1);
 		assert_eq!(uses[0].namespace, vec![Ident::new("ns")]);
 		assert_eq!(uses[0].data::<Ident>().unwrap(), &Ident::new("x"));
@@ -333,7 +364,10 @@ mod tests {
 	fn unknown_statement() {
 		let reg = registry();
 		let block = ast::parse("bogus(x);").unwrap();
-		let err = format!("{:#}", super::lower(block, &reg).err().unwrap());
+		let err = format!(
+			"{:#}",
+			super::lower(block, &reg, &mut |_| Ok(())).err().unwrap()
+		);
 		assert!(
 			err.contains("unknown top level statement `bogus` (registered definitions: pair)"),
 			"{err}"
@@ -351,7 +385,10 @@ mod tests {
 		let mut reg = Registry::default();
 		reg.register_definition("nest", Nest);
 		let block = ast::parse("nest(x);").unwrap();
-		let err = format!("{:#}", super::lower(block, &reg).err().unwrap());
+		let err = format!(
+			"{:#}",
+			super::lower(block, &reg, &mut |_| Ok(())).err().unwrap()
+		);
 		assert!(err.contains("definition expansion too deep"), "{err}");
 	}
 
@@ -359,7 +396,7 @@ mod tests {
 	fn extra_module_lands_in_namespace_mod() {
 		let reg = registry();
 		let block = ast::parse(&format!("{NATIVES} namespace(ns) {{ pair(x) => u8; }};")).unwrap();
-		let (lowered, uses) = super::lower(block, &reg).unwrap();
+		let (lowered, uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
 		let types = mir::from_hir(&hir::parse_ast(lowered, &reg).unwrap(), &reg).unwrap();
 		let mut out = Default::default();
 		crate::generator::rust::generate(&types, &mut out, &reg, None, None, &uses).unwrap();
@@ -371,7 +408,7 @@ mod tests {
 	fn extra_module_needs_types_in_namespace() {
 		let reg = registry();
 		let block = ast::parse(&format!("{NATIVES} pair(x) => u8;")).unwrap();
-		let (lowered, mut uses) = super::lower(block, &reg).unwrap();
+		let (lowered, mut uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
 		uses[0].namespace = vec![Ident::new("missing")];
 		let types = mir::from_hir(&hir::parse_ast(lowered, &reg).unwrap(), &reg).unwrap();
 		let mut out = Default::default();

@@ -3,7 +3,6 @@ use std::cell::RefCell;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 
 use crate::ast::{self, Ident};
-use crate::hir;
 use crate::specializer::eval::const_eq;
 use crate::specializer::expr::{Elaborator, Traced, describe, source};
 use crate::specializer::{Registry, Wire};
@@ -36,41 +35,6 @@ impl Test {
 			.map(Ident::as_str)
 			.collect::<Vec<_>>()
 			.join("::")
-	}
-}
-
-pub fn collect(ns: &hir::Namespace, path: &mut Vec<Ident>, out: &mut Vec<Test>) {
-	for (name, test) in &ns.tests {
-		let mut at = path.clone();
-		at.push(name.clone());
-		out.push(Test {
-			path: at,
-			checks: test
-				.checks
-				.iter()
-				.map(|c| Check {
-					label: c.label.clone(),
-					kind: match &c.kind {
-						hir::CheckKind::Equals(a, b) => {
-							CheckKind::Equals(Expr::from_hir(a), Expr::from_hir(b))
-						}
-						hir::CheckKind::Roundtrips(e) => CheckKind::Roundtrips(Expr::from_hir(e)),
-						hir::CheckKind::Rejects(e, m) => {
-							CheckKind::Rejects(Expr::from_hir(e), m.clone())
-						}
-					},
-				})
-				.collect(),
-		});
-	}
-	for (name, item) in &ns.items {
-		if let hir::NamespaceItem::Inner(inner) = item
-			&& !inner.overloads
-		{
-			path.push(name.clone());
-			collect(inner, path, out);
-			path.pop();
-		}
 	}
 }
 
@@ -205,11 +169,4 @@ pub fn evaluate(types: &TypeMap, reg: &Registry, test: &Test) -> Result<Vec<Outc
 			})
 		})
 		.collect()
-}
-
-pub fn check(types: &TypeMap, reg: &Registry) -> Result<()> {
-	for test in &types.1 {
-		evaluate(types, reg, test)?;
-	}
-	Ok(())
 }

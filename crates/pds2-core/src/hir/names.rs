@@ -153,7 +153,6 @@ fn namespace_at_mut<'n>(ns: &'n mut Namespace, path: &[Ident]) -> Result<&'n mut
 			items: BTreeMap::new(),
 			functions: BTreeMap::new(),
 			overloads: false,
-			tests: BTreeMap::new(),
 		})
 	});
 	match item {

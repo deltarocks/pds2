@@ -24,3 +24,40 @@ test(certificate) {
 	val(file) => include("x509.der", parser: "bytes");
 	equals(reencodes, serialized(x509::Certificate(deserialized(file))), file);
 };
+
+test(der_decodes) {
+	equals(boolean_ff, boolean(deserialized(b"\x01\x01\xff")), boolean(true));
+	rejects(integer_not_minimal, integer(deserialized(b"\x02\x02\x00\x01")));
+	equals(absent_parameters, x509::AlgorithmIdentifier(deserialized(b"\x30\x03\x06\x01\x2a")), x509::AlgorithmIdentifier(algorithm: oid("1.2")));
+	rejects(trailing_element, x509::AlgorithmIdentifier(deserialized(b"\x30\x07\x06\x01\x2a\x05\x00\x05\x00")));
+	equals(
+		critical,
+		x509::Extension(deserialized(b"\x30\x09\x06\x01\x2a\x01\x01\xff\x04\x01\x00")),
+		x509::Extension(extn_id: oid("1.2"), critical: true, extn_value: b"\x00"),
+	);
+	rejects(repeated_set_member, Record(deserialized(b"\x31\x0a\x80\x01\x05\x80\x01\x06\x83\x01\x00")));
+	equals(
+		sorted_set_of,
+		x509::RelativeDistinguishedName(deserialized(b"\x31\x0e\x30\x05\x06\x01\x2a\x05\x00\x30\x05\x06\x01\x2b\x05\x00")),
+		x509::RelativeDistinguishedName([
+			(attribute_type: oid("1.2"), attribute_value: b"\x05\x00"),
+			(attribute_type: oid("1.3"), attribute_value: b"\x05\x00"),
+		]),
+	);
+};
+
+test(invalid_values) {
+	rejects(printable_at_sign, serialized(printable_string("a@b")));
+	rejects(big_integer_padded, serialized(big_integer(b"\x00\x01")));
+	rejects(any_truncated, serialized(any(b"\x05\x01")));
+	rejects(int8_overflow, int8(deserialized(b"\x02\x02\x01\x00")));
+};
+
+test(set_tag_order) {
+	equals(tag_order, serialized(Record(flags: b"", color: red, label: "a", id: 1)), b"\x31\x0c\x80\x01\x01\x81\x01a\x82\x01\x00\x83\x01\x00");
+	equals(default_skipped, serialized(Record(flags: b"", color: green, label: "a", id: 1)), b"\x31\x09\x80\x01\x01\x81\x01a\x83\x01\x00");
+};
+
+test(kitchen_encoding) {
+	equals(encodes, serialized(kitchen((nested: (nested: (text: "deep"))))), include("kitchen.der", parser: "bytes"));
+};

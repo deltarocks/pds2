@@ -717,6 +717,9 @@ impl Registry {
 	pub fn asthir_in(&self, library: Option<&str>, name: &str) -> Option<&dyn AstHir> {
 		self.facets(library)?.asthir(name)
 	}
+	pub fn layout_in(&self, library: Option<&str>, name: &str) -> Option<&dyn NativeLayout> {
+		self.facets(library)?.layout(name)
+	}
 	pub fn encoder_in<E: ?Sized + 'static>(&self, library: Option<&str>, name: &str) -> Option<&E> {
 		self.facets(library)?.encoder::<E>(name)
 	}

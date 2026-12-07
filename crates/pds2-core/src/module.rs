@@ -160,6 +160,7 @@ pub struct Source {
 	pub user: bool,
 	pub block: Block,
 	pub imports: Vec<ImportDecl>,
+	pub definitions: Vec<DefinitionUse>,
 }
 
 fn head_named<'s>(statement: &'s ast::Statement, name: &str) -> Option<&'s Item> {
@@ -431,23 +432,22 @@ impl Expander<'_> {
 					statement.attributes.is_empty() && statement.items.len() == 1,
 					"import is a statement of its own"
 				);
-				imports.push(import_decl(item, spec)?);
-				continue;
-			}
-			if head_named(&statement, "test").is_some() {
-				for value in &mut statement.items {
-					if let Value::Item(item) = value {
-						for inner in &mut item.block.statements {
-							for value in &mut inner.items {
-								self.expression(value, spec)?;
-							}
-						}
-					}
+				let mut decl = import_decl(item, spec)?;
+				let target = decl.spec.clone();
+				decl.names.retain(|n| {
+					!imports.iter().filter(|i| i.spec == target).any(|i| {
+						i.names
+							.iter()
+							.any(|m| m.local == n.local && m.path == n.path)
+					})
+				});
+				if !decl.names.is_empty() {
+					imports.push(decl);
 				}
-				block.statements.push(statement);
 				continue;
 			}
 			for value in &mut statement.items {
+				self.expression(value, spec)?;
 				if let Value::Item(item) = value {
 					self.block(&mut item.block, spec, imports)?;
 				}
@@ -470,7 +470,7 @@ fn read(
 		reg,
 		stack: Vec::new(),
 	};
-	let block = match (spec, root) {
+	let mut block = match (spec, root) {
 		(_, Some(mut block)) => {
 			expander.stack.push(spec.clone());
 			expander
@@ -493,6 +493,13 @@ fn read(
 			block
 		}
 	};
+	block = crate::dedup::deduplicate(block).with_context(|| spec.to_string())?;
+	expander.stack = vec![spec.clone()];
+	let (block, definitions) = crate::definition::lower(block, reg, &mut |inner| {
+		expander.block(inner, spec, &mut imports)
+	})
+	.context("lowering custom definitions")
+	.with_context(|| spec.to_string())?;
 	let constants = imports
 		.iter()
 		.any(|i| i.names.iter().any(|n| n.local.as_str() == CONST));
@@ -505,6 +512,7 @@ fn read(
 		user: matches!(spec, ModuleSpec::File(_)),
 		block,
 		imports,
+		definitions,
 	})
 }
 
@@ -545,13 +553,12 @@ pub fn parse_program(
 	loader: &dyn SourceLoader,
 	reg: &Registry,
 ) -> Result<Program> {
-	let sources = load_sources(root, root_block, loader, reg)?;
+	let mut sources = load_sources(root, root_block, loader, reg)?;
 	let mut modules = Vec::new();
-	for source in &sources {
-		let (lowered, definitions) = crate::prepare(source.block.clone(), reg)
-			.context("lowering custom definitions")
-			.with_context(|| source.spec.to_string())?;
-		let ns = hir::Namespace::from_ast(lowered)
+	for at in 0..sources.len() {
+		let definitions = std::mem::take(&mut sources[at].definitions);
+		let source = &sources[at];
+		let ns = hir::Namespace::from_ast(source.block.clone())
 			.context("parsing AST to IR")
 			.with_context(|| source.spec.to_string())?;
 		let spec_index = |spec: &ModuleSpec| {

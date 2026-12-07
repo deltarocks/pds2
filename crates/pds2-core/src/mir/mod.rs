@@ -157,7 +157,7 @@ impl Value {
 }
 
 #[derive(Debug)]
-pub struct TypeMap(pub BTreeMap<TypeId, Definition>, pub Vec<test::Test>);
+pub struct TypeMap(pub BTreeMap<TypeId, Definition>, pub BTreeMap<Path, Expr>);
 impl Index<TypeId> for TypeMap {
 	type Output = Definition;
 
@@ -166,6 +166,11 @@ impl Index<TypeId> for TypeMap {
 	}
 }
 impl TypeMap {
+	pub fn deferred(&self, path: &Path) -> anyhow::Result<&Expr> {
+		self.1
+			.get(path)
+			.ok_or_else(|| anyhow::anyhow!("no deferred {path:?}"))
+	}
 	pub fn is_void(&self, id: TypeId) -> bool {
 		match &self[id].kind {
 			TypeKind::Native(n) => n.is_void,

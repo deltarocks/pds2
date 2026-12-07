@@ -28,18 +28,32 @@ fn listed(bytes: &[u8]) -> String {
 		.join(", ")
 }
 
-fn serialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<(Expr, TypeId, Vec<u8>)>> {
-	let ([value], Ok(result)) = (call.args.as_slice(), &call.result) else {
+struct Encoded {
+	value: Expr,
+	ty: TypeId,
+	bytes: Option<Vec<u8>>,
+}
+
+fn serialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<Encoded>> {
+	let [value] = call.args.as_slice() else {
 		return Ok(None);
 	};
-	let Some(bytes) = bytes_of(result) else {
-		return Ok(None);
+	let bytes = match &call.result {
+		Ok(result) => match bytes_of(result) {
+			Some(bytes) => Some(bytes),
+			None => return Ok(None),
+		},
+		Err(_) => None,
 	};
-	let value = cx.elab.elaborate(value.clone())?;
+	let value = match (cx.elab.elaborate(value.clone()), &bytes) {
+		(Ok(value), _) => value,
+		(Err(_), None) => return Ok(None),
+		(Err(e), Some(_)) => return Err(e),
+	};
 	Ok(value
 		.ty()
 		.filter(|ty| plain(cx, *ty))
-		.map(|ty| (value, ty, bytes)))
+		.map(|ty| Encoded { value, ty, bytes }))
 }
 
 fn deserialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<(TypeId, Vec<u8>)>> {
@@ -58,26 +72,46 @@ pub fn rust_serialized(
 	call: &Traced,
 	wire: Wire,
 ) -> Result<Option<rust::Tokens>> {
-	let Some((value, ty, bytes)) = serialized(cx, call)? else {
+	let Some(Encoded { value, ty, bytes }) = serialized(cx, call)? else {
 		return Ok(None);
 	};
 	let (_, output, _) = io(wire);
-	let n = bytes.len();
-	let size = match wire {
-		Wire::Bytes => quote!($(cx.names.size_of(ty))(&value)),
-		Wire::Bits => quote!($(cx.names.size_of(ty))(&value).div_ceil(8)),
-	};
 	let message = format!("{}: {}", cx.label, call.callee);
+	let check = match bytes {
+		Some(bytes) => {
+			let n = bytes.len();
+			let size = match wire {
+				Wire::Bytes => quote!($(cx.names.size_of(ty))(&value)),
+				Wire::Bits => quote!($(cx.names.size_of(ty))(&value).div_ceil(8)),
+			};
+			quote! {
+				let expected: [u8; $n] = [$(listed(&bytes))];
+				$(cx.names.serialize(ty))(&value, &mut output).unwrap();
+				assert_eq!(output.into_inner(), expected, $(quoted(&message)));
+				assert_eq!($size, $n, $(quoted(&message)));
+			}
+		}
+		None => quote! {
+			assert!($(cx.names.serialize(ty))(&value, &mut output).is_err(), $(quoted(&message)));
+		},
+	};
 	Ok(Some(quote! {
 		{
 			let value = $((cx.lower)(&value)?);
-			let expected: [u8; $n] = [$(listed(&bytes))];
 			let mut output = $output::new();
-			$(cx.names.serialize(ty))(&value, &mut output).unwrap();
-			assert_eq!(output.into_inner(), expected, $(quoted(&message)));
-			assert_eq!($size, $n, $(quoted(&message)));
+			$check
 		}
 	}))
+}
+
+fn rust_consumed(wire: Wire) -> rust::Tokens {
+	match wire {
+		Wire::Bytes => quote!(input.remaining() == 0),
+		Wire::Bits => quote! {
+			(input.remaining() == 0
+				|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
+		},
+	}
 }
 
 pub fn rust_deserialized(
@@ -91,16 +125,16 @@ pub fn rust_deserialized(
 	let (input, _, _) = io(wire);
 	let n = bytes.len();
 	let message = format!("{}: {}", cx.label, call.callee);
+	let consumed = rust_consumed(wire);
 	let check = match &call.result {
 		Ok(value) => quote! {
-			assert_eq!(
-				$(cx.names.deserialize(ty))(&mut input).unwrap(),
-				$((cx.lower)(value)?),
-				$(quoted(&message)),
-			);
+			let value = $(cx.names.deserialize(ty))(&mut input).unwrap();
+			assert!($(&consumed), $(quoted(&message)));
+			assert_eq!(value, $((cx.lower)(value)?), $(quoted(&message)));
 		},
 		Err(_) => quote! {
-			assert!($(cx.names.deserialize(ty))(&mut input).is_err(), $(quoted(&message)));
+			let accepted = $(cx.names.deserialize(ty))(&mut input).is_ok() && $(&consumed);
+			assert!(!accepted, $(quoted(&message)));
 		},
 	};
 	Ok(Some(quote! {
@@ -117,17 +151,25 @@ fn assert(name: &str) -> js::Tokens {
 }
 
 pub fn ts_serialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
-	let Some((value, ty, bytes)) = serialized(cx, call)? else {
+	let Some(Encoded { value, ty, bytes }) = serialized(cx, call)? else {
 		return Ok(None);
 	};
 	let message = format!("{}: {}", cx.label, call.callee);
+	let check = match bytes {
+		Some(bytes) => quote! {
+			$(cx.names.serialize(ty))(value, output);
+			$(assert("assertEquals"))(output.into_inner(), new Uint8Array([$(listed(&bytes))]), $(quoted(&message)));
+			$(assert("assertEquals"))($(cx.names.size_of(ty))(value), $(bytes.len()), $(quoted(&message)));
+		},
+		None => quote! {
+			$(assert("assertThrows"))(() => $(cx.names.serialize(ty))(value, output), $(quoted(&message)));
+		},
+	};
 	Ok(Some(quote! {
 		{
 			const value: $(cx.names.ty(ty)) = $((cx.lower)(&value)?);
 			const output = new $(cx.names.runtime("Output"))();
-			$(cx.names.serialize(ty))(value, output);
-			$(assert("assertEquals"))(output.into_inner(), new Uint8Array([$(listed(&bytes))]), $(quoted(&message)));
-			$(assert("assertEquals"))($(cx.names.size_of(ty))(value), $(bytes.len()), $(quoted(&message)));
+			$check
 		}
 	}))
 }
@@ -137,13 +179,22 @@ pub fn ts_deserialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option
 		return Ok(None);
 	};
 	let message = format!("{}: {}", cx.label, call.callee);
-	let input = quote!(new $(cx.names.runtime("Input"))(new Uint8Array([$(listed(&bytes))])));
-	Ok(Some(match &call.result {
+	let check = match &call.result {
 		Ok(value) => quote! {
-			$(assert("assertEquals"))($(cx.names.deserialize(ty))($input), $((cx.lower)(value)?), $(quoted(&message)));
+			$(assert("assertEquals"))($(cx.names.deserialize(ty))(input), $((cx.lower)(value)?), $(quoted(&message)));
+			$(assert("assertEquals"))(input.remaining(), 0, $(quoted(&message)));
 		},
 		Err(_) => quote! {
-			$(assert("assertThrows"))(() => $(cx.names.deserialize(ty))($input), $(quoted(&message)));
+			$(assert("assertThrows"))(() => {
+				$(cx.names.deserialize(ty))(input);
+				if (input.remaining() !== 0) throw new Error("input is left over");
+			}, $(quoted(&message)));
 		},
+	};
+	Ok(Some(quote! {
+		{
+			const input = new $(cx.names.runtime("Input"))(new Uint8Array([$(listed(&bytes))]));
+			$check
+		}
 	}))
 }

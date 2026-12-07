@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
+use pds2_core::definition::{self, DefinitionUse};
 use pds2_core::generator::GeneratorOutput;
 use pds2_core::mir::{self, TypeMap};
 use pds2_core::module::{ModuleSpec, parse_program};
@@ -12,20 +13,36 @@ import("specializer:protodef", container);
 def(Pair) => container { field(a) => u8; field(b) => u16; };
 "#;
 
-fn compile(text: &str) -> Result<TypeMap> {
+fn compile(text: &str) -> Result<(TypeMap, Vec<DefinitionUse>)> {
 	let files = BTreeMap::from([("root.pds".to_owned(), format!("{SCHEMA}{text}"))]);
 	let reg = pds2::registry();
 	let program = parse_program(&ModuleSpec::File("root.pds".to_owned()), None, &files, &reg)?;
-	mir::from_hir(&program.ns, &reg)
+	let types = mir::from_hir(&program.ns, &reg)?;
+	definition::check(&types, &program.definitions, &reg)?;
+	Ok((types, program.definitions))
+}
+
+fn generate(compiled: &(TypeMap, Vec<DefinitionUse>)) -> (GeneratorOutput, GeneratorOutput) {
+	let (types, uses) = compiled;
+	let reg = pds2::registry();
+	let mut rust = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(types, &mut rust, &reg, None, None, uses).unwrap();
+	let mut ts = GeneratorOutput::new();
+	pds2_core::generator::typescript::generator(types, &mut ts, &reg).unwrap();
+	definition::generate_typescript(types, uses, &reg, &mut ts).unwrap();
+	(rust, ts)
 }
 
 fn err(text: &str) -> String {
-	format!("{:#}", compile(text).expect_err("should be rejected"))
+	match compile(text) {
+		Ok(_) => panic!("should be rejected: {text}"),
+		Err(e) => format!("{e:#}"),
+	}
 }
 
 #[test]
 fn checks_run_at_compile_time() {
-	let types = compile(
+	let compiled = compile(
 		r#"namespace(ns) {
 			test(pairs) {
 				val(sample) => Pair(a: 1, b: 300);
@@ -36,8 +53,9 @@ fn checks_run_at_compile_time() {
 		};"#,
 	)
 	.unwrap();
-	assert_eq!(types.1.len(), 1);
-	assert_eq!(types.1[0].name(), "ns::pairs");
+	assert_eq!(compiled.1.len(), 1);
+	let tests = &generate(&compiled).0[&PathBuf::from("tests.rs")];
+	assert!(tests.contains("fn ns_pairs()"), "{tests}");
 	let e = err(r#"test(pairs) {
 			val(sample) => Pair(a: 1, b: 300);
 			equals(encodes, bytes(serialized(sample)), b"\x01\x01\x2d");
@@ -57,21 +75,24 @@ fn checks_run_at_compile_time() {
 	assert!(e.contains("unknown test statement \"expect\""), "{e}");
 	let e = err("test(t) { equals(a, u8(1), u8(1)); equals(a, u8(2), u8(2)); };");
 	assert!(e.contains("check a declared twice"), "{e}");
+	let e = err("test(t) { equals(a, u8(1), u8(1)); }; test(t) { equals(b, u8(1), u8(1)); };");
+	assert!(e.contains("test t is declared twice"), "{e}");
+	let e = err("test(t) {};");
+	assert!(e.contains("a test holds at least one check"), "{e}");
 }
 
 #[test]
 fn checks_generate_tests_through_the_runtime() {
-	let types = compile(
-		r#"test(pairs) {
+	let (rust, ts) = generate(
+		&compile(
+			r#"test(pairs) {
 			val(sample) => Pair(a: 1, b: 300);
 			equals(decodes, Pair(deserialized(b"\x01\x01\x2c")), sample);
 			roundtrips(sample, sample);
 		};"#,
-	)
-	.unwrap();
-	let reg = pds2::registry();
-	let mut rust = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut rust, &reg, None, None, &[]).unwrap();
+		)
+		.unwrap(),
+	);
 	let tests = &rust[&PathBuf::from("tests.rs")];
 	assert!(tests.contains("#[test]\nfn pairs()"), "{tests}");
 	assert!(
@@ -83,15 +104,16 @@ fn checks_generate_tests_through_the_runtime() {
 		"{tests}"
 	);
 	assert!(rust[&PathBuf::from("mod.rs")].contains("#[cfg(test)]\nmod tests;"));
-	let mut ts = GeneratorOutput::new();
-	pds2_core::generator::typescript::generator(&types, &mut ts, &reg).unwrap();
 	let tests = &ts[&PathBuf::from("tests.test.ts")];
 	assert!(tests.contains("Deno.test(\"pairs\""), "{tests}");
-	assert!(tests.contains("pds$Pair.deserialize(new Input("), "{tests}");
-	let plain = compile("").unwrap();
-	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&plain, &mut out, &reg, None, None, &[]).unwrap();
+	assert!(tests.contains("pds$Pair.deserialize(input)"), "{tests}");
+	assert!(
+		tests.contains("assertEquals(input.remaining(), 0"),
+		"{tests}"
+	);
+	let (out, ts) = generate(&compile("").unwrap());
 	assert!(!out.contains_key(&PathBuf::from("tests.rs")));
+	assert!(!ts.contains_key(&PathBuf::from("tests.test.ts")));
 }
 
 #[test]
@@ -116,17 +138,13 @@ fn rejects_needs_a_failing_codec_call() {
 	);
 	let e = err(r#"test(t) { rejects(other, Pair(deserialized(b"\x01")), "nope"); };"#);
 	assert!(e.contains("not \"nope\""), "{e}");
-	let types = compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01"))); };"#).unwrap();
-	let reg = pds2::registry();
-	let mut rust = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut rust, &reg, None, None, &[]).unwrap();
+	let (rust, ts) =
+		generate(&compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01"))); };"#).unwrap());
 	let tests = &rust[&PathBuf::from("tests.rs")];
 	assert!(
-		tests.contains("deserialize(&mut input).is_err()"),
+		tests.contains("deserialize(&mut input).is_ok() && input.remaining() == 0"),
 		"{tests}"
 	);
-	let mut ts = GeneratorOutput::new();
-	pds2_core::generator::typescript::generator(&types, &mut ts, &reg).unwrap();
 	let tests = &ts[&PathBuf::from("tests.test.ts")];
 	assert!(tests.contains("assertThrows(() =>"), "{tests}");
 }

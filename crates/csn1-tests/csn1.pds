@@ -51,47 +51,63 @@ def(Synthetic) => padded => container {
 	field(flag) => bit;
 };
 
-const(si3_fixture) => rr::Si3RestOctets(deserialized(
-	'b1 // selection_parameter: H, present
-	.. (
-		'b0 // cbq: 0
-		.. 'b001010 // cell_reselect_offset: 10
-		.. 'b010 // temporary_offset: 2
-		.. 'b11111 // penalty_time: 31
-	)
-	.. 'b0 // power_offset: L, absent
-	.. 'b1 // si2ter_indicator: H
-	.. 'b1 // early_classmark_sending_control: L
-	.. 'b0 // scheduling_where: L, absent
-	.. 'b0 // gprs_indicator: H, present
-	.. (
-		'b011 // ra_colour: 3
-		.. 'b1 // si13_position: 1
-	)
-	.. 'b0 // early_classmark_sending_restriction_3g: L
-	.. 'b1 // si2quater_position: L, absent
-	.. 'b01011 // spare padding
-));
-
-const(synthetic_fixture) => Synthetic((
-	kind: (large: 0xabc),
-	header: (),
-	n: 2,
-	items: [3, 15],
-	reserved: (),
-	deltas: [-16, 15, -1],
-	flag: true,
-));
-
-const(synthetic_roundtrip) => Synthetic(deserialized(serialized(Synthetic((
-	kind: (large: 0xabc),
-	header: (),
-	n: 2,
-	items: [3, 15],
-	reserved: (),
-	deltas: [-16, 15, -1],
-	flag: true,
-)))));
+test(si3_rest_octets) {
+	val(padding) => b"\x2b\x2b\x2b\x2b";
+	equals(
+		padding_decodes,
+		rr::Si3RestOctets(deserialized(padding)),
+		rr::Si3RestOctets((
+			selection_parameter: none,
+			power_offset: none,
+			si2ter_indicator: L,
+			early_classmark_sending_control: L,
+			scheduling_where: none,
+			gprs_indicator: none,
+			early_classmark_sending_restriction_3g: L,
+			si2quater_position: none,
+		)),
+	);
+	equals(padding_encodes, serialized(rr::Si3RestOctets(deserialized(padding))), padding);
+	val(present) => b"\x8a\x5f\x63\xab";
+	equals(
+		present_layout,
+		'b1 // selection_parameter: H, present
+		.. (
+			'b0 // cbq: 0
+			.. 'b001010 // cell_reselect_offset: 10
+			.. 'b010 // temporary_offset: 2
+			.. 'b11111 // penalty_time: 31
+		)
+		.. 'b0 // power_offset: L, absent
+		.. 'b1 // si2ter_indicator: H
+		.. 'b1 // early_classmark_sending_control: L
+		.. 'b0 // scheduling_where: L, absent
+		.. 'b0 // gprs_indicator: H, present
+		.. (
+			'b011 // ra_colour: 3
+			.. 'b1 // si13_position: 1
+		)
+		.. 'b0 // early_classmark_sending_restriction_3g: L
+		.. 'b1 // si2quater_position: L, absent
+		.. 'b01011, // spare padding
+		present,
+	);
+	equals(
+		present_decodes,
+		rr::Si3RestOctets(deserialized(present)),
+		rr::Si3RestOctets((
+			selection_parameter: (cbq: false, cell_reselect_offset: 10, temporary_offset: 2, penalty_time: 31),
+			power_offset: none,
+			si2ter_indicator: H,
+			early_classmark_sending_control: L,
+			scheduling_where: none,
+			gprs_indicator: (ra_colour: 3, si13_position: true),
+			early_classmark_sending_restriction_3g: L,
+			si2quater_position: none,
+		)),
+	);
+	equals(present_encodes, serialized(rr::Si3RestOctets(deserialized(present))), present);
+};
 
 test(synthetic) {
 	val(value) => Synthetic((
@@ -103,6 +119,9 @@ test(synthetic) {
 		deltas: [-16, 15, -1],
 		flag: true,
 	));
+	val(wire) => b"\xaa\xf2\xc7\xe6\x17\xfe\xab";
 	roundtrips(value, value);
+	equals(encodes, serialized(value), wire);
+	equals(decodes, Synthetic(deserialized(wire)), value);
 	rejects(leftover, Synthetic(deserialized(b"\x00\x00\x00\x00\x00\x00")));
 };
