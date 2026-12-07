@@ -13,7 +13,7 @@ A sequential struct. Each statement inside is a `field` or `virtual_field`.
 
 [source,pds]
 ----
-@specializer container
+@specializer protodef::container
 def_native(container) {
     body {
         item(field) { type(Value); };
@@ -64,7 +64,7 @@ field(scaling) => union(Tag: varint) {
 
 [source,pds]
 ----
-@specializer union
+@specializer protodef::union
 def_native(union) {
     body {
         item(variant) { argument(match); type(Value) => void; };

@@ -28,7 +28,7 @@ Two forms, distinguished by where they attach:
 ----
 @!doc "Top-of-file note about this module"
 
-@specializer array
+@specializer protodef::array
 def_native(array) { /* ... */ };
 ----
 

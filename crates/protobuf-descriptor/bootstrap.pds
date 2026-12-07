@@ -11,7 +11,7 @@ def_native(void) {
 	is_void;
 };
 
-@specializer message
+@specializer protobuf::message
 def_native(message) {
 	body {
 		item(field) {
@@ -48,7 +48,7 @@ def_native(message) {
 	};
 };
 
-@specializer enum
+@specializer protobuf::enum
 def_native(enum) {
 	type(Tag);
 

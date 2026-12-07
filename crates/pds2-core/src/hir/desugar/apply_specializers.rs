@@ -248,14 +248,14 @@ mod tests {
 
 	const DECL: &str = r#"
 		def_native(u8);
-		@specializer container
+		@specializer test::container
 		def_native(container) {
 			body {
 				item(field) { type(Value); };
 				item(virtual_field) { argument(value); type(Value); };
 			};
 		};
-		@specializer probe
+		@specializer test::probe
 		def_native(probe) {
 			body {
 				item(field) {
@@ -274,8 +274,8 @@ mod tests {
 
 	fn compile(body: &str) -> Result<Namespace> {
 		let mut reg = Registry::default();
-		reg.register_asthir("container", Fields);
-		reg.register_asthir("probe", Probe);
+		reg.library("test").register_asthir("container", Fields);
+		reg.library("test").register_asthir("probe", Probe);
 		let src = format!(
 			"{DECL} def(T) => container {{ field(n) => u8; field(p) => probe {{ {body} }}; }};"
 		);

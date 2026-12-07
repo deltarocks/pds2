@@ -568,6 +568,70 @@ fn tag_library(ns: &mut Namespace, library: &Ident) {
 	}
 }
 
+fn check_libraries(ns: &Namespace, reg: &Registry, at: &str) -> Result<()> {
+	for (name, item) in &ns.items {
+		let path = match (ns.overloads, at) {
+			(true, _) => at.to_owned(),
+			(false, "") => name.as_str().to_owned(),
+			(false, at) => format!("{at}::{}", name.as_str()),
+		};
+		let native = match item {
+			NamespaceItem::Inner(inner) => {
+				check_libraries(inner, reg, &path)?;
+				continue;
+			}
+			NamespaceItem::Type(Type {
+				kind: TypeKind::Native(n),
+				..
+			}) => n,
+			NamespaceItem::Type(_) => continue,
+		};
+		let encoding = native
+			.attrs
+			.get(&Ident::new("encoding"))
+			.and_then(|v| v.first());
+		for (attr, value) in [
+			("specializer", native.specializer.as_ref()),
+			("encoding", encoding),
+		] {
+			let Some(value) = value else {
+				continue;
+			};
+			let value = value.as_str();
+			let has = |library: &str| match attr {
+				"encoding" => reg.has_encoder_in(Some(library), value),
+				_ => reg.has_specializer_in(library, value),
+			};
+			let Some(library) = &native.library else {
+				let having: Vec<&str> = reg.libraries().filter(|l| has(l)).collect();
+				bail!(
+					"{}: `@{attr} {value}` names no library, write `@{attr} <library>::{value}`{}",
+					path,
+					match having.as_slice() {
+						[] => String::new(),
+						having => format!(", libraries with it: {}", having.join(", ")),
+					}
+				);
+			};
+			let library = library.as_str();
+			if !reg.libraries().any(|l| l == library) {
+				bail!(
+					"{}: no specializer library `{library}`, known: {}",
+					path,
+					reg.libraries().collect::<Vec<_>>().join(", ")
+				);
+			}
+			if !has(library) {
+				bail!(
+					"{}: specializer library `{library}` has no {attr} `{value}`",
+					path
+				);
+			}
+		}
+	}
+	Ok(())
+}
+
 struct Collision {
 	first: Vec<Ident>,
 	second: Vec<Ident>,
@@ -815,6 +879,7 @@ pub fn link(
 		if let ModuleSpec::Library(name) = &m.spec {
 			tag_library(&mut m.ns, &Ident::new(name));
 		}
+		check_libraries(&m.ns, reg, "").with_context(|| m.spec.to_string())?;
 		linker
 			.namespace(&mut m.ns, i, &mut Vec::new())
 			.with_context(|| m.spec.to_string())?;

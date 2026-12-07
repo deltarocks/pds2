@@ -11,7 +11,7 @@ declarations, and `virtual_field(...)` projections.
 ----
 def_native(u8);
 
-@specializer array
+@specializer protodef::array
 def_native(array) {
     type(Value);
     variant(inline) { type(Count); };
@@ -26,7 +26,7 @@ with `body { item(kind) { ... }; ... }`:
 
 [source,pds]
 ----
-@specializer bitfield
+@specializer protodef::bitfield
 def_native(bitfield) {
     body {
         item(field) {
@@ -80,14 +80,16 @@ def_native(void) {
 
 == Specializers
 
-`@specializer <name>` on a `def_native` selects a backend specializer that
-knows how to lower the type. Without it the native is treated as opaque. A
-native with type parameters or a body needs one; a native without them may still
-name one to get its code generated, as `@specializer pipe def_native(pipe);` does.
+`@specializer <library>::<name>` on a `def_native` selects the specializer
+`<name>` of a library, see xref:../specializers/libraries.adoc[Specializer
+libraries]; a library's prelude leaves the library out. Without it the native is
+treated as opaque. A native with type parameters or a body needs one; a native
+without them may still name one to get its code generated, as
+`@specializer bifrostlink::pipe def_native(pipe);` does.
 
 [source,pds]
 ----
-@specializer array
+@specializer protodef::array
 def_native(array) { type(Value); /* ... */ };
 ----
 
@@ -114,7 +116,7 @@ value:
 
 [source,pds]
 ----
-@scalar u8 @specializer uint def_native(uint8) { argument(size); body; };
+@scalar u8 @specializer csn1::uint def_native(uint8) { argument(size); body; };
 ----
 
 Any other attribute on a `def_native` is kept as metadata for specializers,

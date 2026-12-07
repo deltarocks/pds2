@@ -28,7 +28,6 @@ fn register_facets(reg: &mut Facets) {
 }
 
 pub fn register(reg: &mut Registry) {
-	register_facets(reg);
 	let library = reg.library("protobuf");
 	library.set_prelude(include_str!("../prelude.pds"));
 	register_facets(library);

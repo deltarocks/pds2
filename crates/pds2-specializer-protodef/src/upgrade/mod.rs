@@ -941,10 +941,7 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 				}
 				let mut attributes = ast::Attributes::default();
 				if let Some(spec) = &sig.specializer {
-					attributes.insert(
-						Ident::new("specializer"),
-						vec![ast::Value::new_simple_item(spec.as_str())],
-					);
+					attributes.insert(Ident::new("specializer"), vec![qualified(spec)]);
 				}
 				if let Some(scalar) = &sig.scalar {
 					attributes.insert(
@@ -953,10 +950,7 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 					);
 				}
 				if let Some(encoding) = sig.encoding {
-					attributes.insert(
-						Ident::new("encoding"),
-						vec![ast::Value::new_simple_item(encoding)],
-					);
+					attributes.insert(Ident::new("encoding"), vec![qualified(encoding)]);
 				}
 				if let Some(view) = sig.view {
 					attributes.insert(Ident::new("view"), vec![ast::Value::new_simple_item(view)]);
@@ -1116,7 +1110,7 @@ mod tests {
 		.unwrap();
 		assert_has(
 			&out,
-			"@specializer bitfield def_native(bitfield) { body { item(field) { argument(size); argument(signed) => false; }; }; };",
+			"@specializer protodef::bitfield def_native(bitfield) { body { item(field) { argument(size); argument(signed) => false; }; }; };",
 		);
 		assert_has(
 			&out,
@@ -1313,6 +1307,35 @@ pub struct UpgradeRegistry {
 	libraries: BTreeMap<String, (String, String)>,
 }
 
+fn qualified(name: &str) -> ast::Value {
+	let mut path: Vec<Ident> = name.split("::").map(Ident::new).collect();
+	let item = path.pop().expect("split yields a segment");
+	Item::path_builder(ast::Path {
+		absolute: false,
+		path,
+		item,
+	})
+	.build_values()
+	.remove(0)
+}
+
+fn qualify(statement: &Statement, library: &str) -> Statement {
+	let mut statement = statement.clone();
+	for attr in ["specializer", "encoding"] {
+		if let Some(values) = statement.attributes.get_mut(&Ident::new(attr)) {
+			for value in values {
+				if let ast::Value::Item(item) = value
+					&& item.name.path.is_empty()
+					&& !item.name.absolute
+				{
+					*value = qualified(&format!("{library}::{}", item.name.item.as_str()));
+				}
+			}
+		}
+	}
+	statement
+}
+
 fn declaration_key(statement: &Statement) -> String {
 	let block = Block {
 		attributes: Default::default(),
@@ -1339,7 +1362,7 @@ impl UpgradeRegistry {
 				continue;
 			};
 			self.libraries
-				.entry(declaration_key(statement))
+				.entry(declaration_key(&qualify(statement, library)))
 				.or_insert_with(|| (library.to_owned(), name.name.item.as_str().to_owned()));
 		}
 		Ok(())

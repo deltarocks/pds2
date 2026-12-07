@@ -530,7 +530,7 @@ mod tests {
 	use super::deduplicate;
 	use crate::ast::{format, parse};
 
-	const NATIVES: &str = "@scalar u8 @encoding be def_native(u8);\n@scalar u16 @encoding be def_native(u16);\n@specializer container def_native(container) { body { item(field) { argument(name); type(Value); }; }; };\n";
+	const NATIVES: &str = "@scalar u8 @encoding bytes::be def_native(u8);\n@scalar u16 @encoding bytes::be def_native(u16);\n@specializer protodef::container def_native(container) { body { item(field) { argument(name); type(Value); }; }; };\n";
 
 	fn aliased(out: &str, home: &str, item: &str) -> bool {
 		out.contains(&format!(

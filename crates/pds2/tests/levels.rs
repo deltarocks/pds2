@@ -5,16 +5,16 @@ use pds2_core::mir::{self, TypeMap};
 const DECL: &str = r#"
 	@scalar u8 def_native(u8);
 	@scalar u16 def_native(u16);
-	@specializer array
+	@specializer protodef::array
 	def_native(array) { type(Value); variant(sized) { argument(count); }; };
-	@specializer container
+	@specializer protodef::container
 	def_native(container) {
 		body {
 			item(field) { type(Value); };
 			item(virtual_field) { argument(value); type(Value); };
 		};
 	};
-	@specializer union
+	@specializer protodef::union
 	def_native(union) {
 		body {
 			item(variant) { argument(match); type(Value) => void; };

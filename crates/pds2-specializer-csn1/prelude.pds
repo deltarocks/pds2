@@ -1,7 +1,6 @@
 import("specializer:bytes", void);
 
 @specializer container
-@encoding bits_container
 def_native(container) {
 	body {
 		item(field) {
@@ -15,7 +14,6 @@ def_native(container) {
 };
 
 @specializer array
-@encoding bits_array
 def_native(array) {
 	type(Value);
 	variant(sized) {

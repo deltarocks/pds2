@@ -5,14 +5,14 @@ use pds2_specializer_protodef::union;
 const SRC: &str = r#"
 	@scalar u8 def_native(u8);
 	def_native(void) { is_void; };
-	@specializer container
+	@specializer protodef::container
 	def_native(container) {
 		body {
 			item(field) { type(Value); };
 			item(virtual_field) { argument(value); type(Value); };
 		};
 	};
-	@specializer union
+	@specializer protodef::union
 	def_native(union) {
 		body {
 			item(variant) { argument(match); type(Value) => void; };

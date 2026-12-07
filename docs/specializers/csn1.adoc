@@ -31,9 +31,9 @@ has at that position of the message, `1` is `H`, the other one, so the same
 
 The arms of a `choice`, `optional` and `repeated` must differ before one of
 them ends.
-Concatenation is a `container`, `<x> * (val(n))` an `array(count: ../n)`; they
-generate as usual and encode as bits at compile time with `@encoding
-bits_container` and `@encoding bits_array`. `serialized_bits(value)` and
+Concatenation is a `container`, `<x> * (val(n))` an `array(count: ../n)`: the
+`container` and `array` of `specializer:csn1` generate like protodef's and encode
+as bits at compile time. `serialized_bits(value)` and
 `deserialized_bits(bytes)` are the bit counterparts of `serialized` and
 `deserialized`.
 

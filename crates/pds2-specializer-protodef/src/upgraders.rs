@@ -28,7 +28,7 @@ macro_rules! trivial_upgrade {
 			fn sig(&self) -> NativeSig {
 				NativeSig {
 					scalar: Some($scalar.to_owned()),
-					encoding: Some($encoding),
+					encoding: Some(concat!("bytes::", $encoding)),
 					..Default::default()
 				}
 			}
@@ -83,7 +83,7 @@ impl Upgrade for BoolP {
 	fn sig(&self) -> NativeSig {
 		NativeSig {
 			scalar: Some("bool".to_owned()),
-			encoding: Some("be"),
+			encoding: Some("bytes::be"),
 			..Default::default()
 		}
 	}
@@ -98,7 +98,7 @@ impl Upgrade for RestBuffer {
 	fn sig(&self) -> NativeSig {
 		NativeSig {
 			scalar: Some("bytes".to_owned()),
-			encoding: Some("raw"),
+			encoding: Some("bytes::raw"),
 			..Default::default()
 		}
 	}
@@ -110,7 +110,7 @@ impl Upgrade for Container {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("container".to_owned()),
+			specializer: Some("protodef::container".to_owned()),
 			default: NativeSigVariant {
 				accepts_body: Some(
 					"item(field) { type(Value); }; item(virtual_field) { argument(value); type(Value); };",

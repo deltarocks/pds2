@@ -610,8 +610,8 @@ impl Facets {
 }
 
 /// A specializer library: facets that natives declared by its prelude (imported as
-/// `specializer:<name>`) or naming it (`@specializer <name>::<specializer>`) use
-/// before the global ones, and the native type names its specializers look up.
+/// `specializer:<name>`) or naming it (`@specializer <name>::<specializer>`) use,
+/// and the native type names its specializers look up.
 #[derive(Default)]
 pub struct Library {
 	facets: Facets,
@@ -649,28 +649,17 @@ impl std::ops::DerefMut for Library {
 
 #[derive(Default)]
 pub struct Registry {
-	global: Facets,
 	libraries: BTreeMap<String, Library>,
 	functions: HashMap<String, Box<dyn Function>>,
 	definitions: HashMap<String, Box<dyn Definition>>,
 }
 
-impl std::ops::Deref for Registry {
-	type Target = Facets;
-	fn deref(&self) -> &Facets {
-		&self.global
-	}
-}
-
-impl std::ops::DerefMut for Registry {
-	fn deref_mut(&mut self) -> &mut Facets {
-		&mut self.global
-	}
-}
-
 impl Registry {
 	pub fn library(&mut self, name: &str) -> &mut Library {
 		self.libraries.entry(name.to_owned()).or_default()
+	}
+	pub fn libraries(&self) -> impl Iterator<Item = &str> {
+		self.libraries.keys().map(String::as_str)
 	}
 	pub fn prelude(&self, library: &str) -> Option<&'static str> {
 		self.libraries.get(library)?.prelude
@@ -681,27 +670,21 @@ impl Registry {
 			.into_iter()
 			.flat_map(|l| l.helpers.iter().map(|(s, n)| (s.as_str(), n.as_slice())))
 	}
-	fn facets_of<'s, T: ?Sized + 's>(
-		&'s self,
-		library: Option<&str>,
-		get: impl Fn(&'s Facets) -> Option<&'s T>,
-	) -> Option<&'s T> {
-		library
-			.and_then(|l| self.libraries.get(l))
-			.and_then(|l| get(&l.facets))
-			.or_else(|| get(&self.global))
+	fn facets(&self, library: Option<&str>) -> Option<&Facets> {
+		self.libraries.get(library?).map(|l| &l.facets)
+	}
+	pub fn has_specializer_in(&self, library: &str, name: &str) -> bool {
+		self.facets(Some(library))
+			.is_some_and(|f| f.specializers().contains(name) || f.has_encoder(name))
 	}
 	pub fn asthir_in(&self, library: Option<&str>, name: &str) -> Option<&dyn AstHir> {
-		self.facets_of(library, |f| f.asthir(name))
+		self.facets(library)?.asthir(name)
 	}
 	pub fn encoder_in<E: ?Sized + 'static>(&self, library: Option<&str>, name: &str) -> Option<&E> {
-		self.facets_of(library, |f| f.encoder::<E>(name))
+		self.facets(library)?.encoder::<E>(name)
 	}
 	pub fn has_encoder_in(&self, library: Option<&str>, name: &str) -> bool {
-		library
-			.and_then(|l| self.libraries.get(l))
-			.is_some_and(|l| l.has_encoder(name))
-			|| self.global.has_encoder(name)
+		self.facets(library).is_some_and(|f| f.has_encoder(name))
 	}
 	pub fn register_function(&mut self, name: &str, function: impl Function + 'static) {
 		insert(&mut self.functions, "function", name, Box::new(function));
@@ -732,18 +715,18 @@ impl Registry {
 	}
 	pub fn layout_of(&self, native: &mir::NativeType) -> Option<&dyn NativeLayout> {
 		let (name, _) = native.specializer.as_ref()?;
-		self.facets_of(library(native), |f| f.layout(name.as_str()))
+		self.facets(library(native))?.layout(name.as_str())
 	}
 	pub fn codegen_of<T: LanguageTokens>(
 		&self,
 		native: &mir::NativeType,
 	) -> Option<&dyn NativeCodegen<T>> {
 		let (name, _) = native.specializer.as_ref()?;
-		self.facets_of(library(native), |f| f.codegen::<T>(name.as_str()))
+		self.facets(library(native))?.codegen::<T>(name.as_str())
 	}
 	pub fn value_model_of(&self, native: &mir::NativeType) -> Option<&dyn ValueModel> {
 		let (name, _) = native.specializer.as_ref()?;
-		self.facets_of(library(native), |f| f.value_model(name.as_str()))
+		self.facets(library(native))?.value_model(name.as_str())
 	}
 	pub fn encoder_of<E: ?Sized + 'static>(
 		&self,
@@ -756,19 +739,13 @@ impl Registry {
 		self.has_encoder_in(library(native), name)
 	}
 	pub fn domain_of(&self, native: &mir::NativeType, name: &str) -> Option<Domain> {
-		library(native)
-			.and_then(|l| self.libraries.get(l))
-			.and_then(|l| l.domain(name))
-			.or_else(|| self.global.domain(name))
+		self.facets(library(native))?.domain(name)
 	}
-	pub fn all_specializers(&self) -> Vec<(Option<&str>, &str)> {
-		let global = self.global.specializers().into_iter().map(|n| (None, n));
-		let libraries = self.libraries.iter().flat_map(|(l, lib)| {
-			lib.specializers()
-				.into_iter()
-				.map(move |n| (Some(l.as_str()), n))
-		});
-		global.chain(libraries).collect()
+	pub fn all_specializers(&self) -> Vec<(&str, &str)> {
+		self.libraries
+			.iter()
+			.flat_map(|(l, lib)| lib.specializers().into_iter().map(move |n| (l.as_str(), n)))
+			.collect()
 	}
 }
 

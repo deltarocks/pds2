@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use crate::{
 	ast::{
-		BaseFieldRef, Block, FieldRef, FieldRefSegment, Ident, Item, ItemArgs, ParseValue, Path,
-		Statement, Value,
+		Attributes, BaseFieldRef, Block, FieldRef, FieldRefSegment, Ident, Item, ItemArgs,
+		ParseValue, Path, Statement, Value,
 	},
 	hir::{
 		BodyDecl, BodyField, BodyItemDecl, Expr, Function, NamespaceItem, NativeType, Reference,
@@ -14,6 +14,32 @@ use crate::{
 
 use super::{IdGenerator, Namespace, Type, TypeKind};
 use anyhow::{Context, Result, anyhow, bail, ensure};
+
+fn library_attr(attrs: &Attributes, name: &str) -> Result<(Option<Ident>, Option<Ident>)> {
+	let Some(values) = attrs.get(&Ident::new(name)) else {
+		return Ok((None, None));
+	};
+	let [value] = values.as_slice() else {
+		bail!("only one @{name} is allowed");
+	};
+	match value {
+		Value::Item(item)
+			if !item.name.absolute
+				&& item.name.path.len() == 1
+				&& item.args.is_empty()
+				&& item.block.statements.is_empty() =>
+		{
+			Ok((
+				Some(item.name.path[0].clone()),
+				Some(item.name.item.clone()),
+			))
+		}
+		value => {
+			let ident = Ident::parse(value.clone()).with_context(|| format!("@{name}"))?;
+			Ok((None, Some(ident)))
+		}
+	}
+}
 
 fn parse_specializer_body(block: &Block) -> Result<Vec<BodyField>> {
 	let mut out = Vec::new();
@@ -513,24 +539,13 @@ impl Namespace {
 					ensure!(items.is_empty(), "def_native has no items");
 					// ensure!(item.args.is_empty(), "args not supported");
 
-					let (library, specializer) = match attrs.get(&Ident::new("specializer")) {
-						Some(specs) => {
-							ensure!(specs.len() == 1, "only one specializer is allowed");
-							match specs.first().unwrap() {
-								Value::Item(item)
-									if !item.name.absolute
-										&& item.name.path.len() == 1 && item.args.is_empty()
-										&& item.block.statements.is_empty() =>
-								{
-									(
-										Some(item.name.path[0].clone()),
-										Some(item.name.item.clone()),
-									)
-								}
-								spec => (None, Some(Ident::parse(spec.clone())?)),
-							}
-						}
-						None => (None, None),
+					let (spec_library, specializer) = library_attr(&attrs, "specializer")?;
+					let (encoding_library, encoding) = library_attr(&attrs, "encoding")?;
+					let library = match (spec_library, encoding_library) {
+						(Some(a), Some(b)) if a != b => bail!(
+							"@specializer names library {a:?} and @encoding names {b:?}, a native uses one library"
+						),
+						(a, b) => a.or(b),
 					};
 					let scalar = if let Some(scalars) = attrs.get(&Ident::new("scalar")) {
 						ensure!(scalars.len() == 1, "only one scalar is allowed");
@@ -544,8 +559,11 @@ impl Namespace {
 						None
 					};
 					let mut native_attrs = BTreeMap::new();
+					if let Some(encoding) = encoding {
+						native_attrs.insert(Ident::new("encoding"), vec![encoding]);
+					}
 					for (k, vs) in &attrs {
-						if matches!(k.as_str(), "specializer" | "scalar") {
+						if matches!(k.as_str(), "specializer" | "scalar" | "encoding") {
 							continue;
 						}
 						let vs = vs

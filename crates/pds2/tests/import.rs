@@ -7,15 +7,15 @@ use pds2_core::mir::{self, TypeKind, TypeMap};
 use pds2_core::module::{ModuleSpec, Program, parse_program};
 
 const COMMON: &str = r#"
-	@scalar u8 @encoding be def_native(u8);
-	@specializer container
+	@scalar u8 @encoding bytes::be def_native(u8);
+	@specializer protodef::container
 	def_native(container) {
 		body {
 			item(field) { type(Value); };
 			item(virtual_field) { argument(value); type(Value); };
 		};
 	};
-	@specializer array
+	@specializer protodef::array
 	def_native(array) {
 		type(Value);
 		variant(sized) { argument(count); };
@@ -228,11 +228,11 @@ fn natives_bound_by_name_must_not_collide() {
 	let e = err(&[
 		(
 			"root.pds",
-			r#"@scalar u8 @encoding be def_native(u8); import("./lib.pds", A);"#,
+			r#"@scalar u8 @encoding bytes::be def_native(u8); import("./lib.pds", A);"#,
 		),
 		(
 			"lib.pds",
-			"@scalar u8 @encoding be def_native(u8); def(A) => u8;",
+			"@scalar u8 @encoding bytes::be def_native(u8); def(A) => u8;",
 		),
 	]);
 	assert!(e.contains("declare it once and import it"), "{e}");
@@ -296,4 +296,47 @@ fn every_prelude_compiles() {
 		compile(&[("root.pds", &schema)])
 			.unwrap_or_else(|e| panic!("specializer:{library}: {e:#}"));
 	}
+}
+
+#[test]
+fn specializers_name_their_library() {
+	let e = err(&[(
+		"root.pds",
+		"@specializer container def_native(container) { body; };",
+	)]);
+	assert!(
+		e.contains("`@specializer container` names no library")
+			&& e.contains("libraries with it: csn1, protodef"),
+		"{e}"
+	);
+	let e = err(&[("root.pds", "@scalar u8 @encoding be def_native(u8);")]);
+	assert!(e.contains("`@encoding be` names no library"), "{e}");
+	let e = err(&[("root.pds", "@scalar u8 @encoding nope::be def_native(u8);")]);
+	assert!(e.contains("no specializer library `nope`"), "{e}");
+	let e = err(&[(
+		"root.pds",
+		"@scalar u8 @encoding protodef::be def_native(u8);",
+	)]);
+	assert!(e.contains("`protodef` has no encoding `be`"), "{e}");
+	let e = err(&[(
+		"root.pds",
+		"@scalar u8 @specializer csn1::uint @encoding bytes::be def_native(u8) { argument(size); body; };",
+	)]);
+	assert!(e.contains("a native uses one library"), "{e}");
+	let e = err(&[(
+		"root.pds",
+		"namespace(ns) { @specializer array def_native(array) { type(Value); variant(sized) { argument(count); }; variant(inline) { type(Count); }; }; };",
+	)]);
+	assert!(
+		e.starts_with("root.pds: ns::array: `@specializer array` names no library"),
+		"{e}"
+	);
+	compile(&[(
+		"root.pds",
+		r#"@scalar u8 @encoding bytes::be def_native(u8);
+		@scalar u16 @specializer csn1::uint @encoding uint def_native(u16) { argument(size); body; };
+		@specializer protodef::container def_native(container) { body { item(field) { type(Value); }; }; };
+		def(A) => container { field(a) => u8; };"#,
+	)])
+	.unwrap();
 }

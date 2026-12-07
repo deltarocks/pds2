@@ -7,14 +7,14 @@ namespace(protocol) {
     def_native(varint);
     def_native(u8);
 
-    @specializer array
+    @specializer protodef::array
     def_native(array) {
         type(Value);
         variant(inline) { type(Count); };
         variant(sized)  { argument(count); };
     };
 
-    @specializer container
+    @specializer protodef::container
     def_native(container) {
         body {
             item(field) { type(Value); };

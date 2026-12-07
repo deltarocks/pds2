@@ -6,10 +6,9 @@ use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::Elaborator;
 use pds2_specializer_bytes::Encoding;
 
-const SPEC: &str = include_str!("../../pds2-specializer-asn1/asn1.pds");
 const CERT: &[u8] = include_bytes!("../../asn1-tests/x509.der");
-const CONST: &str =
-	"@specializer const def_native(const) { type(Value); argument(value) => Value; body; };";
+const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time);
+import("specializer:generic", const);"#;
 
 const DER: &str = "der.pds";
 const BER: &str = "ber.pds";
@@ -37,8 +36,7 @@ fn reencode(root: &str, ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
 
 fn compile(def: &str) -> Result<TypeMap> {
 	let reg = pds2::registry();
-	let ast =
-		pds2_core::ast::parse(&format!("{SPEC} {CONST} {def}")).map_err(|e| anyhow!("{e}"))?;
+	let ast = pds2_core::ast::parse(&format!("{IMPORTS} {def}")).map_err(|e| anyhow!("{e}"))?;
 	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
 }
 
@@ -169,7 +167,7 @@ fn implicit_tags_replace_a_tag() {
 
 #[test]
 fn only_asn1_types_nest() {
-	let e = err(r#"@scalar u8 @encoding be def_native(u8);
+	let e = err(r#"@scalar u8 @encoding bytes::be def_native(u8);
 		def(Bad) => sequence { field(a) => u8; };
 		def(bad) => const(value: Bad(deserialized(b"\x30\x01\x00")));"#);
 	assert!(e.contains("is not an ASN.1 type"), "{e}");

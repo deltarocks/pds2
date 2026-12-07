@@ -47,7 +47,7 @@ is the value numbered 0, `Unknown(0)` when there is none.
 
 [source,pds]
 ----
-@specializer enum
+@specializer protobuf::enum
 def_native(enum) { type(Tag); body { item(value) { argument(number); }; }; };
 
 def(Label) => enum(Tag: int32) {

@@ -457,9 +457,9 @@ mod tests {
 
 	const BASE: &str = r#"
 		def_native(u8);
-		@specializer container
+		@specializer test::container
 		def_native(container) { body { item(field) { type(Value); }; }; };
-		@specializer array
+		@specializer test::array
 		def_native(array) { type(Value); variant(sized) { argument(count); }; };
 		namespace(ns) { def(Leaf) => container { field(x) => u8; }; };
 		def(Tree) => container {
@@ -483,7 +483,8 @@ mod tests {
 			}
 		}
 		let mut reg = Registry::default();
-		reg.register_asthir("container", Fields);
+		reg.library("test").register_asthir("container", Fields);
+		reg.library("test").register_asthir("array", Fields);
 		let ast = crate::ast::parse(src).expect("schema parses");
 		let ns = parse_ast(ast, &reg).expect("schema compiles");
 		let mut out = BTreeSet::new();

@@ -4,10 +4,10 @@ import("specializer:protodef", bitfield, bitflags, pstring, map, option, contain
 import("specializer:minecraft_data", registryEntryHolder, registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
 import("specializer:generic", terminated, const);
 
-@scalar i32 @encoding varint64 @protobuf varint
+@scalar i32 @encoding bytes::varint64 @protobuf varint
 def_native(varint);
 
-@specializer buffer
+@specializer protodef::buffer
 def_native(buffer) {
 	variant(inline) {
 		type(Count);
@@ -18,7 +18,7 @@ def_native(buffer) {
 	};
 };
 
-@specializer array
+@specializer protodef::array
 def_native(array) {
 	type(Value);
 

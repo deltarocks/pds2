@@ -5,29 +5,29 @@ use pds2_core::mir::{self, Expr, TypeKind, TypeMap, Value};
 const DECL: &str = r#"
 	@scalar u8 def_native(u8);
 	@scalar u16 def_native(u16);
-	@specializer array
+	@specializer protodef::array
 	def_native(array) { type(Value); variant(sized) { argument(count); }; };
-	@specializer container
+	@specializer protodef::container
 	def_native(container) {
 		body {
 			item(field) { type(Value); };
 			item(virtual_field) { argument(value); type(Value); };
 		};
 	};
-	@specializer union
+	@specializer protodef::union
 	def_native(union) {
 		body { item(variant) { argument(match); type(Value); }; };
 		variant(external) { argument(tag); };
 		variant(inline) { type(Tag); };
 	};
 	def_native(void) { is_void; };
-	@specializer const
+	@specializer generic::const
 	def_native(const) { type(Value); argument(value) => Value; body; };
 	def(Pair) => container { field(a) => u8; field(b) => u16; };
 	def(Mode) => union(Tag: u8) { variant(on, match: 1) => void; variant(level, match: 2) => u16; };
 	def(Pick) { argument(k) => u8; } => union(tag: ./$k) { variant(one, match: 1) => u8; };
 	def(AnyPick) { type(K); argument(k) => K; } => union(tag: ./$k) { variant(one, match: 1) => u8; };
-	@specializer terminated
+	@specializer generic::terminated
 	def_native(terminated) { type(Value); type(End); argument(end) => End; body; };
 "#;
 
