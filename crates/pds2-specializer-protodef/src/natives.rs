@@ -8,7 +8,7 @@ use pds2_core::ast::{self, Ident, Statement};
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Args, Target, Val, int_of};
+use pds2_core::specializer::eval::{Args, Target, Val, const_eq, int_of};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::reflect::{
 	self, bytes_of, count_arg, list_of, record_fields, record_of, use_of, variant_name,
@@ -956,11 +956,18 @@ impl Encoder for MapP {
 			.context("count")?;
 		let n = cx.count(&n).context("count")?;
 		let (key, value) = (use_of(t.native, KEY)?, use_of(t.native, VALUE)?);
+		let mut keys: Vec<Expr> = Vec::new();
 		let entries = (0..n)
 			.map(|i| {
 				let k = cx
 					.decode_use(key, &scope, input)
 					.with_context(|| format!("entry {i} key"))?;
+				ensure!(
+					!keys.iter().any(|seen| const_eq(seen, &k)),
+					"entry {i} repeats key {}",
+					describe(&k)
+				);
+				keys.push(k.clone());
 				let v = cx
 					.decode_use(value, &scope, input)
 					.with_context(|| format!("entry {i} value"))?;
