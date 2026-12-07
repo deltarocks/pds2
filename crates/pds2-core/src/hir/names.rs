@@ -28,6 +28,7 @@ impl Visitor for Redirect<'_> {
 	}
 }
 
+#[derive(Clone)]
 pub enum Part {
 	Text(Ident),
 	Type(TypeId, Vec<(Ident, Expr)>),
@@ -46,6 +47,7 @@ impl Part {
 	}
 }
 
+#[derive(Clone)]
 pub struct Recipe(pub Vec<Part>);
 
 impl Recipe {
@@ -60,6 +62,7 @@ impl Recipe {
 struct Fixed {
 	ns: Vec<Ident>,
 	name: Ident,
+	item: (Vec<Ident>, Ident),
 	key: String,
 }
 
@@ -67,6 +70,7 @@ pub struct Names {
 	fixed: BTreeMap<TypeId, Fixed>,
 	derived: BTreeMap<TypeId, Recipe>,
 	aliases: BTreeMap<TypeId, TypeId>,
+	omitted: BTreeMap<TypeId, BTreeSet<Ident>>,
 }
 
 fn collect_fixed(ns: &Namespace, path: &mut Vec<Ident>, out: &mut BTreeMap<TypeId, Fixed>) {
@@ -83,6 +87,10 @@ fn collect_fixed(ns: &Namespace, path: &mut Vec<Ident>, out: &mut BTreeMap<TypeI
 						Fixed {
 							ns: path.clone(),
 							name: Ident::new(&format!("{name}_{variant}")),
+							item: (
+								path.iter().chain([name]).cloned().collect(),
+								variant.clone(),
+							),
 							key: key.collect::<Vec<_>>().join("::"),
 						},
 					);
@@ -100,6 +108,7 @@ fn collect_fixed(ns: &Namespace, path: &mut Vec<Ident>, out: &mut BTreeMap<TypeI
 					Fixed {
 						ns: path.clone(),
 						name: name.clone(),
+						item: (path.clone(), name.clone()),
 						key: key.collect::<Vec<_>>().join("::"),
 					},
 				);
@@ -160,6 +169,7 @@ impl Names {
 		Self {
 			fixed,
 			derived: BTreeMap::new(),
+			omitted: BTreeMap::new(),
 			aliases: BTreeMap::new(),
 		}
 	}
@@ -170,6 +180,32 @@ impl Names {
 
 	pub fn alias(&mut self, id: TypeId, target: TypeId) {
 		self.aliases.insert(id, target);
+	}
+
+	pub fn rename(
+		&mut self,
+		id: TypeId,
+		ns: &[Ident],
+		name: &Ident,
+		variant: Option<&Ident>,
+		omitted: BTreeSet<Ident>,
+	) {
+		let Some(f) = self.fixed.get_mut(&id) else {
+			return;
+		};
+		(f.ns, f.name, f.item) = match variant {
+			None => (ns.to_vec(), name.clone(), (ns.to_vec(), name.clone())),
+			Some(v) => (
+				ns.to_vec(),
+				Ident::new(&format!("{name}_{v}")),
+				(ns.iter().chain([name]).cloned().collect(), v.clone()),
+			),
+		};
+		self.omitted.insert(id, omitted);
+	}
+
+	pub fn omitted(&self, id: TypeId) -> Option<&BTreeSet<Ident>> {
+		self.omitted.get(&id)
 	}
 
 	fn target(&self, mut id: TypeId) -> TypeId {
@@ -420,6 +456,11 @@ impl<'n> Resolver<'n> {
 			.derived
 			.get(&id)
 			.ok_or_else(|| anyhow!("type {id:?} has no name"))?;
+		if let [Part::Type(t, _)] = recipe.0.as_slice()
+			&& let Some(f) = names.fixed.get(&names.target(*t))
+		{
+			return Ok(f.item.clone());
+		}
 		let mut spaces = Vec::new();
 		let mut parts = Vec::new();
 		for part in &recipe.0 {

@@ -117,6 +117,7 @@ impl Visitor for TypeReceiver<'_> {
 			kind: vty,
 			export: false,
 			derives: Vec::new(),
+			names_target: false,
 		});
 		Ok(())
 	}
@@ -193,6 +194,7 @@ fn extract_test_types(id: &IdGenerator, names: &mut Names, ns: &mut Namespace) {
 					kind,
 					export: false,
 					derives: Vec::new(),
+					names_target: false,
 				});
 			}
 		}

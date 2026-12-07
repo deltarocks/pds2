@@ -81,12 +81,7 @@ fn register_facets(reg: &mut Facets) {
 
 pub fn register(reg: &mut Registry) {
 	let library = reg.library("protodef");
-	library
-		.set_prelude(include_str!("../prelude.pds"))
-		.add_helpers("bitfield", &["u8"])
-		.add_helpers("buffer", &["u8"])
-		.add_helpers("pstring", &["u8"])
-		.add_helpers("option", &["bool"]);
+	library.set_prelude(include_str!("../prelude.pds"));
 	register_facets(library);
 }
 

@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::Scalar;
 use super::expr::{Elaborator, ValueModel, describe, value_eq};
-use crate::ast::{FieldRefSegment, Ident};
+use crate::ast::{BinOp, FieldRefSegment, Ident};
 use crate::generator::common::scalar_of;
 use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Field, TypeKind, TypeMap, Value};
@@ -280,7 +280,7 @@ impl<'a> Elaborator<'a> {
 		cur.ok_or_else(|| anyhow!("empty field reference"))
 	}
 
-	fn arith(&self, op: crate::ast::BinOp, a: Expr, b: Expr) -> Result<Expr> {
+	fn arith(&self, op: BinOp, a: Expr, b: Expr) -> Result<Expr> {
 		let ty = a.ty().or_else(|| b.ty());
 		let scalar = ty.and_then(|t| scalar_of(self.types, self.resolve(t)));
 		if matches!(scalar, Some(Scalar::F32 | Scalar::F64)) {
@@ -289,10 +289,10 @@ impl<'a> Elaborator<'a> {
 				float_of(&b).ok_or_else(|| anyhow!("{} is not a number", describe(&b)))?,
 			);
 			let r = match op {
-				crate::ast::BinOp::Add => x + y,
-				crate::ast::BinOp::Sub => x - y,
-				crate::ast::BinOp::Mul => x * y,
-				crate::ast::BinOp::Div => x / y,
+				BinOp::Add => x + y,
+				BinOp::Sub => x - y,
+				BinOp::Mul => x * y,
+				BinOp::Div => x / y,
 			};
 			return self.build(ty.expect("float scalar"), &Expr::Const(Value::Float(r)));
 		}

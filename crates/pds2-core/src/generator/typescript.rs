@@ -530,12 +530,6 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 			}
 			TypeKind::Native(native) => match &native.specializer {
 				Some((specializer, variant)) => {
-					let resolve = |n: &str| {
-						meta.raw_names
-							.iter()
-							.find(|(_, v)| v.as_str() == n)
-							.map(|(k, _)| *k)
-					};
 					if crate::mir::domain::wire(input, reg, *id)
 						== Some(crate::specializer::Wire::Bits)
 					{
@@ -564,7 +558,6 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 							native,
 							params: &ty.params,
 							names: &meta,
-							resolve: &resolve,
 							args_struct: &args_struct_gen,
 							args_param: &args_param,
 							pass_args: &pass_args,

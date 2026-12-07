@@ -1331,12 +1331,6 @@ fn emit(
 					specializer: Some((specializer, variant)),
 					..
 				} => {
-					let resolve = |n: &str| {
-						meta.raw_names
-							.iter()
-							.find(|(_, v)| v.as_str() == n)
-							.map(|(k, _)| *k)
-					};
 					let Some(codegen) = reg.codegen_of::<Rust>(native) else {
 						anyhow::bail!("no rust codegen for specializer {specializer:?}");
 					};
@@ -1354,7 +1348,6 @@ fn emit(
 						native,
 						params: &ty.params,
 						names: meta,
-						resolve: &resolve,
 						args_struct: &args_struct_gen,
 						args_param: &args_param_gen,
 						pass_args: &pass_args,

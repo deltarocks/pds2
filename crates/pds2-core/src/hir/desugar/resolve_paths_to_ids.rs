@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Declared shape of one native overload, used to match a use-site against it.
-struct VariantSig {
+pub(crate) struct VariantSig {
 	name: Ident,
 	id: TypeId,
 	params: BTreeSet<Ident>,
@@ -32,7 +32,7 @@ struct VariantSig {
 	body_items: Option<BTreeSet<Ident>>,
 }
 impl VariantSig {
-	fn new(t: &Type, n: &NativeType) -> Self {
+	pub(crate) fn new(t: &Type, n: &NativeType) -> Self {
 		Self {
 			name: n.variant.clone(),
 			id: t.id(),
@@ -56,7 +56,7 @@ struct Paths {
 /// Pick the overload a use-site reference matches. A variant is a candidate when every
 /// name the reference supplies is declared by it and a body is only passed to a
 /// body-accepting variant; the most specific candidate (most names matched) wins.
-fn select<'s>(r: &Reference, variants: &'s [VariantSig]) -> Result<&'s VariantSig> {
+pub(crate) fn select<'s>(r: &Reference, variants: &'s [VariantSig]) -> Result<&'s VariantSig> {
 	let provided_args: BTreeSet<&Ident> = r.args.iter().map(|(n, _)| n).collect();
 	let provided_types: BTreeSet<&Ident> = r.types.keys().collect();
 	let has_body = !r.body.is_empty();

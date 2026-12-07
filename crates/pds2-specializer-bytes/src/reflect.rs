@@ -1,5 +1,6 @@
 use anyhow::{Context as _, Result, anyhow};
 use pds2_core::ast::Ident;
+use pds2_core::hir::TypeId;
 use pds2_core::mir::Expr;
 use pds2_core::specializer::VALUE;
 use pds2_core::specializer::eval::{Args, Target, Val, int_of};
@@ -18,8 +19,7 @@ pub fn encode_items(cx: &Encoding, v: &Val, items: &[Expr], out: &mut Vec<u8>) -
 	Ok(())
 }
 
-pub fn encode_bytes(cx: &Encoding, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
-	let u8id = cx.resolve_name("u8")?;
+pub fn encode_bytes(cx: &Encoding, u8id: TypeId, bytes: &[u8], out: &mut Vec<u8>) -> Result<()> {
 	for b in bytes {
 		cx.encode_number(u8id, i128::from(*b), out)?;
 	}
@@ -37,8 +37,7 @@ pub fn decode_items(cx: &Encoding, t: &Target, n: usize, input: &mut Input) -> R
 		.collect()
 }
 
-pub fn decode_bytes(cx: &Encoding, n: usize, input: &mut Input) -> Result<Vec<u8>> {
-	let u8id = cx.resolve_name("u8")?;
+pub fn decode_bytes(cx: &Encoding, u8id: TypeId, n: usize, input: &mut Input) -> Result<Vec<u8>> {
 	(0..n)
 		.map(|i| {
 			let b = cx.decode(u8id, &Args::new(), input)?;

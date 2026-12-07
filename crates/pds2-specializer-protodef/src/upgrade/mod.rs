@@ -959,14 +959,15 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 					attributes,
 					items: builder.build_values(),
 				};
-				match ctx.registry.library_of(k, &statement) {
+				let registry = ctx.registry;
+				match registry.library_of(k, &statement) {
 					Some(library) => {
 						ctx.imports
 							.entry(library.to_owned())
 							.or_default()
 							.insert(k.to_owned());
 					}
-					None => statements.push(statement),
+					None => statements.extend(registry.localize(k, statement, &mut ctx.imports)),
 				}
 			} else {
 				let mut params = BTreeSet::new();
@@ -1305,6 +1306,32 @@ pub trait Upgrade {
 pub struct UpgradeRegistry {
 	upgraders: std::collections::HashMap<String, Box<dyn Upgrade>>,
 	libraries: BTreeMap<String, (String, String)>,
+	helped: BTreeMap<String, Helped>,
+}
+
+struct Helped {
+	alias: Statement,
+	bound: Vec<String>,
+	imports: Vec<(String, String)>,
+}
+
+fn specializer_of(statement: &Statement) -> Option<String> {
+	match statement
+		.attributes
+		.get(&Ident::new("specializer"))?
+		.first()?
+	{
+		ast::Value::Item(i) => Some(
+			i.name
+				.path
+				.iter()
+				.chain([&i.name.item])
+				.map(Ident::as_str)
+				.collect::<Vec<_>>()
+				.join("::"),
+		),
+		_ => None,
+	}
 }
 
 fn qualified(name: &str) -> ast::Value {
@@ -1336,6 +1363,79 @@ fn qualify(statement: &Statement, library: &str) -> Statement {
 	statement
 }
 
+struct AliasDecl {
+	alias: String,
+	public: Statement,
+	statement: Statement,
+	bound: Vec<(String, ast::Value)>,
+}
+
+fn alias_declaration(block: &Block, statement: &Statement) -> Option<AliasDecl> {
+	let head = statement.head()?;
+	if head.head_name() != Some("def") {
+		return None;
+	}
+	let own: Vec<String> = head
+		.block
+		.statements
+		.iter()
+		.filter_map(|s| s.head())
+		.filter(|i| i.head_name() == Some("type"))
+		.filter_map(|i| match i.args.positional().first() {
+			Some(ast::Value::Item(t)) => Some(t.name.item.as_str().to_owned()),
+			_ => None,
+		})
+		.collect();
+	let names_target = head
+		.block
+		.statements
+		.iter()
+		.filter_map(|s| s.head())
+		.any(|i| i.head_name() == Some("names_target"));
+	let (ast::Value::Item(alias), Some(ast::Value::Item(target))) =
+		(head.args.positional().first()?, statement.items.get(1))
+	else {
+		return None;
+	};
+	if !names_target {
+		return None;
+	}
+	let bound: Vec<(String, ast::Value)> = target
+		.args
+		.named_values()
+		.filter(
+			|(_, v)| !matches!(v, ast::Value::Item(i) if own.iter().any(|o| o == i.name.item.as_str())),
+		)
+		.map(|(n, v)| (n.as_str().to_owned(), v.clone()))
+		.collect();
+	let raw = block.statements.iter().find(|s| {
+		s.head().is_some_and(|h| {
+			h.head_name() == Some("def_native")
+				&& matches!(h.args.positional().first(), Some(ast::Value::Item(n)) if n.name.item == target.name.item)
+		})
+	})?;
+	let mut public = raw.clone();
+	let Some(ast::Value::Item(native)) = public.items.first_mut() else {
+		return None;
+	};
+	let alias_name = alias.name.item.as_str().to_owned();
+	native.args = ItemArgs::builder()
+		.arg(ast::Value::new_simple_item(alias_name.as_str()))
+		.build();
+	native.block.statements.retain(|s| {
+		!s.head().is_some_and(|i| {
+			i.head_name() == Some("type")
+				&& matches!(i.args.positional().first(), Some(ast::Value::Item(t)) if bound.iter().any(|(b, _)| b == t.name.item.as_str()))
+		})
+	});
+	Some(AliasDecl {
+		alias: alias_name,
+		public,
+		statement: statement.clone(),
+		bound,
+	})
+}
+
 fn declaration_key(statement: &Statement) -> String {
 	let block = Block {
 		attributes: Default::default(),
@@ -1365,7 +1465,97 @@ impl UpgradeRegistry {
 				.entry(declaration_key(&qualify(statement, library)))
 				.or_insert_with(|| (library.to_owned(), name.name.item.as_str().to_owned()));
 		}
+		let mut imported: BTreeMap<String, String> = BTreeMap::new();
+		for statement in &block.statements {
+			let Some(head) = statement.head().filter(|h| h.head_name() == Some("import")) else {
+				continue;
+			};
+			let [ast::Value::String { string, .. }, names @ ..] = head.args.positional() else {
+				continue;
+			};
+			let Some(from) = string.strip_prefix("specializer:") else {
+				continue;
+			};
+			for name in names {
+				if let ast::Value::Item(i) = name {
+					imported.insert(i.name.item.as_str().to_owned(), from.to_owned());
+				}
+			}
+		}
+		for statement in &block.statements {
+			let Some(decl) = alias_declaration(&block, statement) else {
+				continue;
+			};
+			let public = qualify(&decl.public, library);
+			self.libraries
+				.entry(declaration_key(&public))
+				.or_insert_with(|| (library.to_owned(), decl.alias.clone()));
+			let Some(specializer) = specializer_of(&public) else {
+				continue;
+			};
+			let imports = decl
+				.bound
+				.iter()
+				.filter_map(|(_, v)| match v {
+					ast::Value::Item(i) => Some(i.name.item.as_str().to_owned()),
+					_ => None,
+				})
+				.map(|n| {
+					(
+						imported
+							.get(&n)
+							.cloned()
+							.unwrap_or_else(|| library.to_owned()),
+						n,
+					)
+				})
+				.collect();
+			self.helped.entry(specializer).or_insert(Helped {
+				alias: decl.statement,
+				bound: decl.bound.into_iter().map(|(n, _)| n).collect(),
+				imports,
+			});
+		}
 		Ok(())
+	}
+	fn localize(
+		&self,
+		name: &str,
+		mut raw: Statement,
+		imports: &mut BTreeMap<String, BTreeSet<String>>,
+	) -> Vec<Statement> {
+		let Some(helped) = specializer_of(&raw).and_then(|s| self.helped.get(&s)) else {
+			return vec![raw];
+		};
+		let raw_name = format!("{name}_native");
+		if let Some(ast::Value::Item(native)) = raw.items.first_mut() {
+			native.args = ItemArgs::builder()
+				.arg(ast::Value::new_simple_item(raw_name.as_str()))
+				.build();
+			let types = helped.bound.iter().map(|h| Statement {
+				attributes: Default::default(),
+				items: Item::simple_builder("type")
+					.argsb(ItemArgs::builder().arg(ast::Value::new_simple_item(h.as_str())))
+					.build_values(),
+			});
+			native.block.statements.splice(0..0, types);
+		}
+		let mut alias = helped.alias.clone();
+		if let Some(ast::Value::Item(def)) = alias.items.first_mut() {
+			def.args = ItemArgs::builder()
+				.arg(ast::Value::new_simple_item(name))
+				.build();
+		}
+		if let Some(ast::Value::Item(target)) = alias.items.get_mut(1) {
+			target.name.item = Ident::new(&raw_name);
+		}
+		for (library, item) in &helped.imports {
+			imports
+				.entry(library.clone())
+				.or_default()
+				.insert(item.clone());
+		}
+		vec![raw, alias]
 	}
 	fn library_of(&self, name: &str, statement: &Statement) -> Option<&str> {
 		let (library, declared) = self.libraries.get(&declaration_key(statement))?;

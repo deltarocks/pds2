@@ -71,13 +71,28 @@ of a prelude that the schema doesn't reach are left out.
 |===
 
 A prelude may import from another; the natives it uses that way are part of the
-schema too, still bound only where imported. Specializers that look up a native
-by name at code generation, like `buffer` needing `u8` or `option` needing
-`bool`, use the one at the root of the schema, and the library keeps its own
-from being left out. Two `def_native`s without `@specializer` that both stay in
-the schema under one name are an error, as their runtime code is found by that
-name: a schema with its own `varint` can't also use a library item that needs
-the library's one.
+schema too, still bound only where imported. A native whose code needs another
+type, like `option` writing its presence as a `bool`, takes it as a type
+parameter. The prelude declares the native under a library-prefixed name with
+that parameter, and an alias binding it under the public name:
+
+[source,pds]
+----
+@specializer option
+def_native(protodef_option) { type(Value); type(Present); };
+
+def(option) { type(Value); names_target; } => protodef_option(Present: bool) => Value;
+----
+
+A schema binds another helper with an alias of its own over the imported raw
+native, as `lang.pds` does to read `registryEntryHolder` ids with its own
+`varint`. The helpers are `Present` of `protodef_option`, `Byte` of
+`protodef_buffer` and `protodef_pstring`, `U8` to `I64` of `protodef_bitfield`
+(the field types by width), `Flag` of `protodef_bitflags`, `Id` of
+`minecraft_data_registryEntryHolder` and `minecraft_data_registryEntryHolderSet`,
+and `Tag` of `bifrostlink_result`. Two `def_native`s without `@specializer` that
+both stay in the schema under one name are an error, as their runtime code is
+found by that name.
 
 `compile <schema> rust` and `compile <schema> typescript` pick the generator;
 `--to`, `--check` (generate, but write nothing) and `--print-*` go
