@@ -2,6 +2,24 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Wire domains with bits and octets crossings
+
+### Added features
+
+- Wire domains with bits and octets crossings
+
+### Other changes
+
+- refactor: BitStr patterns
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.2.0
+
 ## [v0.1.1] 2026-11-22
 
 ### Other changes

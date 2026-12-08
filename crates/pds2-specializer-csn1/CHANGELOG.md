@@ -2,6 +2,37 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+- Specializer functions in libraries, pds2-specializer-bits
+
+### Added features
+
+- Bitstrings
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+- Specializer functions in libraries, pds2-specializer-bits
+
+### Other changes
+
+- refactor: Route specializer lookups through natives
+- refactor: BitStr patterns
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.0
+- Updated `pds-bytes-runtime` to 0.2.0
+- Updated `pds2-core` to 0.3.0
+- Updated `pds2-specializer-bits` to 0.1.0
+- Updated `pds2-specializer-bytes` to 0.2.0
+- Updated `pds2-specializer-protodef` to 0.2.0
+
 ## [v0.1.4] 2026-12-05
 
 ### Dependencies

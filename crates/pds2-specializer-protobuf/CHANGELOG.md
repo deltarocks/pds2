@@ -2,6 +2,25 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Namespace specializers and encodings by library
+
+### Added features
+
+- Import statement
+- Namespace specializers and encodings by library
+- Const statement, expression includes
+
+### Dependencies
+
+- Updated `pds2-core` to 0.3.0
+- Updated `pds2-specializer-bytes` to 0.2.0
+- Updated `protobuf-descriptor` to 0.2.0
+
 ## [v0.1.4] 2026-12-05
 
 ### Dependencies

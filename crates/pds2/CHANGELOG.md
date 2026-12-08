@@ -2,6 +2,58 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+- Specializer functions in libraries, pds2-specializer-bits
+- Test statement checked at compile time and generated as tests
+- Demote test statement to custom def
+
+### Added features
+
+#### Test statement checked at compile time and generated as tests
+
+Change-Id: Ie17ebf7d0ab38203af372bb5021a59336a6a6964
+Signed-off-by: Yaroslav Bolyukin <iam@lach.pw>
+
+feat: test expectations for failing codecs, @std/assert in TypeScript tests
+
+### Other features
+
+- Bitstrings
+- Asn1 specializer with BER and DER
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+- Specializer functions in libraries, pds2-specializer-bits
+- Oid and RelativeOid for ASN1
+- Const statement, expression includes
+- Aliases forward use-site arguments, types and bodies
+
+### Other changes
+
+- refactor: BitStr patterns
+- refactor: Demote test statement to custom def
+
+### Dependencies
+
+- Updated `pds2-cli` to 0.3.0
+- Updated `pds2-core` to 0.3.0
+- Updated `pds2-specializer-asn1` to 0.1.0
+- Updated `pds2-specializer-bifrostlink` to 0.2.0
+- Updated `pds2-specializer-bits` to 0.1.0
+- Updated `pds2-specializer-bytes` to 0.2.0
+- Updated `pds2-specializer-csn1` to 0.2.0
+- Updated `pds2-specializer-generic` to 0.2.0
+- Updated `pds2-specializer-minecraft-data` to 0.3.0
+- Updated `pds2-specializer-protobuf` to 0.2.0
+- Updated `pds2-specializer-protodef` to 0.2.0
+- Updated `protobuf-descriptor` to 0.2.0
+
 ## [v0.2.2] 2026-12-05
 
 ### Dependencies

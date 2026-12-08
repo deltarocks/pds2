@@ -409,21 +409,21 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "pds-bits-runtime"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "pds-bytes-runtime",
 ]
 
 [[package]]
 name = "pds-bytes-runtime"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "psm",
 ]
 
 [[package]]
 name = "pds2"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-cli"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-core"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-bifrostlink"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-bytes"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-csn1"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-generic"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-minecraft-data"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-protobuf"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "genco",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-protodef"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "Inflector",
  "anyhow",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "protobuf-descriptor"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "pds-bytes-runtime",
 ]
