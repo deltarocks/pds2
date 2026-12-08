@@ -1,3 +1,27 @@
 # Changelog
 
 <!-- bureaucrate goes here -->
+
+## [v0.1.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Namespace specializers and encodings by library
+
+### Added features
+
+- Asn1 specializer with BER and DER
+- Import statement
+- Namespace specializers and encodings by library
+- Oid and RelativeOid for ASN1
+
+### Other changes
+
+- refactor: BitStr patterns
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.2.0
+- Updated `pds2-core` to 0.3.0
+- Updated `pds2-specializer-bytes` to 0.2.0

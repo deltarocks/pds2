@@ -2,6 +2,35 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+
+### Added features
+
+- Bitstrings
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+- Aliases forward use-site arguments, types and bodies
+
+### Bugfixes
+
+- Comptime protodef map duplicates
+
+### Other changes
+
+- refactor: Route specializer lookups through natives
+
+### Dependencies
+
+- Updated `pds2-core` to 0.3.0
+- Updated `pds2-specializer-bytes` to 0.2.0
+
 ## [v0.1.4] 2026-12-05
 
 ### Dependencies

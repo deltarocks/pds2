@@ -2,6 +2,23 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Namespace specializers and encodings by library
+
+### Added features
+
+- Import statement
+- Namespace specializers and encodings by library
+- Const statement, expression includes
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.2.0
+
 ## [v0.1.2] 2026-11-24
 
 ### Added features

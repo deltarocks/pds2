@@ -2,6 +2,22 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Wire domains with bits and octets crossings
+
+### Added features
+
+- Asn1 specializer with BER and DER
+- Wire domains with bits and octets crossings
+- Oid and RelativeOid for ASN1
+
+### Other changes
+
+- refactor: BitStr patterns
+
 ## [v0.1.3] 2026-11-22
 
 ### Other changes

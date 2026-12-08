@@ -2,6 +2,31 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+- Demote test statement to custom def
+
+### Added features
+
+- Import statement
+- Wire domains with bits and octets crossings
+- Namespace specializers and encodings by library
+
+### Other changes
+
+- refactor: Route specializer lookups through natives
+- refactor: Demote test statement to custom def
+
+### Dependencies
+
+- Updated `pds2-core` to 0.3.0
+- Updated `pds2-specializer-bytes` to 0.2.0
+
 ## [v0.1.4] 2026-12-05
 
 ### Dependencies

@@ -2,6 +2,41 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.0] 2026-12-09
+
+### Breaking changes
+
+- Import statement
+- Namespace specializers and encodings by library
+- Specializer functions in libraries, pds2-specializer-bits
+- Test statement checked at compile time and generated as tests
+- Demote test statement to custom def
+
+### Added features
+
+#### Test statement checked at compile time and generated as tests
+
+Change-Id: Ie17ebf7d0ab38203af372bb5021a59336a6a6964
+Signed-off-by: Yaroslav Bolyukin <iam@lach.pw>
+
+feat: test expectations for failing codecs, @std/assert in TypeScript tests
+
+### Other features
+
+- Import statement
+- Namespace specializers and encodings by library
+- Specializer functions in libraries, pds2-specializer-bits
+- Const statement, expression includes
+
+### Other changes
+
+- refactor: Route specializer lookups through natives
+- refactor: Demote test statement to custom def
+
+### Dependencies
+
+- Updated `pds2-core` to 0.3.0
+
 ## [v0.2.2] 2026-12-05
 
 ### Dependencies
