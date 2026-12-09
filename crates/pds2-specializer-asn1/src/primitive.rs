@@ -28,6 +28,8 @@ pub enum Prim {
 	OctetString,
 	Oid,
 	RelativeOid,
+	UtcTime,
+	GeneralizedTime,
 	String,
 	Any,
 }
@@ -55,6 +57,8 @@ enum Shape {
 	Octets,
 	Oid,
 	RelativeOid,
+	UtcTime,
+	GeneralizedTime,
 	Text(Kind),
 	Any,
 }
@@ -86,9 +90,19 @@ fn kind_name(k: Kind) -> &'static str {
 		Kind::Visible => "Visible",
 		Kind::Universal => "Universal",
 		Kind::Bmp => "Bmp",
-		Kind::UtcTime => "UtcTime",
-		Kind::GeneralizedTime => "GeneralizedTime",
 	}
+}
+
+fn time_ty(prim: Prim) -> &'static str {
+	match prim {
+		Prim::UtcTime => "UtcTime",
+		_ => "GeneralizedTime",
+	}
+}
+
+fn parsed<T: std::str::FromStr>(s: &str, name: &str) -> Result<T> {
+	s.parse()
+		.map_err(|_| anyhow!("{s:?} is not a valid {name}"))
 }
 
 fn arc(e: &Expr) -> Option<u128> {
@@ -154,6 +168,8 @@ impl Primitive {
 			}
 			(Prim::Oid, None) => Shape::Oid,
 			(Prim::RelativeOid, None) => Shape::RelativeOid,
+			(Prim::UtcTime, None) => Shape::UtcTime,
+			(Prim::GeneralizedTime, None) => Shape::GeneralizedTime,
 			(Prim::String, Some(Scalar::String)) => {
 				Shape::Text(string_kind(native)?.kind.ok_or_else(|| {
 					anyhow!(
@@ -219,6 +235,23 @@ impl ValueModel for Primitive {
 				cx.name(id),
 				describe(v)
 			),
+			(Prim::UtcTime | Prim::GeneralizedTime, Expr::Const(Value::String(s))) => {
+				let name = cx.name(id);
+				let canonical = match self.prim {
+					Prim::UtcTime => parsed::<asn1::UtcTime>(s, &name)?.to_string(),
+					_ => parsed::<asn1::GeneralizedTime>(s, &name)?.to_string(),
+				};
+				Ok(Construction::Literal(Value::String(canonical)))
+			}
+			(Prim::UtcTime | Prim::GeneralizedTime, v) => bail!(
+				"{} is written as its text, like {:?}, got {}",
+				cx.name(id),
+				match self.prim {
+					Prim::UtcTime => "250102030405Z",
+					_ => "20250102030405Z",
+				},
+				describe(v)
+			),
 			(Prim::Null, v) => bail!("{} is written as `()`, got {}", cx.name(id), describe(v)),
 			(_, v) => bail!(
 				"{} is written as a bit string like 'b0101, got {}",
@@ -252,6 +285,10 @@ impl NativeCodegen<Rust> for Primitive {
 					_ => "RelativeOid",
 				};
 				Ok(quote!($(asn1())::$ty::new(vec![$(arcs.join(", "))]).unwrap()))
+			}
+			(Prim::UtcTime | Prim::GeneralizedTime, Construction::Literal(Value::String(s))) => {
+				let ty = time_ty(self.prim);
+				Ok(quote!($(asn1())::$ty::try_from($(quoted(s.as_str()))).unwrap()))
 			}
 			(p, c) => bail!("ASN.1 {p:?} has no construction {c:?}"),
 		}
@@ -349,12 +386,28 @@ impl NativeCodegen<Rust> for Primitive {
 					size: quote!($a::relative_oid_size(_0)),
 				},
 			),
+			Shape::UtcTime => (
+				quote!($a::UtcTime),
+				Body {
+					ser: quote!($r::write_utc_time(output, _0)),
+					de: quote!($r::utc_time(input, constructed)),
+					size: quote!($a::utc_time_size(_0)),
+				},
+			),
+			Shape::GeneralizedTime => (
+				quote!($a::GeneralizedTime),
+				Body {
+					ser: quote!($r::write_generalized_time(output, _0)),
+					de: quote!($r::generalized_time(input, constructed)),
+					size: quote!($a::generalized_time_size(_0)),
+				},
+			),
 			Shape::Text(k) => {
 				let kind = &quote!($a::Kind::$(kind_name(k)));
 				(
 					quote!(String),
 					Body {
-						ser: quote!($r::write_string(output, _0, $kind)),
+						ser: quote!($a::write_string(output, _0, $kind)),
 						de: quote!($r::string(input, constructed, $kind)),
 						size: quote!($a::string_size(_0, $kind)),
 					},
@@ -429,9 +482,21 @@ impl Encoder for Primitive {
 					Ok(())
 				})?
 			}
+			Shape::UtcTime => {
+				let s = string_of(v.c)?;
+				let t = parsed::<asn1::UtcTime>(s, &name)?;
+				written(|o| asn1::write_utc_time_with(o, &t, der))
+					.with_context(|| format!("{s:?} is not a valid {name}"))?
+			}
+			Shape::GeneralizedTime => {
+				let s = string_of(v.c)?;
+				let t = parsed::<asn1::GeneralizedTime>(s, &name)?;
+				written(|o| asn1::write_generalized_time_with(o, &t, der))
+					.with_context(|| format!("{s:?} is not a valid {name}"))?
+			}
 			Shape::Text(k) => {
 				let s = string_of(v.c)?;
-				written(|o| asn1::write_string_with(o, s, k, der))
+				written(|o| asn1::write_string(o, s, k))
 					.with_context(|| format!("{s:?} is not a valid {name}"))?
 			}
 			Shape::Any => unreachable!("handled above"),
@@ -468,6 +533,13 @@ impl Encoder for Primitive {
 			Shape::Octets => Value::Bytes(el.read(|i, c| asn1::octets_with(i, c, der))?),
 			Shape::Oid => return Ok(arc_list(el.read(asn1::oid)?.arcs())),
 			Shape::RelativeOid => return Ok(arc_list(el.read(asn1::relative_oid)?.arcs())),
+			Shape::UtcTime => {
+				Value::String(el.read(|i, c| asn1::utc_time_with(i, c, der))?.to_string())
+			}
+			Shape::GeneralizedTime => Value::String(
+				el.read(|i, c| asn1::generalized_time_with(i, c, der))?
+					.to_string(),
+			),
 			Shape::Text(k) => Value::String(el.read(|i, c| asn1::string_with(i, c, k, der))?),
 			Shape::Any => unreachable!("handled above"),
 		};

@@ -50,7 +50,10 @@ mod tests {
 		let Name::RdnSequence(subject) = &tbs.subject;
 		assert_eq!(subject[2][0].attribute_type.to_string(), "2.5.4.3");
 		assert_eq!(subject[2][0].attribute_value, b"\x0c\x11pds2 asn1 fixture");
-		assert!(matches!(&tbs.validity.not_after, Time::UtcTime(t) if t.len() == 13));
+		assert_eq!(
+			tbs.validity.not_after,
+			Time::UtcTime(asn1::UtcTime::new(36, 12, 2, 6, 32, 48).unwrap())
+		);
 		let key = &tbs.subject_public_key_info;
 		assert_eq!(key.algorithm.algorithm.to_string(), "1.2.840.10045.2.1");
 		assert_eq!(
