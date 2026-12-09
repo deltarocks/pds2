@@ -1,44 +1,76 @@
 {
   description = "Prodocol Description Something 2";
-  inputs.nixpkgs.url = "github:nixos/nixpkgs/release-26.05";
-  inputs.flake-utils.url = "github:numtide/flake-utils";
-  inputs.rust-overlay = {
-    url = "github:oxalica/rust-overlay";
-    inputs = {
-      nixpkgs.follows = "nixpkgs";
-      flake-utils.follows = "flake-utils";
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/release-26.11";
+    flake-parts = {
+      url = "github:hercules-ci/flake-parts";
+      inputs.nixpkgs-lib.follows = "nixpkgs";
     };
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crane.url = "github:ipetkov/crane";
+    shelly.url = "github:CertainLach/shelly";
   };
-  inputs.crane = {
-    url = "github:ipetkov/crane";
-    inputs.nixpkgs.follows = "nixpkgs";
-  };
-  outputs = {
-    self,
-    nixpkgs,
-    rust-overlay,
-    flake-utils,
-    crane,
-  }:
-    flake-utils.lib.eachDefaultSystem (system: let
-      pkgs =
-        import nixpkgs
+  outputs =
+    inputs:
+    inputs.flake-parts.lib.mkFlake { inherit inputs; } {
+      imports = [ inputs.shelly.flakeModule ];
+      systems = inputs.nixpkgs.lib.systems.flakeExposed;
+      perSystem =
         {
-          inherit system;
-          overlays = [(import rust-overlay)];
+          system,
+          pkgs,
+          lib,
+          ...
+        }:
+        let
+          rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rust;
+        in
+        {
+          _module.args.pkgs = import inputs.nixpkgs {
+            inherit system;
+            overlays = [ inputs.rust-overlay.overlays.default ];
+          };
+          packages =
+            let
+              pds2 = craneLib.buildPackage {
+                inherit (craneLib.crateNameFromCargoToml { cargoToml = ./crates/pds2/Cargo.toml; })
+                  pname
+                  version
+                  ;
+                src = lib.cleanSourceWith {
+                  src = ./.;
+                  filter =
+                    path: type:
+                    craneLib.filterCargoSources path type
+                    || lib.any (ext: lib.hasSuffix ext path) [
+                      ".pds"
+                      ".der"
+                    ];
+                  name = "source";
+                };
+                strictDeps = true;
+                meta.mainProgram = "pds2";
+              };
+            in
+            {
+              inherit pds2;
+              default = pds2;
+            };
+          shelly.shells.default = {
+            factory = craneLib.devShell;
+            packages = with pkgs; [
+              tree-sitter
+              nodejs
+              binutils
+              cargo-edit
+              pkg-config
+            ];
+            buildInputs = with pkgs; [ openssl ];
+          };
         };
-      rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-      craneLib = (crane.mkLib pkgs).overrideToolchain rust;
-    in {
-      devShells.default = craneLib.devShell {
-        packages = with pkgs; [
-          tree-sitter
-          nodejs
-          binutils
-          cargo-edit
-          pkg-config
-          openssl
-        ];
-      };
-    });
+    };
 }
