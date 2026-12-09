@@ -33,8 +33,6 @@ pub enum Kind {
 	Visible,
 	Universal,
 	Bmp,
-	UtcTime,
-	GeneralizedTime,
 }
 
 const EOC: Tag = Tag::universal(0);
@@ -620,7 +618,7 @@ fn offset(b: &[u8], minutes: bool) -> bool {
 	}
 }
 
-fn utc_time(s: &str, der: bool) -> bool {
+fn is_utc_time(s: &str, der: bool) -> bool {
 	let b = s.as_bytes();
 	let (body, zone) = match b.iter().position(|c| matches!(c, b'+' | b'-')) {
 		Some(at) => (&b[..at], offset(&b[at + 1..], true)),
@@ -636,7 +634,7 @@ fn utc_time(s: &str, der: bool) -> bool {
 	sized && zone && digits(&body[..2]).is_some() && clock(&body[2..])
 }
 
-fn generalized_time(s: &str, der: bool) -> bool {
+fn is_generalized_time(s: &str, der: bool) -> bool {
 	let b = s.as_bytes();
 	let (body, zone) = match b.iter().position(|c| matches!(c, b'+' | b'-')) {
 		Some(at) => (&b[..at], !der && offset(&b[at + 1..], false)),
@@ -664,6 +662,308 @@ fn generalized_time(s: &str, der: bool) -> bool {
 	sized && zone && fraction && digits(&main[..4]).is_some() && clock(&main[4..])
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Zone {
+	Local,
+	Utc,
+	Offset(i16),
+}
+
+fn split_zone(b: &[u8]) -> Option<(&[u8], Zone)> {
+	if let Some(body) = b.strip_suffix(b"Z") {
+		return Some((body, Zone::Utc));
+	}
+	let Some(at) = b.iter().position(|c| matches!(c, b'+' | b'-')) else {
+		return Some((b, Zone::Local));
+	};
+	let o = &b[at + 1..];
+	let hours = digits(o.get(..2)?)?;
+	let minutes = match o.len() {
+		2 => 0,
+		_ => digits(o.get(2..4)?)?,
+	};
+	let minutes = i16::try_from(hours * 60 + minutes).ok()?;
+	let minutes = if b[at] == b'-' { -minutes } else { minutes };
+	Some((&b[..at], Zone::Offset(minutes)))
+}
+
+fn write_zone(f: &mut std::fmt::Formatter<'_>, zone: Zone) -> std::fmt::Result {
+	match zone {
+		Zone::Local => Ok(()),
+		Zone::Utc => f.write_str("Z"),
+		Zone::Offset(m) => {
+			let sign = if m < 0 { '-' } else { '+' };
+			let m = m.unsigned_abs();
+			write!(f, "{sign}{:02}{:02}", m / 60, m % 60)
+		}
+	}
+}
+
+fn two(b: &[u8], at: usize) -> Option<u8> {
+	u8::try_from(digits(b.get(at..at + 2)?)?).ok()
+}
+
+fn checked<T: std::fmt::Display>(v: T, valid: fn(&str, bool) -> bool) -> Result<T> {
+	match valid(&v.to_string(), true) {
+		true => Ok(v),
+		false => Err(Error::InvalidValue),
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UtcTime {
+	year: u8,
+	month: u8,
+	day: u8,
+	hour: u8,
+	minute: u8,
+	second: Option<u8>,
+	zone: Zone,
+}
+
+impl UtcTime {
+	pub fn new(year: u8, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Result<UtcTime> {
+		let v = UtcTime {
+			year,
+			month,
+			day,
+			hour,
+			minute,
+			second: Some(second),
+			zone: Zone::Utc,
+		};
+		checked(v, is_utc_time)
+	}
+	fn read(s: &str, der: bool) -> Result<UtcTime> {
+		if !is_utc_time(s, der) {
+			return Err(Error::InvalidValue);
+		}
+		let (body, zone) = split_zone(s.as_bytes()).ok_or(Error::InvalidValue)?;
+		let n = |at| two(body, at).ok_or(Error::InvalidValue);
+		Ok(UtcTime {
+			year: n(0)?,
+			month: n(2)?,
+			day: n(4)?,
+			hour: n(6)?,
+			minute: n(8)?,
+			second: if body.len() == 12 { Some(n(10)?) } else { None },
+			zone,
+		})
+	}
+	pub fn year(&self) -> u8 {
+		self.year
+	}
+	pub fn month(&self) -> u8 {
+		self.month
+	}
+	pub fn day(&self) -> u8 {
+		self.day
+	}
+	pub fn hour(&self) -> u8 {
+		self.hour
+	}
+	pub fn minute(&self) -> u8 {
+		self.minute
+	}
+	pub fn second(&self) -> Option<u8> {
+		self.second
+	}
+	pub fn zone(&self) -> Zone {
+		self.zone
+	}
+}
+
+impl std::fmt::Display for UtcTime {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(
+			f,
+			"{:02}{:02}{:02}{:02}{:02}",
+			self.year, self.month, self.day, self.hour, self.minute
+		)?;
+		if let Some(s) = self.second {
+			write!(f, "{s:02}")?;
+		}
+		write_zone(f, self.zone)
+	}
+}
+
+impl std::str::FromStr for UtcTime {
+	type Err = Error;
+	fn from_str(s: &str) -> Result<UtcTime> {
+		UtcTime::read(s, false)
+	}
+}
+
+impl TryFrom<&str> for UtcTime {
+	type Error = Error;
+	fn try_from(s: &str) -> Result<UtcTime> {
+		s.parse()
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GeneralizedTime {
+	year: u16,
+	month: u8,
+	day: u8,
+	hour: u8,
+	minute: Option<u8>,
+	second: Option<u8>,
+	fraction: Option<String>,
+	zone: Zone,
+}
+
+impl GeneralizedTime {
+	pub fn new(
+		year: u16,
+		month: u8,
+		day: u8,
+		hour: u8,
+		minute: u8,
+		second: u8,
+	) -> Result<GeneralizedTime> {
+		let v = GeneralizedTime {
+			year,
+			month,
+			day,
+			hour,
+			minute: Some(minute),
+			second: Some(second),
+			fraction: None,
+			zone: Zone::Utc,
+		};
+		checked(v, is_generalized_time)
+	}
+	fn read(s: &str, der: bool) -> Result<GeneralizedTime> {
+		if !is_generalized_time(s, der) {
+			return Err(Error::InvalidValue);
+		}
+		let (body, zone) = split_zone(s.as_bytes()).ok_or(Error::InvalidValue)?;
+		let (main, fraction) = match body.iter().position(|c| matches!(c, b'.' | b',')) {
+			Some(at) => (&body[..at], Some(&s[at + 1..body.len()])),
+			None => (body, None),
+		};
+		let n = |at| two(main, at).ok_or(Error::InvalidValue);
+		let part = |at| match main.len() > at {
+			true => n(at).map(Some),
+			false => Ok(None),
+		};
+		Ok(GeneralizedTime {
+			year: digits(&main[..4])
+				.and_then(|y| u16::try_from(y).ok())
+				.ok_or(Error::InvalidValue)?,
+			month: n(4)?,
+			day: n(6)?,
+			hour: n(8)?,
+			minute: part(10)?,
+			second: part(12)?,
+			fraction: fraction.map(str::to_owned),
+			zone,
+		})
+	}
+	pub fn year(&self) -> u16 {
+		self.year
+	}
+	pub fn month(&self) -> u8 {
+		self.month
+	}
+	pub fn day(&self) -> u8 {
+		self.day
+	}
+	pub fn hour(&self) -> u8 {
+		self.hour
+	}
+	pub fn minute(&self) -> Option<u8> {
+		self.minute
+	}
+	pub fn second(&self) -> Option<u8> {
+		self.second
+	}
+	pub fn fraction(&self) -> Option<&str> {
+		self.fraction.as_deref()
+	}
+	pub fn zone(&self) -> Zone {
+		self.zone
+	}
+}
+
+impl std::fmt::Display for GeneralizedTime {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(
+			f,
+			"{:04}{:02}{:02}{:02}",
+			self.year, self.month, self.day, self.hour
+		)?;
+		for part in [self.minute, self.second].into_iter().flatten() {
+			write!(f, "{part:02}")?;
+		}
+		if let Some(fraction) = &self.fraction {
+			write!(f, ".{fraction}")?;
+		}
+		write_zone(f, self.zone)
+	}
+}
+
+impl std::str::FromStr for GeneralizedTime {
+	type Err = Error;
+	fn from_str(s: &str) -> Result<GeneralizedTime> {
+		GeneralizedTime::read(s, false)
+	}
+}
+
+impl TryFrom<&str> for GeneralizedTime {
+	type Error = Error;
+	fn try_from(s: &str) -> Result<GeneralizedTime> {
+		s.parse()
+	}
+}
+
+fn time_text(input: &Input, constructed: bool, der: bool) -> Result<String> {
+	String::from_utf8(octets_with(input, constructed, der)?).map_err(|_| Error::InvalidValue)
+}
+
+fn write_time(output: &mut Output, s: &str, valid: bool) -> Result<()> {
+	if !valid {
+		return Err(Error::InvalidValue);
+	}
+	output.write(s.as_bytes());
+	Ok(())
+}
+
+pub fn utc_time_with(input: &Input, constructed: bool, der: bool) -> Result<UtcTime> {
+	UtcTime::read(&time_text(input, constructed, der)?, der)
+}
+
+pub fn utc_time_size(v: &UtcTime) -> usize {
+	v.to_string().len()
+}
+
+pub fn write_utc_time_with(output: &mut Output, v: &UtcTime, der: bool) -> Result<()> {
+	let s = v.to_string();
+	write_time(output, &s, is_utc_time(&s, der))
+}
+
+pub fn generalized_time_with(
+	input: &Input,
+	constructed: bool,
+	der: bool,
+) -> Result<GeneralizedTime> {
+	GeneralizedTime::read(&time_text(input, constructed, der)?, der)
+}
+
+pub fn generalized_time_size(v: &GeneralizedTime) -> usize {
+	v.to_string().len()
+}
+
+pub fn write_generalized_time_with(
+	output: &mut Output,
+	v: &GeneralizedTime,
+	der: bool,
+) -> Result<()> {
+	let s = v.to_string();
+	write_time(output, &s, is_generalized_time(&s, der))
+}
+
 fn allowed(kind: Kind, c: char) -> bool {
 	match kind {
 		Kind::Numeric => c.is_ascii_digit() || c == ' ',
@@ -671,16 +971,12 @@ fn allowed(kind: Kind, c: char) -> bool {
 		Kind::Ia5 => c.is_ascii(),
 		Kind::Visible => (' '..='~').contains(&c),
 		Kind::Bmp => u32::from(c) <= 0xffff,
-		Kind::Utf8 | Kind::Universal | Kind::UtcTime | Kind::GeneralizedTime => true,
+		Kind::Utf8 | Kind::Universal => true,
 	}
 }
 
-fn valid(s: &str, kind: Kind, der: bool) -> bool {
-	match kind {
-		Kind::UtcTime => utc_time(s, der),
-		Kind::GeneralizedTime => generalized_time(s, der),
-		kind => s.chars().all(|c| allowed(kind, c)),
-	}
+fn valid(s: &str, kind: Kind) -> bool {
+	s.chars().all(|c| allowed(kind, c))
 }
 
 fn units(bytes: &[u8], width: usize) -> Option<String> {
@@ -700,7 +996,7 @@ pub fn string_with(input: &Input, constructed: bool, kind: Kind, der: bool) -> R
 		Kind::Universal => units(&bytes, 4),
 		_ => String::from_utf8(bytes).ok(),
 	};
-	s.filter(|s| valid(s, kind, der)).ok_or(Error::InvalidValue)
+	s.filter(|s| valid(s, kind)).ok_or(Error::InvalidValue)
 }
 
 pub fn string_size(v: &str, kind: Kind) -> usize {
@@ -711,8 +1007,8 @@ pub fn string_size(v: &str, kind: Kind) -> usize {
 	}
 }
 
-pub fn write_string_with(output: &mut Output, v: &str, kind: Kind, der: bool) -> Result<()> {
-	if !valid(v, kind, der) {
+pub fn write_string(output: &mut Output, v: &str, kind: Kind) -> Result<()> {
+	if !valid(v, kind) {
 		return Err(Error::InvalidValue);
 	}
 	match kind {
@@ -772,7 +1068,7 @@ pub fn default_encoded_with(der: bool) -> Result<()> {
 macro_rules! rules {
 	($name:ident, $der:literal) => {
 		pub mod $name {
-			use super::{BitVec, Kind, Tag};
+			use super::{BitVec, GeneralizedTime, Kind, Tag, UtcTime};
 			use crate::{Input, Output, Result};
 
 			pub fn tlv<'i>(input: &Input<'i>, tag: Tag) -> Result<(bool, Input<'i>)> {
@@ -796,8 +1092,17 @@ macro_rules! rules {
 			pub fn string(input: &Input, constructed: bool, kind: Kind) -> Result<String> {
 				super::string_with(input, constructed, kind, $der)
 			}
-			pub fn write_string(output: &mut Output, v: &str, kind: Kind) -> Result<()> {
-				super::write_string_with(output, v, kind, $der)
+			pub fn utc_time(input: &Input, constructed: bool) -> Result<UtcTime> {
+				super::utc_time_with(input, constructed, $der)
+			}
+			pub fn write_utc_time(output: &mut Output, v: &UtcTime) -> Result<()> {
+				super::write_utc_time_with(output, v, $der)
+			}
+			pub fn generalized_time(input: &Input, constructed: bool) -> Result<GeneralizedTime> {
+				super::generalized_time_with(input, constructed, $der)
+			}
+			pub fn write_generalized_time(output: &mut Output, v: &GeneralizedTime) -> Result<()> {
+				super::write_generalized_time_with(output, v, $der)
 			}
 			pub fn write_set(output: &mut Output, parts: Vec<Vec<u8>>) {
 				super::write_set_with(output, parts, $der)
@@ -990,13 +1295,13 @@ mod tests {
 
 	#[test]
 	fn strings_keep_to_their_alphabets() {
-		let ok = |s: &str, kind| write_string_with(&mut Output::new(), s, kind, true).is_ok();
+		let ok = |s: &str, kind| write_string(&mut Output::new(), s, kind).is_ok();
 		assert!(ok("Example Co. (1)", Kind::Printable));
 		assert!(!ok("a@b", Kind::Printable));
 		assert!(ok("a@b", Kind::Ia5));
 		assert!(!ok("12a", Kind::Numeric));
 		assert_eq!(
-			written(|o| write_string_with(o, "hé", Kind::Bmp, true).unwrap()),
+			written(|o| write_string(o, "hé", Kind::Bmp).unwrap()),
 			[0, 0x68, 0, 0xe9]
 		);
 		assert_eq!(
@@ -1009,20 +1314,91 @@ mod tests {
 
 	#[test]
 	fn times_are_canonical_under_der() {
-		assert!(utc_time("250102030405Z", true));
-		assert!(!utc_time("2501020304Z", true));
-		assert!(utc_time("2501020304Z", false));
-		assert!(utc_time("250102030405+0130", false));
-		assert!(!utc_time("250102030405+0130", true));
-		assert!(!utc_time("251302030405Z", false));
-		assert!(generalized_time("20250102030405Z", true));
-		assert!(generalized_time("20250102030405.25Z", true));
-		assert!(!generalized_time("20250102030405.250Z", true));
-		assert!(!generalized_time("20250102030405,25Z", true));
-		assert!(generalized_time("20250102030405,250Z", false));
-		assert!(generalized_time("2025010203", false));
-		assert!(generalized_time("2025010203-05", false));
-		assert!(!generalized_time("20250102030405", true));
+		assert!(is_utc_time("250102030405Z", true));
+		assert!(!is_utc_time("2501020304Z", true));
+		assert!(is_utc_time("2501020304Z", false));
+		assert!(is_utc_time("250102030405+0130", false));
+		assert!(!is_utc_time("250102030405+0130", true));
+		assert!(!is_utc_time("251302030405Z", false));
+		assert!(is_generalized_time("20250102030405Z", true));
+		assert!(is_generalized_time("20250102030405.25Z", true));
+		assert!(!is_generalized_time("20250102030405.250Z", true));
+		assert!(!is_generalized_time("20250102030405,25Z", true));
+		assert!(is_generalized_time("20250102030405,250Z", false));
+		assert!(is_generalized_time("2025010203", false));
+		assert!(is_generalized_time("2025010203-05", false));
+		assert!(!is_generalized_time("20250102030405", true));
+	}
+
+	#[test]
+	fn times_keep_their_parts() {
+		let t: UtcTime = "361202063248Z".parse().unwrap();
+		assert_eq!(
+			(
+				t.year(),
+				t.month(),
+				t.day(),
+				t.hour(),
+				t.minute(),
+				t.second()
+			),
+			(36, 12, 2, 6, 32, Some(48))
+		);
+		assert_eq!(t.zone(), Zone::Utc);
+		assert_eq!(t, UtcTime::new(36, 12, 2, 6, 32, 48).unwrap());
+		let t: UtcTime = "2501020304-0130".parse().unwrap();
+		assert_eq!((t.second(), t.zone()), (None, Zone::Offset(-90)));
+		assert_eq!(t.to_string(), "2501020304-0130");
+		assert!(UtcTime::new(25, 13, 2, 3, 4, 5).is_err());
+		assert!(UtcTime::new(100, 1, 2, 3, 4, 5).is_err());
+
+		let t: GeneralizedTime = "2025010203,250-05".parse().unwrap();
+		assert_eq!(
+			(t.year(), t.hour(), t.minute(), t.second(), t.fraction()),
+			(2025, 3, None, None, Some("250"))
+		);
+		assert_eq!(t.zone(), Zone::Offset(-300));
+		assert_eq!(t.to_string(), "2025010203.250-0500");
+		assert_eq!(
+			"20250102030405.5Z"
+				.parse::<GeneralizedTime>()
+				.unwrap()
+				.zone(),
+			Zone::Utc
+		);
+		assert_eq!(
+			"202501020304".parse::<GeneralizedTime>().unwrap().zone(),
+			Zone::Local
+		);
+		assert_eq!(
+			GeneralizedTime::new(2025, 1, 2, 3, 4, 5)
+				.unwrap()
+				.to_string(),
+			"20250102030405Z"
+		);
+		assert!(GeneralizedTime::new(10000, 1, 2, 3, 4, 5).is_err());
+		assert!("2025010203".parse::<UtcTime>().is_err());
+	}
+
+	#[test]
+	fn times_read_and_write_under_rules() {
+		let ber = |s: &str| GeneralizedTime::read(s, false).unwrap();
+		let short = ber("20250102030405.250Z");
+		assert!(write_generalized_time_with(&mut Output::new(), &short, true).is_err());
+		assert_eq!(
+			written(|o| write_generalized_time_with(o, &short, false).unwrap()),
+			b"20250102030405.250Z"
+		);
+		assert_eq!(generalized_time_size(&short), 19);
+		let read = |b: &[u8], der| utc_time_with(&Input::new(b), false, der);
+		assert!(read(b"2501020304Z", true).is_err());
+		let t = read(b"2501020304Z", false).unwrap();
+		assert_eq!(
+			written(|o| write_utc_time_with(o, &t, false).unwrap()),
+			b"2501020304Z"
+		);
+		assert!(write_utc_time_with(&mut Output::new(), &t, true).is_err());
+		assert_eq!(utc_time_size(&t), 11);
 	}
 
 	#[test]

@@ -67,6 +67,8 @@ fn register_rules(reg: &mut Facets, rules: Rules) {
 	for (name, prim) in [
 		("asn1_object_identifier", Prim::Oid),
 		("asn1_relative_oid", Prim::RelativeOid),
+		("asn1_utc_time", Prim::UtcTime),
+		("asn1_generalized_time", Prim::GeneralizedTime),
 	] {
 		valued(reg, name, Primitive { prim, rules });
 	}

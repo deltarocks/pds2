@@ -48,7 +48,7 @@ def(TBSCertificate) => sequence {
 | `object_identifier`, `relative_oid` | OBJECT IDENTIFIER, RELATIVE-OID | `asn1::Oid`, `asn1::RelativeOid`: `u128` arcs, parsed and printed dotted (`FromStr`, `TryFrom<&str>`, `Display`); written `oid("1.2.840.113549")` or as the list of arcs `[1, 2, 840, 113549]`. Under `2` the second arc may exceed 39, as in `2.999.3`
 | `utf8_string`, `numeric_string`, `printable_string`, `ia5_string`, `visible_string`, `bmp_string`, `universal_string` | character strings | a string checked against its alphabet; `bmp_string` and `universal_string` are UCS-2 and UCS-4 on the wire
 | `teletex_string`, `videotex_string`, `graphic_string`, `general_string`, `object_descriptor` | character strings without a fixed character set | bytes
-| `utc_time`, `generalized_time` | UTCTime, GeneralizedTime | the string as written, `"250102030405Z"`, checked for its format
+| `utc_time`, `generalized_time` | UTCTime, GeneralizedTime | `asn1::UtcTime`, `asn1::GeneralizedTime`: the parts as written (`year()`, ..., `second()` absent when left out, `fraction()` digits, `zone()` `Local`, `Utc` or `Offset` minutes), parsed and printed as text (`FromStr`, `TryFrom<&str>`, `Display`); `new(year, month, day, hour, minute, second)` builds the DER form in UTC. Written as text, `"250102030405Z"`. A time read in BER is written back with `.` before the fraction and offsets as `+hhmm`
 | `sequence { field; optional; default; }` | SEQUENCE | a struct; an `optional` member is an `Option`, `default(name, value: v)` holds `v` when absent
 | `set { ... }` | SET | the same struct, members in any order on the wire
 | `sequence_of => T`, `set_of => T` | SEQUENCE OF, SET OF | a list

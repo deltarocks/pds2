@@ -3,7 +3,7 @@
 use crate::pds::asn1::ber;
 use crate::pds::{Input, Output, Result, asn1};
 
-pub type Ty = String;
+pub type Ty = asn1::UtcTime;
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	asn1::write_header(output, &[0x17], content_size(_0));
@@ -22,13 +22,13 @@ pub fn size_of(_0: &Ty) -> usize {
 }
 
 pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
-	ber::write_string(output, _0, asn1::Kind::UtcTime)
+	ber::write_utc_time(output, _0)
 }
 
 pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
-	ber::string(input, constructed, asn1::Kind::UtcTime)
+	ber::utc_time(input, constructed)
 }
 
 pub fn content_size(_0: &Ty) -> usize {
-	asn1::string_size(_0, asn1::Kind::UtcTime)
+	asn1::utc_time_size(_0)
 }

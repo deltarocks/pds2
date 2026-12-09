@@ -67,14 +67,10 @@ def_native(videotex_string);
 @asn1 IA5String
 def_native(ia5_string);
 
-@scalar string
-@specializer asn1_string
-@asn1 UTCTime
+@specializer asn1_utc_time
 def_native(utc_time);
 
-@scalar string
-@specializer asn1_string
-@asn1 GeneralizedTime
+@specializer asn1_generalized_time
 def_native(generalized_time);
 
 @scalar bytes

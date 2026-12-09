@@ -82,7 +82,7 @@ fn kitchen() {
 			bmp: String::from("é"),
 			numeric: String::from("12 3"),
 			teletex: vec![233_u8],
-			when: String::from("20250102030405.5Z"),
+			when: asn1::GeneralizedTime::try_from("20250102030405.5Z").unwrap(),
 			relative: asn1::RelativeOid::new(vec![8, 128]).unwrap(),
 			example: asn1::Oid::new(vec![2, 999, 3]).unwrap(),
 			app: vec![1_u8],
@@ -115,7 +115,7 @@ fn kitchen() {
 		bmp: String::from("é"),
 		numeric: String::from("12 3"),
 		teletex: vec![233_u8],
-		when: String::from("20250102030405.5Z"),
+		when: asn1::GeneralizedTime::try_from("20250102030405.5Z").unwrap(),
 		relative: asn1::RelativeOid::new(vec![8, 128]).unwrap(),
 		example: asn1::Oid::new(vec![2, 999, 3]).unwrap(),
 		app: vec![1_u8],
@@ -146,7 +146,7 @@ fn kitchen() {
 		bmp: String::from("é"),
 		numeric: String::from("12 3"),
 		teletex: vec![233_u8],
-		when: String::from("20250102030405.5Z"),
+		when: asn1::GeneralizedTime::try_from("20250102030405.5Z").unwrap(),
 		relative: asn1::RelativeOid::new(vec![8, 128]).unwrap(),
 		example: asn1::Oid::new(vec![2, 999, 3]).unwrap(),
 		app: vec![1_u8],
@@ -179,7 +179,7 @@ fn kitchen() {
 			bmp: String::from(""),
 			numeric: String::from(""),
 			teletex: vec![],
-			when: String::from("20250102030405Z"),
+			when: asn1::GeneralizedTime::try_from("20250102030405Z").unwrap(),
 			relative: asn1::RelativeOid::new(vec![1]).unwrap(),
 			example: asn1::Oid::new(vec![2, 25, 340282366920938463463374607431768211455]).unwrap(),
 			app: vec![],
@@ -207,7 +207,7 @@ fn kitchen() {
 			bmp: String::from(""),
 			numeric: String::from(""),
 			teletex: vec![],
-			when: String::from("20250102030405Z"),
+			when: asn1::GeneralizedTime::try_from("20250102030405Z").unwrap(),
 			relative: asn1::RelativeOid::new(vec![1]).unwrap(),
 			example: asn1::Oid::new(vec![2, 25, 340282366920938463463374607431768211455]).unwrap(),
 			app: vec![],
@@ -225,7 +225,7 @@ fn kitchen() {
 		bmp: String::from(""),
 		numeric: String::from(""),
 		teletex: vec![],
-		when: String::from("20250102030405Z"),
+		when: asn1::GeneralizedTime::try_from("20250102030405Z").unwrap(),
 		relative: asn1::RelativeOid::new(vec![1]).unwrap(),
 		example: asn1::Oid::new(vec![2, 25, 340282366920938463463374607431768211455]).unwrap(),
 		app: vec![],
@@ -241,7 +241,7 @@ fn kitchen() {
 		bmp: String::from(""),
 		numeric: String::from(""),
 		teletex: vec![],
-		when: String::from("20250102030405Z"),
+		when: asn1::GeneralizedTime::try_from("20250102030405Z").unwrap(),
 		relative: asn1::RelativeOid::new(vec![1]).unwrap(),
 		example: asn1::Oid::new(vec![2, 25, 340282366920938463463374607431768211455]).unwrap(),
 		app: vec![],
@@ -372,10 +372,10 @@ fn ber_writes_what_der_writes() {
 		let mut input = Input::new(&bytes);
 		let value = super::utc_time::deserialize(&mut input).unwrap();
 		assert!(input.remaining() == 0, "time_without_seconds: bytes::deserialized");
-		assert_eq!(value, String::from("2501020304Z"), "time_without_seconds: bytes::deserialized");
+		assert_eq!(value, asn1::UtcTime::try_from("2501020304Z").unwrap(), "time_without_seconds: bytes::deserialized");
 	}
 	{
-		let value = String::from("2501020304Z");
+		let value = asn1::UtcTime::try_from("2501020304Z").unwrap();
 		let mut output = Output::new();
 		let expected: [u8; 13] = [0x17, 0x0b, 0x32, 0x35, 0x30, 0x31, 0x30, 0x32, 0x30, 0x33, 0x30, 0x34, 0x5a];
 		super::utc_time::serialize(&value, &mut output).unwrap();
@@ -535,8 +535,8 @@ fn certificate() {
 					],
 				]),
 				validity: super::x509::Validity {
-					not_before: super::x509::Time::UtcTime(String::from("261205063248Z")),
-					not_after: super::x509::Time::UtcTime(String::from("361202063248Z")),
+					not_before: super::x509::Time::UtcTime(asn1::UtcTime::try_from("261205063248Z").unwrap()),
+					not_after: super::x509::Time::UtcTime(asn1::UtcTime::try_from("361202063248Z").unwrap()),
 				},
 				subject: super::x509::Name::RdnSequence(vec![
 					vec![
@@ -643,8 +643,8 @@ fn certificate() {
 					],
 				]),
 				validity: super::x509::Validity {
-					not_before: super::x509::Time::UtcTime(String::from("261205063248Z")),
-					not_after: super::x509::Time::UtcTime(String::from("361202063248Z")),
+					not_before: super::x509::Time::UtcTime(asn1::UtcTime::try_from("261205063248Z").unwrap()),
+					not_after: super::x509::Time::UtcTime(asn1::UtcTime::try_from("361202063248Z").unwrap()),
 				},
 				subject: super::x509::Name::RdnSequence(vec![
 					vec![
@@ -752,9 +752,9 @@ fn ber_decodes() {
 		let mut input = Input::new(&bytes);
 		let value = super::utc_time::deserialize(&mut input).unwrap();
 		assert!(input.remaining() == 0, "time_without_seconds: bytes::deserialized");
-		assert_eq!(value, String::from("2501020304Z"), "time_without_seconds: bytes::deserialized");
+		assert_eq!(value, asn1::UtcTime::try_from("2501020304Z").unwrap(), "time_without_seconds: bytes::deserialized");
 	}
-	assert_eq!(String::from("2501020304Z"), String::from("2501020304Z"), "time_without_seconds");
+	assert_eq!(asn1::UtcTime::try_from("2501020304Z").unwrap(), asn1::UtcTime::try_from("2501020304Z").unwrap(), "time_without_seconds");
 	{
 		let bytes: [u8; 9] = [0x30, 0x80, 0x06, 0x01, 0x2a, 0x05, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);

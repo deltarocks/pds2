@@ -22,7 +22,7 @@ pub fn size_of(_0: &Ty) -> usize {
 }
 
 pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
-	ber::write_string(output, _0, asn1::Kind::Bmp)
+	asn1::write_string(output, _0, asn1::Kind::Bmp)
 }
 
 pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {

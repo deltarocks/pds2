@@ -6,7 +6,7 @@ use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::Elaborator;
 use pds2_specializer_bytes::Encoding;
 
-const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, relative_oid, oid);
+const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, generalized_time, relative_oid, oid);
 import("specializer:bytes", serialized, deserialized);"#;
 
 const DER: &str = "der.pds";
@@ -133,6 +133,10 @@ fn values_are_checked_at_compile_time() {
 	assert!(e.contains("is not a valid relative_oid"), "{e}");
 	let e = err(r#"const(bad) => octet_string(serialized(utc_time("2501020304Z")));"#);
 	assert!(e.contains("is not a valid"), "{e}");
+	let e = err(r#"const(bad) => utc_time("251302030405Z");"#);
+	assert!(e.contains("is not a valid utc_time"), "{e}");
+	let e = err(r#"const(bad) => generalized_time(2025);"#);
+	assert!(e.contains("is written as its text"), "{e}");
 	let e = err(
 		r#"const(bad) => integer(deserialized(b"\x02\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00"));"#,
 	);
@@ -170,4 +174,24 @@ fn object_identifiers_print_and_read_back() {
 		"{}",
 		value("id_der")
 	);
+}
+
+#[test]
+fn times_print_and_read_back() {
+	let reg = pds2::registry();
+	let schema = format!("{IMPORTS} def(When) => generalized_time;");
+	let der = b"\x18\x1120250102030405.5Z";
+	let text = pds2_cli::decode(pds2_cli::Schema::Text(&schema), "When", der, &reg).unwrap();
+	let again = pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, &text, &reg).unwrap();
+	assert_eq!(text, "When(\"20250102030405.5Z\")\n");
+	assert_eq!(again, der, "{text}");
+}
+
+#[test]
+fn ber_keeps_time_parts_but_not_their_spelling() {
+	assert_eq!(
+		reencode(BER, "generalized_time", b"\x18\x102025010203,25-05").unwrap(),
+		b"\x18\x122025010203.25-0500"
+	);
+	assert!(reencode(DER, "generalized_time", b"\x18\x102025010203,25-05").is_err());
 }
