@@ -2,6 +2,22 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.1] 2026-12-09
+
+### Dependencies
+
+- Updated `pds2-cli` to 0.3.1
+- Updated `pds2-core` to 0.3.1
+- Updated `pds2-specializer-asn1` to 0.1.1
+- Updated `pds2-specializer-bifrostlink` to 0.2.1
+- Updated `pds2-specializer-bits` to 0.1.1
+- Updated `pds2-specializer-bytes` to 0.2.1
+- Updated `pds2-specializer-csn1` to 0.2.1
+- Updated `pds2-specializer-generic` to 0.2.1
+- Updated `pds2-specializer-minecraft-data` to 0.3.1
+- Updated `pds2-specializer-protobuf` to 0.2.1
+- Updated `pds2-specializer-protodef` to 0.2.1
+
 ## [v0.3.0] 2026-12-09
 
 ### Breaking changes

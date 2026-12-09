@@ -503,6 +503,7 @@ fn print_with(print: impl Fn(&mut PrintItems)) -> String {
 			indent_width: 3,
 			use_tabs: true,
 			new_line_text: "\n",
+			output_capacity: 0,
 		},
 	)
 }
