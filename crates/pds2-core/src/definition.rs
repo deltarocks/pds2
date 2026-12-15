@@ -72,6 +72,7 @@ pub trait Definition {
 	fn check(
 		&self,
 		_uses: &[&DefinitionUse],
+		_all: &[DefinitionUse],
 		_types: &mir::TypeMap,
 		_reg: &Registry,
 	) -> Result<()> {
@@ -85,6 +86,7 @@ pub trait Definition {
 	fn generate_typescript(
 		&self,
 		_uses: &[&DefinitionUse],
+		_all: &[DefinitionUse],
 		_types: &mir::TypeMap,
 		_reg: &Registry,
 		_output: &mut GeneratorOutput,
@@ -216,10 +218,10 @@ pub fn group(uses: &[DefinitionUse]) -> BTreeMap<&str, Vec<&DefinitionUse>> {
 }
 
 pub fn check(types: &mir::TypeMap, uses: &[DefinitionUse], reg: &Registry) -> Result<()> {
-	for (name, uses) in group(uses) {
+	for (name, group) in group(uses) {
 		reg.definition(name)
 			.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
-			.check(&uses, types, reg)?;
+			.check(&group, uses, types, reg)?;
 	}
 	Ok(())
 }
@@ -230,10 +232,10 @@ pub fn generate_typescript(
 	reg: &Registry,
 	output: &mut GeneratorOutput,
 ) -> Result<()> {
-	for (name, uses) in group(uses) {
+	for (name, group) in group(uses) {
 		reg.definition(name)
 			.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
-			.generate_typescript(&uses, types, reg, output)
+			.generate_typescript(&group, uses, types, reg, output)
 			.with_context(|| format!("generating `{name}` definitions"))?;
 	}
 	Ok(())

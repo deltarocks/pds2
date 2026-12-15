@@ -234,7 +234,13 @@ impl Definition for Test {
 		})
 	}
 
-	fn check(&self, uses: &[&DefinitionUse], types: &TypeMap, reg: &Registry) -> Result<()> {
+	fn check(
+		&self,
+		uses: &[&DefinitionUse],
+		_all: &[DefinitionUse],
+		types: &TypeMap,
+		reg: &Registry,
+	) -> Result<()> {
 		for test in tests(uses, types)? {
 			crate::mir::test::evaluate(types, reg, &test)?;
 		}
@@ -255,6 +261,7 @@ impl Definition for Test {
 	fn generate_typescript(
 		&self,
 		uses: &[&DefinitionUse],
+		_all: &[DefinitionUse],
 		types: &TypeMap,
 		reg: &Registry,
 		output: &mut GeneratorOutput,

@@ -2,6 +2,12 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.1] 2026-12-16
+
+### Added features
+
+- Asn1 time types
+
 ## [v0.2.0] 2026-12-09
 
 ### Breaking changes

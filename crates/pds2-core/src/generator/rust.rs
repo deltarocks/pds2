@@ -408,17 +408,31 @@ impl<'a> RustNames<'a> {
 pub struct DefinitionRustCtx<'a> {
 	meta: RustMeta<'a>,
 	by_path: BTreeMap<crate::ast::Path, TypeId>,
+	definitions: &'a [crate::definition::DefinitionUse],
 }
 
 impl<'a> DefinitionRustCtx<'a> {
-	fn new(meta: RustMeta<'a>) -> Self {
+	fn new(meta: RustMeta<'a>, definitions: &'a [crate::definition::DefinitionUse]) -> Self {
 		let by_path = meta
 			.types
 			.0
 			.iter()
 			.map(|(id, def)| (def.name.clone(), *id))
 			.collect();
-		Self { meta, by_path }
+		Self {
+			meta,
+			by_path,
+			definitions,
+		}
+	}
+	pub fn definitions(&self, name: &str) -> Vec<&'a crate::definition::DefinitionUse> {
+		self.definitions
+			.iter()
+			.filter(|u| u.definition.as_str() == name)
+			.collect()
+	}
+	pub fn all_definitions(&self) -> &'a [crate::definition::DefinitionUse] {
+		self.definitions
 	}
 	pub fn types(&self) -> &'a TypeMap {
 		self.meta.types
@@ -438,6 +452,19 @@ impl<'a> DefinitionRustCtx<'a> {
 			krate,
 			path: path.iter().map(|m| m.ident.clone()).collect(),
 		})))
+	}
+	pub fn item_in(&self, from_ns: &[Ident], to_ns: &[Ident], item: &str) -> Result<Tokens> {
+		let (from_krate, from_path) = self.namespace_dir(from_ns)?;
+		let (to_krate, to_path) = self.namespace_dir(to_ns)?;
+		let from = self.meta.at(Loc {
+			krate: from_krate,
+			path: from_path.iter().map(|m| m.ident.clone()).collect(),
+		});
+		let to = Loc {
+			krate: to_krate,
+			path: to_path.iter().map(|m| m.ident.clone()).collect(),
+		};
+		Ok(from.path_to(&to, item))
 	}
 	fn namespace_dir(&self, namespace: &[Ident]) -> Result<Dir> {
 		if let (Some(layout), [only]) = (&self.meta.layout, namespace)
@@ -477,7 +504,7 @@ fn definition_extras(
 	if definitions.is_empty() {
 		return Ok((out, files));
 	}
-	let ctx = DefinitionRustCtx::new(meta.clone());
+	let ctx = DefinitionRustCtx::new(meta.clone(), definitions);
 	for (name, uses) in crate::definition::group(definitions) {
 		let definition = reg
 			.definition(name)

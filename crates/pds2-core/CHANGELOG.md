@@ -2,6 +2,16 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.2] 2026-12-16
+
+### Added features
+
+- Stream and typed errors
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.2.1
+
 ## [v0.3.1] 2026-12-09
 
 ### Other changes
