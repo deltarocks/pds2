@@ -2,6 +2,18 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.1.2] 2026-12-16
+
+### Added features
+
+- Asn1 time types
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.2.1
+- Updated `pds2-core` to 0.3.2
+- Updated `pds2-specializer-bytes` to 0.2.2
+
 ## [v0.1.1] 2026-12-09
 
 ### Dependencies
