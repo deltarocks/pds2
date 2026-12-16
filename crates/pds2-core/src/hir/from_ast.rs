@@ -538,6 +538,7 @@ impl Type {
 		let mut export = false;
 		let mut names_target = false;
 		let mut deferred = false;
+		let mut mangle = false;
 		let mut derives = Vec::new();
 		for stmt in block.statements {
 			let (_attrs, item, mut items) = stmt.pop_item()?;
@@ -567,6 +568,12 @@ impl Type {
 					item.args.verify_unused()?;
 					ensure!(!deferred, "deferred set twice");
 					deferred = true;
+				}
+				"mangle" => {
+					ensure!(items.is_empty(), "mangle has no items");
+					item.args.verify_unused()?;
+					ensure!(!mangle, "mangle set twice");
+					mangle = true;
 				}
 				"derive" => {
 					ensure!(items.is_empty(), "derive has no items");
@@ -613,6 +620,7 @@ impl Type {
 			derives,
 			names_target,
 			deferred,
+			mangle,
 		})
 	}
 }
@@ -912,6 +920,7 @@ impl Namespace {
 								derives: Vec::new(),
 								names_target: false,
 								deferred: false,
+								mangle: false,
 							}
 						}
 					}

@@ -19,7 +19,7 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_n = pds$u8.deserialize(input);
-	const f_children = pds$Tree_array_sized.deserialize(input, { count: f_n });
+	const f_children = pds$Tree_array_sized.deserialize(input, f_n);
 	return { n: f_n, children: f_children };
 }
 

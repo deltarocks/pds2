@@ -1206,7 +1206,6 @@ impl NativeCodegen<JavaScript> for Message {
 		let pinput = &ctx.runtime_type("Input");
 		let poutput = &ctx.runtime_type("Output");
 		let perror = &ctx.runtime("PdsError");
-		let has_args = !ctx.params.is_empty();
 		let zero_lit = |i: usize| -> Result<js::Tokens> {
 			(ctx.lower)(&zero(ctx.elab, fields[i].ty.target)?, false)
 		};
@@ -1227,7 +1226,7 @@ impl NativeCodegen<JavaScript> for Message {
 		let mut decl = Vec::new();
 		let mut seen = Vec::new();
 		for f in &fields {
-			let name = f.name.as_str();
+			let name = ctx.field(f.name.as_str());
 			decl.push(match f.label {
 				Label::Required | Label::Implicit => quote!($name: $(names.ty(f.ty.target));),
 				Label::Optional => quote!($name?: $(names.ty(f.ty.target));),
@@ -1237,16 +1236,18 @@ impl NativeCodegen<JavaScript> for Message {
 						continue;
 					}
 					seen.push(g);
+					let gf = ctx.field(g);
 					let members = &groups.iter().find(|(n, _)| *n == g).expect("collected").1;
-					let mut member = quote!($g?:);
+					let mut member = quote!($gf?:);
 					member.indent();
 					for (k, i) in members.iter().enumerate() {
 						if k > 0 {
 							member.push();
 						}
 						let f = &fields[*i];
+						let v = ctx.variant(f.name.as_str());
 						member.append(
-							quote!(| { kind: $(quoted(f.name.as_str())); value: $(names.ty(f.ty.target)) }),
+							quote!(| { kind: $(quoted(v)); value: $(names.ty(f.ty.target)) }),
 						);
 					}
 					member.append(";");
@@ -1295,7 +1296,8 @@ impl NativeCodegen<JavaScript> for Message {
 			.iter()
 			.enumerate()
 			.map(|(i, f)| -> Result<js::Tokens> {
-				let name = f.name.as_str();
+				let name = ctx.field(f.name.as_str());
+				let vname = ctx.variant(f.name.as_str());
 				let w = (wires[i] as u8).to_string();
 				let expect = quote!($pb.expect(wire, $(&w)););
 				let framed = quote!($pb.len(input));
@@ -1303,9 +1305,10 @@ impl NativeCodegen<JavaScript> for Message {
 				if whole[i] {
 					body.extend(clear(i));
 					if let Label::Oneof(g) = f.label {
+						let gf = ctx.field(g);
 						body.push(quote! {
-							if (out.$g?.kind !== $(quoted(name))) {
-								out.$g = undefined;
+							if (out.$(&gf)?.kind !== $(quoted(&vname))) {
+								out.$gf = undefined;
 							}
 						});
 					}
@@ -1318,8 +1321,8 @@ impl NativeCodegen<JavaScript> for Message {
 							body.push(quote!(out.$name = $(read(i, quote!(input)));))
 						}
 						Label::Required | Label::Optional => {
-							let set = quote!(out.$name = $(read(i, quote!(input))););
-							match extend(f, framed, quote!(out.$name))? {
+							let set = quote!(out.$(&name) = $(read(i, quote!(input))););
+							match extend(f, framed, quote!(out.$(&name)))? {
 								None => body.push(set),
 								Some(merge) => {
 									body.push(if_else(quote!(out.$name === undefined), set, merge))
@@ -1328,20 +1331,21 @@ impl NativeCodegen<JavaScript> for Message {
 						}
 						Label::Oneof(g) => {
 							body.extend(clear(i));
-							let merged = extend(f, framed, quote!(out.$g.value))?;
+							let gf = ctx.field(g);
+							let merged = extend(f, framed, quote!(out.$(&gf).value))?;
 							let depth = if merged.is_some() { 5 } else { 4 };
 							let value = object(
 								vec![
-									quote!(kind: $(quoted(name))),
+									quote!(kind: $(quoted(&vname))),
 									quote!(value: $(read(i, quote!(input)))),
 								],
-								depth * layout::TS_TAB + g.len() + 8,
+								depth * layout::TS_TAB + gf.len() + 8,
 							);
-							let set = quote!(out.$g = $value;);
+							let set = quote!(out.$(&gf) = $value;);
 							match merged {
 								None => body.push(set),
 								Some(merge) => body.push(if_else(
-									quote!(out.$g?.kind === $(quoted(name))),
+									quote!(out.$gf?.kind === $(quoted(&vname))),
 									merge,
 									set,
 								)),
@@ -1354,7 +1358,7 @@ impl NativeCodegen<JavaScript> for Message {
 							body = vec![quote! {
 								if (wire === 2) {
 									const sub = $pb.len(input);
-									const items = (out.$name ??= []);
+									const items = (out.$(&name) ??= []);
 									while (sub.remaining() > 0) {
 										items.push($(read(i, quote!(sub))));
 									}
@@ -1374,32 +1378,35 @@ impl NativeCodegen<JavaScript> for Message {
 			.filter(|i| whole[*i])
 			.map(|i| -> Result<js::Tokens> {
 				let f = &fields[i];
-				let name = f.name.as_str();
+				let raw_name = f.name.as_str();
+				let name = ctx.field(raw_name);
+				let vname = ctx.variant(raw_name);
 				let value = decode(i, quote!(sub));
 				let apply = match f.label {
 					Label::Required | Label::Optional => {
-						let merge = extend(f, quote!(sub), quote!(out.$name))?
-							.ok_or_else(|| anyhow!("{name:?} is merged but holds no message"))?;
+						let merge = extend(f, quote!(sub), quote!(out.$(&name)))?
+							.ok_or_else(|| anyhow!("{raw_name:?} is merged but holds no message"))?;
 						if_else(
-							quote!(out.$name === undefined),
+							quote!(out.$(&name) === undefined),
 							quote!(out.$name = $value;),
 							merge,
 						)
 					}
 					Label::Oneof(g) => {
-						let merge = extend(f, quote!(sub), quote!(out.$g.value))?
-							.ok_or_else(|| anyhow!("{name:?} is merged but holds no message"))?;
+						let gf = ctx.field(g);
+						let merge = extend(f, quote!(sub), quote!(out.$(&gf).value))?
+							.ok_or_else(|| anyhow!("{raw_name:?} is merged but holds no message"))?;
 						let built = object(
-							vec![quote!(kind: $(quoted(name))), quote!(value: $value)],
-							3 * layout::TS_TAB + g.len() + 8,
+							vec![quote!(kind: $(quoted(&vname))), quote!(value: $value)],
+							3 * layout::TS_TAB + gf.len() + 8,
 						);
 						if_else(
-							quote!(out.$g?.kind === $(quoted(name))),
+							quote!(out.$(&gf)?.kind === $(quoted(&vname))),
 							merge,
-							quote!(out.$g = $built;),
+							quote!(out.$gf = $built;),
 						)
 					}
-					Label::Implicit | Label::Repeated => bail!("{name:?} can't be merged"),
+					Label::Implicit | Label::Repeated => bail!("{raw_name:?} can't be merged"),
 				};
 				Ok(quote! {
 					if ($(pending(i)) !== undefined) {
@@ -1415,12 +1422,12 @@ impl NativeCodegen<JavaScript> for Message {
 			.collect();
 		let defaults = (0..fields.len())
 			.filter(|i| matches!(fields[*i].label, Label::Implicit))
-			.map(|i| Ok(layout::field(fields[i].name.as_str(), zero_lit(i)?)))
+			.map(|i| Ok(layout::field(&ctx.field(fields[i].name.as_str()), zero_lit(i)?)))
 			.collect::<Result<Vec<js::Tokens>>>()?;
-		let required: Vec<&str> = fields
+		let required: Vec<(&str, String)> = fields
 			.iter()
 			.filter(|f| matches!(f.label, Label::Required))
-			.map(|f| f.name.as_str())
+			.map(|f| (f.name.as_str(), ctx.field(f.name.as_str())))
 			.collect();
 
 		let size = |i: usize, v: js::Tokens| -> js::Tokens {
@@ -1465,7 +1472,8 @@ impl NativeCodegen<JavaScript> for Message {
 		let mut sizes = Vec::new();
 		for &i in &by_number {
 			let f = &fields[i];
-			let name = f.name.as_str();
+			let name = ctx.field(f.name.as_str());
+			let vname = ctx.variant(f.name.as_str());
 			let n = f.number.to_string();
 			let w = (wires[i] as u8).to_string();
 			let key = quote!($pb.writeKey(output, $(&n), $(&w)););
@@ -1502,8 +1510,9 @@ impl NativeCodegen<JavaScript> for Message {
 					sizes.push(within(test, vec![add(place.clone(), 2)]));
 				}
 				Label::Oneof(g) => {
-					let test = quote!(if (_0.$g?.kind === $(quoted(name))));
-					let value = quote!(_0.$g.value);
+					let gf = ctx.field(g);
+					let test = quote!(if (_0.$(&gf)?.kind === $(quoted(&vname))));
+					let value = quote!(_0.$gf.value);
 					let mut stmts = vec![key.clone()];
 					stmts.extend(write(i, value.clone()));
 					ser.push(within(test.clone(), stmts));
@@ -1552,19 +1561,23 @@ impl NativeCodegen<JavaScript> for Message {
 			vec![quote!(out: Ty)],
 		);
 		let extend_args = std::iter::once(quote!(input))
-			.chain(has_args.then(|| quote!(args)))
+			.chain(
+				ctx.params
+					.iter()
+					.map(|(n, _)| quote!($(ctx.arg(n.as_str())))),
+			)
 			.chain([quote!(out)])
 			.collect();
-		let checks = required.iter().map(|r| {
+		let checks = required.iter().map(|(raw, fname)| {
 			let error = layout::call(
 				quote!(new $perror),
 				vec![
 					quote!("InvalidValue"),
-					quote!($(quoted(format!("missing required field {r}")))),
+					quote!($(quoted(format!("missing required field {raw}")))),
 				],
 			);
 			quote! {
-				if (out.$(*r) === undefined) {
+				if (out.$fname === undefined) {
 					throw $error;
 				}
 			}
@@ -1615,7 +1628,7 @@ impl NativeCodegen<JavaScript> for Message {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
+		id: TypeId,
 		native: &mir::NativeType,
 		c: &Construction,
 	) -> Result<js::Tokens> {
@@ -1629,19 +1642,19 @@ impl NativeCodegen<JavaScript> for Message {
 					let member = layout::record(
 						quote!(),
 						vec![
-							quote!(kind: $(quoted(f.name.as_str()))),
+							quote!(kind: $(quoted(cx.names.variant(id, f.name.as_str())))),
 							quote!(value: $value),
 						],
 					);
-					layout::field(g, member)
+					layout::field(&cx.names.field(id, g), member)
 				}
-				_ => layout::field(f.name.as_str(), value),
+				_ => layout::field(&cx.names.field(id, f.name.as_str()), value),
 			});
 		}
 		for f in &fields {
 			if matches!(f.label, Label::Implicit) && !given.iter().any(|(g, _)| g.name == f.name) {
 				let value = (cx.lower)(&zero(cx.elab, f.ty.target)?)?;
-				parts.push(layout::field(f.name.as_str(), value));
+				parts.push(layout::field(&cx.names.field(id, f.name.as_str()), value));
 			}
 		}
 		Ok(layout::record(quote!(), parts))

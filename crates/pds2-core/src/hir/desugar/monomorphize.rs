@@ -233,8 +233,9 @@ impl Visitor for ImplementMonomorphized<'_> {
 					.retain(|(_, v)| !matches!(v, TypeKind::Reference(r) if r.ty.is_generic()));
 				let mut params = ty.params.clone();
 				params.extend(captured_params);
-				self.created
-					.push(Type::new(pending, params, kind, BTreeMap::new()));
+				let mut created = Type::new(pending, params, kind, BTreeMap::new());
+				created.mangle = ty.mangle;
+				self.created.push(created);
 			} else {
 				if !still_unset.is_empty() {
 					self.generic_types
@@ -242,6 +243,7 @@ impl Visitor for ImplementMonomorphized<'_> {
 				}
 				let mut created = Type::new(pending, captured_params, kind, still_unset);
 				created.names_target = ty.names_target;
+				created.mangle = ty.mangle;
 				self.created.push(created);
 			}
 			*self.created_new = true;

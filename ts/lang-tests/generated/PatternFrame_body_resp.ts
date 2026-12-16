@@ -5,10 +5,6 @@ import * as pds$PatternFrame_body_resp_status from "./PatternFrame_body_resp_sta
 import type * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
-export type Args = {
-	c: pds$u8.Ty;
-};
-
 export type Ty = {
 	status: pds$PatternFrame_body_resp_status.Ty;
 };
@@ -17,8 +13,8 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$PatternFrame_body_resp_status.serialize(_0.status, output);
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const f_status = pds$PatternFrame_body_resp_status.deserialize(input, { c: args.c });
+export function deserialize(input: Input, a_c: pds$u8.Ty): Ty {
+	const f_status = pds$PatternFrame_body_resp_status.deserialize(input, a_c);
 	return { status: f_status };
 }
 

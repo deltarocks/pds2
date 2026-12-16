@@ -25,12 +25,12 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let __tag = args.meta;
 	#[allow(unreachable_patterns, unused_variables)]
 	match __tag {
-		super::PatternMeta::Req(b_f) => {
+		super::PatternMeta::A(b_f) => {
 			return Ok(Ty::Req(super::pattern_frame_body_req::deserialize(
 				input,
 				super::pattern_frame_body_req::Args {
-					f_sub: &b_f.sub,
-					f_has_extra: &b_f.has_extra,
+					f_sub: &b_f.a,
+					f_has_extra: &b_f.b,
 				},
 			)?));
 		}
@@ -38,7 +38,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	}
 	#[allow(unreachable_patterns, unused_variables)]
 	match __tag {
-		super::PatternMeta::Resp(super::PatternMetaResp { code: b_c }) => {
+		super::PatternMeta::B(super::PatternMetaResp { a: b_c }) => {
 			return Ok(Ty::Resp(super::pattern_frame_body_resp::deserialize(
 				input,
 				super::pattern_frame_body_resp::Args { c: b_c },
@@ -46,7 +46,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 		}
 		_ => {}
 	}
-	if *__tag == super::PatternMeta::Ping {
+	if *__tag == super::PatternMeta::C {
 		return Ok(Ty::Ping);
 	}
 	Err(Error::InvalidValue)
@@ -71,11 +71,9 @@ pub fn name(_0: &Ty) -> &'static str {
 pub fn debug_assert_tag(_0: &Ty, __tag: &super::PatternMeta) {
 	debug_assert!(
 		match _0 {
-			Ty::Req(_) => matches!(__tag, super::PatternMeta::Req(_)),
-			Ty::Resp(_) => {
-				matches!(__tag, super::PatternMeta::Resp(super::PatternMetaResp { code: _ }))
-			}
-			Ty::Ping => *__tag == super::PatternMeta::Ping,
+			Ty::Req(_) => matches!(__tag, super::PatternMeta::A(_)),
+			Ty::Resp(_) => matches!(__tag, super::PatternMeta::B(super::PatternMetaResp { a: _ })),
+			Ty::Ping => *__tag == super::PatternMeta::C,
 		},
 		"union variant does not match its external tag",
 	);

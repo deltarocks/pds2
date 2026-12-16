@@ -5,10 +5,6 @@ import type * as pds$bool from "./bool.ts";
 import * as pds$u8 from "./u8.ts";
 import { type Input, type Output, PdsError } from "../pds.ts";
 
-export type Args = {
-	f_has_extra: pds$bool.Ty;
-};
-
 export type Ty =
 	| { kind: "none" }
 	| { kind: "some"; value: pds$u8.Ty };
@@ -23,8 +19,8 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const __tag = args.f_has_extra;
+export function deserialize(input: Input, a_f_has_extra: pds$bool.Ty): Ty {
+	const __tag = a_f_has_extra;
 	if (__tag === false) {
 		return { kind: "none" };
 	}

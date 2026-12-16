@@ -320,7 +320,9 @@ def(Branch) {
 	oneof(middle, number: 8, group: "side") => Twig;
 };
 
-def(PatternMeta) => union(Tag: u8) {
+def(PatternMeta) {
+	mangle;
+} => union(Tag: u8) {
 	variant(req, match: 0) => container {
 		field(sub) => u8;
 

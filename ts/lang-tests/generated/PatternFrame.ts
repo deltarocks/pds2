@@ -19,22 +19,22 @@ export function serialize(_0: Ty, output: Output): void {
 			if (__m.kind === "req") {
 				const b_r = __m.value;
 				return {
-					kind: "req",
+					kind: "a",
 					value: {
-						sub: pds$PatternFrame_body_req_payload.virtual_tag(b_r.payload),
-						has_extra: pds$PatternFrame_body_req_extra.virtual_tag(b_r.extra),
+						a: pds$PatternFrame_body_req_payload.virtual_tag(b_r.payload),
+						b: pds$PatternFrame_body_req_extra.virtual_tag(b_r.extra),
 					},
 				};
 			}
 			if (__m.kind === "resp") {
 				const b_r = __m.value;
 				return {
-					kind: "resp",
-					value: { code: pds$PatternFrame_body_resp_status.virtual_tag(b_r.status) },
+					kind: "b",
+					value: { a: pds$PatternFrame_body_resp_status.virtual_tag(b_r.status) },
 				};
 			}
 			if (__m.kind === "ping") {
-				return { kind: "ping" };
+				return { kind: "c" };
 			}
 			throw new PdsError("InvalidValue", "no match arm matched");
 		})(),
@@ -45,28 +45,28 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_meta = pds$PatternMeta.deserialize(input);
-	const f_body = pds$PatternFrame_body.deserialize(input, { meta: f_meta });
+	const f_body = pds$PatternFrame_body.deserialize(input, f_meta);
 	if (!equal(f_meta, (() => {
 		const __m = f_body;
 		if (__m.kind === "req") {
 			const b_r = __m.value;
 			return {
-				kind: "req",
+				kind: "a",
 				value: {
-					sub: pds$PatternFrame_body_req_payload.virtual_tag(b_r.payload),
-					has_extra: pds$PatternFrame_body_req_extra.virtual_tag(b_r.extra),
+					a: pds$PatternFrame_body_req_payload.virtual_tag(b_r.payload),
+					b: pds$PatternFrame_body_req_extra.virtual_tag(b_r.extra),
 				},
 			};
 		}
 		if (__m.kind === "resp") {
 			const b_r = __m.value;
 			return {
-				kind: "resp",
-				value: { code: pds$PatternFrame_body_resp_status.virtual_tag(b_r.status) },
+				kind: "b",
+				value: { a: pds$PatternFrame_body_resp_status.virtual_tag(b_r.status) },
 			};
 		}
 		if (__m.kind === "ping") {
-			return { kind: "ping" };
+			return { kind: "c" };
 		}
 		throw new PdsError("InvalidValue", "no match arm matched");
 	})())) {
@@ -84,22 +84,22 @@ export function size_of(_0: Ty): number {
 		if (__m.kind === "req") {
 			const b_r = __m.value;
 			return {
-				kind: "req",
+				kind: "a",
 				value: {
-					sub: pds$PatternFrame_body_req_payload.virtual_tag(b_r.payload),
-					has_extra: pds$PatternFrame_body_req_extra.virtual_tag(b_r.extra),
+					a: pds$PatternFrame_body_req_payload.virtual_tag(b_r.payload),
+					b: pds$PatternFrame_body_req_extra.virtual_tag(b_r.extra),
 				},
 			};
 		}
 		if (__m.kind === "resp") {
 			const b_r = __m.value;
 			return {
-				kind: "resp",
-				value: { code: pds$PatternFrame_body_resp_status.virtual_tag(b_r.status) },
+				kind: "b",
+				value: { a: pds$PatternFrame_body_resp_status.virtual_tag(b_r.status) },
 			};
 		}
 		if (__m.kind === "ping") {
-			return { kind: "ping" };
+			return { kind: "c" };
 		}
 		throw new PdsError("InvalidValue", "no match arm matched");
 	})()) +

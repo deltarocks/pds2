@@ -28,7 +28,7 @@ export function serialize(_0: Ty, output: Output): void {
 export function deserialize(input: Input): Ty {
 	const f_raw = pds$buffer_inline_u8.deserialize(input);
 	const f_n = pds$u8.deserialize(input);
-	const f_fixed = pds$buffer$sized.deserialize(input, { count: f_n });
+	const f_fixed = pds$buffer$sized.deserialize(input, f_n);
 	const f_name = pds$pstring_u16.deserialize(input);
 	const f_rest = pds$bytes.deserialize(input);
 	return { raw: f_raw, n: f_n, fixed: f_fixed, name: f_name, rest: f_rest };

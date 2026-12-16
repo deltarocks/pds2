@@ -669,6 +669,7 @@ pub struct Type {
 	pub derives: Vec<Ident>,
 	pub names_target: bool,
 	pub deferred: bool,
+	pub mangle: bool,
 }
 impl Traverse for Type {
 	fn traverse(
@@ -739,6 +740,7 @@ impl Type {
 			derives: Vec::new(),
 			names_target: false,
 			deferred: false,
+			mangle: false,
 		}
 	}
 	pub fn id(&self) -> TypeId {

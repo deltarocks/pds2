@@ -21,8 +21,8 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_k = pds$u8.deserialize(input);
-	const f_picked = pds$Choice.deserialize(input, { k: f_k });
-	const f_fixed = pds$Choice.deserialize(input, { k: 2 });
+	const f_picked = pds$Choice.deserialize(input, f_k);
+	const f_fixed = pds$Choice.deserialize(input, 2);
 	return { k: f_k, picked: f_picked, fixed: f_fixed };
 }
 

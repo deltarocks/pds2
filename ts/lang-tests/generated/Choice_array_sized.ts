@@ -5,11 +5,6 @@ import * as pds$Choice from "./Choice.ts";
 import type * as pds$u8 from "./u8.ts";
 import { type Input, type Output, PdsError } from "../pds.ts";
 
-export type Args = {
-	count: number;
-	k: pds$u8.Ty;
-};
-
 export type Ty = Array<pds$Choice.Ty>;
 
 export function check_count(_0: Ty, count: number | bigint): void {
@@ -24,14 +19,14 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const count = Number(args.count);
+export function deserialize(input: Input, a_count: number, a_k: pds$u8.Ty): Ty {
+	const count = Number(a_count);
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new PdsError("InvalidValue", "invalid length");
 	}
 	const out: Ty = [];
 	for (let i = 0; i < count; i++) {
-		out.push(pds$Choice.deserialize(input, { k: args.k }));
+		out.push(pds$Choice.deserialize(input, a_k));
 	}
 	return out;
 }

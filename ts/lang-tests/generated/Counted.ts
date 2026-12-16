@@ -19,7 +19,7 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_len = pds$u8.deserialize(input);
-	const f_data = pds$u8_array_sized.deserialize(input, { count: (f_len - 1) & 0xff });
+	const f_data = pds$u8_array_sized.deserialize(input, (f_len - 1) & 0xff);
 	if (!equal(f_len, (pds$u8_array_sized.virtual_size(f_data) + 1) & 0xff)) {
 		throw new PdsError(
 			"InvalidValue",

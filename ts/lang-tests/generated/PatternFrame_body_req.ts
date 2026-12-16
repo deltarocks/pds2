@@ -7,11 +7,6 @@ import type * as pds$bool from "./bool.ts";
 import type * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
-export type Args = {
-	f_sub: pds$u8.Ty;
-	f_has_extra: pds$bool.Ty;
-};
-
 export type Ty = {
 	payload: pds$PatternFrame_body_req_payload.Ty;
 	extra: pds$PatternFrame_body_req_extra.Ty;
@@ -22,12 +17,9 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$PatternFrame_body_req_extra.serialize(_0.extra, output);
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const f_payload = pds$PatternFrame_body_req_payload.deserialize(input, { f_sub: args.f_sub });
-	const f_extra = pds$PatternFrame_body_req_extra.deserialize(
-		input,
-		{ f_has_extra: args.f_has_extra },
-	);
+export function deserialize(input: Input, a_f_sub: pds$u8.Ty, a_f_has_extra: pds$bool.Ty): Ty {
+	const f_payload = pds$PatternFrame_body_req_payload.deserialize(input, a_f_sub);
+	const f_extra = pds$PatternFrame_body_req_extra.deserialize(input, a_f_has_extra);
 	return { payload: f_payload, extra: f_extra };
 }
 

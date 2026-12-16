@@ -4,13 +4,13 @@ use crate::pds::{Input, Output, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternMetaReq {
-	pub sub: super::U8,
-	pub has_extra: super::Bool,
+	pub a: super::U8,
+	pub b: super::Bool,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.sub, output)?;
-	super::bool::serialize(&_0.has_extra, output)?;
+	super::u8::serialize(&_0.a, output)?;
+	super::bool::serialize(&_0.b, output)?;
 	Ok(())
 }
 
@@ -19,13 +19,13 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let f_sub = super::u8::deserialize(input)?;
 	let f_has_extra = super::bool::deserialize(input)?;
 	Ok(Ty {
-		sub: f_sub,
-		has_extra: f_has_extra,
+		a: f_sub,
+		b: f_has_extra,
 	})
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.sub) + super::bool::size_of(&_0.has_extra)
+	super::u8::size_of(&_0.a) + super::bool::size_of(&_0.b)
 }
 
 pub type Ty = PatternMetaReq;

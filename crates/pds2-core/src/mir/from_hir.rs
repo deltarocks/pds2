@@ -139,6 +139,7 @@ impl Definition {
 			param_types,
 			kind: TypeKind::from_hir(&hir.kind)?,
 			derives: hir.derives.clone(),
+			mangle: hir.mangle,
 		})
 	}
 }

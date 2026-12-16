@@ -324,13 +324,13 @@ impl NativeCodegen<JavaScript> for Enum {
 			$((ctx.args_struct)())
 
 			export type Ty =
-				$(for (v, _) in &e.values => | $(quoted(v.as_str()))$['\r'])
+				$(for (v, _) in &e.values => | $(quoted(ctx.variant(v.as_str())))$['\r'])
 				| $(&tag_ty);
 
 			export function number(_0: Ty): $(&tag_ty) {
 				switch (_0) {
 					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
-						case $(quoted(v.as_str())):
+						case $(quoted(ctx.variant(v.as_str()))):
 							return $lit;
 					)
 					default:
@@ -342,7 +342,7 @@ impl NativeCodegen<JavaScript> for Enum {
 				switch (n) {
 					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
 						case $lit:
-							return $(quoted(v.as_str()));
+							return $(quoted(ctx.variant(v.as_str())));
 					)
 					default:
 						return n;
@@ -365,7 +365,7 @@ impl NativeCodegen<JavaScript> for Enum {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
+		id: TypeId,
 		native: &mir::NativeType,
 		c: &Construction,
 	) -> Result<js::Tokens> {
@@ -377,7 +377,7 @@ impl NativeCodegen<JavaScript> for Enum {
 				};
 				(cx.lower)(n)?
 			}
-			Construction::Variant(n, _) => quote!($(quoted(n.as_str()))),
+			Construction::Variant(n, _) => quote!($(quoted(cx.names.variant(id, n.as_str())))),
 			c => bail!("enum is constructed from a value name, got {c:?}"),
 		})
 	}

@@ -20,10 +20,7 @@ export function serialize(_0: Ty, output: Output): void {
 export function deserialize(input: Input): Ty {
 	const __tag = pds$u8.deserialize(input);
 	if (__tag === 0) {
-		return {
-			kind: "four",
-			value: pds$buffer$sized.deserialize(input, { count: 4 }),
-		};
+		return { kind: "four", value: pds$buffer$sized.deserialize(input, 4) };
 	}
 	throw new PdsError("InvalidValue", "no union arm matches the tag");
 }

@@ -6,21 +6,21 @@ import * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
-	sub: pds$u8.Ty;
-	has_extra: pds$bool.Ty;
+	a: pds$u8.Ty;
+	b: pds$bool.Ty;
 };
 
 export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.sub, output);
-	pds$bool.serialize(_0.has_extra, output);
+	pds$u8.serialize(_0.a, output);
+	pds$bool.serialize(_0.b, output);
 }
 
 export function deserialize(input: Input): Ty {
 	const f_sub = pds$u8.deserialize(input);
 	const f_has_extra = pds$bool.deserialize(input);
-	return { sub: f_sub, has_extra: f_has_extra };
+	return { a: f_sub, b: f_has_extra };
 }
 
 export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.sub) + pds$bool.size_of(_0.has_extra);
+	return pds$u8.size_of(_0.a) + pds$bool.size_of(_0.b);
 }

@@ -4,22 +4,22 @@ use crate::pds::{Input, Output, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternMetaResp {
-	pub code: super::U8,
+	pub a: super::U8,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.code, output)?;
+	super::u8::serialize(&_0.a, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
 	let f_code = super::u8::deserialize(input)?;
-	Ok(Ty { code: f_code })
+	Ok(Ty { a: f_code })
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.code)
+	super::u8::size_of(&_0.a)
 }
 
 pub type Ty = PatternMetaResp;

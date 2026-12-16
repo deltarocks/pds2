@@ -6,10 +6,6 @@ import * as pds$PatternFrame_body_resp from "./PatternFrame_body_resp.ts";
 import type * as pds$PatternMeta from "./PatternMeta.ts";
 import { equal, type Input, type Output, PdsError } from "../pds.ts";
 
-export type Args = {
-	meta: pds$PatternMeta.Ty;
-};
-
 export type Ty =
 	| { kind: "req"; value: pds$PatternFrame_body_req.Ty }
 	| { kind: "resp"; value: pds$PatternFrame_body_resp.Ty }
@@ -28,26 +24,23 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const __tag = args.meta;
-	if (__tag.kind === "req") {
+export function deserialize(input: Input, a_meta: pds$PatternMeta.Ty): Ty {
+	const __tag = a_meta;
+	if (__tag.kind === "a") {
 		const b_f = __tag.value;
 		return {
 			kind: "req",
-			value: pds$PatternFrame_body_req.deserialize(
-				input,
-				{ f_sub: b_f.sub, f_has_extra: b_f.has_extra },
-			),
+			value: pds$PatternFrame_body_req.deserialize(input, b_f.a, b_f.b),
 		};
 	}
-	if (__tag.kind === "resp") {
-		const b_c = __tag.value.code;
+	if (__tag.kind === "b") {
+		const b_c = __tag.value.a;
 		return {
 			kind: "resp",
-			value: pds$PatternFrame_body_resp.deserialize(input, { c: b_c }),
+			value: pds$PatternFrame_body_resp.deserialize(input, b_c),
 		};
 	}
-	if (equal(__tag, { kind: "ping" })) {
+	if (equal(__tag, { kind: "c" })) {
 		return { kind: "ping" };
 	}
 	throw new PdsError("InvalidValue", "no union arm matches the tag");
@@ -68,13 +61,13 @@ export function assert_tag(_0: Ty, __tag: pds$PatternMeta.Ty): void {
 	let ok = true;
 	switch (_0.kind) {
 		case "req":
-			ok = __tag.kind === "req";
+			ok = __tag.kind === "a";
 			break;
 		case "resp":
-			ok = __tag.kind === "resp";
+			ok = __tag.kind === "b";
 			break;
 		case "ping":
-			ok = equal(__tag, { kind: "ping" });
+			ok = equal(__tag, { kind: "c" });
 			break;
 	}
 	if (!ok) {

@@ -171,7 +171,7 @@ impl NativeCodegen<JavaScript> for Array {
 					}
 
 					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-						$(read_count(ctx, quote!(args.count)))
+						$(read_count(ctx, quote!($(ctx.arg("count")))))
 						$(collect(ctx, value, quote!(count), read))
 					}
 
@@ -331,7 +331,7 @@ impl NativeCodegen<JavaScript> for Buffer {
 				}
 
 				export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-					$(read_count(ctx, quote!(args.count)))
+					$(read_count(ctx, quote!($(ctx.arg("count")))))
 					return input.read_bytes(count);
 				}
 
@@ -417,11 +417,11 @@ impl NativeCodegen<JavaScript> for Bitfield {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
+		id: TypeId,
 		_native: &mir::NativeType,
 		c: &mir::Construction,
 	) -> Result<Tokens> {
-		pds2_core::specializer::reflect::construct_object(cx, c)
+		pds2_core::specializer::reflect::construct_object(cx, id, c)
 	}
 	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
 		let entries = bitfield_entries(&ctx.native.body)?;
@@ -443,11 +443,11 @@ impl NativeCodegen<JavaScript> for Bitfield {
 			for e in &entries {
 				let shift = total - offset - e.size;
 				let mask = format!("{:#x}", (1u64 << e.size) - 1);
-				let name = e.name.as_str();
+				let name = ctx.field(e.name.as_str());
 				if shift == 0 {
-					pack.push(quote!(acc |= _0.$name & $(&mask);));
+					pack.push(quote!(acc |= _0.$(&name) & $(&mask);));
 				} else {
-					pack.push(quote!(acc |= (_0.$name & $(&mask)) << $(shift.to_string());));
+					pack.push(quote!(acc |= (_0.$(&name) & $(&mask)) << $(shift.to_string());));
 				}
 				let value = if e.signed {
 					let left = 32 - shift - e.size;
@@ -493,7 +493,7 @@ impl NativeCodegen<JavaScript> for Bitfield {
 
 				export type Ty = {
 					$(for (e, (_, ty)) in entries.iter().zip(ctx.native.fields.iter()) join($['\r']) =>
-						$(e.name.as_str()): $(ctx.names.ty(ty.target));
+						$(ctx.field(e.name.as_str())): $(ctx.names.ty(ty.target));
 					)
 				};
 
@@ -518,9 +518,9 @@ impl NativeCodegen<JavaScript> for Bitfield {
 		for e in &entries {
 			let shift = total - offset - e.size;
 			let mask = format!("{:#x}n", (1u128 << e.size) - 1);
-			let name = e.name.as_str();
+			let name = ctx.field(e.name.as_str());
 			pack.push(
-				quote!(acc = (acc << $(format!("{}n", e.size))) | (BigInt(_0.$name) & $(&mask));),
+				quote!(acc = (acc << $(format!("{}n", e.size))) | (BigInt(_0.$(&name)) & $(&mask));),
 			);
 			let raw = quote!((acc >> $(format!("{shift}n"))) & $(&mask));
 			let raw = if e.signed {
@@ -541,7 +541,7 @@ impl NativeCodegen<JavaScript> for Bitfield {
 
 			export type Ty = {
 				$(for (e, (_, ty)) in entries.iter().zip(ctx.native.fields.iter()) join($['\r']) =>
-					$(e.name.as_str()): $(ctx.names.ty(ty.target));
+					$(ctx.field(e.name.as_str())): $(ctx.names.ty(ty.target));
 				)
 			};
 
@@ -574,11 +574,11 @@ impl NativeCodegen<JavaScript> for Bitflags {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
+		id: TypeId,
 		_native: &mir::NativeType,
 		c: &mir::Construction,
 	) -> Result<Tokens> {
-		pds2_core::specializer::reflect::construct_object(cx, c)
+		pds2_core::specializer::reflect::construct_object(cx, id, c)
 	}
 	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
 		let value = ctx.specialization(VALUE)?;

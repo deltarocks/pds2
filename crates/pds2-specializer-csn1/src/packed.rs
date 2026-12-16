@@ -600,14 +600,15 @@ fn ts_ser_node(
 			};
 			(out, w)
 		}
-		Node::Container { fields, .. } => {
+		Node::Container { ty, fields } => {
 			let mut cur = offset;
 			let mut stmts = Vec::new();
 			for (fname, fnode) in fields {
+				let tfield = ctx.names.field(*ty, fname.as_str());
 				let (stmt, w) = ts_ser_node(
 					ctx,
 					fnode,
-					quote!($(&val).$(fname.as_str())),
+					quote!($(&val).$tfield),
 					cur,
 					total_bits,
 					depth + 1,
@@ -620,12 +621,14 @@ fn ts_ser_node(
 			(quote!($(for s in stmts join($['\r']) => $s)), cur - offset)
 		}
 		Node::Choice {
-			arms, fixed_width, ..
+			ty,
+			arms,
+			fixed_width,
 		} => {
 			let bind = format!("__v{depth}");
 			let mut cases = Vec::new();
 			for arm in arms {
-				let kind = quoted(arm.name.as_str());
+				let kind = quoted(ctx.names.variant(*ty, arm.name.as_str()));
 				let shift = total_bits - offset - arm.bits_len;
 				let put_tag = if arm.bits == 0 {
 					quote!()
@@ -733,13 +736,14 @@ fn ts_de_node(
 			};
 			(expr, w)
 		}
-		Node::Container { fields, .. } => {
+		Node::Container { ty, fields } => {
 			let mut cur = offset;
 			let mut parts = Vec::new();
 			for (fname, fnode) in fields {
+				let tfield = ctx.names.field(*ty, fname.as_str());
 				let (expr, w) = ts_de_node(ctx, fnode, cur, total_bits);
 				cur += w;
-				parts.push(layout::field(fname.as_str(), expr));
+				parts.push(layout::field(&tfield, expr));
 			}
 			(layout::record(quote!(), parts), cur - offset)
 		}
@@ -750,7 +754,7 @@ fn ts_de_node(
 		} => {
 			let mut branches = Vec::new();
 			for arm in arms {
-				let kind = quoted(arm.name.as_str());
+				let kind = quoted(ctx.names.variant(*ty, arm.name.as_str()));
 				let shift = total_bits - offset - arm.bits_len;
 				let mask = format!("{:#x}", mask_u64(arm.bits_len));
 				let extracted = if shift == 0 {
@@ -813,11 +817,11 @@ pub(crate) fn gen_ts(
 		}
 		quote!($(for s in stmts join($['\r']) => $s))
 	};
-	let de = if let Node::Choice { arms, .. } = &plan.root {
+	let de = if let Node::Choice { ty, arms, .. } = &plan.root {
 		let perror = &ctx.runtime("PdsError");
 		let mut branches = Vec::new();
 		for arm in arms {
-			let kind = quoted(arm.name.as_str());
+			let kind = quoted(ctx.names.variant(*ty, arm.name.as_str()));
 			let shift = total_bits - arm.bits_len;
 			let mask = format!("{:#x}", mask_u64(arm.bits_len));
 			let extracted = if shift == 0 {

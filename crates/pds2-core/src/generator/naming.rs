@@ -32,6 +32,24 @@ pub fn escape(name: &str) -> String {
 	}
 }
 
+pub fn mangle_ident(case: Case, mut n: usize) -> String {
+	let mut chars = Vec::new();
+	loop {
+		chars.push((b'a' + (n % 26) as u8) as char);
+		if n < 26 {
+			break;
+		}
+		n = n / 26 - 1;
+	}
+	chars.reverse();
+	if matches!(case, Case::Pascal)
+		&& let Some(first) = chars.first_mut()
+	{
+		*first = first.to_ascii_uppercase();
+	}
+	chars.into_iter().collect()
+}
+
 fn convert(case: Case, name: &str) -> Option<String> {
 	let out = match case {
 		Case::Snake => name.to_snake_case(),
@@ -97,6 +115,29 @@ impl Scope {
 			case,
 			names: BTreeMap::new(),
 		}
+	}
+
+	pub fn mangled<'a>(case: Case, names: impl IntoIterator<Item = &'a str>) -> Self {
+		const JS_RESERVED: &[&str] = &["as", "do", "fn", "if", "in", "of"];
+		let mut map = BTreeMap::new();
+		let mut idx = 0usize;
+		for raw in names {
+			if map.contains_key(raw) {
+				continue;
+			}
+			let chosen = loop {
+				let candidate = mangle_ident(case, idx);
+				idx += 1;
+				if !KEYWORDS.contains(&candidate.as_str())
+					&& !UNRAWABLE.contains(&candidate.as_str())
+					&& !JS_RESERVED.contains(&candidate.as_str())
+				{
+					break candidate;
+				}
+			};
+			map.insert(raw.to_owned(), chosen);
+		}
+		Self { case, names: map }
 	}
 
 	pub fn get(&self, raw: &str) -> String {
@@ -365,5 +406,17 @@ mod tests {
 		);
 		assert_eq!(rust_relative(&["view"], &["view", "a", "T"]), "self::a::T");
 		assert_eq!(rust_relative(&["T"], &["T"]), "self");
+	}
+
+	#[test]
+	fn mangled_scopes_respect_case() {
+		let snake = Scope::mangled(Case::Snake, ["first", "second", "third"]);
+		assert_eq!(snake.get("first"), "a");
+		assert_eq!(snake.get("second"), "b");
+		assert_eq!(snake.get("third"), "c");
+
+		let pascal = Scope::mangled(Case::Pascal, ["request", "response"]);
+		assert_eq!(pascal.get("request"), "A");
+		assert_eq!(pascal.get("response"), "B");
 	}
 }

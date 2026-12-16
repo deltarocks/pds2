@@ -17,7 +17,7 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_k = pds$u8.deserialize(input);
-	const f_nested = pds$Nested.deserialize(input, { k: f_k });
+	const f_nested = pds$Nested.deserialize(input, f_k);
 	return { k: f_k, nested: f_nested };
 }
 

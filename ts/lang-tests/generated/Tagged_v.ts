@@ -5,10 +5,6 @@ import * as pds$Kind from "./Kind.ts";
 import * as pds$u8 from "./u8.ts";
 import { equal, type Input, type Output, PdsError } from "../pds.ts";
 
-export type Args = {
-	k: pds$Kind.Ty;
-};
-
 export type Ty =
 	| { kind: "x" }
 	| { kind: "y"; value: pds$u8.Ty }
@@ -26,8 +22,8 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const __tag = args.k;
+export function deserialize(input: Input, a_k: pds$Kind.Ty): Ty {
+	const __tag = a_k;
 	if (equal(__tag, { kind: "a" })) {
 		return { kind: "x" };
 	}

@@ -26,9 +26,9 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_k = pds$Kind.deserialize(input);
-	const f_v = pds$Tagged_v.deserialize(input, { k: f_k });
+	const f_v = pds$Tagged_v.deserialize(input, f_k);
 	const f_o = pds$u8_option.deserialize(input);
-	const f_w = pds$Tagged_w.deserialize(input, { o: f_o });
+	const f_w = pds$Tagged_w.deserialize(input, f_o);
 	return { k: f_k, v: f_v, o: f_o, w: f_w };
 }
 

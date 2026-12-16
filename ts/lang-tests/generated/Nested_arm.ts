@@ -5,10 +5,6 @@ import * as pds$Nested_arm_tagged from "./Nested_arm_tagged.ts";
 import * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
-export type Args = {
-	k: pds$u8.Ty;
-};
-
 export type Ty =
 	| { kind: "tagged"; value: pds$Nested_arm_tagged.Ty }
 	| { kind: "default"; tag: pds$u8.Ty };
@@ -24,12 +20,12 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input, args: Args): Ty {
+export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
 	const __tag = pds$u8.deserialize(input);
 	if (__tag === 0) {
 		return {
 			kind: "tagged",
-			value: pds$Nested_arm_tagged.deserialize(input, { k: args.k }),
+			value: pds$Nested_arm_tagged.deserialize(input, a_k),
 		};
 	}
 	return { kind: "default", tag: __tag };

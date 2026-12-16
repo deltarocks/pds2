@@ -16,7 +16,7 @@ export function serialize(_0: Ty, output: Output): void {
 }
 
 export function deserialize(input: Input): Ty {
-	return pds$bool_array_sized.deserialize(input, { count: 3 });
+	return pds$bool_array_sized.deserialize(input, 3);
 }
 
 export function size_of(_0: Ty): number {

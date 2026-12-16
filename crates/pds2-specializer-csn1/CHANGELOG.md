@@ -2,6 +2,24 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.4] 2026-12-16
+
+### Added features
+
+- Bits runtime
+- Pattern match
+
+### Other changes
+
+- perf: Inline args
+
+### Dependencies
+
+- Updated `pds2-core` to 0.3.4
+- Updated `pds2-specializer-bits` to 0.1.4
+- Updated `pds2-specializer-bytes` to 0.2.4
+- Updated `pds2-specializer-protodef` to 0.2.4
+
 ## [v0.2.3] 2026-12-16
 
 ### Dependencies

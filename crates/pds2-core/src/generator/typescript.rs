@@ -25,6 +25,8 @@ type Tokens = js::Tokens;
 struct TsMeta<'a> {
 	raw_names: Rc<BTreeMap<TypeId, String>>,
 	modules: Rc<Modules>,
+	fields: Rc<BTreeMap<TypeId, naming::Scope>>,
+	variants: Rc<BTreeMap<TypeId, naming::Scope>>,
 	here: Vec<String>,
 	types: &'a TypeMap,
 	reg: &'a Registry,
@@ -34,6 +36,34 @@ struct TsMeta<'a> {
 
 impl<'a> TsMeta<'a> {
 	fn new(types: &'a TypeMap, reg: &'a Registry) -> Result<Self> {
+		let mut fields = BTreeMap::new();
+		let mut variants = BTreeMap::new();
+		for (id, def) in &types.0 {
+			if def.mangle
+				&& let TypeKind::Native(n) = &def.kind
+				&& let Some(layout) = reg.layout_of(n)
+			{
+				let m = layout.members(n);
+				if !m.fields.is_empty() {
+					fields.insert(
+						*id,
+						naming::Scope::mangled(
+							naming::Case::Snake,
+							m.fields.iter().map(Ident::as_str),
+						),
+					);
+				}
+				if !m.variants.is_empty() {
+					variants.insert(
+						*id,
+						naming::Scope::mangled(
+							naming::Case::Snake,
+							m.variants.iter().map(Ident::as_str),
+						),
+					);
+				}
+			}
+		}
 		Ok(Self {
 			raw_names: Rc::new(
 				types
@@ -43,6 +73,8 @@ impl<'a> TsMeta<'a> {
 					.collect(),
 			),
 			modules: Rc::new(naming::raw_modules(types)?),
+			fields: Rc::new(fields),
+			variants: Rc::new(variants),
 			here: vec![],
 			types,
 			reg,
@@ -55,6 +87,8 @@ impl<'a> TsMeta<'a> {
 		Self {
 			raw_names: self.raw_names.clone(),
 			modules: self.modules.clone(),
+			fields: self.fields.clone(),
+			variants: self.variants.clone(),
 			here: path[..path.len() - 1]
 				.iter()
 				.map(|m| m.stem.clone())
@@ -130,6 +164,11 @@ impl<'a> TsMeta<'a> {
 		}
 	}
 	fn literal(&self, value: &Value, ty: TypeId) -> Tokens {
+		if let Value::UnionDescriminator(id) = value
+			&& ty.is_valid()
+		{
+			return quote!({ kind: $(quoted(Names::variant(self, ty, id.as_str()))) });
+		}
 		literal(self.types, value, ty)
 	}
 }
@@ -224,6 +263,31 @@ impl Names<JavaScript> for TsMeta<'_> {
 			quote!($(js::import(format!("{}pds.ts", self.up()), item).into_type()))
 		}
 	}
+	fn field(&self, owner: TypeId, name: &str) -> String {
+		let mut id = owner;
+		while id.is_valid()
+			&& let TypeKind::Alias(t) = &self.types[id].kind
+		{
+			id = t.target;
+		}
+		self.fields
+			.get(&id)
+			.map_or_else(|| name.to_owned(), |s| s.get(name))
+	}
+	fn variant(&self, owner: TypeId, name: &str) -> String {
+		let mut id = owner;
+		while id.is_valid()
+			&& let TypeKind::Alias(t) = &self.types[id].kind
+		{
+			id = t.target;
+		}
+		self.variants
+			.get(&id)
+			.map_or_else(|| name.to_owned(), |s| s.get(name))
+	}
+	fn arg(&self, _owner: TypeId, name: &str) -> String {
+		common::arg_local(&Ident::new(name))
+	}
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -262,23 +326,29 @@ impl Ex {
 fn read_reference(meta: &TsMeta, from_locals: bool, input: &Field) -> Tokens {
 	let mut expr: Tokens = quote!(_0);
 	for (i, item) in input.0.iter().enumerate() {
+		let from = item.from.get();
 		expr = match &item.segment {
 			FieldRefSegment::Arg(name) => {
 				if item.local.get() {
 					quote!($(common::bind_local(name)))
 				} else {
-					quote!(args.$(name.as_str()))
+					quote!($(common::arg_local(name)))
 				}
 			}
 			FieldRefSegment::Down { to, .. } => {
 				if i == 0 && from_locals {
 					quote!($(common::local(to)))
 				} else {
-					quote!($expr.$(to.as_str()))
+					let fname = if from.is_valid() {
+						Names::field(meta, from, to.as_str())
+					} else {
+						to.as_str().to_owned()
+					};
+					quote!($expr.$fname)
 				}
 			}
 			FieldRefSegment::Virtual(name) => {
-				let f = meta.item(item.from.get(), format!("virtual_{}", name.as_str()));
+				let f = meta.item(from, format!("virtual_{}", name.as_str()));
 				quote!($f($expr))
 			}
 		};
@@ -341,24 +411,24 @@ fn numeric_cast(from: Scalar, to: Scalar, x: Ex) -> Ex {
 	}
 }
 
-fn args_passing(meta: &TsMeta, input: &Type) -> Tokens {
+fn args_passing_list(meta: &TsMeta, input: &Type) -> Vec<Tokens> {
 	let params = &meta.types[input.target].params;
-	let args: Vec<Tokens> = input
-		.args
+	params
 		.iter()
-		.map(|(name, field)| {
-			let param = params
+		.map(|(name, param)| {
+			let (_, field) = input
+				.args
 				.iter()
 				.find(|(n, _)| n == name)
-				.map(|(_, t)| *t)
-				.unwrap_or_default();
-			layout::field(
-				name.as_str(),
-				read_or_const_reference(meta, true, field, param),
-			)
+				.expect("argument for parameter");
+			read_or_const_reference(meta, true, field, *param)
 		})
-		.collect();
-	layout::record(quote!(), args)
+		.collect()
+}
+
+fn args_passing(meta: &TsMeta, input: &Type) -> Tokens {
+	let vals = args_passing_list(meta, input);
+	quote!($(for v in vals join(, ) => $v))
 }
 
 fn native_codegen<'m>(
@@ -528,18 +598,22 @@ fn ts_pattern_parts(
 			}
 		}
 		mir::Pattern::Variant {
-			variant, payload, ..
+			ty,
+			variant,
+			payload,
 		} => {
-			conds.push(quote!($(&subject).kind === $(quoted(variant.as_str()))));
+			let vname = Names::variant(meta, *ty, variant.as_str());
+			conds.push(quote!($(&subject).kind === $(quoted(vname))));
 			if let Some(sub) = payload {
 				ts_pattern_parts(meta, quote!($subject.value), sub, conds, bindings)?;
 			}
 		}
-		mir::Pattern::Record { fields, .. } => {
+		mir::Pattern::Record { ty, fields, .. } => {
 			for (fname, sub) in fields {
+				let tname = Names::field(meta, *ty, fname.as_str());
 				ts_pattern_parts(
 					meta,
-					quote!($(&subject).$(fname.as_str())),
+					quote!($(&subject).$tname),
 					sub,
 					conds,
 					bindings,
@@ -613,30 +687,24 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 				quote!(number)
 			}
 		};
-		let args_struct = if has_args {
-			quote! {
-				export type Args = {
-					$(for (name, par) in ty.params.iter() join($['\r']) => $(name.as_str()): $(param_ty(*par));)
-				};
-			}
-		} else {
-			quote!()
-		};
+		let args_struct = quote!();
 		let args_param = || -> Tokens {
-			if has_args {
-				quote!(args: Args)
-			} else {
-				quote!()
+			if !has_args {
+				return quote!();
 			}
+			let params: Vec<Tokens> = ty
+				.params
+				.iter()
+				.map(|(name, par)| quote!($(common::arg_local(name)): $(param_ty(*par))))
+				.collect();
+			quote!($(for p in params join(, ) => $p))
 		};
 		let body: Tokens = match &ty.kind {
 			TypeKind::Alias(target) => {
-				let de_args = std::iter::once(quote!(input))
-					.chain(
-						(!input[target.target].params.is_empty())
-							.then(|| args_passing(&meta, target)),
-					)
+				let de_args: Vec<Tokens> = std::iter::once(quote!(input))
+					.chain(args_passing_list(&meta, target))
 					.collect();
+				let extra = args_param();
 				quote! {
 					export type Ty = $(Names::ty(&meta, target.target));
 
@@ -644,7 +712,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 						$(meta.item(target.target, "serialize"))(_0, output);
 					}
 
-					export function deserialize(input: $pinput): Ty {
+					export function deserialize(input: $pinput$(if !extra.is_empty() => , $extra)): Ty {
 						return $(layout::call(meta.item(target.target, "deserialize"), de_args));
 					}
 

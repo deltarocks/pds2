@@ -11,7 +11,13 @@ use crate::hir::{
 };
 use crate::specializer::Registry;
 
-type Shape = (Vec<Ident>, BTreeMap<Ident, TypeKind>, TypeKind, Vec<Ident>);
+type Shape = (
+	Vec<Ident>,
+	BTreeMap<Ident, TypeKind>,
+	TypeKind,
+	Vec<Ident>,
+	bool,
+);
 
 struct Redirect<'m>(&'m BTreeMap<TypeId, TypeId>);
 
@@ -313,6 +319,7 @@ impl Names {
 					t.param_types.clone(),
 					t.kind.clone(),
 					t.derives.clone(),
+					t.mangle,
 				);
 				match seen.entry((path, name, shape)) {
 					Entry::Occupied(keep) => {

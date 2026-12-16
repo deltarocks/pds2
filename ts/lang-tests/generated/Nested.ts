@@ -13,10 +13,6 @@ import type * as pds$u8 from "./u8.ts";
 import * as pds$u8_Wrapped from "./u8_Wrapped.ts";
 import type { Input, Output } from "../pds.ts";
 
-export type Args = {
-	k: pds$u8.Ty;
-};
-
 export type Ty = {
 	field: pds$Nested_field.Ty;
 	elements: Array<pds$Nested_elements_Value.Ty>;
@@ -39,17 +35,14 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$u8_Wrapped.serialize(_0.wrapped, output);
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const f_field = pds$Nested_field.deserialize(input, { k: args.k });
-	const f_elements = pds$Nested_elements_Value_array_sized.deserialize(
-		input,
-		{ count: 2, k: args.k },
-	);
-	const f_arm = pds$Nested_arm.deserialize(input, { k: args.k });
-	const f_deep = pds$Nested_deep.deserialize(input, { k: args.k });
-	const f_forwarded = pds$Forward.deserialize(input, { k: args.k });
-	const f_choices = pds$Choice_array_sized.deserialize(input, { count: 2, k: args.k });
-	const f_wrapped = pds$u8_Wrapped.deserialize(input, { k: args.k });
+export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
+	const f_field = pds$Nested_field.deserialize(input, a_k);
+	const f_elements = pds$Nested_elements_Value_array_sized.deserialize(input, 2, a_k);
+	const f_arm = pds$Nested_arm.deserialize(input, a_k);
+	const f_deep = pds$Nested_deep.deserialize(input, a_k);
+	const f_forwarded = pds$Forward.deserialize(input, a_k);
+	const f_choices = pds$Choice_array_sized.deserialize(input, 2, a_k);
+	const f_wrapped = pds$u8_Wrapped.deserialize(input, a_k);
 	return {
 		field: f_field,
 		elements: f_elements,

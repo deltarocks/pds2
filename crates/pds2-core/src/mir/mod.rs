@@ -27,6 +27,7 @@ pub struct Definition {
 	pub param_types: Vec<(Ident, TypeId)>,
 	pub kind: TypeKind,
 	pub derives: Vec<Ident>,
+	pub mangle: bool,
 }
 
 #[derive(Debug)]

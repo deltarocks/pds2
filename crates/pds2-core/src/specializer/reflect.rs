@@ -111,10 +111,17 @@ pub fn construct_struct(cx: &LowerCx<Rust>, id: TypeId, c: &Construction) -> Res
 	Ok(layout::record(cx.names.ty(id), parts))
 }
 
-pub fn construct_object(cx: &LowerCx<JavaScript>, c: &Construction) -> Result<js::Tokens> {
+pub fn construct_object(
+	cx: &LowerCx<JavaScript>,
+	id: TypeId,
+	c: &Construction,
+) -> Result<js::Tokens> {
 	let mut parts = Vec::new();
 	for (n, e) in record_of(c)? {
-		parts.push(layout::field(n.as_str(), (cx.lower)(e)?));
+		parts.push(layout::field(
+			&cx.names.field(id, n.as_str()),
+			(cx.lower)(e)?,
+		));
 	}
 	Ok(layout::record(quote!(), parts))
 }

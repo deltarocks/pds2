@@ -5,10 +5,6 @@ import * as pds$u16 from "./u16.ts";
 import * as pds$u8 from "./u8.ts";
 import { type Input, type Output, PdsError } from "../pds.ts";
 
-export type Args = {
-	c: pds$u8.Ty;
-};
-
 export type Ty =
 	| { kind: "ok"; value: pds$u8.Ty }
 	| { kind: "err"; value: pds$u16.Ty };
@@ -24,8 +20,8 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const __tag = args.c;
+export function deserialize(input: Input, a_c: pds$u8.Ty): Ty {
+	const __tag = a_c;
 	if (__tag === 0) {
 		return { kind: "ok", value: pds$u8.deserialize(input) };
 	}

@@ -5,10 +5,6 @@ import * as pds$Choice from "./Choice.ts";
 import type * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
-export type Args = {
-	k: pds$u8.Ty;
-};
-
 export type Ty = {
 	choice: pds$Choice.Ty;
 };
@@ -17,8 +13,8 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$Choice.serialize(_0.choice, output);
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const f_choice = pds$Choice.deserialize(input, { k: args.k });
+export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
+	const f_choice = pds$Choice.deserialize(input, a_k);
 	return { choice: f_choice };
 }
 

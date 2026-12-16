@@ -11,14 +11,14 @@ pub struct PatternFrame {
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::pattern_meta::serialize(
 		&match &_0.body {
-			super::PatternFrameBody::Req(b_r) => super::PatternMeta::Req(super::PatternMetaReq {
-				sub: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
-				has_extra: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
+			super::PatternFrameBody::Req(b_r) => super::PatternMeta::A(super::PatternMetaReq {
+				a: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
+				b: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
 			}),
-			super::PatternFrameBody::Resp(b_r) => super::PatternMeta::Resp(super::PatternMetaResp {
-				code: super::pattern_frame_body_resp_status::virtual_tag(&b_r.status),
+			super::PatternFrameBody::Resp(b_r) => super::PatternMeta::B(super::PatternMetaResp {
+				a: super::pattern_frame_body_resp_status::virtual_tag(&b_r.status),
 			}),
-			super::PatternFrameBody::Ping => super::PatternMeta::Ping,
+			super::PatternFrameBody::Ping => super::PatternMeta::C,
 		},
 		output,
 	)?;
@@ -35,14 +35,14 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	)?;
 	debug_assert!(
 		f_meta == match &f_body {
-			super::PatternFrameBody::Req(b_r) => super::PatternMeta::Req(super::PatternMetaReq {
-				sub: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
-				has_extra: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
+			super::PatternFrameBody::Req(b_r) => super::PatternMeta::A(super::PatternMetaReq {
+				a: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
+				b: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
 			}),
-			super::PatternFrameBody::Resp(b_r) => super::PatternMeta::Resp(super::PatternMetaResp {
-				code: super::pattern_frame_body_resp_status::virtual_tag(&b_r.status),
+			super::PatternFrameBody::Resp(b_r) => super::PatternMeta::B(super::PatternMetaResp {
+				a: super::pattern_frame_body_resp_status::virtual_tag(&b_r.status),
 			}),
-			super::PatternFrameBody::Ping => super::PatternMeta::Ping,
+			super::PatternFrameBody::Ping => super::PatternMeta::C,
 		},
 		"virtual field meta does not match its value source",
 	);
@@ -51,14 +51,14 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 
 pub fn size_of(_0: &Ty) -> usize {
 	super::pattern_meta::size_of(&match &_0.body {
-		super::PatternFrameBody::Req(b_r) => super::PatternMeta::Req(super::PatternMetaReq {
-			sub: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
-			has_extra: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
+		super::PatternFrameBody::Req(b_r) => super::PatternMeta::A(super::PatternMetaReq {
+			a: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
+			b: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
 		}),
-		super::PatternFrameBody::Resp(b_r) => super::PatternMeta::Resp(super::PatternMetaResp {
-			code: super::pattern_frame_body_resp_status::virtual_tag(&b_r.status),
+		super::PatternFrameBody::Resp(b_r) => super::PatternMeta::B(super::PatternMetaResp {
+			a: super::pattern_frame_body_resp_status::virtual_tag(&b_r.status),
 		}),
-		super::PatternFrameBody::Ping => super::PatternMeta::Ping,
+		super::PatternFrameBody::Ping => super::PatternMeta::C,
 	})
 		+ super::pattern_frame_body::size_of(&_0.body)
 }

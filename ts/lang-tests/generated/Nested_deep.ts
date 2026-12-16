@@ -5,10 +5,6 @@ import * as pds$Nested_deep_inner from "./Nested_deep_inner.ts";
 import type * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
-export type Args = {
-	k: pds$u8.Ty;
-};
-
 export type Ty = {
 	inner: pds$Nested_deep_inner.Ty;
 };
@@ -17,8 +13,8 @@ export function serialize(_0: Ty, output: Output): void {
 	pds$Nested_deep_inner.serialize(_0.inner, output);
 }
 
-export function deserialize(input: Input, args: Args): Ty {
-	const f_inner = pds$Nested_deep_inner.deserialize(input, { k: args.k });
+export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
+	const f_inner = pds$Nested_deep_inner.deserialize(input, a_k);
 	return { inner: f_inner };
 }
 

@@ -18,10 +18,7 @@ export function serialize(_0: Ty, output: Output): void {
 
 export function deserialize(input: Input): Ty {
 	const f_n = pds$u8.deserialize(input);
-	const f_items = pds$u16_array_sized.deserialize(
-		input,
-		{ count: ((f_n & 0xffff) * 2) & 0xffff },
-	);
+	const f_items = pds$u16_array_sized.deserialize(input, ((f_n & 0xffff) * 2) & 0xffff);
 	return { n: f_n, items: f_items };
 }
 

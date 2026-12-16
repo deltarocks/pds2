@@ -4,17 +4,17 @@ use crate::pds::{Error, Input, Output, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatternMeta {
-	Req(super::PatternMetaReq),
-	Resp(super::PatternMetaResp),
-	Ping,
+	A(super::PatternMetaReq),
+	B(super::PatternMetaResp),
+	C,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&virtual_tag(_0), output)?;
 	match _0 {
-		Ty::Req(__v) => super::pattern_meta_req::serialize(__v, output),
-		Ty::Resp(__v) => super::pattern_meta_resp::serialize(__v, output),
-		Ty::Ping => Ok(()),
+		Ty::A(__v) => super::pattern_meta_req::serialize(__v, output),
+		Ty::B(__v) => super::pattern_meta_resp::serialize(__v, output),
+		Ty::C => Ok(()),
 	}
 }
 
@@ -23,13 +23,13 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let __tagv = super::u8::deserialize(input)?;
 	let __tag = &__tagv;
 	if *__tag == 0_u8 {
-		return Ok(Ty::Req(super::pattern_meta_req::deserialize(input)?));
+		return Ok(Ty::A(super::pattern_meta_req::deserialize(input)?));
 	}
 	if *__tag == 1_u8 {
-		return Ok(Ty::Resp(super::pattern_meta_resp::deserialize(input)?));
+		return Ok(Ty::B(super::pattern_meta_resp::deserialize(input)?));
 	}
 	if *__tag == 2_u8 {
-		return Ok(Ty::Ping);
+		return Ok(Ty::C);
 	}
 	Err(Error::InvalidValue)
 }
@@ -37,25 +37,25 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 pub fn size_of(_0: &Ty) -> usize {
 	super::u8::size_of(&virtual_tag(_0))
 		+ match _0 {
-			Ty::Req(__v) => super::pattern_meta_req::size_of(__v),
-			Ty::Resp(__v) => super::pattern_meta_resp::size_of(__v),
-			Ty::Ping => 0,
+			Ty::A(__v) => super::pattern_meta_req::size_of(__v),
+			Ty::B(__v) => super::pattern_meta_resp::size_of(__v),
+			Ty::C => 0,
 		}
 }
 
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
-		Ty::Req(_) => "req",
-		Ty::Resp(_) => "resp",
-		Ty::Ping => "ping",
+		Ty::A(_) => "A",
+		Ty::B(_) => "B",
+		Ty::C => "C",
 	}
 }
 
 pub fn virtual_tag(_0: &Ty) -> super::U8 {
 	match _0 {
-		Ty::Req(_) => 0_u8,
-		Ty::Resp(_) => 1_u8,
-		Ty::Ping => 2_u8,
+		Ty::A(_) => 0_u8,
+		Ty::B(_) => 1_u8,
+		Ty::C => 2_u8,
 	}
 }
 
