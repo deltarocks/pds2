@@ -209,23 +209,42 @@ impl NativeCodegen<Rust> for Bitfield {
 		let (pinput, poutput, presult) = pds_io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 
+		let acc_ty = match bytes {
+			1 => "u8",
+			2 => "u16",
+			3..=4 => "u32",
+			5..=8 => "u64",
+			_ => "u128",
+		};
 		let fname = |e: &BitfieldEntry| ctx.field(e.name.as_str());
+		let mut pack = Vec::new();
 		let mut extract = Vec::new();
 		let mut offset = 0;
 		for e in &entries {
 			let shift = total - offset - e.size;
 			let mask = format!("{:#x}", (1u128 << e.size) - 1);
 			let prim = e.prim();
+			let field = fname(e);
+			pack.push(if shift == 0 {
+				quote!(acc |= (_0.$(&field) as $acc_ty) & $(&mask);)
+			} else {
+				quote!(acc |= ((_0.$(&field) as $acc_ty) & $(&mask)) << $(shift.to_string());)
+			});
+			let shifted = if shift == 0 {
+				quote!(acc & $(&mask))
+			} else {
+				quote!((acc >> $(shift.to_string())) & $(&mask))
+			};
 			extract.push(if e.signed {
 				// place the value at the top of the int and arithmetic-shift back down
 				// to sign-extend
 				let pad = e.bits - e.size;
 				quote! {
-					let $(fname(e)) = (((((acc >> $(shift.to_string())) & $(&mask)) as u$(e.bits.to_string())) << $(pad.to_string())) as $(&prim)) >> $(pad.to_string());
+					let $field = (((($shifted) as u$(e.bits.to_string())) << $(pad.to_string())) as $(&prim)) >> $(pad.to_string());
 				}
 			} else {
 				quote! {
-					let $(fname(e)) = ((acc >> $(shift.to_string())) & $(&mask)) as $(&prim);
+					let $field = ($shifted) as $(&prim);
 				}
 			});
 			offset += e.size;
@@ -235,6 +254,25 @@ impl NativeCodegen<Rust> for Bitfield {
 			quote!(Ty),
 			entries.iter().map(|e| quote!($(fname(e)))).collect(),
 		);
+		let write_bytes = if bytes == 1 {
+			quote!($(ctx.names.serialize(u8id))(&acc, output)?;)
+		} else {
+			quote! {
+				for i in (0..$(bytes.to_string())u32).rev() {
+					$(ctx.names.serialize(u8id))(&(((acc >> (i * 8)) & 0xff) as u8), output)?;
+				}
+			}
+		};
+		let read_bytes = if bytes == 1 {
+			quote!(let acc = $(ctx.names.deserialize(u8id))(input)?;)
+		} else {
+			quote! {
+				let mut acc: $acc_ty = 0;
+				for _ in 0..$(bytes.to_string())u32 {
+					acc = (acc << 8) | ($(ctx.names.deserialize(u8id))(input)? as $acc_ty);
+				}
+			}
+		};
 		Ok(quote! {
 			$((ctx.args_struct)())
 
@@ -248,21 +286,14 @@ impl NativeCodegen<Rust> for Bitfield {
 			))
 
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
-				let mut acc: u128 = 0;
-				$(for e in &entries join($['\r']) =>
-					acc = (acc << $(e.size.to_string())) | ((_0.$(fname(e)) as u128) & $(format!("{:#x}", (1u128 << e.size) - 1)));
-				)
-				for i in (0..$(bytes.to_string())u32).rev() {
-					$(ctx.names.serialize(u8id))(&(((acc >> (i * 8)) & 0xff) as u8), output)?;
-				}
+				let mut acc: $acc_ty = 0;
+				$(for p in &pack join($['\r']) => $p)
+				$write_bytes
 				Ok(())
 			}
 
 			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
-				let mut acc: u128 = 0;
-				for _ in 0..$(bytes.to_string())u32 {
-					acc = (acc << 8) | ($(ctx.names.deserialize(u8id))(input)? as u128);
-				}
+				$read_bytes
 				$(for t in extract join($['\r']) => $t)
 				Ok($built)
 			}
