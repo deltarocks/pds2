@@ -5,6 +5,66 @@ export const I64 = 1;
 export const LEN = 2;
 export const I32 = 5;
 
+export function readVarint32(input: Input): number {
+	let b = input.read();
+	if (b < 0x80) {
+		return b;
+	}
+	let out = b & 0x7f;
+	b = input.read();
+	out |= (b & 0x7f) << 7;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	b = input.read();
+	out |= (b & 0x7f) << 14;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	b = input.read();
+	out |= (b & 0x7f) << 21;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	b = input.read();
+	out |= (b & 0x0f) << 28;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	for (let i = 5; i < 10; i++) {
+		if (input.read() < 0x80) {
+			return out >>> 0;
+		}
+	}
+	throw new PdsError("TooLargeInteger");
+}
+
+export function writeVarint32(output: Output, value: number): void {
+	let v = value >>> 0;
+	while (v >= 0x80) {
+		output.write_byte((v & 0x7f) | 0x80);
+		v >>>= 7;
+	}
+	output.write_byte(v);
+}
+
+export function varint32Size(value: number): number {
+	const v = value >>> 0;
+	if (v < (1 << 7)) {
+		return 1;
+	}
+	if (v < (1 << 14)) {
+		return 2;
+	}
+	if (v < (1 << 21)) {
+		return 3;
+	}
+	if (v < (1 << 28)) {
+		return 4;
+	}
+	return 5;
+}
+
 export function readVarint(input: Input): bigint {
 	const first = input.read();
 	if ((first & 0x80) === 0) {
@@ -48,16 +108,16 @@ export function varintSize(value: bigint): number {
 }
 
 export function readKey(input: Input): [number, number] {
-	const key = readVarint(input);
-	return [Number(key >> 3n), Number(key & 7n)];
+	const key = readVarint32(input);
+	return [key >>> 3, key & 7];
 }
 
 export function writeKey(output: Output, number: number, wire: number): void {
-	writeVarint(output, (BigInt(number) << 3n) | BigInt(wire));
+	writeVarint32(output, ((number << 3) | (wire & 7)) >>> 0);
 }
 
 export function keySize(number: number): number {
-	return varintSize(BigInt(number) << 3n);
+	return varint32Size((number << 3) >>> 0);
 }
 
 export function expect(wire: number, expected: number): void {
@@ -67,15 +127,15 @@ export function expect(wire: number, expected: number): void {
 }
 
 export function len(input: Input): Input {
-	return input.take(Number(readVarint(input)));
+	return input.take(readVarint32(input));
 }
 
 export function writeLen(output: Output, n: number): void {
-	writeVarint(output, BigInt(n));
+	writeVarint32(output, n);
 }
 
 export function lenSize(n: number): number {
-	return varintSize(BigInt(n)) + n;
+	return varint32Size(n) + n;
 }
 
 export function skip(input: Input, wire: number): void {
@@ -111,22 +171,66 @@ function varint<T>(decode: (v: bigint) => T, encode: (v: T) => bigint): Native<T
 	};
 }
 
-export const pds_int32 = varint<number>((v) => Number(BigInt.asIntN(32, v)), (v) => BigInt(v));
+export const pds_int32: Native<number> = {
+	serialize(v: number, output: Output): void {
+		if (v >= 0) {
+			writeVarint32(output, v);
+		} else {
+			writeVarint(output, BigInt(v | 0));
+		}
+	},
+	deserialize(input: Input): number {
+		return readVarint32(input) | 0;
+	},
+	size_of(v: number): number {
+		return v < 0 ? 10 : varint32Size(v);
+	},
+};
 export const pds_int64 = varint<bigint>((v) => BigInt.asIntN(64, v), (v) => v);
-export const pds_uint32 = varint<number>((v) => Number(BigInt.asUintN(32, v)), (v) => BigInt(v));
+export const pds_uint32: Native<number> = {
+	serialize(v: number, output: Output): void {
+		writeVarint32(output, v);
+	},
+	deserialize(input: Input): number {
+		return readVarint32(input);
+	},
+	size_of(v: number): number {
+		return varint32Size(v);
+	},
+};
 export const pds_uint64 = varint<bigint>((v) => v, (v) => v);
-export const pds_sint32 = varint<number>(
-	(v) => {
-		const n = Number(v & 0xffffffffn);
+export const pds_sint32: Native<number> = {
+	serialize(v: number, output: Output): void {
+		writeVarint32(output, ((v << 1) ^ (v >> 31)) >>> 0);
+	},
+	deserialize(input: Input): number {
+		const n = readVarint32(input);
 		return (n >>> 1) ^ -(n & 1);
 	},
-	(v) => BigInt(((v << 1) ^ (v >> 31)) >>> 0),
-);
+	size_of(v: number): number {
+		return varint32Size(((v << 1) ^ (v >> 31)) >>> 0);
+	},
+};
 export const pds_sint64 = varint<bigint>(
 	(v) => (v >> 1n) ^ -(v & 1n),
 	(v) => BigInt.asUintN(64, (v << 1n) ^ (v >> 63n)),
 );
-export const pds_bool = varint<boolean>((v) => v !== 0n, (v) => (v ? 1n : 0n));
+export const pds_bool: Native<boolean> = {
+	serialize(v: boolean, output: Output): void {
+		output.write_byte(v ? 1 : 0);
+	},
+	deserialize(input: Input): boolean {
+		const first = input.peek();
+		if (first < 0x80) {
+			input.skip();
+			return first !== 0;
+		}
+		return readVarint(input) !== 0n;
+	},
+	size_of(_v: boolean): number {
+		return 1;
+	},
+};
 
 const scratch = new Uint8Array(8);
 const scratchView = new DataView(scratch.buffer);

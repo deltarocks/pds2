@@ -2,6 +2,16 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.3] 2026-12-16
+
+### Added features
+
+- Nested streams
+
+### Dependencies
+
+- Updated `pds2-core` to 0.3.3
+
 ## [v0.2.2] 2026-12-16
 
 ### Dependencies

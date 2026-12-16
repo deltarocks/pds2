@@ -55,3 +55,19 @@ def_native(varint);
 @encoding varint
 @scalar i64
 def_native(varlong);
+
+@encoding varint
+@scalar u32
+def_native(varu32);
+
+@encoding varint64
+@scalar u64
+def_native(varu64);
+
+@encoding zigzag
+@scalar i32
+def_native(vari32);
+
+@encoding zigzag
+@scalar i64
+def_native(vari64);
