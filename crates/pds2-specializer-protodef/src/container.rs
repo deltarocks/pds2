@@ -469,13 +469,14 @@ impl NativeCodegen<JavaScript> for Container {
 		let poutput = &ctx.runtime_type("Output");
 		let perror = &ctx.runtime("PdsError");
 		let pequal = &ctx.runtime("equal");
+		let fname = |f: &ContainerField| ctx.field(f.name.as_str());
 		let assert_tag_call = |field: &ContainerField| -> js::Tokens {
 			let Some(val) = assert_tag_arg(ctx.types, &fields, field) else {
 				return quote!();
 			};
 			let call = layout::call(
 				names.item(field.ty.target, "assert_tag"),
-				vec![quote!(_0.$(field.name.as_str())), (ctx.read)(val, false)],
+				vec![quote!(_0.$(fname(field))), (ctx.read)(val, false)],
 			);
 			quote!($call;)
 		};
@@ -485,13 +486,13 @@ impl NativeCodegen<JavaScript> for Container {
 			};
 			let call = layout::call(
 				names.item(field.ty.target, "check_count"),
-				vec![quote!(_0.$(field.name.as_str())), (ctx.read)(val, false)],
+				vec![quote!(_0.$(fname(field))), (ctx.read)(val, false)],
 			);
 			quote!($call;)
 		};
 		let value_of = |field: &ContainerField| -> js::Tokens {
 			match field.load_from {
-				None => quote!(_0.$(field.name.as_str())),
+				None => quote!(_0.$(fname(field))),
 				Some(from) => (ctx.read)(from, false),
 			}
 		};
@@ -524,7 +525,7 @@ impl NativeCodegen<JavaScript> for Container {
 			quote!(),
 			stored
 				.iter()
-				.map(|f| layout::field(f.name.as_str(), quote!($(local(f.name)))))
+				.map(|f| layout::field(&fname(f), quote!($(local(f.name)))))
 				.collect(),
 		);
 		let sizes: Vec<js::Tokens> = fields
@@ -539,7 +540,7 @@ impl NativeCodegen<JavaScript> for Container {
 		Ok(quote! {
 			$((ctx.args_struct)())
 
-			export type Ty = $(layout::block(stored.iter().map(|f| quote!($(f.name.as_str()): $(names.ty(f.ty.target));)).collect()));
+			export type Ty = $(layout::block(stored.iter().map(|f| quote!($(fname(f)): $(names.ty(f.ty.target));)).collect()));
 
 			export function serialize(_0: Ty, output: $poutput): void {
 				$(for s in serialize join($['\r']) => $s)
@@ -561,13 +562,16 @@ impl NativeCodegen<JavaScript> for Container {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
+		id: TypeId,
 		_native: &mir::NativeType,
 		c: &Construction,
 	) -> Result<js::Tokens> {
 		let mut parts = Vec::new();
 		for (n, e) in record_of(c)? {
-			parts.push(layout::field(n.as_str(), (cx.lower)(e)?));
+			parts.push(layout::field(
+				&cx.names.field(id, n.as_str()),
+				(cx.lower)(e)?,
+			));
 		}
 		Ok(layout::record(quote!(), parts))
 	}

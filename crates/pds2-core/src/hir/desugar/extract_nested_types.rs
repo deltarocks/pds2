@@ -55,6 +55,7 @@ struct TypeReceiver<'n> {
 	id: IdGenerator,
 	names: &'n mut Names,
 	parent: TypeId,
+	parent_mangle: bool,
 	slots: Vec<Ident>,
 	extracted: Vec<Type>,
 }
@@ -119,6 +120,7 @@ impl Visitor for TypeReceiver<'_> {
 			derives: Vec::new(),
 			names_target: false,
 			deferred: false,
+			mangle: self.parent_mangle,
 		});
 		Ok(())
 	}
@@ -175,6 +177,7 @@ pub fn extract_nested_types(
 			id: id.clone(),
 			names: &mut *names,
 			parent: t.id(),
+			parent_mangle: t.mangle,
 			slots: vec![],
 			extracted: vec![],
 		};

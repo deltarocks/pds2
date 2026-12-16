@@ -739,15 +739,17 @@ impl NativeCodegen<Rust> for Union {
 		let size_indent = if is_inline { 3 } else { 2 };
 		let size_arm =
 			|pat: rust::Tokens, value: rust::Tokens| layout::arm(pat, vec![], value, size_indent);
+		let mangled = ctx.types[ctx.id].mangle;
 		for (matcher, variant, vty) in &u.arms {
 			let v = ctx.variant(variant.as_str());
+			let label = if mangled { v.as_str() } else { variant.as_str() };
 			if input.is_void(vty.target) {
-				name_arms.push(arm(quote!(Ty::$(&v)), quote!($(quoted(variant.as_str())))));
+				name_arms.push(arm(quote!(Ty::$(&v)), quote!($(quoted(label)))));
 				view_arms.push(arm(quote!($owned::$(&v)), quote!(Ty::$(&v))));
 			} else {
 				name_arms.push(arm(
 					quote!(Ty::$(&v)(_)),
-					quote!($(quoted(variant.as_str()))),
+					quote!($(quoted(label))),
 				));
 				let payload = ctx.slot_new(variant, quote!($(names.view_fn(vty.target))(__v)));
 				view_arms.push(arm(quote!($owned::$(&v)(__v)), quote!(Ty::$(&v)($payload))));
@@ -834,10 +836,8 @@ impl NativeCodegen<Rust> for Union {
 		};
 		let de_default: rust::Tokens = if let Some((dname, dty)) = u.default {
 			let d = ctx.variant(dname.as_str());
-			name_arms.push(arm(
-				quote!(Ty::$(&d)(..)),
-				quote!($(quoted(dname.as_str()))),
-			));
+			let label = if mangled { d.as_str() } else { dname.as_str() };
+			name_arms.push(arm(quote!(Ty::$(&d)(..)), quote!($(quoted(label)))));
 			let view_tag = quote!($(names.view_fn(tag_ty))(__t));
 			if input.is_void(dty.target) {
 				view_arms.push(arm(
@@ -1051,7 +1051,7 @@ impl NativeCodegen<JavaScript> for Union {
 					Some(FieldRefSegment::Arg(name)) => name.clone(),
 					other => bail!("union tag should be an argument by codegen: {other:?}"),
 				};
-				quote!(const __tag = args.$(tag_param.as_str());)
+				quote!(const __tag = $(ctx.arg(tag_param.as_str()));)
 			}
 			TagView::Inline(t) => quote! {
 				const __tag = $(ctx.deserialize_call(t));
@@ -1098,7 +1098,7 @@ impl NativeCodegen<JavaScript> for Union {
 			out
 		};
 		for (matcher, variant, vty) in &u.arms {
-			let kind: js::Tokens = quote!($(quoted(variant.as_str())));
+			let kind: js::Tokens = quote!($(quoted(ctx.variant(variant.as_str()))));
 			let assert_cond = match matcher {
 				ArmMatch::Const(_) => conds_iter
 					.next()
@@ -1185,7 +1185,7 @@ impl NativeCodegen<JavaScript> for Union {
 			));
 		}
 		let de_default = if let Some((dname, dty)) = u.default {
-			let kind: js::Tokens = quote!($(quoted(dname.as_str())));
+			let kind: js::Tokens = quote!($(quoted(ctx.variant(dname.as_str()))));
 			if input.is_void(dty.target) {
 				variants.push(object_type(vec![
 					quote!(kind: $(&kind)),
@@ -1298,7 +1298,7 @@ impl NativeCodegen<JavaScript> for Union {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
+		id: TypeId,
 		native: &mir::NativeType,
 		c: &Construction,
 	) -> Result<js::Tokens> {
@@ -1306,7 +1306,7 @@ impl NativeCodegen<JavaScript> for Union {
 		let is_default = view(native)
 			.and_then(|u| u.default)
 			.is_some_and(|(d, _)| d == name);
-		let kind = quote!(kind: $(quoted(name.as_str())));
+		let kind = quote!(kind: $(quoted(cx.names.variant(id, name.as_str()))));
 		Ok(match (is_default, payload) {
 			(_, []) => layout::record(quote!(), vec![kind]),
 			(true, [tag]) => layout::record(quote!(), vec![kind, quote!(tag: $((cx.lower)(tag)?))]),

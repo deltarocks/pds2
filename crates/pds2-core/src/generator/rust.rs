@@ -61,9 +61,16 @@ fn member_names(
 			.unwrap_or("Ty");
 		let names = (|| -> Result<MemberNames> {
 			Ok(MemberNames {
-				fields: Scope::new(Case::Snake, strs(&members.fields), &[]).context("fields")?,
-				variants: Scope::new(Case::Pascal, strs(&members.variants), &[])
-					.context("variants")?,
+				fields: if def.mangle {
+					Scope::mangled(Case::Snake, strs(&members.fields))
+				} else {
+					Scope::new(Case::Snake, strs(&members.fields), &[]).context("fields")?
+				},
+				variants: if def.mangle {
+					Scope::mangled(Case::Pascal, strs(&members.variants))
+				} else {
+					Scope::new(Case::Pascal, strs(&members.variants), &[]).context("variants")?
+				},
 				types: Scope::new(Case::Pascal, strs(&members.types), &["Ty", "Args", own])
 					.context("inner types")?,
 				args: Scope::new(Case::Snake, def.params.iter().map(|(n, _)| n.as_str()), &[])

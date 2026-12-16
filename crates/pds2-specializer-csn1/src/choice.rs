@@ -248,7 +248,7 @@ impl NativeCodegen<JavaScript> for Choice {
 		let Construction::Variant(name, payload) = c else {
 			bail!("choice is constructed from a variant, got {c:?}");
 		};
-		let kind = quote!(kind: $(quoted(name.as_str())));
+		let kind = quote!(kind: $(quoted(cx.names.variant(id, name.as_str()))));
 		Ok(match payload.as_slice() {
 			[] => layout::record(quote!(), vec![kind]),
 			[value] => {
@@ -270,7 +270,7 @@ impl NativeCodegen<JavaScript> for Choice {
 		let mut de = Vec::new();
 		let mut size = Vec::new();
 		for (i, arm) in arms.iter().enumerate() {
-			let kind: js::Tokens = quote!($(quoted(arm.name.as_str())));
+			let kind: js::Tokens = quote!($(quoted(ctx.variant(arm.name.as_str()))));
 			let p = &arm.bits.ts_literal();
 			let len = &arm.bits.len().to_string();
 			let index = i.to_string();

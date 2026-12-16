@@ -2,6 +2,17 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.4] 2026-12-16
+
+### Added features
+
+- Capabilities
+- Pattern match
+
+### Other changes
+
+- perf: Inline args
+
 ## [v0.3.3] 2026-12-16
 
 ### Dependencies
