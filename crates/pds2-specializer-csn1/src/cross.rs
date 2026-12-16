@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::hir::TypeId;
+use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir::{self, Construction, Expr};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
@@ -12,6 +13,7 @@ use pds2_core::specializer::{
 };
 use pds2_specializer_bytes as bytes;
 
+use crate::packed;
 use crate::pattern::size_arg;
 use crate::wire::{self, Encoding, Input, Output};
 
@@ -69,6 +71,14 @@ macro_rules! transparent {
 				value: &Expr,
 			) -> Result<Construction> {
 				construct_wrap(cx, native, value)
+			}
+			fn unwrap_type(
+				&self,
+				_cx: &Elaborator,
+				_id: TypeId,
+				native: &mir::NativeType,
+			) -> Option<TypeId> {
+				use_of(native, VALUE).ok().map(|u| u.target)
 			}
 		}
 	};
@@ -144,6 +154,12 @@ impl NativeCodegen<Rust> for Bits {
 				quote!($inner_size.div_ceil(8)),
 			),
 			Some(n) => {
+				if value_use.args.is_empty()
+					&& let Some(plan) = packed::plan_rust(ctx, n, value)
+				{
+					let (s, d, sz) = packed::gen_rust(ctx, &plan)?;
+					return module(ctx, s, d, sz);
+				}
 				let n = &n.to_string();
 				module(
 					ctx,
@@ -181,6 +197,116 @@ impl NativeCodegen<Rust> for Octets {
 			ctx,
 			quote!($(cross("octets_serialize"))(_0, output, |v, o| $(ctx.names.serialize(value))(v, o))),
 			quote!($(cross("octets_deserialize"))(input, |i| $(ctx.deserialize_from(value_use, quote!(i))))),
+			quote!($(ctx.names.size_of(value))(_0) * 8),
+		)
+	}
+}
+
+fn ts_module(
+	ctx: &NativeCodegenCtx<JavaScript>,
+	serialize: js::Tokens,
+	deserialize: js::Tokens,
+	size: js::Tokens,
+) -> Result<js::Tokens> {
+	let value = ctx.specialization(VALUE)?;
+	let pinput = &ctx.runtime_type("Input");
+	let poutput = &ctx.runtime_type("Output");
+	Ok(quote! {
+		$((ctx.args_struct)())
+
+		export type Ty = $(ctx.names.ty(value));
+
+		export function serialize(_0: Ty, output: $poutput): void {
+			$serialize
+		}
+
+		export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			$deserialize
+		}
+
+		export function size_of(_0: Ty): number {
+			return $size;
+		}
+	})
+}
+
+impl NativeCodegen<JavaScript> for Bits {
+	fn inline_ty(
+		&self,
+		_id: TypeId,
+		native: &mir::NativeType,
+		names: &dyn Names<JavaScript>,
+	) -> Option<js::Tokens> {
+		inline(native, names)
+	}
+	fn construct(
+		&self,
+		cx: &LowerCx<JavaScript>,
+		_id: TypeId,
+		_native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<js::Tokens> {
+		(cx.lower)(wrapped(c)?)
+	}
+	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
+		let value_use = ctx.specialization_use(VALUE)?;
+		let value = value_use.target;
+		let bits_mod = &ctx.runtime("bits");
+		let ser = quote!((v, o) => $(ctx.names.serialize(value))(v, o));
+		let de = quote!((i) => $(ctx.deserialize_from(value_use, quote!(i))));
+		let inner_size = quote!($(ctx.names.size_of(value))(_0));
+		match octets_arg(ctx.native)? {
+			None => ts_module(
+				ctx,
+				quote!($bits_mod.cross.bits_serialize(_0, output, $ser);),
+				quote!(return $bits_mod.cross.bits_deserialize(input, $de);),
+				quote!(Math.ceil($inner_size / 8)),
+			),
+			Some(n) => {
+				if value_use.args.is_empty()
+					&& let Some(plan) = packed::plan_ts(ctx, n, value)
+				{
+					let (s, d, sz) = packed::gen_ts(ctx, &plan)?;
+					return ts_module(ctx, s, d, sz);
+				}
+				let n = &n.to_string();
+				ts_module(
+					ctx,
+					quote!($bits_mod.cross.bits_serialize_to(_0, output, $n, $ser);),
+					quote!(return $bits_mod.cross.bits_deserialize_to(input, $n, $de);),
+					quote!($n),
+				)
+			}
+		}
+	}
+}
+
+impl NativeCodegen<JavaScript> for Octets {
+	fn inline_ty(
+		&self,
+		_id: TypeId,
+		native: &mir::NativeType,
+		names: &dyn Names<JavaScript>,
+	) -> Option<js::Tokens> {
+		inline(native, names)
+	}
+	fn construct(
+		&self,
+		cx: &LowerCx<JavaScript>,
+		_id: TypeId,
+		_native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<js::Tokens> {
+		(cx.lower)(wrapped(c)?)
+	}
+	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
+		let value_use = ctx.specialization_use(VALUE)?;
+		let value = value_use.target;
+		let bits_mod = &ctx.runtime("bits");
+		ts_module(
+			ctx,
+			quote!($bits_mod.cross.octets_serialize(_0, output, (v, o) => $(ctx.names.serialize(value))(v, o));),
+			quote!(return $bits_mod.cross.octets_deserialize(input, (i) => $(ctx.deserialize_from(value_use, quote!(i))));),
 			quote!($(ctx.names.size_of(value))(_0) * 8),
 		)
 	}

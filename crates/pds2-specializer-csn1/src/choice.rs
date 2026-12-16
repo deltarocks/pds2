@@ -5,6 +5,7 @@ use pds2_core::ast::Ident;
 use pds2_core::generator::common::sanitize;
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
@@ -231,6 +232,110 @@ impl NativeCodegen<Rust> for Choice {
 				match _0 {
 					$(for s in size join($['\r']) => $s)
 				}
+			}
+		})
+	}
+}
+
+impl NativeCodegen<JavaScript> for Choice {
+	fn construct(
+		&self,
+		cx: &LowerCx<JavaScript>,
+		id: TypeId,
+		_native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<js::Tokens> {
+		let Construction::Variant(name, payload) = c else {
+			bail!("choice is constructed from a variant, got {c:?}");
+		};
+		let kind = quote!(kind: $(quoted(name.as_str())));
+		Ok(match payload.as_slice() {
+			[] => layout::record(quote!(), vec![kind]),
+			[value] => {
+				let value = cx.names.slot_new(id, name, (cx.lower)(value)?);
+				layout::record(quote!(), vec![kind, quote!(value: $value)])
+			}
+			_ => bail!("variant {name:?} holds one value"),
+		})
+	}
+	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
+		let arms = arms(ctx.native)?;
+		let names = ctx.names;
+		let pinput = &ctx.runtime_type("Input");
+		let poutput = &ctx.runtime_type("Output");
+		let perror = &ctx.runtime("PdsError");
+		let write = &arms[0].bits.ts_writer(ctx);
+		let mut variants = Vec::new();
+		let mut ser = Vec::new();
+		let mut de = Vec::new();
+		let mut size = Vec::new();
+		for (i, arm) in arms.iter().enumerate() {
+			let kind: js::Tokens = quote!($(quoted(arm.name.as_str())));
+			let p = &arm.bits.ts_literal();
+			let len = &arm.bits.len().to_string();
+			let index = i.to_string();
+			if ctx.types.is_void(arm.ty.target) {
+				variants.push(quote!({ kind: $(&kind) }));
+				ser.push(quote! {
+					case $(&kind):
+						$write(output, $p);
+						return;
+				});
+				de.push(quote! {
+					case $index:
+						return { kind: $(&kind) };
+				});
+				size.push(quote! {
+					case $(&kind):
+						return $len;
+				});
+			} else {
+				let target = arm.ty.target;
+				let read = ctx.slot_new(arm.name, ctx.deserialize_call(arm.ty));
+				let v_ref = if ctx.boxed(arm.name) {
+					quote!(_0.value.value)
+				} else {
+					quote!(_0.value)
+				};
+				variants.push(quote!({ kind: $(&kind); value: $(ctx.slot_ty(arm.name, target)) }));
+				ser.push(quote! {
+					case $(&kind):
+						$write(output, $p);
+						$(names.serialize(target))($(&v_ref), output);
+						return;
+				});
+				de.push(quote! {
+					case $index:
+						return { kind: $(&kind), value: $read };
+				});
+				size.push(quote! {
+					case $(&kind):
+						return $len + $(names.size_of(target))($v_ref);
+				});
+			}
+		}
+		let patterns = layout::array("[", arms.iter().map(|a| a.bits.ts_literal()).collect());
+		let choose = layout::call(arms[0].bits.ts_chooser(ctx), vec![quote!(input), patterns]);
+		Ok(quote! {
+			$((ctx.args_struct)())
+
+			export type Ty =
+				$(for v in variants join($['\r']) => | $v);
+
+			export function serialize(_0: Ty, output: $poutput): void {
+				switch (_0.kind) $(layout::block(ser))
+			}
+
+			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+				switch ($choose) {
+					$(for d in de join($['\r']) => $d)
+					default:
+						throw new $perror("InvalidValue");
+				}
+			}
+
+			export function size_of(_0: Ty): number {
+				switch (_0.kind) $(layout::block(size))
 			}
 		})
 	}

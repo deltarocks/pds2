@@ -4,7 +4,9 @@ use genco::prelude::*;
 use pds_bits_runtime::{BitSlice, BitVec, Output, csn1};
 use pds2_core::ast::Ident;
 use pds2_core::hir;
+use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir;
+use pds2_core::specializer::NativeCodegenCtx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
@@ -58,6 +60,36 @@ impl Pattern {
 	}
 	pub fn acceptor(&self) -> rust::Tokens {
 		runtime(if self.lh { "accept_lh" } else { "accept" })
+	}
+	pub fn bits_u64(&self) -> Option<u64> {
+		if self.bits.len() > 64 {
+			return None;
+		}
+		let mut out = 0u64;
+		for bit in self.bits.iter() {
+			out = (out << 1) | u64::from(bit);
+		}
+		Some(out)
+	}
+	pub fn ts_literal(&self) -> js::Tokens {
+		let text: String = self
+			.bits
+			.iter()
+			.map(|b| if b { '1' } else { '0' })
+			.collect();
+		quote!($(quoted(text)))
+	}
+	pub fn ts_writer(&self, ctx: &NativeCodegenCtx<JavaScript>) -> js::Tokens {
+		let f = if self.lh { "write_lh" } else { "write_bits" };
+		quote!($(ctx.runtime("bits")).csn1.$f)
+	}
+	pub fn ts_chooser(&self, ctx: &NativeCodegenCtx<JavaScript>) -> js::Tokens {
+		let f = if self.lh { "choose_lh" } else { "choose" };
+		quote!($(ctx.runtime("bits")).csn1.$f)
+	}
+	pub fn ts_acceptor(&self, ctx: &NativeCodegenCtx<JavaScript>) -> js::Tokens {
+		let f = if self.lh { "accept_lh" } else { "accept" };
+		quote!($(ctx.runtime("bits")).csn1.$f)
 	}
 }
 
