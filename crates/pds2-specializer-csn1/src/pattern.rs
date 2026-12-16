@@ -77,7 +77,11 @@ impl Pattern {
 			.iter()
 			.map(|b| if b { '1' } else { '0' })
 			.collect();
-		quote!($(quoted(text)))
+		if self.bits.len() <= 31 {
+			quote!($(format!("0b1_{text}")))
+		} else {
+			quote!($(format!("0b1_{text}n")))
+		}
 	}
 	pub fn ts_writer(&self, ctx: &NativeCodegenCtx<JavaScript>) -> js::Tokens {
 		let f = if self.lh { "write_lh" } else { "write_bits" };

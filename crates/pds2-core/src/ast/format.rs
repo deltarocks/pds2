@@ -209,6 +209,40 @@ impl Value {
 				}
 				print_list(out, "(", ")", fields.iter().map(|(k, v)| (Some(k), v)));
 			}
+			Value::PartialRecord(fields) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_str_runtime_width_computed("(");
+				for (i, (k, v)) in fields.iter().enumerate() {
+					if i != 0 {
+						out.push_str_runtime_width_computed(", ");
+					}
+					out.push_string(k.to_string());
+					out.push_str_runtime_width_computed(": ");
+					v.print(out, None);
+				}
+				if !fields.is_empty() {
+					out.push_str_runtime_width_computed(", ");
+				}
+				out.push_str_runtime_width_computed("..)");
+			}
+			Value::Bind(id) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_str_runtime_width_computed("$");
+				out.push_string(id.to_string());
+			}
+			Value::At(id, pat) => {
+				if let Some(before_block) = before_block {
+					out.push_info(before_block);
+				}
+				out.push_str_runtime_width_computed("$");
+				out.push_string(id.to_string());
+				out.push_str_runtime_width_computed(" @ ");
+				pat.print(out, None);
+			}
 			Value::Item(i) => {
 				i.print(out, before_block);
 			}
@@ -421,6 +455,15 @@ fn value_width(v: &Value, budget: usize) -> Option<usize> {
 		Value::Record(fields) => {
 			let entries: Vec<_> = fields.iter().map(|(k, v)| (Some(k), v)).collect();
 			list_width(2, &entries, budget)?
+		}
+		Value::PartialRecord(fields) => {
+			let entries: Vec<_> = fields.iter().map(|(k, v)| (Some(k), v)).collect();
+			list_width(2, &entries, budget)? + if fields.is_empty() { 2 } else { 4 }
+		}
+		Value::Bind(id) => text(format!("${}", id.as_str()))?,
+		Value::At(id, pat) => {
+			let head = id.as_str().len() + 4;
+			head + value_width(pat, budget.checked_sub(head)?)?
 		}
 		Value::Item(i) => {
 			if !i.block.statements.is_empty() {

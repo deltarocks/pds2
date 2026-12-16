@@ -53,6 +53,15 @@ rule value() -> Value
 	/ f:float() { Value::Float(Float(f)) }
 	/ i:$("-"? ['0'..='9']+) {? int("", i, 10) }
 	/ "[" _ items:(e:expr() _ {e}) ** ("," _) ("," _)? "]" _ { Value::List(items) }
+	/ "(" _ ".." _ ")" _ { Value::PartialRecord(vec![]) }
+	/ "(" _ fields:recordField() ++ ("," _) "," _ ".." _ ")" _ {?
+		let mut seen = BTreeSet::new();
+		if fields.iter().all(|(k, _)| seen.insert(k.clone())) {
+			Ok(Value::PartialRecord(fields))
+		} else {
+			Err("record fields to be unique")
+		}
+	}
 	/ "(" _ fields:recordField() ** ("," _) ("," _)? ")" _ {?
 		let mut seen = BTreeSet::new();
 		if fields.iter().all(|(k, _)| seen.insert(k.clone())) {
@@ -61,6 +70,8 @@ rule value() -> Value
 			Err("record fields to be unique")
 		}
 	}
+	/ "$" id:baseIdent() "@" _ pat:value() { Value::At(id, Box::new(pat)) }
+	/ "$" id:baseIdent() { Value::Bind(id) }
 	/ i:item() { Value::Item(i) }
 	/ r:reference() { Value::FieldRef(r) }
 

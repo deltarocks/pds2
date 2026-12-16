@@ -77,8 +77,40 @@ fn expected(types: &TypeMap, def: &Definition) -> Vec<Option<TypeId>> {
 					.iter()
 					.map(|(name, _)| declared(&n.arg_types, name)),
 			);
-			for item in &n.body {
-				out.extend(item.args.iter().map(|_| None));
+			let union_tag_ty = if n
+				.specializer
+				.as_ref()
+				.is_some_and(|(s, _)| s.as_str() == "union")
+			{
+				n.ref_args
+					.iter()
+					.find(|(k, _)| k.as_str() == "tag")
+					.and_then(|(_, e)| e.ty())
+					.or_else(|| {
+						n.specialization
+							.iter()
+							.find(|(k, _)| k.as_str() == "Tag")
+							.map(|(_, t)| t.target)
+					})
+			} else {
+				None
+			};
+			for (idx, item) in n.body.iter().enumerate() {
+				for (arg_name, arg_expr) in &item.args {
+					let ty = if item.kind.as_str() == "virtual_field"
+						&& arg_name.as_str() == "value"
+					{
+						n.fields.get(idx).map(|(_, t)| t.target)
+					} else if item.kind.as_str() == "variant"
+						&& arg_name.as_str() == "match"
+						&& matches!(arg_expr, Expr::Pattern(_))
+					{
+						union_tag_ty
+					} else {
+						None
+					};
+					out.push(ty);
+				}
 			}
 		}
 		TypeKind::Alias(t) => out.extend(use_args(t)),
@@ -94,6 +126,10 @@ pub fn elaborate(types: &mut TypeMap, reg: &Registry) -> Result<()> {
 			let mut out = Vec::new();
 			for (e, ty) in def.exprs().into_iter().zip(expected(types, def)) {
 				let new = match (e, ty) {
+					(Expr::Pattern(pat), Some(ty)) => Some(
+						elab.elaborate_pattern(pat.clone(), ty)
+							.map(|(p, _)| Expr::Pattern(p)),
+					),
 					(e, Some(ty)) => Some(elab.coerce(e.clone(), ty)),
 					(Expr::Field(_) | Expr::Const(_), None) => None,
 					(e, None) => Some(elab.elaborate(e.clone())),

@@ -6,6 +6,60 @@ use crate::{
 use super::{Field, Value};
 
 #[derive(Debug, Clone)]
+pub enum Pattern {
+	Wildcard,
+	Bind(Ident, TypeId),
+	At(Ident, TypeId, Box<Pattern>),
+	Const(Value),
+	/// Elaborated literal/constant pattern
+	Lit(Box<Expr>),
+	/// Unresolved syntactic record/variant pattern (before type resolution)
+	RawRecord {
+		fields: Vec<(Ident, Pattern)>,
+		rest: bool,
+	},
+	/// Resolved enum variant pattern (union / choice)
+	Variant {
+		ty: TypeId,
+		variant: Ident,
+		payload: Option<Box<Pattern>>,
+	},
+	/// Resolved record/struct/bitfield pattern
+	Record {
+		ty: TypeId,
+		fields: Vec<(Ident, Pattern)>,
+		rest: bool,
+	},
+}
+
+impl Pattern {
+	pub fn walk_exprs(&self, f: &mut dyn FnMut(&Expr)) {
+		match self {
+			Pattern::Wildcard | Pattern::Bind(..) | Pattern::Const(_) => {}
+			Pattern::At(_, _, inner) => inner.walk_exprs(f),
+			Pattern::Lit(e) => e.walk(f),
+			Pattern::RawRecord { fields, .. } | Pattern::Record { fields, .. } => {
+				for (_, p) in fields {
+					p.walk_exprs(f);
+				}
+			}
+			Pattern::Variant { payload, .. } => {
+				if let Some(p) = payload {
+					p.walk_exprs(f);
+				}
+			}
+		}
+	}
+
+	pub fn is_const_only(&self) -> Option<&Value> {
+		match self {
+			Pattern::Const(v) => Some(v),
+			_ => None,
+		}
+	}
+}
+
+#[derive(Debug, Clone)]
 pub enum Expr {
 	Var(Ident, TypeId),
 	Field(Field),
@@ -18,6 +72,12 @@ pub enum Expr {
 	Typed(Box<Expr>, TypeId),
 	Binary(BinOp, Box<Expr>, Box<Expr>),
 	Eq(Box<Expr>, Box<Expr>),
+	Match {
+		scrutinee: Box<Expr>,
+		arms: Vec<(Pattern, Expr)>,
+		ty: TypeId,
+	},
+	Pattern(Pattern),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +110,21 @@ impl Expr {
 			Expr::Var(_, t) | Expr::Construct(t, _) | Expr::Cast(_, t) | Expr::Typed(_, t) => {
 				Some(*t)
 			}
+			Expr::Match { ty, arms, .. } => {
+				if ty.is_valid() {
+					Some(*ty)
+				} else {
+					arms.iter().find_map(|(_, e)| e.ty())
+				}
+			}
 			Expr::Field(f) => f.0.last().map(|i| i.to.get()),
 			Expr::Binary(_, a, b) => a.ty().or_else(|| b.ty()),
-			Expr::Const(_) | Expr::Record(_) | Expr::List(_) | Expr::Call(..) | Expr::Eq(..) => {
-				None
-			}
+			Expr::Const(_)
+			| Expr::Record(_)
+			| Expr::List(_)
+			| Expr::Call(..)
+			| Expr::Eq(..)
+			| Expr::Pattern(_) => None,
 		}
 	}
 
@@ -76,6 +146,7 @@ impl Expr {
 		f(self);
 		match self {
 			Expr::Var(..) | Expr::Field(_) | Expr::Const(_) => {}
+			Expr::Pattern(p) => p.walk_exprs(f),
 			Expr::Record(fields) | Expr::Construct(_, Construction::Record(fields)) => {
 				for (_, e) in fields {
 					e.walk(f);
@@ -95,6 +166,15 @@ impl Expr {
 			Expr::Binary(_, a, b) | Expr::Eq(a, b) => {
 				a.walk(f);
 				b.walk(f);
+			}
+			Expr::Match {
+				scrutinee, arms, ..
+			} => {
+				scrutinee.walk(f);
+				for (pat, rhs) in arms {
+					pat.walk_exprs(f);
+					rhs.walk(f);
+				}
 			}
 		}
 	}

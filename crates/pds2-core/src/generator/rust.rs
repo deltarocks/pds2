@@ -689,7 +689,11 @@ fn read(meta: &RustMeta, from_locals: bool, input: &Field) -> Access {
 		acc = match &field.segment {
 			FieldRefSegment::Arg(name) => {
 				assert_eq!(i, 0);
-				Access::Ref(quote!(args.$(Names::arg(meta, from, name.as_str()))))
+				if field.local.get() {
+					Access::Ref(quote!($(common::bind_local(name))))
+				} else {
+					Access::Ref(quote!(args.$(Names::arg(meta, from, name.as_str()))))
+				}
 			}
 			FieldRefSegment::Down { to, .. } if i == 0 && from_locals => {
 				// deserialize locals are f_-prefixed to avoid shadowing
@@ -927,7 +931,222 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let b = lower_access(meta, b, from_locals)?.operand().at(Prec::Sum);
 			Ex::new(quote!($a == $b), Prec::Compare)
 		}
+		Expr::Match {
+			scrutinee, arms, ..
+		} => {
+			let scr = lower_access(meta, scrutinee, from_locals)?.reference().t;
+			let mut arm_tokens = Vec::new();
+			let mut needs_fallback = false;
+			for (pat, rhs) in arms {
+				let mut guards = Vec::new();
+				let mut unbox = Vec::new();
+				let mut tmp_idx = 0usize;
+				let rpat = lower_rust_pattern(meta, pat, true, &mut guards, &mut unbox, &mut tmp_idx)?;
+				if !guards.is_empty() {
+					needs_fallback = true;
+				}
+				let body = lower(meta, rhs, from_locals)?;
+				let guard_tok = if guards.is_empty() {
+					quote!()
+				} else {
+					quote!($[' ']if $(for (i, g) in guards.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$g))
+				};
+				if unbox.is_empty() {
+					arm_tokens.push(quote!($rpat$guard_tok => $body,));
+				} else {
+					arm_tokens.push(quote! {
+						$rpat$guard_tok => {
+							$(for u in unbox => $u$['\r'])
+							$body
+						}
+					});
+				}
+			}
+			// If scrutinee is not a variant enum and has no catch-all, Rust needs a fallback arm.
+			let scr_ty = scrutinee.ty().unwrap_or_default();
+			let has_catchall = arms.iter().any(|(p, _)| {
+				matches!(p, mir::Pattern::Wildcard | mir::Pattern::Bind(..))
+			});
+			if !has_catchall && (needs_fallback || !elab.is_variant_type(scr_ty)) {
+				arm_tokens.push(quote!(_ => unreachable!("non-exhaustive match"),));
+			}
+			Ex::postfix(quote!(match $scr $(layout::block(arm_tokens))))
+		}
+		Expr::Pattern(_) => bail!("pattern cannot be lowered as a value expression"),
 	})
+}
+
+fn lower_rust_pattern(
+	meta: &RustMeta,
+	pat: &mir::Pattern,
+	bind: bool,
+	guards: &mut Vec<Tokens>,
+	unbox: &mut Vec<Tokens>,
+	tmp_idx: &mut usize,
+) -> Result<Tokens> {
+	Ok(match pat {
+		mir::Pattern::Wildcard => quote!(_),
+		mir::Pattern::Bind(name, _) => {
+			if bind {
+				quote!($(common::bind_local(name)))
+			} else {
+				quote!(_)
+			}
+		}
+		mir::Pattern::At(name, _, inner) => {
+			let sub = lower_rust_pattern(meta, inner, bind, guards, unbox, tmp_idx)?;
+			if bind {
+				quote!($(common::bind_local(name)) @ $sub)
+			} else {
+				sub
+			}
+		}
+		mir::Pattern::Const(v) => bail!("unelaborated constant pattern {v:?}"),
+		mir::Pattern::RawRecord { .. } => bail!("unelaborated record pattern"),
+		mir::Pattern::Lit(e) => {
+			let inline_lit = match e.as_ref() {
+				Expr::Construct(id, Construction::Literal(v)) => {
+					match scalar_of(meta.types, *id) {
+						Some(s) if s.is_number() && !matches!(s, Scalar::F32 | Scalar::F64) => {
+							Some(literal(s, v)?)
+						}
+						Some(Scalar::Bool) => Some(literal(Scalar::Bool, v)?),
+						_ => None,
+					}
+				}
+				_ => None,
+			};
+			if let Some(tok) = inline_lit {
+				tok
+			} else {
+				let tmp = format!("__p{}", *tmp_idx);
+				*tmp_idx += 1;
+				let val = lower(meta, e, false)?;
+				let ty = e.ty().unwrap_or_default();
+				if meta.copy(ty) {
+					guards.push(quote!(*$(&tmp) == $val));
+				} else {
+					guards.push(quote!($(&tmp) == &$val));
+				}
+				quote!($tmp)
+			}
+		}
+		mir::Pattern::Variant {
+			ty,
+			variant,
+			payload,
+		} => {
+			let ty_path = meta.imported(*ty, "Ty");
+			let v = Names::variant(meta, *ty, variant.as_str());
+			match payload {
+				None => quote!($ty_path::$v),
+				Some(sub) => {
+					if meta.boxed_slot(*ty, variant) {
+						let tmp = format!("__box_{}", *tmp_idx);
+						*tmp_idx += 1;
+						match sub.as_ref() {
+							mir::Pattern::Wildcard => quote!($ty_path::$v(_)),
+							mir::Pattern::Bind(name, _) => {
+								if bind {
+									unbox.push(quote!(let $(common::bind_local(name)) = $(&tmp).as_ref();));
+									quote!($ty_path::$v($tmp))
+								} else {
+									quote!($ty_path::$v(_))
+								}
+							}
+							_ => {
+								let inner_p =
+									lower_rust_pattern(meta, sub, bind, guards, unbox, tmp_idx)?;
+								guards.push(quote!(matches!($(&tmp).as_ref(), $inner_p)));
+								quote!($ty_path::$v($tmp))
+							}
+						}
+					} else {
+						let inner_p = lower_rust_pattern(meta, sub, bind, guards, unbox, tmp_idx)?;
+						quote!($ty_path::$v($inner_p))
+					}
+				}
+			}
+		}
+		mir::Pattern::Record { ty, fields, rest } => {
+			let ty_path = meta.imported(*ty, "Ty");
+			let mut parts = Vec::new();
+			for (fname, sub) in fields {
+				let rfield = Names::field(meta, *ty, fname.as_str());
+				if meta.boxed_slot(*ty, fname) {
+					let tmp = format!("__box_{}", *tmp_idx);
+					*tmp_idx += 1;
+					match sub {
+						mir::Pattern::Wildcard => parts.push(quote!($rfield: _)),
+						mir::Pattern::Bind(name, _) => {
+							if bind {
+								unbox.push(quote!(let $(common::bind_local(name)) = $(&tmp).as_ref();));
+								parts.push(quote!($rfield: $tmp));
+							} else {
+								parts.push(quote!($rfield: _));
+							}
+						}
+						_ => {
+							let inner_p =
+								lower_rust_pattern(meta, sub, bind, guards, unbox, tmp_idx)?;
+							guards.push(quote!(matches!($(&tmp).as_ref(), $inner_p)));
+							parts.push(quote!($rfield: $tmp));
+						}
+					}
+				} else {
+					let inner_p = lower_rust_pattern(meta, sub, bind, guards, unbox, tmp_idx)?;
+					parts.push(quote!($rfield: $inner_p));
+				}
+			}
+			let need_dots = *rest || {
+				matches!(&meta.types[*ty].kind, TypeKind::Native(n) if n.fields.len() > fields.len())
+			};
+			if need_dots {
+				parts.push(quote!(..));
+			}
+			quote!($ty_path { $(for (i, p) in parts.into_iter().enumerate() => $(if i > 0 => ,$[' '])$p) })
+		}
+	})
+}
+
+fn rust_match_branch(
+	meta: &RustMeta,
+	subject: Tokens,
+	pat: &mir::Pattern,
+	body: Tokens,
+) -> Result<Tokens> {
+	let mut guards = Vec::new();
+	let mut unbox = Vec::new();
+	let mut tmp_idx = 0usize;
+	let rpat = lower_rust_pattern(meta, pat, true, &mut guards, &mut unbox, &mut tmp_idx)?;
+	let guard_tok = if guards.is_empty() {
+		quote!()
+	} else {
+		quote!($[' ']if $(for (i, g) in guards.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$g))
+	};
+	Ok(quote! {
+		#[allow(unreachable_patterns, unused_variables)]
+		match $subject {
+			$rpat$guard_tok => {
+				$(for u in unbox => $u$['\r'])
+				$body
+			}
+			_ => {}
+		}
+	})
+}
+
+fn rust_match_test(meta: &RustMeta, subject: Tokens, pat: &mir::Pattern) -> Result<Tokens> {
+	let mut guards = Vec::new();
+	let mut unbox = Vec::new();
+	let mut tmp_idx = 0usize;
+	let rpat = lower_rust_pattern(meta, pat, false, &mut guards, &mut unbox, &mut tmp_idx)?;
+	let guard_tok = if guards.is_empty() {
+		quote!()
+	} else {
+		quote!($[' ']if $(for (i, g) in guards.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$g))
+	};
+	Ok(quote!(matches!($subject, $rpat$guard_tok)))
 }
 
 pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()> {
@@ -1253,7 +1472,7 @@ fn emit(
 	for id in ids {
 		let def = &input[*id];
 		for e in def.exprs() {
-			if !matches!(e, Expr::Field(_) | Expr::Const(_)) {
+			if !matches!(e, Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_)) {
 				lower(meta, e, true).with_context(|| format!("in {:?}", def.name))?;
 			}
 		}
@@ -1381,6 +1600,12 @@ fn emit(
 					let read = |v: &Expr, from_locals| read_or_const(meta, from_locals, v, None);
 					let read_operand = |v: &Expr, from_locals| operand(meta, from_locals, v);
 					let lower_expr = |e: &Expr, from_locals| lower(meta, e, from_locals);
+					let match_branch = |subject, pat: &mir::Pattern, body| {
+						rust_match_branch(meta, subject, pat, body)
+					};
+					let match_test = |subject, pat: &mir::Pattern| {
+						rust_match_test(meta, subject, pat)
+					};
 					let ctx = NativeCodegenCtx {
 						id: *id,
 						variant,
@@ -1398,6 +1623,8 @@ fn emit(
 						read: &read,
 						operand: &read_operand,
 						lower: &lower_expr,
+						match_branch: &match_branch,
+						match_test: &match_test,
 						view: view.is_some(),
 						take,
 						type_name: meta.nominal_name(*id),

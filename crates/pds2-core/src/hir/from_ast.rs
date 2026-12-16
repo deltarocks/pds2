@@ -6,8 +6,8 @@ use crate::{
 		ParseValue, Path, Statement, Value,
 	},
 	hir::{
-		BodyDecl, BodyField, BodyItemDecl, Expr, Function, NamespaceItem, NativeType, Reference,
-		ReferenceKind, Value as HirValue,
+		BodyDecl, BodyField, BodyItemDecl, Expr, Function, NamespaceItem, NativeType, Pattern,
+		Reference, ReferenceKind, Value as HirValue,
 	},
 	specializer::{Registry, expr::CONCAT},
 };
@@ -108,6 +108,63 @@ fn const_value(value: Value) -> Result<HirValue> {
 	})
 }
 
+fn has_pattern_syntax(v: &Value) -> bool {
+	match v {
+		Value::Bind(_) | Value::At(..) | Value::PartialRecord(_) => true,
+		Value::Record(fields) => fields.iter().any(|(_, v)| has_pattern_syntax(v)),
+		Value::Item(item) => {
+			item.block.is_empty()
+				&& item.args.is_empty()
+				&& item.simple_name().as_ref().map(Ident::as_str) == Some("_")
+		}
+		_ => false,
+	}
+}
+
+fn parse_pattern(value: Value) -> Result<Pattern> {
+	let pat = parse_pattern_inner(value)?;
+	let mut seen = std::collections::BTreeSet::new();
+	for b in pat.bindings() {
+		ensure!(seen.insert(b.clone()), "duplicate pattern binding `${b}`");
+	}
+	Ok(pat)
+}
+
+fn parse_pattern_inner(value: Value) -> Result<Pattern> {
+	Ok(match value {
+		Value::Bind(id) => Pattern::Bind(id),
+		Value::At(id, inner) => Pattern::At(id, Box::new(parse_pattern_inner(*inner)?)),
+		Value::PartialRecord(fields) => Pattern::Record {
+			fields: fields
+				.into_iter()
+				.map(|(k, v)| Ok((k, parse_pattern_inner(v)?)))
+				.collect::<Result<_>>()?,
+			rest: true,
+		},
+		Value::Record(fields) => Pattern::Record {
+			fields: fields
+				.into_iter()
+				.map(|(k, v)| Ok((k, parse_pattern_inner(v)?)))
+				.collect::<Result<_>>()?,
+			rest: false,
+		},
+		Value::Item(item)
+			if item.block.is_empty()
+				&& item.args.is_empty()
+				&& !item.name.absolute
+				&& item.name.path.is_empty() =>
+		{
+			match item.name.item.as_str() {
+				"_" => Pattern::Wildcard,
+				"true" => Pattern::Const(HirValue::Bool(true)),
+				"false" => Pattern::Const(HirValue::Bool(false)),
+				_ => Pattern::Const(HirValue::UnionDescriminator(item.name.item)),
+			}
+		}
+		other => Pattern::Const(const_value(other).context("pattern")?),
+	})
+}
+
 fn record(fields: Vec<(Ident, Value)>) -> Result<Expr> {
 	Ok(Expr::Record(
 		fields
@@ -121,6 +178,9 @@ fn record(fields: Vec<(Ident, Value)>) -> Result<Expr> {
 }
 
 pub fn arg_value(value: Value) -> Result<Expr> {
+	if has_pattern_syntax(&value) {
+		return Ok(Expr::Pattern(parse_pattern(value)?));
+	}
 	Ok(match value {
 		Value::FieldRef(r) => Expr::Field(r),
 		Value::Binary(op, a, b) => {
@@ -145,6 +205,30 @@ pub fn arg_value(value: Value) -> Result<Expr> {
 			}
 		}
 		Value::Record(fields) => record(fields)?,
+		Value::Item(item)
+			if !item.block.is_empty() && item.head_name() == Some("match") =>
+		{
+			let scrutinee: Value = item.args.arg(0, "match scrutinee")?;
+			item.args.verify_unused()?;
+			let scrutinee = arg_value(scrutinee).context("match scrutinee")?;
+			let mut arms = Vec::new();
+			for stmt in item.block.statements {
+				ensure!(
+					stmt.attributes.is_empty(),
+					"match arm does not accept attributes"
+				);
+				ensure!(
+					stmt.items.len() == 2,
+					"match arm must be `pattern => expression;`"
+				);
+				let mut it = stmt.items.into_iter();
+				let pat = parse_pattern(it.next().unwrap())?;
+				let rhs = arg_value(it.next().unwrap())?;
+				arms.push((pat, rhs));
+			}
+			ensure!(!arms.is_empty(), "match needs at least one arm");
+			Expr::Match(Box::new(scrutinee), arms)
+		}
 		Value::Item(item) if item.block.is_empty() && !item.args.is_empty() => {
 			let operand = match item.args.positional_count() {
 				0 => {
@@ -335,6 +419,63 @@ fn mark_params(e: &mut Expr, params: &[(Ident, Option<TypeKind>)]) -> Result<()>
 		Expr::List(items) | Expr::Call(_, items) => {
 			for e in items {
 				mark_params(e, params)?;
+			}
+		}
+		Expr::Match(scrutinee, arms) => {
+			mark_params(scrutinee, params)?;
+			for (pat, rhs) in arms {
+				let bound = pat.bindings();
+				mark_params_with_locals(rhs, params, &bound)?;
+			}
+		}
+		Expr::Pattern(_) => {}
+	}
+	Ok(())
+}
+
+fn mark_params_with_locals(
+	e: &mut Expr,
+	params: &[(Ident, Option<TypeKind>)],
+	locals: &[Ident],
+) -> Result<()> {
+	match e {
+		Expr::Field(r)
+			if r.up == 0
+				&& matches!(
+					r.path.0.first(),
+					Some(FieldRefSegment::Arg(n)) if locals.contains(n)
+				) => {}
+		Expr::Field(r) => bail!("a function sees only its parameters, got {r:?}"),
+		Expr::Const(HirValue::UnionDescriminator(n))
+			if !locals.contains(n) && params.iter().any(|(p, _)| p == n) =>
+		{
+			*e = Expr::Field(FieldRef {
+				up: 0,
+				path: BaseFieldRef(vec![FieldRefSegment::Arg(n.clone())]),
+			});
+		}
+		Expr::Const(_) | Expr::Pattern(_) => {}
+		Expr::Binary(_, a, b) => {
+			mark_params_with_locals(a, params, locals)?;
+			mark_params_with_locals(b, params, locals)?;
+		}
+		Expr::Cast(e, _) | Expr::Typed(e, _) => mark_params_with_locals(e, params, locals)?,
+		Expr::Record(fields) => {
+			for (_, e) in fields {
+				mark_params_with_locals(e, params, locals)?;
+			}
+		}
+		Expr::List(items) | Expr::Call(_, items) => {
+			for e in items {
+				mark_params_with_locals(e, params, locals)?;
+			}
+		}
+		Expr::Match(scrutinee, arms) => {
+			mark_params_with_locals(scrutinee, params, locals)?;
+			for (pat, rhs) in arms {
+				let mut inner = locals.to_vec();
+				inner.extend(pat.bindings());
+				mark_params_with_locals(rhs, params, &inner)?;
 			}
 		}
 	}

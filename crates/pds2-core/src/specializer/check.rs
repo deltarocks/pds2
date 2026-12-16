@@ -151,16 +151,34 @@ fn assert(name: &str) -> js::Tokens {
 }
 
 pub fn ts_serialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
+	ts_serialized_wire(cx, call, Wire::Bytes)
+}
+
+pub fn ts_serialized_wire(
+	cx: &CheckCx<JavaScript>,
+	call: &Traced,
+	wire: Wire,
+) -> Result<Option<js::Tokens>> {
 	let Some(Encoded { value, ty, bytes }) = serialized(cx, call)? else {
 		return Ok(None);
 	};
 	let message = format!("{}: {}", cx.label, call.callee);
+	let output_ctor = match wire {
+		Wire::Bytes => cx.names.runtime("Output"),
+		Wire::Bits => quote!($(cx.names.runtime("bits")).Output),
+	};
 	let check = match bytes {
-		Some(bytes) => quote! {
-			$(cx.names.serialize(ty))(value, output);
-			$(assert("assertEquals"))(output.into_inner(), new Uint8Array([$(listed(&bytes))]), $(quoted(&message)));
-			$(assert("assertEquals"))($(cx.names.size_of(ty))(value), $(bytes.len()), $(quoted(&message)));
-		},
+		Some(bytes) => {
+			let size = match wire {
+				Wire::Bytes => quote!($(cx.names.size_of(ty))(value)),
+				Wire::Bits => quote!(Math.ceil($(cx.names.size_of(ty))(value) / 8)),
+			};
+			quote! {
+				$(cx.names.serialize(ty))(value, output);
+				$(assert("assertEquals"))(output.into_inner(), new Uint8Array([$(listed(&bytes))]), $(quoted(&message)));
+				$(assert("assertEquals"))($size, $(bytes.len()), $(quoted(&message)));
+			}
+		}
 		None => quote! {
 			$(assert("assertThrows"))(() => $(cx.names.serialize(ty))(value, output), $(quoted(&message)));
 		},
@@ -168,33 +186,70 @@ pub fn ts_serialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<j
 	Ok(Some(quote! {
 		{
 			const value: $(cx.names.ty(ty)) = $((cx.lower)(&value)?);
-			const output = new $(cx.names.runtime("Output"))();
+			const output = new $output_ctor();
 			$check
 		}
 	}))
 }
 
 pub fn ts_deserialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
+	ts_deserialized_wire(cx, call, Wire::Bytes)
+}
+
+pub fn ts_deserialized_wire(
+	cx: &CheckCx<JavaScript>,
+	call: &Traced,
+	wire: Wire,
+) -> Result<Option<js::Tokens>> {
 	let Some((ty, bytes)) = deserialized(cx, call)? else {
 		return Ok(None);
 	};
 	let message = format!("{}: {}", cx.label, call.callee);
-	let check = match &call.result {
-		Ok(value) => quote! {
+	let input_ctor = match wire {
+		Wire::Bytes => cx.names.runtime("Input"),
+		Wire::Bits => quote!($(cx.names.runtime("bits")).Input),
+	};
+	let consumed = match wire {
+		Wire::Bytes => quote!(input.remaining() === 0),
+		Wire::Bits => quote! {
+			(input.remaining() === 0 || (input.remaining() < 8 && (bytes[bytes.length - 1] & ((1 << input.remaining()) - 1)) === 0))
+		},
+	};
+	let check = match (&call.result, wire) {
+		(Ok(value), Wire::Bytes) => quote! {
 			$(assert("assertEquals"))($(cx.names.deserialize(ty))(input), $((cx.lower)(value)?), $(quoted(&message)));
 			$(assert("assertEquals"))(input.remaining(), 0, $(quoted(&message)));
 		},
-		Err(_) => quote! {
+		(Ok(value), Wire::Bits) => quote! {
+			$(assert("assertEquals"))($(cx.names.deserialize(ty))(input), $((cx.lower)(value)?), $(quoted(&message)));
+			$(assert("assert"))($(&consumed), $(quoted(&message)));
+		},
+		(Err(_), Wire::Bytes) => quote! {
 			$(assert("assertThrows"))(() => {
 				$(cx.names.deserialize(ty))(input);
 				if (input.remaining() !== 0) throw new Error("input is left over");
 			}, $(quoted(&message)));
 		},
+		(Err(_), Wire::Bits) => quote! {
+			$(assert("assertThrows"))(() => {
+				$(cx.names.deserialize(ty))(input);
+				if (!($(&consumed))) throw new Error("input is left over");
+			}, $(quoted(&message)));
+		},
 	};
-	Ok(Some(quote! {
-		{
-			const input = new $(cx.names.runtime("Input"))(new Uint8Array([$(listed(&bytes))]));
-			$check
-		}
+	Ok(Some(match wire {
+		Wire::Bytes => quote! {
+			{
+				const input = new $input_ctor(new Uint8Array([$(listed(&bytes))]));
+				$check
+			}
+		},
+		Wire::Bits => quote! {
+			{
+				const bytes = new Uint8Array([$(listed(&bytes))]);
+				const input = new $input_ctor(bytes);
+				$check
+			}
+		},
 	}))
 }

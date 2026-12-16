@@ -38,6 +38,10 @@ pub fn local(name: &Ident) -> String {
 	format!("f_{}", name.as_str())
 }
 
+pub fn bind_local(name: &Ident) -> String {
+	format!("b_{}", sanitize(name.as_str()))
+}
+
 #[derive(Default)]
 pub struct Elaborated {
 	exprs: BTreeMap<TypeId, Vec<Expr>>,

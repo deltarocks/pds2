@@ -328,6 +328,41 @@ impl ReferenceKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pattern {
+	Wildcard,
+	Bind(Ident),
+	At(Ident, Box<Pattern>),
+	Const(Value),
+	Record {
+		fields: Vec<(Ident, Pattern)>,
+		rest: bool,
+	},
+}
+
+impl Pattern {
+	pub fn bindings(&self) -> Vec<Ident> {
+		let mut out = Vec::new();
+		self.collect_bindings(&mut out);
+		out
+	}
+	fn collect_bindings(&self, out: &mut Vec<Ident>) {
+		match self {
+			Pattern::Wildcard | Pattern::Const(_) => {}
+			Pattern::Bind(name) => out.push(name.clone()),
+			Pattern::At(name, inner) => {
+				out.push(name.clone());
+				inner.collect_bindings(out);
+			}
+			Pattern::Record { fields, .. } => {
+				for (_, p) in fields {
+					p.collect_bindings(out);
+				}
+			}
+		}
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Expr {
 	Field(FieldRef),
 	Const(Value),
@@ -337,11 +372,13 @@ pub enum Expr {
 	Record(Vec<(Ident, Expr)>),
 	List(Vec<Expr>),
 	Call(Path, Vec<Expr>),
+	Match(Box<Expr>, Vec<(Pattern, Expr)>),
+	Pattern(Pattern),
 }
 impl Expr {
 	pub fn types_mut(&mut self) -> Vec<&mut TypeKind> {
 		match self {
-			Expr::Field(_) | Expr::Const(_) => vec![],
+			Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_) => vec![],
 			Expr::Record(fields) => fields.iter_mut().flat_map(|(_, e)| e.types_mut()).collect(),
 			Expr::List(items) | Expr::Call(_, items) => {
 				items.iter_mut().flat_map(Expr::types_mut).collect()
@@ -354,6 +391,13 @@ impl Expr {
 			Expr::Cast(e, t) | Expr::Typed(e, t) => {
 				let mut out = e.types_mut();
 				out.push(t);
+				out
+			}
+			Expr::Match(scrutinee, arms) => {
+				let mut out = scrutinee.types_mut();
+				for (_, rhs) in arms {
+					out.extend(rhs.types_mut());
+				}
 				out
 			}
 		}
@@ -370,6 +414,7 @@ impl Traverse for Expr {
 		match self {
 			Expr::Field(field_ref) => visitor.visit_field_ref(field_ref),
 			Expr::Const(value) => value.traverse(visitor, skip, reg),
+			Expr::Pattern(_) => Ok(()),
 			Expr::Binary(_, a, b) => {
 				a.traverse(visitor, skip, reg)?;
 				b.traverse(visitor, skip, reg)
@@ -390,6 +435,13 @@ impl Traverse for Expr {
 			Expr::List(items) | Expr::Call(_, items) => {
 				for e in items {
 					e.traverse(visitor, skip, reg)?;
+				}
+				Ok(())
+			}
+			Expr::Match(scrutinee, arms) => {
+				scrutinee.traverse(visitor, skip, reg)?;
+				for (_, rhs) in arms {
+					rhs.traverse(visitor, skip, reg)?;
 				}
 				Ok(())
 			}

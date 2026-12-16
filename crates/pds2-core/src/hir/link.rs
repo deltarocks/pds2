@@ -449,7 +449,13 @@ impl Linker<'_> {
 
 	fn expr(&self, e: &mut Expr, scope: &Scope) -> Result<()> {
 		match e {
-			Expr::Field(_) | Expr::Const(_) => {}
+			Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_) => {}
+			Expr::Match(scrutinee, arms) => {
+				self.expr(scrutinee, scope)?;
+				for (_, rhs) in arms {
+					self.expr(rhs, scope)?;
+				}
+			}
 			Expr::Binary(_, a, b) => {
 				self.expr(a, scope)?;
 				self.expr(b, scope)?;
@@ -731,7 +737,13 @@ fn resolved_refs(t: &TypeKind, out: &mut Vec<TypeId>) {
 
 fn expr_refs(e: &Expr, out: &mut Vec<TypeId>) {
 	match e {
-		Expr::Field(_) | Expr::Const(_) => {}
+		Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_) => {}
+		Expr::Match(scrutinee, arms) => {
+			expr_refs(scrutinee, out);
+			for (_, rhs) in arms {
+				expr_refs(rhs, out);
+			}
+		}
 		Expr::Binary(_, a, b) => {
 			expr_refs(a, out);
 			expr_refs(b, out);

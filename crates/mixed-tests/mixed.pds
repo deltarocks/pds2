@@ -1,7 +1,7 @@
-import("specializer:bytes", u8, u16, serialized, deserialized);
+import("specializer:bytes", u8, u16, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes);
-import("specializer:protodef", container);
-import("specializer:csn1", container as bits_container, uint8, flag, optional, padded_to, bits, bits_to, octets);
+import("specializer:protodef", container, union);
+import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
 def(RestOctets) => padded_to(octets: 4) => bits_container {
 	field(present) => optional(present: 'b1, absent: 'b0) => uint8(size: 3);
@@ -48,4 +48,57 @@ def(Both) => container {
 test(frame) {
 	roundtrips(frame, frame(7));
 	equals(encodes, bytes(serialized(frame(7))), 'x07dbeefb2ba24680cafe);
+};
+
+def(PackedFlags) => bits_to(octets: 1) => choice {
+	variant(req, bits: 'b0) => bits_container {
+		field(target) => uint8(size: 2);
+		field(has_rid) => flag(size: 1);
+		field(reserved) => spare(size: 4);
+	};
+	variant(resp, bits: 'b1) => bits_container {
+		field(status) => uint8(size: 3);
+		field(reserved) => spare(size: 4);
+	};
+};
+
+def(PackedHeader) => container {
+	virtual_field(
+		flags,
+		value: match(./body) {
+			(req: $r) => (req: (target: ./$r/target/@tag, has_rid: ./$r/rid/@tag, reserved: ()));
+			(resp: $r) => (resp: (status: ./$r/status/@tag, reserved: ()));
+		},
+	) => PackedFlags;
+
+	field(body) => union(tag: ../flags) {
+		variant(req, match: (req: $f)) => container {
+			field(target) => union(tag: ../../$f/target) {
+				variant(service, match: 0) => u8;
+				variant(cap, match: 1) => u16;
+			};
+			field(rid) => union(tag: ../../$f/has_rid) {
+				variant(none, match: false) => void;
+				variant(some, match: true) => u16;
+			};
+		};
+		variant(resp, match: (resp: $f)) => container {
+			field(status) => union(tag: ../../$f/status) {
+				variant(ok, match: 0) => u8;
+				variant(err, match: 1) => u16;
+			};
+		};
+	};
+};
+
+test(packed_header) {
+	val(req_no_rid) => PackedHeader(body: (req: (target: (service: 0x42), rid: none)));
+	equals(req_no_rid_encodes, bytes(serialized(req_no_rid)), b"\x00\x42");
+	equals(req_no_rid_decodes, PackedHeader(deserialized(b"\x00\x42")), req_no_rid);
+	val(req_cap_rid) => PackedHeader(body: (req: (target: (cap: 0x1234), rid: (some: 0x5678))));
+	equals(req_cap_rid_encodes, bytes(serialized(req_cap_rid)), b"\x30\x12\x34\x56\x78");
+	equals(req_cap_rid_decodes, PackedHeader(deserialized(b"\x30\x12\x34\x56\x78")), req_cap_rid);
+	val(resp_err) => PackedHeader(body: (resp: (status: (err: 0xabcd))));
+	equals(resp_err_encodes, bytes(serialized(resp_err)), b"\x90\xab\xcd");
+	equals(resp_err_decodes, PackedHeader(deserialized(b"\x90\xab\xcd")), resp_err);
 };

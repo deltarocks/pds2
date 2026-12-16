@@ -7,7 +7,9 @@ use crate::{
 use anyhow::{Result, anyhow, bail};
 use std::collections::{BTreeMap, HashMap};
 
-use super::{Callee, Definition, Expr, Field, NativeType, Type, TypeKind, TypeMap, Value};
+use super::{
+	Callee, Definition, Expr, Field, NativeType, Pattern, Type, TypeKind, TypeMap, Value,
+};
 
 impl Type {
 	fn from_hir(kind: &hir::TypeKind) -> Self {
@@ -154,9 +156,30 @@ impl Field {
 					from: Default::default(),
 					segment,
 					to: Default::default(),
+					local: Default::default(),
 				})
 				.collect(),
 		)
+	}
+}
+
+impl Pattern {
+	fn from_hir(hir: &hir::Pattern) -> Self {
+		match hir {
+			hir::Pattern::Wildcard => Pattern::Wildcard,
+			hir::Pattern::Bind(name) => Pattern::Bind(name.clone(), TypeId::default()),
+			hir::Pattern::At(name, inner) => {
+				Pattern::At(name.clone(), TypeId::default(), Box::new(Self::from_hir(inner)))
+			}
+			hir::Pattern::Const(v) => Pattern::Const(Value::from_hir(v)),
+			hir::Pattern::Record { fields, rest } => Pattern::RawRecord {
+				fields: fields
+					.iter()
+					.map(|(n, p)| (n.clone(), Self::from_hir(p)))
+					.collect(),
+				rest: *rest,
+			},
+		}
 	}
 }
 
@@ -190,6 +213,15 @@ impl Expr {
 			hir::Expr::Typed(e, t) => {
 				Expr::Typed(Box::new(Expr::from_hir(e)), Type::from_hir(t).target)
 			}
+			hir::Expr::Match(scrutinee, arms) => Expr::Match {
+				scrutinee: Box::new(Expr::from_hir(scrutinee)),
+				arms: arms
+					.iter()
+					.map(|(p, e)| (Pattern::from_hir(p), Expr::from_hir(e)))
+					.collect(),
+				ty: TypeId::default(),
+			},
+			hir::Expr::Pattern(p) => Expr::Pattern(Pattern::from_hir(p)),
 		}
 	}
 }
@@ -254,7 +286,7 @@ pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut deferred = BTreeMap::new();
 	from_hir_internal(hir, &mut Vec::new(), 0, &mut out, &mut deferred)?;
 	let mut out = TypeMap(out.into_iter().collect(), deferred);
-	super::pass::resolve_types(&mut out)?;
+	super::pass::resolve_types(&mut out, reg)?;
 	super::pass::elaborate(&mut out, reg)?;
 	super::domain::check(&out, reg)?;
 	Ok(out)

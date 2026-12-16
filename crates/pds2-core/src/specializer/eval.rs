@@ -249,11 +249,23 @@ impl<'a> Elaborator<'a> {
 				}
 			};
 			let next = match &item.segment {
-				FieldRefSegment::Arg(name) => scope
-					.args
-					.get(name)
-					.cloned()
-					.ok_or_else(|| anyhow!("argument {name:?} is not bound"))?,
+				FieldRefSegment::Arg(name) => {
+					if item.local.get() {
+						scope
+							.vars
+							.iter()
+							.rev()
+							.find(|(v, _)| v == name)
+							.map(|(_, e)| e.clone())
+							.ok_or_else(|| anyhow!("binding {name:?} is not bound"))?
+					} else {
+						scope
+							.args
+							.get(name)
+							.cloned()
+							.ok_or_else(|| anyhow!("argument {name:?} is not bound"))?
+					}
+				}
 				FieldRefSegment::Down { to, .. } => {
 					match scope
 						.fields
@@ -336,12 +348,79 @@ impl<'a> Elaborator<'a> {
 		}
 	}
 
+	pub fn match_pattern(
+		&self,
+		val: &Expr,
+		pat: &mir::Pattern,
+		bindings: &mut Vec<(Ident, Expr)>,
+	) -> Result<bool> {
+		// Unwrap transparent wrappers (`bits`, `padded`, etc.)
+		let mut val = val;
+		while let Expr::Construct(_, Construction::Wrap(inner)) = val {
+			val = inner;
+		}
+		Ok(match pat {
+			mir::Pattern::Wildcard => true,
+			mir::Pattern::Bind(name, _) => {
+				bindings.push((name.clone(), val.clone()));
+				true
+			}
+			mir::Pattern::At(name, _, inner) => {
+				let start = bindings.len();
+				bindings.push((name.clone(), val.clone()));
+				if self.match_pattern(val, inner, bindings)? {
+					true
+				} else {
+					bindings.truncate(start);
+					false
+				}
+			}
+			mir::Pattern::Const(v) => const_eq(val, &Expr::Const(v.clone())),
+			mir::Pattern::Lit(e) => const_eq(val, e),
+			mir::Pattern::Variant {
+				variant, payload, ..
+			} => {
+				let Expr::Construct(_, Construction::Variant(actual, args)) = val else {
+					return Ok(false);
+				};
+				if actual != variant {
+					return Ok(false);
+				}
+				match (payload, args.as_slice()) {
+					(None, []) => true,
+					(Some(sub), [inner]) => self.match_pattern(inner, sub, bindings)?,
+					(Some(sub), [_, inner]) => self.match_pattern(inner, sub, bindings)?,
+					(None, _) => true,
+					(Some(_), []) => false,
+					_ => false,
+				}
+			}
+			mir::Pattern::Record { fields, .. } | mir::Pattern::RawRecord { fields, .. } => {
+				let Expr::Construct(id, c) = val else {
+					return Ok(false);
+				};
+				let empty = Args::new();
+				let start = bindings.len();
+				for (name, sub) in fields {
+					let fval = self.field(*id, c, &empty, name)?;
+					if !self.match_pattern(&fval, sub, bindings)? {
+						bindings.truncate(start);
+						return Ok(false);
+					}
+				}
+				true
+			}
+		})
+	}
+
 	pub fn eval(&self, e: &Expr, scope: &Scope) -> Result<Expr> {
 		Ok(match e {
-			Expr::Construct(..) | Expr::Const(_) => e.clone(),
+			Expr::Construct(id, c) => self.eval_construction(*id, c, scope)?,
+			Expr::Const(_) | Expr::Pattern(_) => e.clone(),
 			Expr::Var(n, _) => scope
 				.vars
 				.iter()
+				.rev()
 				.find(|(v, _)| v == n)
 				.map(|(_, e)| e.clone())
 				.ok_or_else(|| anyhow!("{n:?} is not bound"))?,
@@ -355,10 +434,51 @@ impl<'a> Elaborator<'a> {
 				let (a, b) = (self.eval(a, scope)?, self.eval(b, scope)?);
 				Expr::Const(Value::Bool(const_eq(&a, &b)))
 			}
+			Expr::Match {
+				scrutinee, arms, ..
+			} => {
+				let val = self.eval(scrutinee, scope)?;
+				for (pat, rhs) in arms {
+					let mut vars = scope.vars.to_vec();
+					if self.match_pattern(&val, pat, &mut vars)? {
+						let inner_scope = Scope { vars: &vars, ..*scope };
+						return self.eval(rhs, &inner_scope);
+					}
+				}
+				bail!("no match arm matched {}", describe(&val))
+			}
 			Expr::Record(_) | Expr::List(_) | Expr::Call(..) => {
 				bail!("{} can't be evaluated here", describe(e))
 			}
 		})
+	}
+
+	fn eval_construction(&self, id: TypeId, c: &Construction, scope: &Scope) -> Result<Expr> {
+		Ok(Expr::Construct(
+			id,
+			match c {
+				Construction::Literal(v) => Construction::Literal(v.clone()),
+				Construction::Wrap(e) => Construction::Wrap(Box::new(self.eval(e, scope)?)),
+				Construction::Variant(name, args) => Construction::Variant(
+					name.clone(),
+					args.iter()
+						.map(|e| self.eval(e, scope))
+						.collect::<Result<_>>()?,
+				),
+				Construction::Record(fields) => Construction::Record(
+					fields
+						.iter()
+						.map(|(n, e)| Ok((n.clone(), self.eval(e, scope)?)))
+						.collect::<Result<_>>()?,
+				),
+				Construction::List(items) => Construction::List(
+					items
+						.iter()
+						.map(|e| self.eval(e, scope))
+						.collect::<Result<_>>()?,
+				),
+			},
+		))
 	}
 
 	pub fn truthy(&self, e: &Expr, scope: &Scope) -> Result<bool> {

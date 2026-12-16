@@ -127,7 +127,20 @@ fn arguments(e: &mut Expr, supplied: &[(Ident, Expr)], alias: &[Ident]) -> Resul
 		Expr::List(items) | Expr::Call(_, items) => items
 			.iter_mut()
 			.try_for_each(|e| arguments(e, supplied, alias)),
-		Expr::Field(_) | Expr::Const(_) => Ok(()),
+		Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_) => Ok(()),
+		Expr::Match(scrutinee, arms) => {
+			arguments(scrutinee, supplied, alias)?;
+			for (pat, rhs) in arms {
+				let shadowed = pat.bindings();
+				let filtered: Vec<_> = supplied
+					.iter()
+					.filter(|(n, _)| !shadowed.contains(n))
+					.cloned()
+					.collect();
+				arguments(rhs, &filtered, alias)?;
+			}
+			Ok(())
+		}
 	}
 }
 
