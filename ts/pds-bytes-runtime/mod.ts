@@ -318,3 +318,141 @@ export const pds_void: Native<null> = {
 		return 0;
 	},
 };
+
+function readVaru32(input: Input): number {
+	let b = input.read();
+	if (b < 0x80) {
+		return b;
+	}
+	let out = b & 0x7f;
+	b = input.read();
+	out |= (b & 0x7f) << 7;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	b = input.read();
+	out |= (b & 0x7f) << 14;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	b = input.read();
+	out |= (b & 0x7f) << 21;
+	if (b < 0x80) {
+		return out >>> 0;
+	}
+	b = input.read();
+	if (b >= 0x10) {
+		throw new PdsError('TooLargeInteger');
+	}
+	return (out | (b << 28)) >>> 0;
+}
+
+function writeVaru32(output: Output, value: number): void {
+	let v = value >>> 0;
+	while (v >= 0x80) {
+		output.write_byte((v & 0x7f) | 0x80);
+		v >>>= 7;
+	}
+	output.write_byte(v);
+}
+
+function varu32Size(value: number): number {
+	const v = value >>> 0;
+	if (v < (1 << 7)) {
+		return 1;
+	}
+	if (v < (1 << 14)) {
+		return 2;
+	}
+	if (v < (1 << 21)) {
+		return 3;
+	}
+	if (v < (1 << 28)) {
+		return 4;
+	}
+	return 5;
+}
+
+function readVaru64(input: Input): bigint {
+	const first = input.read();
+	if (first < 0x80) {
+		return BigInt(first);
+	}
+	let out = BigInt(first & 0x7f);
+	for (let i = 1; i < 10; i++) {
+		const b = input.read();
+		out |= BigInt(b & 0x7f) << BigInt(7 * i);
+		if (b < 0x80) {
+			return BigInt.asUintN(64, out);
+		}
+	}
+	throw new PdsError('TooLargeInteger');
+}
+
+function writeVaru64(output: Output, value: bigint): void {
+	if (value >= 0n && value < 0x80n) {
+		output.write_byte(Number(value));
+		return;
+	}
+	let v = BigInt.asUintN(64, value);
+	while (v >= 0x80n) {
+		output.write_byte(Number(v & 0x7fn) | 0x80);
+		v >>= 7n;
+	}
+	output.write_byte(Number(v));
+}
+
+function varu64Size(value: bigint): number {
+	if (value >= 0n && value < 0x80n) {
+		return 1;
+	}
+	let v = BigInt.asUintN(64, value);
+	let n = 1;
+	while (v >= 0x80n) {
+		v >>= 7n;
+		n++;
+	}
+	return n;
+}
+
+export const pds_varu32: Native<number> = {
+	serialize(v: number, output: Output): void {
+		writeVaru32(output, v);
+	},
+	deserialize: readVaru32,
+	size_of: varu32Size,
+};
+
+export const pds_varu64: Native<bigint> = {
+	serialize(v: bigint, output: Output): void {
+		writeVaru64(output, v);
+	},
+	deserialize: readVaru64,
+	size_of: varu64Size,
+};
+
+export const pds_vari32: Native<number> = {
+	serialize(v: number, output: Output): void {
+		writeVaru32(output, ((v << 1) ^ (v >> 31)) >>> 0);
+	},
+	deserialize(input: Input): number {
+		const n = readVaru32(input);
+		return (n >>> 1) ^ -(n & 1);
+	},
+	size_of(v: number): number {
+		return varu32Size(((v << 1) ^ (v >> 31)) >>> 0);
+	},
+};
+
+export const pds_vari64: Native<bigint> = {
+	serialize(v: bigint, output: Output): void {
+		writeVaru64(output, BigInt.asUintN(64, (v << 1n) ^ (v >> 63n)));
+	},
+	deserialize(input: Input): bigint {
+		const n = readVaru64(input);
+		return (n >> 1n) ^ -(n & 1n);
+	},
+	size_of(v: bigint): number {
+		return varu64Size(BigInt.asUintN(64, (v << 1n) ^ (v >> 63n)));
+	},
+};

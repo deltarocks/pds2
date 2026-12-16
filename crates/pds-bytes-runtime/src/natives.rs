@@ -58,3 +58,77 @@ pub mod pds_void {
 		0
 	}
 }
+
+pub mod pds_varu32 {
+	use super::*;
+	use crate::Error;
+	use crate::protobuf::{read_varint, varint_size, write_varint};
+	pub type Ty = u32;
+	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+		write_varint(output, u64::from(*_0));
+		Ok(())
+	}
+	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+		u32::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)
+	}
+	pub fn size_of(_0: &Ty) -> usize {
+		varint_size(u64::from(*_0))
+	}
+}
+
+pub mod pds_varu64 {
+	use super::*;
+	use crate::protobuf::{read_varint, varint_size, write_varint};
+	pub type Ty = u64;
+	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+		write_varint(output, *_0);
+		Ok(())
+	}
+	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+		read_varint(input)
+	}
+	pub fn size_of(_0: &Ty) -> usize {
+		varint_size(*_0)
+	}
+}
+
+pub mod pds_vari32 {
+	use super::*;
+	use crate::Error;
+	use crate::protobuf::{read_varint, varint_size, write_varint};
+	pub type Ty = i32;
+	fn encode(v: i32) -> u64 {
+		u64::from(((v << 1) ^ (v >> 31)) as u32)
+	}
+	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+		write_varint(output, encode(*_0));
+		Ok(())
+	}
+	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+		let v = u32::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)?;
+		Ok(((v >> 1) as i32) ^ -((v & 1) as i32))
+	}
+	pub fn size_of(_0: &Ty) -> usize {
+		varint_size(encode(*_0))
+	}
+}
+
+pub mod pds_vari64 {
+	use super::*;
+	use crate::protobuf::{read_varint, varint_size, write_varint};
+	pub type Ty = i64;
+	fn encode(v: i64) -> u64 {
+		((v << 1) ^ (v >> 63)) as u64
+	}
+	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+		write_varint(output, encode(*_0));
+		Ok(())
+	}
+	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+		let v = read_varint(input)?;
+		Ok(((v >> 1) as i64) ^ -((v & 1) as i64))
+	}
+	pub fn size_of(_0: &Ty) -> usize {
+		varint_size(encode(*_0))
+	}
+}
