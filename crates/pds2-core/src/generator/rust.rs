@@ -481,6 +481,13 @@ impl<'a> DefinitionRustCtx<'a> {
 			.0
 			.iter()
 			.find(|(_, def)| def.name.path.starts_with(namespace))
+			.or_else(|| {
+				self.meta
+					.types
+					.0
+					.iter()
+					.find(|(_, def)| def.name.segments() == namespace)
+			})
 			.map(|(id, _)| *id)
 			.ok_or_else(|| {
 				let path: Vec<&str> = namespace.iter().map(Ident::as_str).collect();
@@ -1462,6 +1469,11 @@ fn emit(
 			])
 		} else {
 			def
+		};
+		let (krate, located) = meta.located(*id);
+		let def = match extras.remove(&(krate, located.to_vec())) {
+			Some(extra) => layout::paragraphs(std::iter::once(def).chain(extra)),
+			None => def,
 		};
 		output.insert(
 			meta.file(*id, dir),

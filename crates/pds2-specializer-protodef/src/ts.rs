@@ -429,7 +429,8 @@ impl NativeCodegen<JavaScript> for Bitfield {
 		if !total.is_multiple_of(8) {
 			bail!("bitfield does not pack into whole bytes: {total} bits");
 		}
-		let bytes = (total / 8).to_string();
+		let byte_count = total / 8;
+		let bytes = byte_count.to_string();
 		let u8id = ctx.helper("U8", pds2_core::specializer::Scalar::U8)?;
 		let (pinput, poutput) = (
 			&pds_type(ctx.names, "Input"),
@@ -438,6 +439,82 @@ impl NativeCodegen<JavaScript> for Bitfield {
 		let mut pack = Vec::new();
 		let mut unpack = Vec::new();
 		let mut offset = 0;
+		if total <= 32 {
+			for e in &entries {
+				let shift = total - offset - e.size;
+				let mask = format!("{:#x}", (1u64 << e.size) - 1);
+				let name = e.name.as_str();
+				if shift == 0 {
+					pack.push(quote!(acc |= _0.$name & $(&mask);));
+				} else {
+					pack.push(quote!(acc |= (_0.$name & $(&mask)) << $(shift.to_string());));
+				}
+				let value = if e.signed {
+					let left = 32 - shift - e.size;
+					let right = 32 - e.size;
+					if left == 0 && right == 0 {
+						quote!(acc | 0)
+					} else if left == 0 {
+						quote!(acc >> $(right.to_string()))
+					} else {
+						quote!((acc << $(left.to_string())) >> $(right.to_string()))
+					}
+				} else if e.size == 32 {
+					quote!(acc >>> 0)
+				} else if shift == 0 {
+					quote!(acc & $(&mask))
+				} else {
+					quote!((acc >>> $(shift.to_string())) & $(&mask))
+				};
+				unpack.push(quote!($name: $value,));
+				offset += e.size;
+			}
+			let write_bytes = if byte_count == 1 {
+				quote!($(ctx.names.serialize(u8id))(acc & 0xff, output);)
+			} else {
+				quote! {
+					for (let i = $(&bytes) - 1; i >= 0; i--) {
+						$(ctx.names.serialize(u8id))((acc >>> (i * 8)) & 0xff, output);
+					}
+				}
+			};
+			let read_bytes = if byte_count == 1 {
+				quote!(const acc = $(ctx.names.deserialize(u8id))(input);)
+			} else {
+				quote! {
+					let acc = 0;
+					for (let i = 0; i < $(&bytes); i++) {
+						acc = (acc << 8) | $(ctx.names.deserialize(u8id))(input);
+					}
+				}
+			};
+			return Ok(quote! {
+				$((ctx.args_struct)())
+
+				export type Ty = {
+					$(for (e, (_, ty)) in entries.iter().zip(ctx.native.fields.iter()) join($['\r']) =>
+						$(e.name.as_str()): $(ctx.names.ty(ty.target));
+					)
+				};
+
+				export function serialize(_0: Ty, output: $poutput): void {
+					let acc = 0;
+					$(for p in &pack join($['\r']) => $p)
+					$write_bytes
+				}
+
+				export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+					$read_bytes
+					return {
+						$(for u in &unpack join($['\r']) => $u)
+					};
+				}
+
+				export function size_of(_0: Ty): number {
+					return $(&bytes);
+				}
+			});
+		}
 		for e in &entries {
 			let shift = total - offset - e.size;
 			let mask = format!("{:#x}n", (1u128 << e.size) - 1);
