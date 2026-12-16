@@ -194,6 +194,8 @@ pub struct NativeCodegenCtx<'a, L: Lang> {
 	pub read: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
 	pub operand: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
 	pub lower: &'a dyn Fn(&mir::Expr, bool) -> Result<Tokens<L>>,
+	pub match_branch: &'a dyn Fn(Tokens<L>, &mir::Pattern, Tokens<L>) -> Result<Tokens<L>>,
+	pub match_test: &'a dyn Fn(Tokens<L>, &mir::Pattern) -> Result<Tokens<L>>,
 	pub view: bool,
 	pub take: bool,
 	pub type_name: Option<&'a str>,

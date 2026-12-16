@@ -244,8 +244,19 @@ impl Names {
 
 	fn expr_key(&self, e: &Expr, out: &mut String) {
 		match e {
-			Expr::Field(_) | Expr::Const(_) | Expr::Call(..) => {
+			Expr::Field(_) | Expr::Const(_) | Expr::Call(..) | Expr::Pattern(_) => {
 				let _ = write!(out, "{e:?}");
+			}
+			Expr::Match(scrutinee, arms) => {
+				let _ = write!(out, "match(");
+				self.expr_key(scrutinee, out);
+				let _ = write!(out, "){{");
+				for (pat, rhs) in arms {
+					let _ = write!(out, "{pat:?}=>");
+					self.expr_key(rhs, out);
+					let _ = write!(out, ";");
+				}
+				let _ = write!(out, "}}");
 			}
 			Expr::Binary(op, a, b) => {
 				let _ = write!(out, "{op:?}");

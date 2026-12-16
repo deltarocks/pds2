@@ -1274,3 +1274,266 @@ fn branch() {
 		..Default::default()
 	}, "switched_oneof");
 }
+
+#[test]
+fn pattern_match() {
+	{
+		let value = super::PatternFrame {
+			body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+				payload: super::PatternFrameBodyReqPayload::A(42_u8),
+				extra: super::PatternFrameBodyReqExtra::None,
+			}),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x00, 0x00, 0x00, 0x2a];
+		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "req_a_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of(&value), 4, "req_a_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![0_u8, 0_u8, 0_u8, 42_u8], vec![0_u8, 0_u8, 0_u8, 42_u8], "req_a_encodes");
+	{
+		let bytes: [u8; 4] = [0x00, 0x00, 0x00, 0x2a];
+		let mut input = Input::new(&bytes);
+		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "req_a_decodes: bytes::deserialized");
+		assert_eq!(value, super::PatternFrame {
+			body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+				payload: super::PatternFrameBodyReqPayload::A(42_u8),
+				extra: super::PatternFrameBodyReqExtra::None,
+			}),
+		}, "req_a_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PatternFrame {
+		body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+			payload: super::PatternFrameBodyReqPayload::A(42_u8),
+			extra: super::PatternFrameBodyReqExtra::None,
+		}),
+	}, super::PatternFrame {
+		body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+			payload: super::PatternFrameBodyReqPayload::A(42_u8),
+			extra: super::PatternFrameBodyReqExtra::None,
+		}),
+	}, "req_a_decodes");
+	{
+		let value = super::PatternFrame {
+			body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+				payload: super::PatternFrameBodyReqPayload::B(4660_u16),
+				extra: super::PatternFrameBodyReqExtra::Some(7_u8),
+			}),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 6] = [0x00, 0x01, 0x01, 0x12, 0x34, 0x07];
+		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "req_b_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of(&value), 6, "req_b_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![0_u8, 1_u8, 1_u8, 18_u8, 52_u8, 7_u8], vec![0_u8, 1_u8, 1_u8, 18_u8, 52_u8, 7_u8], "req_b_encodes");
+	{
+		let bytes: [u8; 6] = [0x00, 0x01, 0x01, 0x12, 0x34, 0x07];
+		let mut input = Input::new(&bytes);
+		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "req_b_decodes: bytes::deserialized");
+		assert_eq!(value, super::PatternFrame {
+			body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+				payload: super::PatternFrameBodyReqPayload::B(4660_u16),
+				extra: super::PatternFrameBodyReqExtra::Some(7_u8),
+			}),
+		}, "req_b_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PatternFrame {
+		body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+			payload: super::PatternFrameBodyReqPayload::B(4660_u16),
+			extra: super::PatternFrameBodyReqExtra::Some(7_u8),
+		}),
+	}, super::PatternFrame {
+		body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
+			payload: super::PatternFrameBodyReqPayload::B(4660_u16),
+			extra: super::PatternFrameBodyReqExtra::Some(7_u8),
+		}),
+	}, "req_b_decodes");
+	{
+		let value = super::PatternFrame {
+			body: super::PatternFrameBody::Resp(super::PatternFrameBodyResp {
+				status: super::PatternFrameBodyRespStatus::Err(1286_u16),
+			}),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x01, 0x01, 0x05, 0x06];
+		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "resp_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of(&value), 4, "resp_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![1_u8, 1_u8, 5_u8, 6_u8], vec![1_u8, 1_u8, 5_u8, 6_u8], "resp_encodes");
+	{
+		let bytes: [u8; 4] = [0x01, 0x01, 0x05, 0x06];
+		let mut input = Input::new(&bytes);
+		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "resp_decodes: bytes::deserialized");
+		assert_eq!(value, super::PatternFrame {
+			body: super::PatternFrameBody::Resp(super::PatternFrameBodyResp {
+				status: super::PatternFrameBodyRespStatus::Err(1286_u16),
+			}),
+		}, "resp_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PatternFrame {
+		body: super::PatternFrameBody::Resp(super::PatternFrameBodyResp {
+			status: super::PatternFrameBodyRespStatus::Err(1286_u16),
+		}),
+	}, super::PatternFrame {
+		body: super::PatternFrameBody::Resp(super::PatternFrameBodyResp {
+			status: super::PatternFrameBodyRespStatus::Err(1286_u16),
+		}),
+	}, "resp_decodes");
+	{
+		let value = super::PatternFrame {
+			body: super::PatternFrameBody::Ping,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 1] = [0x02];
+		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "ping_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of(&value), 1, "ping_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![2_u8], vec![2_u8], "ping_encodes");
+	{
+		let bytes: [u8; 1] = [0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "ping_decodes: bytes::deserialized");
+		assert_eq!(value, super::PatternFrame {
+			body: super::PatternFrameBody::Ping,
+		}, "ping_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PatternFrame {
+		body: super::PatternFrameBody::Ping,
+	}, super::PatternFrame {
+		body: super::PatternFrameBody::Ping,
+	}, "ping_decodes");
+}
+
+#[test]
+fn partial_match() {
+	{
+		let value = super::PartialMatch {
+			rec: super::PartialRec {
+				a: 1_u8,
+				b: 10_u8,
+				c: 25_u8,
+			},
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x01, 0x0a, 0x19, 0x23];
+		super::partial_match::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "m1_encodes: bytes::serialized");
+		assert_eq!(super::partial_match::size_of(&value), 4, "m1_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![1_u8, 10_u8, 25_u8, 35_u8], vec![1_u8, 10_u8, 25_u8, 35_u8], "m1_encodes");
+	{
+		let bytes: [u8; 4] = [0x01, 0x0a, 0x19, 0x23];
+		let mut input = Input::new(&bytes);
+		let value = super::partial_match::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "m1_decodes: bytes::deserialized");
+		assert_eq!(value, super::PartialMatch {
+			rec: super::PartialRec {
+				a: 1_u8,
+				b: 10_u8,
+				c: 25_u8,
+			},
+		}, "m1_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PartialMatch {
+		rec: super::PartialRec {
+			a: 1_u8,
+			b: 10_u8,
+			c: 25_u8,
+		},
+	}, super::PartialMatch {
+		rec: super::PartialRec {
+			a: 1_u8,
+			b: 10_u8,
+			c: 25_u8,
+		},
+	}, "m1_decodes");
+	{
+		let value = super::PartialMatch {
+			rec: super::PartialRec {
+				a: 2_u8,
+				b: 4_u8,
+				c: 5_u8,
+			},
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x02, 0x04, 0x05, 0x63];
+		super::partial_match::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "m2_encodes: bytes::serialized");
+		assert_eq!(super::partial_match::size_of(&value), 4, "m2_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![2_u8, 4_u8, 5_u8, 99_u8], vec![2_u8, 4_u8, 5_u8, 99_u8], "m2_encodes");
+	{
+		let bytes: [u8; 4] = [0x02, 0x04, 0x05, 0x63];
+		let mut input = Input::new(&bytes);
+		let value = super::partial_match::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "m2_decodes: bytes::deserialized");
+		assert_eq!(value, super::PartialMatch {
+			rec: super::PartialRec {
+				a: 2_u8,
+				b: 4_u8,
+				c: 5_u8,
+			},
+		}, "m2_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PartialMatch {
+		rec: super::PartialRec {
+			a: 2_u8,
+			b: 4_u8,
+			c: 5_u8,
+		},
+	}, super::PartialMatch {
+		rec: super::PartialRec {
+			a: 2_u8,
+			b: 4_u8,
+			c: 5_u8,
+		},
+	}, "m2_decodes");
+	{
+		let value = super::PartialMatch {
+			rec: super::PartialRec {
+				a: 9_u8,
+				b: 4_u8,
+				c: 5_u8,
+			},
+		};
+		let mut output = Output::new();
+		let expected: [u8; 4] = [0x09, 0x04, 0x05, 0x00];
+		super::partial_match::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "m3_encodes: bytes::serialized");
+		assert_eq!(super::partial_match::size_of(&value), 4, "m3_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![9_u8, 4_u8, 5_u8, 0_u8], vec![9_u8, 4_u8, 5_u8, 0_u8], "m3_encodes");
+	{
+		let bytes: [u8; 4] = [0x09, 0x04, 0x05, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::partial_match::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "m3_decodes: bytes::deserialized");
+		assert_eq!(value, super::PartialMatch {
+			rec: super::PartialRec {
+				a: 9_u8,
+				b: 4_u8,
+				c: 5_u8,
+			},
+		}, "m3_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PartialMatch {
+		rec: super::PartialRec {
+			a: 9_u8,
+			b: 4_u8,
+			c: 5_u8,
+		},
+	}, super::PartialMatch {
+		rec: super::PartialRec {
+			a: 9_u8,
+			b: 4_u8,
+			c: 5_u8,
+		},
+	}, "m3_decodes");
+}

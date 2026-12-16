@@ -35,16 +35,15 @@ fn crossing_wires_needs_a_crossing_native() {
 }
 
 #[test]
-fn typescript_refuses_bits() {
+fn typescript_generates_bits() {
 	let types = compile(
 		"def(Fine) => container { field(a) => bits => bits_container { field(b) => uint8(size: 3); }; };",
 	)
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	let e = format!(
-		"{:#}",
-		pds2_core::generator::typescript::generator(&types, &mut out, &pds2::registry())
-			.expect_err("bits have no TypeScript runtime")
-	);
-	assert!(e.contains("TypeScript has no bits runtime"), "{e}");
+	pds2_core::generator::typescript::generator(&types, &mut out, &pds2::registry()).unwrap();
+	let has_bits_io = out
+		.values()
+		.any(|src| src.contains("bits.Input") && src.contains("bits.Output"));
+	assert!(has_bits_io, "expected bits.Input/Output in generated TS");
 }

@@ -43,6 +43,11 @@ pub trait ValueModel {
 	fn cast_value(&self, cx: &Elaborator, v: &Val, to: TypeId) -> Result<Expr> {
 		bail!("{} can't be cast to {}", cx.name(v.id), cx.name(to))
 	}
+	/// If this native transparently wraps a single inner type (e.g. `bits`, `padded`),
+	/// return that inner `TypeId` so pattern matching sees through it.
+	fn unwrap_type(&self, _cx: &Elaborator, _id: TypeId, _native: &mir::NativeType) -> Option<TypeId> {
+		None
+	}
 }
 
 pub fn source(e: &Expr) -> Result<ast::Value> {
@@ -217,6 +222,217 @@ impl Elaborator<'_> {
 			id = t.target;
 		}
 		id
+	}
+
+	/// Resolve aliases and transparent single-value wrappers (such as `bits` / `padded`).
+	pub fn unwrap_transparent(&self, mut id: TypeId) -> TypeId {
+		loop {
+			id = self.resolve(id);
+			let Some((native, Some(model))) = self.native(id) else {
+				return id;
+			};
+			match model.unwrap_type(self, id, native) {
+				Some(inner) if inner != id => id = inner,
+				_ => return id,
+			}
+		}
+	}
+
+	pub fn elaborate_pattern(
+		&self,
+		pat: mir::Pattern,
+		ty: TypeId,
+	) -> Result<(mir::Pattern, Vec<(Ident, TypeId)>)> {
+		let mut bindings = Vec::new();
+		let pat = self.elaborate_pat_inner(pat, ty, &mut bindings)?;
+		Ok((pat, bindings))
+	}
+
+	fn elaborate_pat_inner(
+		&self,
+		pat: mir::Pattern,
+		ty: TypeId,
+		bindings: &mut Vec<(Ident, TypeId)>,
+	) -> Result<mir::Pattern> {
+		let unwrapped = self.unwrap_transparent(ty);
+		match pat {
+			mir::Pattern::Wildcard => Ok(mir::Pattern::Wildcard),
+			mir::Pattern::Bind(name, _) => {
+				bindings.push((name.clone(), unwrapped));
+				Ok(mir::Pattern::Bind(name, unwrapped))
+			}
+			mir::Pattern::At(name, _, inner) => {
+				bindings.push((name.clone(), unwrapped));
+				let inner = self.elaborate_pat_inner(*inner, unwrapped, bindings)?;
+				Ok(mir::Pattern::At(name, unwrapped, Box::new(inner)))
+			}
+			mir::Pattern::Lit(e) => Ok(mir::Pattern::Lit(e)),
+			mir::Pattern::Variant {
+				ty: _,
+				variant,
+				payload,
+			} => {
+				let (v_name, v_ty) = self.lookup_variant(unwrapped, &variant)?;
+				let payload = match payload {
+					Some(p) => {
+						ensure!(
+							!self.types.is_void(v_ty),
+							"variant {v_name:?} of {} carries no value",
+							self.name(unwrapped)
+						);
+						Some(Box::new(self.elaborate_pat_inner(*p, v_ty, bindings)?))
+					}
+					None => {
+						ensure!(
+							self.types.is_void(v_ty),
+							"variant {v_name:?} of {} carries a value, write `({v_name}: ...)`",
+							self.name(unwrapped)
+						);
+						None
+					}
+				};
+				Ok(mir::Pattern::Variant {
+					ty: unwrapped,
+					variant: v_name,
+					payload,
+				})
+			}
+			mir::Pattern::Record {
+				ty: _,
+				fields,
+				rest,
+			} => self.elaborate_record_pat(unwrapped, fields, rest, bindings),
+			mir::Pattern::Const(v) => {
+				// Unit variant on a union/choice?
+				if let Value::UnionDescriminator(name) = &v
+					&& self.is_variant_type(unwrapped)
+				{
+					let (v_name, v_ty) = self.lookup_variant(unwrapped, name)?;
+					ensure!(
+						self.types.is_void(v_ty),
+						"variant {v_name:?} of {} carries a value, write `({v_name}: ...)`",
+						self.name(unwrapped)
+					);
+					return Ok(mir::Pattern::Variant {
+						ty: unwrapped,
+						variant: v_name,
+						payload: None,
+					});
+				}
+				let built = self.build(unwrapped, &Expr::Const(v))?;
+				Ok(mir::Pattern::Lit(Box::new(built)))
+			}
+			mir::Pattern::RawRecord { fields, rest } => {
+				if self.is_variant_type(unwrapped) {
+					ensure!(
+						!rest && fields.len() == 1,
+						"a {} variant pattern names one variant, `(variant: pattern)`",
+						self.name(unwrapped)
+					);
+					let (name, sub) = fields.into_iter().next().unwrap();
+					let (v_name, v_ty) = self.lookup_variant(unwrapped, &name)?;
+					if self.types.is_void(v_ty) {
+						ensure!(
+							matches!(sub, mir::Pattern::Wildcard)
+								|| matches!(&sub, mir::Pattern::RawRecord { fields, rest: false } if fields.is_empty()),
+							"variant {v_name:?} of {} carries no value",
+							self.name(unwrapped)
+						);
+						return Ok(mir::Pattern::Variant {
+							ty: unwrapped,
+							variant: v_name,
+							payload: None,
+						});
+					}
+					let sub = self.elaborate_pat_inner(sub, v_ty, bindings)?;
+					return Ok(mir::Pattern::Variant {
+						ty: unwrapped,
+						variant: v_name,
+						payload: Some(Box::new(sub)),
+					});
+				}
+				if self.types.is_void(unwrapped) && fields.is_empty() && !rest {
+					return Ok(mir::Pattern::Wildcard);
+				}
+				self.elaborate_record_pat(unwrapped, fields, rest, bindings)
+			}
+		}
+	}
+
+	pub fn is_variant_type(&self, id: TypeId) -> bool {
+		let id = self.unwrap_transparent(id);
+		let TypeKind::Native(n) = &self.types[id].kind else {
+			return false;
+		};
+		self.reg
+			.layout_of(n)
+			.is_some_and(|l| !l.members(n).variants.is_empty())
+	}
+
+	pub fn lookup_variant(&self, id: TypeId, name: &Ident) -> Result<(Ident, TypeId)> {
+		let id = self.unwrap_transparent(id);
+		let TypeKind::Native(n) = &self.types[id].kind else {
+			bail!("{} has no variants", self.name(id));
+		};
+		n.fields
+			.iter()
+			.find(|(f, _)| sanitize(f.as_str()) == sanitize(name.as_str()))
+			.map(|(f, t)| (f.clone(), t.target))
+			.ok_or_else(|| {
+				let known: Vec<&str> = n.fields.iter().map(|(f, _)| f.as_str()).collect();
+				anyhow!(
+					"{} has no variant {name:?}, expected one of {known:?}",
+					self.name(id)
+				)
+			})
+	}
+
+	fn elaborate_record_pat(
+		&self,
+		id: TypeId,
+		fields: Vec<(Ident, mir::Pattern)>,
+		rest: bool,
+		bindings: &mut Vec<(Ident, TypeId)>,
+	) -> Result<mir::Pattern> {
+		let TypeKind::Native(n) = &self.types[id].kind else {
+			bail!("{} is not a record", self.name(id));
+		};
+		// Stored fields only (exclude virtual_field items in containers)
+		let stored: Vec<(&Ident, TypeId)> = if n.body.len() == n.fields.len() {
+			n.body
+				.iter()
+				.zip(&n.fields)
+				.filter(|(b, _)| b.kind.as_str() != "virtual_field")
+				.map(|(_, (name, t))| (name, t.target))
+				.collect()
+		} else {
+			n.fields.iter().map(|(name, t)| (name, t.target)).collect()
+		};
+		let mut out = Vec::new();
+		for (name, sub) in fields {
+			let Some((canonical, fty)) = stored.iter().find(|(f, _)| *f == &name) else {
+				bail!("{} has no field {name:?}", self.name(id));
+			};
+			let sub = self
+				.elaborate_pat_inner(sub, *fty, bindings)
+				.with_context(|| format!("field {name:?}"))?;
+			out.push(((*canonical).clone(), sub));
+		}
+		if !rest {
+			for (name, fty) in &stored {
+				if !out.iter().any(|(f, _)| f == *name) && !self.types.is_void(*fty) {
+					bail!(
+						"pattern for {} omits field {name:?}; add `, ..` to ignore remaining fields",
+						self.name(id)
+					);
+				}
+			}
+		}
+		Ok(mir::Pattern::Record {
+			ty: id,
+			fields: out,
+			rest,
+		})
 	}
 
 	pub(super) fn native(&self, id: TypeId) -> Option<(&mir::NativeType, Option<&dyn ValueModel>)> {
@@ -407,6 +623,12 @@ impl Elaborator<'_> {
 	}
 
 	pub fn coerce(&self, e: Expr, ty: TypeId) -> Result<Expr> {
+		if let Expr::Match {
+			scrutinee, arms, ..
+		} = e
+		{
+			return self.elaborate_match(*scrutinee, arms, Some(ty));
+		}
 		let e = self.typed(self.operand(e)?, ty)?;
 		let got = e
 			.ty()
@@ -418,6 +640,64 @@ impl Elaborator<'_> {
 			self.name(got)
 		);
 		Ok(e)
+	}
+
+	fn elaborate_match(
+		&self,
+		scrutinee: Expr,
+		arms: Vec<(mir::Pattern, Expr)>,
+		expected: Option<TypeId>,
+	) -> Result<Expr> {
+		let scrutinee = self.elaborate(scrutinee)?;
+		let scrutinee_ty = scrutinee
+			.ty()
+			.ok_or_else(|| anyhow!("match scrutinee has no type"))?;
+		let mut out_arms = Vec::with_capacity(arms.len());
+		let mut result_ty = expected;
+		for (pat, rhs) in arms {
+			let (pat, _) = self.elaborate_pattern(pat, scrutinee_ty)?;
+			let rhs = match result_ty {
+				Some(ty) => self.coerce(rhs, ty)?,
+				None => {
+					let rhs = self.elaborate(rhs)?;
+					result_ty = rhs.ty();
+					rhs
+				}
+			};
+			out_arms.push((pat, rhs));
+		}
+		let ty = result_ty.ok_or_else(|| anyhow!("match expression has no result type"))?;
+		// Check variant exhaustiveness when no catch-all arm is present
+		let unwrapped = self.unwrap_transparent(scrutinee_ty);
+		if self.is_variant_type(unwrapped) {
+			let has_catchall = out_arms
+				.iter()
+				.any(|(p, _)| matches!(p, mir::Pattern::Wildcard | mir::Pattern::Bind(..)));
+			if !has_catchall {
+				let TypeKind::Native(n) = &self.types[unwrapped].kind else {
+					unreachable!();
+				};
+				for (v, _) in &n.fields {
+					let covered = out_arms.iter().any(|(p, _)| match p {
+						mir::Pattern::Variant { variant, .. } => variant == v,
+						mir::Pattern::At(_, _, inner) => {
+							matches!(inner.as_ref(), mir::Pattern::Variant { variant, .. } if variant == v)
+						}
+						_ => false,
+					});
+					ensure!(
+						covered,
+						"non-exhaustive match on {}: missing variant {v:?}",
+						self.name(unwrapped)
+					);
+				}
+			}
+		}
+		Ok(Expr::Match {
+			scrutinee: Box::new(scrutinee),
+			arms: out_arms,
+			ty,
+		})
 	}
 
 	fn binary(&self, op: BinOp, a: Expr, b: Expr) -> Result<Expr> {
@@ -507,6 +787,12 @@ impl Elaborator<'_> {
 			},
 			Expr::Cast(e, to) => self.cast(*e, to)?,
 			Expr::Typed(e, ty) => self.coerce(*e, ty)?,
+			Expr::Match {
+				scrutinee,
+				arms,
+				ty,
+			} => self.elaborate_match(*scrutinee, arms, ty.is_valid().then_some(ty))?,
+			Expr::Pattern(p) => Expr::Pattern(p),
 			Expr::Call(f, args) => match {
 				let called = self.function(&f)?.call(self, None, &args);
 				self.traced(&f, &args, None, &called);

@@ -79,15 +79,15 @@ Deno.test('taken inputs keep their absolute position', () => {
 
 Deno.test('L and H follow the padding pattern', () => {
 	const out = new Output();
-	csn1.write_lh(out, '00000000');
-	csn1.write_lh(out, '11111111');
-	csn1.write_bits(out, '01');
-	csn1.write_lh(out, '01');
+	csn1.write_lh(out, 0b1_00000000);
+	csn1.write_lh(out, 0b1_11111111);
+	csn1.write_bits(out, 0b1_01);
+	csn1.write_lh(out, 0b1_01);
 	assertEquals(out.into_inner(), new Uint8Array([0x2b, 0xd4, 0b0111_0000]));
 	const input = new Input(new Uint8Array([0x2b, 0x2b]));
 	input.skip(3);
-	assert(csn1.accept_lh(input, '000'));
-	assert(!csn1.accept_lh(input, '1'));
+	assert(csn1.accept_lh(input, 0b1_000));
+	assert(!csn1.accept_lh(input, 0b1_1));
 	assertEquals(input.offset, 6);
 });
 
@@ -101,16 +101,32 @@ Deno.test('padding fills the octet with L', () => {
 
 Deno.test('choose tells mismatch from shortage', () => {
 	const input = new Input(new Uint8Array([0b0110_0000]));
-	assertEquals(csn1.choose(input, ['1', '00', '01']), 2);
+	assertEquals(csn1.choose(input, [0b1_1, 0b1_00, 0b1_01]), 2);
 	assertEquals(input.offset, 2);
-	const err1 = assertThrows(() => csn1.choose(input, ['0', '11']), PdsError);
+	const err1 = assertThrows(
+		() => csn1.choose(input, [0b1_0, 0b1_11]),
+		PdsError,
+	);
 	assertEquals(err1.kind, 'InvalidValue');
 	assertEquals(input.offset, 2);
 	const short = Input.with_len(new Uint8Array([0b1100_0000]), 2);
-	const err2 = assertThrows(() => csn1.choose(short, ['0', '111']), PdsError);
+	const err2 = assertThrows(
+		() => csn1.choose(short, [0b1_0, 0b1_111]),
+		PdsError,
+	);
 	assertEquals(err2.kind, 'NotEnoughData');
 	assertEquals(short.needed, 3);
 	assertEquals(short.offset, 0);
+});
+
+Deno.test('bigint patterns handle 32+ bit patterns', () => {
+	const pat = 0b1_1010_0101_1111_0000_0000_1111_0101_1010_11n; // 34 bits
+	const out = new Output();
+	csn1.write_bits(out, pat);
+	assertEquals(out.length, 34);
+	const input = new Input(out.into_inner(), 34);
+	assertEquals(csn1.choose(input, [0b1_0, pat]), 1);
+	assertEquals(input.offset, 34);
 });
 
 Deno.test('bits in bytes take whole octets', () => {

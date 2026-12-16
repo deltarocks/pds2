@@ -15,7 +15,13 @@ fn syntactic_type(e: &Expr) -> Option<TypeKind> {
 	match e {
 		Expr::Cast(_, t) | Expr::Typed(_, t) => Some((**t).clone()),
 		Expr::Binary(_, a, b) => syntactic_type(a).or_else(|| syntactic_type(b)),
-		Expr::Field(_) | Expr::Const(_) | Expr::Record(_) | Expr::List(_) | Expr::Call(..) => None,
+		Expr::Match(_, arms) => arms.iter().find_map(|(_, e)| syntactic_type(e)),
+		Expr::Field(_)
+		| Expr::Const(_)
+		| Expr::Pattern(_)
+		| Expr::Record(_)
+		| Expr::List(_)
+		| Expr::Call(..) => None,
 	}
 }
 

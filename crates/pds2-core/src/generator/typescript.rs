@@ -16,7 +16,8 @@ use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, TypeMap, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	CheckCx, LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, specialization_use,
+	CheckCx, LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, Wire,
+	specialization_use,
 };
 
 type Tokens = js::Tokens;
@@ -28,6 +29,7 @@ struct TsMeta<'a> {
 	types: &'a TypeMap,
 	reg: &'a Registry,
 	inlining: RefCell<BTreeSet<TypeId>>,
+	wire: Wire,
 }
 
 impl<'a> TsMeta<'a> {
@@ -45,6 +47,7 @@ impl<'a> TsMeta<'a> {
 			types,
 			reg,
 			inlining: RefCell::default(),
+			wire: Wire::Bytes,
 		})
 	}
 	fn at(&self, id: TypeId) -> Self {
@@ -59,6 +62,7 @@ impl<'a> TsMeta<'a> {
 			types: self.types,
 			reg: self.reg,
 			inlining: RefCell::default(),
+			wire: crate::mir::domain::wire(self.types, self.reg, id).unwrap_or(Wire::Bytes),
 		}
 	}
 	fn up(&self) -> String {
@@ -213,7 +217,12 @@ impl Names<JavaScript> for TsMeta<'_> {
 		quote!($(js::import(format!("{}pds.ts", self.up()), item)))
 	}
 	fn runtime_type(&self, item: &str) -> Tokens {
-		quote!($(js::import(format!("{}pds.ts", self.up()), item).into_type()))
+		if self.wire == Wire::Bits && matches!(item, "Input" | "Output") {
+			let bits = js::import(format!("{}pds.ts", self.up()), "bits").into_type();
+			quote!($bits.$item)
+		} else {
+			quote!($(js::import(format!("{}pds.ts", self.up()), item).into_type()))
+		}
 	}
 }
 
@@ -254,7 +263,13 @@ fn read_reference(meta: &TsMeta, from_locals: bool, input: &Field) -> Tokens {
 	let mut expr: Tokens = quote!(_0);
 	for (i, item) in input.0.iter().enumerate() {
 		expr = match &item.segment {
-			FieldRefSegment::Arg(name) => quote!(args.$(name.as_str())),
+			FieldRefSegment::Arg(name) => {
+				if item.local.get() {
+					quote!($(common::bind_local(name)))
+				} else {
+					quote!(args.$(name.as_str()))
+				}
+			}
 			FieldRefSegment::Down { to, .. } => {
 				if i == 0 && from_locals {
 					quote!($(common::local(to)))
@@ -460,7 +475,117 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				Ex::postfix(quote!($(Names::runtime(meta, "equal"))($(rec(a)?), $(rec(b)?))))
 			}
 		}
+		Expr::Match {
+			scrutinee, arms, ..
+		} => {
+			let scr = rec(scrutinee)?;
+			let mut branches = Vec::new();
+			for (pat, rhs) in arms {
+				let body = rec(rhs)?;
+				branches.push(ts_match_branch(meta, quote!(__m), pat, quote!(return $body;))?);
+			}
+			let pds_err = Names::runtime(meta, "PdsError");
+			Ex::postfix(quote! {
+				(() => {
+					const __m = $scr;
+					$(for b in branches => $b$['\r'])
+					throw new $pds_err("InvalidValue", "no match arm matched");
+				})()
+			})
+		}
+		Expr::Pattern(_) => bail!("pattern cannot be lowered as a value expression"),
 	})
+}
+
+fn ts_pattern_parts(
+	meta: &TsMeta,
+	subject: Tokens,
+	pat: &mir::Pattern,
+	conds: &mut Vec<Tokens>,
+	bindings: &mut Vec<Tokens>,
+) -> Result<()> {
+	match pat {
+		mir::Pattern::Wildcard => {}
+		mir::Pattern::Bind(name, _) => {
+			bindings.push(quote!(const $(common::bind_local(name)) = $subject;));
+		}
+		mir::Pattern::At(name, _, inner) => {
+			bindings.push(quote!(const $(common::bind_local(name)) = $(&subject);));
+			ts_pattern_parts(meta, subject, inner, conds, bindings)?;
+		}
+		mir::Pattern::Const(v) => bail!("unelaborated constant pattern {v:?}"),
+		mir::Pattern::RawRecord { .. } => bail!("unelaborated record pattern"),
+		mir::Pattern::Lit(e) => {
+			let is_scalar = e
+				.ty()
+				.and_then(|t| scalar_of(meta.types, t))
+				.is_some_and(|s| s != Scalar::Bytes);
+			let val = lower(meta, e, false)?;
+			if is_scalar {
+				conds.push(quote!($subject === $val));
+			} else {
+				conds.push(quote!($(Names::runtime(meta, "equal"))($subject, $val)));
+			}
+		}
+		mir::Pattern::Variant {
+			variant, payload, ..
+		} => {
+			conds.push(quote!($(&subject).kind === $(quoted(variant.as_str()))));
+			if let Some(sub) = payload {
+				ts_pattern_parts(meta, quote!($subject.value), sub, conds, bindings)?;
+			}
+		}
+		mir::Pattern::Record { fields, .. } => {
+			for (fname, sub) in fields {
+				ts_pattern_parts(
+					meta,
+					quote!($(&subject).$(fname.as_str())),
+					sub,
+					conds,
+					bindings,
+				)?;
+			}
+		}
+	}
+	Ok(())
+}
+
+fn ts_match_branch(
+	meta: &TsMeta,
+	subject: Tokens,
+	pat: &mir::Pattern,
+	body: Tokens,
+) -> Result<Tokens> {
+	let mut conds = Vec::new();
+	let mut bindings = Vec::new();
+	ts_pattern_parts(meta, subject, pat, &mut conds, &mut bindings)?;
+	if conds.is_empty() {
+		Ok(quote! {
+			{
+				$(for b in bindings => $b$['\r'])
+				$body
+			}
+		})
+	} else {
+		let cond = quote!($(for (i, c) in conds.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$c));
+		Ok(quote! {
+			if ($cond) {
+				$(for b in bindings => $b$['\r'])
+				$body
+			}
+		})
+	}
+}
+
+fn ts_match_test(meta: &TsMeta, subject: Tokens, pat: &mir::Pattern) -> Result<Tokens> {
+	let mut conds = Vec::new();
+	let mut bindings = Vec::new();
+	ts_pattern_parts(meta, subject, pat, &mut conds, &mut bindings)?;
+	if conds.is_empty() {
+		Ok(quote!(true))
+	} else {
+		Ok(quote!($(for (i, c) in conds.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$c)))
+	}
 }
 
 pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()> {
@@ -470,7 +595,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 	let elaborated = common::elaborate(&elab)?;
 	for def in input.0.values() {
 		for e in def.exprs() {
-			if !matches!(e, Expr::Field(_) | Expr::Const(_)) {
+			if !matches!(e, Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_)) {
 				lower(&root, e, true).with_context(|| format!("in {:?}", def.name))?;
 			}
 		}
@@ -530,14 +655,6 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 			}
 			TypeKind::Native(native) => match &native.specializer {
 				Some((specializer, variant)) => {
-					if crate::mir::domain::wire(input, reg, *id)
-						== Some(crate::specializer::Wire::Bits)
-					{
-						anyhow::bail!(
-							"{} reads and writes bits, TypeScript has no bits runtime",
-							input[*id].name.readable_name()
-						);
-					}
 					let Some(codegen) = reg.codegen_of::<JavaScript>(native) else {
 						anyhow::bail!("no typescript codegen for specializer {specializer:?}");
 					};
@@ -573,12 +690,16 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 								read_or_const_reference(&meta, from_locals, v, TypeId::default())
 							},
 							lower: &|e, from_locals| lower(&meta, e, from_locals),
+							match_branch: &|subject, pat, body| {
+								ts_match_branch(&meta, subject, pat, body)
+							},
+							match_test: &|subject, pat| ts_match_test(&meta, subject, pat),
 							view: false,
 							take: false,
 							type_name: None,
 							declared: &Default::default(),
 							move_only: false,
-							wire: crate::specializer::Wire::Bytes,
+							wire: meta.wire,
 						})
 						.with_context(|| format!("typescript codegen for {:?}", ty.name))?
 				}

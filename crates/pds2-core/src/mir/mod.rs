@@ -3,7 +3,7 @@ pub mod domain;
 mod expr;
 mod from_hir;
 pub mod test;
-pub use expr::{Callee, Construction, Expr};
+pub use expr::{Callee, Construction, Expr, Pattern};
 pub use from_hir::from_hir;
 use std::{cell::Cell, collections::BTreeMap, ops::Index};
 mod pass;
@@ -192,6 +192,7 @@ pub struct FieldItem {
 	pub from: Cell<TypeId>,
 	pub segment: FieldRefSegment,
 	pub to: Cell<TypeId>,
+	pub local: Cell<bool>,
 }
 
 impl std::fmt::Debug for FieldItem {

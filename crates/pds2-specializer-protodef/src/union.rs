@@ -27,10 +27,15 @@ pub enum TagView<'a> {
 	Inline(&'a mir::Type),
 }
 
+pub enum ArmMatch<'a> {
+	Const(Value),
+	Pattern(&'a mir::Pattern),
+}
+
 pub struct UnionView<'a> {
 	pub tag: TagView<'a>,
 	pub tag_type: TypeId,
-	pub arms: Vec<(Value, &'a Ident, &'a mir::Type)>,
+	pub arms: Vec<(ArmMatch<'a>, &'a Ident, &'a mir::Type)>,
 	pub default: Option<(&'a Ident, &'a mir::Type)>,
 }
 
@@ -78,7 +83,14 @@ pub fn view(native: &mir::NativeType) -> Option<UnionView<'_>> {
 	let mut default = None;
 	for (item, (name, ty)) in native.body.iter().zip(native.fields.iter()) {
 		match item.kind.as_str() {
-			"variant" => arms.push((match_value(item.constant("match")?), name, ty)),
+			"variant" => {
+				let matcher = match item.arg("match")? {
+					Expr::Const(v) => ArmMatch::Const(match_value(v)),
+					Expr::Pattern(p) => ArmMatch::Pattern(p),
+					_ => return None,
+				};
+				arms.push((matcher, name, ty));
+			}
 			"default" => default = Some((name, ty)),
 			_ => return None,
 		}
@@ -246,7 +258,9 @@ impl ValueModel for Union {
 				Ok(Construction::Variant(arm.clone(), vec![]))
 			}
 			Expr::Const(value) => {
-				if let Some((_, arm, ty)) = u.arms.iter().find(|(v, _, _)| value_eq(v, value)) {
+				if let Some((_, arm, ty)) = u.arms.iter().find(
+					|(m, _, _)| matches!(m, ArmMatch::Const(v) if value_eq(v, value)),
+				) {
 					ensure!(
 						void(ty),
 						"variant {arm:?} carries a value, write it as `({arm:?}: ...)`"
@@ -297,7 +311,10 @@ impl ValueModel for Union {
 		}
 	}
 	fn casts(&self, _cx: &Elaborator, _id: TypeId, native: &mir::NativeType) -> Vec<TypeId> {
-		view(native).map(|u| vec![u.tag_type]).unwrap_or_default()
+		view(native)
+			.filter(|u| u.arms.iter().all(|(m, _, _)| matches!(m, ArmMatch::Const(_))))
+			.map(|u| vec![u.tag_type])
+			.unwrap_or_default()
 	}
 	fn exprs(&self, _cx: &Elaborator, _id: TypeId, native: &mir::NativeType) -> Vec<Expr> {
 		let Some(u) = view(native) else {
@@ -305,11 +322,12 @@ impl ValueModel for Union {
 		};
 		u.arms
 			.iter()
-			.map(|(value, _, _)| {
-				Expr::Eq(
+			.filter_map(|(m, _, _)| match m {
+				ArmMatch::Const(value) => Some(Expr::Eq(
 					Box::new(Expr::Var(Ident::new(TAG), u.tag_type)),
 					Box::new(Expr::Const(value.clone())),
-				)
+				)),
+				ArmMatch::Pattern(_) => None,
 			})
 			.collect()
 	}
@@ -342,11 +360,17 @@ fn tag_of(cx: &Elaborator, v: &Val) -> Result<Expr> {
 			.cloned()
 			.ok_or_else(|| anyhow!("default of {} without its tag", cx.name(v.id)));
 	}
-	let (value, _, _) = u
+	let (matcher, _, _) = u
 		.arms
 		.iter()
 		.find(|(_, n, _)| *n == name)
 		.ok_or_else(|| anyhow!("{} has no variant {name:?}", cx.name(v.id)))?;
+	let ArmMatch::Const(value) = matcher else {
+		bail!(
+			"cannot reconstruct tag for pattern-matched variant {name:?} of {}",
+			cx.name(v.id)
+		);
+	};
 	cx.build(u.tag_type, &Expr::Const(value.clone()))
 		.with_context(|| format!("tag of variant {name:?}"))
 }
@@ -384,14 +408,28 @@ impl Encoder for Union {
 			TagView::External(f) => cx.eval(&Expr::Field(f.clone()), &scope).context("tag")?,
 		};
 		let conds = cx.elab.exprs(v.id)?;
+		let mut conds_iter = conds.iter();
 		let vars = [(Ident::new(TAG), tag.clone())];
 		let tagged = Scope {
 			vars: &vars,
 			..scope
 		};
 		let mut matching = None;
-		for ((_, arm, _), cond) in u.arms.iter().zip(&conds) {
-			if cx.truthy(cond, &tagged)? {
+		let mut arm_vars: Vec<(Ident, Expr)> = Vec::new();
+		for (matcher, arm, _) in &u.arms {
+			let matched = match matcher {
+				ArmMatch::Const(_) => {
+					let cond = conds_iter
+						.next()
+						.ok_or_else(|| anyhow!("missing union condition"))?;
+					cx.truthy(cond, &tagged)?
+				}
+				ArmMatch::Pattern(pat) => {
+					arm_vars.clear();
+					cx.elab.match_pattern(&tag, pat, &mut arm_vars)?
+				}
+			};
+			if matched {
 				matching = Some(*arm);
 				break;
 			}
@@ -416,7 +454,13 @@ impl Encoder for Union {
 			(Some(_), [_, value]) | (None, [value]) => value.clone(),
 			_ => cx.elab.build(ty.target, &Expr::Record(vec![]))?,
 		};
-		cx.encode_use(ty, &value, &scope, out)
+		let mut enc_vars = scope.vars.to_vec();
+		enc_vars.extend(arm_vars);
+		let arm_scope = Scope {
+			vars: &enc_vars,
+			..scope
+		};
+		cx.encode_use(ty, &value, &arm_scope, out)
 			.with_context(|| format!("variant {name:?}"))
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
@@ -427,14 +471,28 @@ impl Encoder for Union {
 			TagView::External(f) => cx.eval(&Expr::Field(f.clone()), &scope).context("tag")?,
 		};
 		let conds = cx.elab.exprs(t.id)?;
+		let mut conds_iter = conds.iter();
 		let vars = [(Ident::new(TAG), tag.clone())];
 		let tagged = Scope {
 			vars: &vars,
 			..scope
 		};
 		let mut matching = None;
-		for ((_, arm, ty), cond) in u.arms.iter().zip(&conds) {
-			if cx.truthy(cond, &tagged)? {
+		let mut arm_vars: Vec<(Ident, Expr)> = Vec::new();
+		for (matcher, arm, ty) in &u.arms {
+			let matched = match matcher {
+				ArmMatch::Const(_) => {
+					let cond = conds_iter
+						.next()
+						.ok_or_else(|| anyhow!("missing union condition"))?;
+					cx.truthy(cond, &tagged)?
+				}
+				ArmMatch::Pattern(pat) => {
+					arm_vars.clear();
+					cx.elab.match_pattern(&tag, pat, &mut arm_vars)?
+				}
+			};
+			if matched {
 				matching = Some((*arm, *ty));
 				break;
 			}
@@ -450,8 +508,11 @@ impl Encoder for Union {
 		};
 		if !cx.types().is_void(ty.target) {
 			let partial = Construction::Variant(name.clone(), payload.clone());
+			let mut dec_vars = scope.vars.to_vec();
+			dec_vars.extend(arm_vars);
 			let scope = Scope {
 				value: Some((t.id, &partial)),
+				vars: &dec_vars,
 				..scope
 			};
 			let value = cx
@@ -629,11 +690,26 @@ impl NativeCodegen<Rust> for Union {
 			.iter()
 			.map(|e| (ctx.lower)(e, false))
 			.collect::<Result<Vec<_>>>()?;
-		ensure!(conds.len() == u.arms.len(), "one condition per union arm");
-		let tag_value = |value: &Value| -> Result<rust::Tokens> {
-			match ctx.elab.construct(tag_ty, value) {
-				Some(e) => (ctx.lower)(&e, false),
-				None => Ok(quote!(todo!("reconstructing a non-scalar tag"))),
+		let const_arm_count = u
+			.arms
+			.iter()
+			.filter(|(m, _, _)| matches!(m, ArmMatch::Const(_)))
+			.count();
+		ensure!(
+			conds.len() == const_arm_count,
+			"one condition per constant union arm"
+		);
+		let mut conds_iter = conds.iter();
+		let expose_tag = is_inline || (ctx.virtual_used)("tag") || !ctx.cast_to.is_empty();
+		let tag_value = |matcher: &ArmMatch| -> Result<rust::Tokens> {
+			match matcher {
+				ArmMatch::Const(value) => match ctx.elab.construct(tag_ty, value) {
+					Some(e) => (ctx.lower)(&e, false),
+					None => Ok(quote!(todo!("reconstructing a non-scalar tag"))),
+				},
+				ArmMatch::Pattern(_) => {
+					bail!("cannot reconstruct tag for pattern-matching union arm")
+				}
 			}
 		};
 		let payload_ty = |t: TypeId, boxed: bool| -> rust::Tokens {
@@ -663,7 +739,7 @@ impl NativeCodegen<Rust> for Union {
 		let size_indent = if is_inline { 3 } else { 2 };
 		let size_arm =
 			|pat: rust::Tokens, value: rust::Tokens| layout::arm(pat, vec![], value, size_indent);
-		for ((value, variant, vty), cond) in u.arms.iter().zip(&conds) {
+		for (matcher, variant, vty) in &u.arms {
 			let v = ctx.variant(variant.as_str());
 			if input.is_void(vty.target) {
 				name_arms.push(arm(quote!(Ty::$(&v)), quote!($(quoted(variant.as_str())))));
@@ -676,17 +752,37 @@ impl NativeCodegen<Rust> for Union {
 				let payload = ctx.slot_new(variant, quote!($(names.view_fn(vty.target))(__v)));
 				view_arms.push(arm(quote!($owned::$(&v)(__v)), quote!(Ty::$(&v)($payload))));
 			}
+			let assert_cond = match matcher {
+				ArmMatch::Const(_) => conds_iter
+					.next()
+					.ok_or_else(|| anyhow!("missing union condition"))?
+					.clone(),
+				ArmMatch::Pattern(pat) => (ctx.match_test)(quote!(__tag), pat)?,
+			};
 			if input.is_void(vty.target) {
 				variants_decl.push(quote!($(&v),));
 				ser_arms.push(arm(quote!(Ty::$(&v)), quote!(Ok(()))));
 				size_arms.push(size_arm(quote!(Ty::$(&v)), quote!(0)));
-				vtag_arms.push(arm(quote!(Ty::$(&v)), tag_value(value)?));
-				assert_arms.push(assert_arm(quote!(Ty::$(&v)), cond.clone()));
-				de_branches.push(quote! {
-					if $(condition(cond.clone())) {
-						return Ok(Ty::$(&v));
+				if expose_tag {
+					vtag_arms.push(arm(quote!(Ty::$(&v)), tag_value(matcher)?));
+				}
+				assert_arms.push(assert_arm(quote!(Ty::$(&v)), assert_cond.clone()));
+				match matcher {
+					ArmMatch::Const(_) => {
+						de_branches.push(quote! {
+							if $(condition(assert_cond)) {
+								return Ok(Ty::$(&v));
+							}
+						});
 					}
-				});
+					ArmMatch::Pattern(pat) => {
+						de_branches.push((ctx.match_branch)(
+							quote!(__tag),
+							pat,
+							quote!(return Ok(Ty::$(&v));),
+						)?);
+					}
+				}
 			} else {
 				let boxed = ctx.boxed(variant);
 				variants_decl.push(quote!($(&v)($(payload_ty(vty.target, boxed))),));
@@ -710,13 +806,23 @@ impl NativeCodegen<Rust> for Union {
 					quote!(Ty::$(&v)(__v)),
 					quote!($(names.size_of(vty.target))(__v)),
 				));
-				vtag_arms.push(arm(quote!(Ty::$(&v)(_)), tag_value(value)?));
-				assert_arms.push(assert_arm(quote!(Ty::$(&v)(_)), cond.clone()));
-				de_branches.push(quote! {
-					if $(condition(cond.clone())) {
-						return Ok($(variant_read(&v, de_value(vty, boxed, 2 * layout::TAB + "return Ok(Ty::());".len() + v.len()), de_value(vty, boxed, 0))));
+				if expose_tag {
+					vtag_arms.push(arm(quote!(Ty::$(&v)(_)), tag_value(matcher)?));
+				}
+				assert_arms.push(assert_arm(quote!(Ty::$(&v)(_)), assert_cond.clone()));
+				let read_ret = quote!(return Ok($(variant_read(&v, de_value(vty, boxed, 2 * layout::TAB + "return Ok(Ty::());".len() + v.len()), de_value(vty, boxed, 0)))););
+				match matcher {
+					ArmMatch::Const(_) => {
+						de_branches.push(quote! {
+							if $(condition(assert_cond)) {
+								$read_ret
+							}
+						});
 					}
-				});
+					ArmMatch::Pattern(pat) => {
+						de_branches.push((ctx.match_branch)(quote!(__tag), pat, read_ret)?);
+					}
+				}
 			}
 		}
 		let tag_clone = |t: &str| {
@@ -787,7 +893,6 @@ impl NativeCodegen<Rust> for Union {
 		} else {
 			quote!(match _0)
 		};
-		let expose_tag = is_inline || (ctx.virtual_used)("tag") || !ctx.cast_to.is_empty();
 		let size = match tag_own_size {
 			Some(tag) => layout::binary(
 				vec![tag, quote!($match_head $(layout::block(size_arms)))],
@@ -908,21 +1013,36 @@ impl NativeCodegen<JavaScript> for Union {
 			.iter()
 			.map(|e| (ctx.lower)(e, false))
 			.collect::<Result<Vec<_>>>()?;
-		ensure!(conds.len() == u.arms.len(), "one condition per union arm");
+		let const_arm_count = u
+			.arms
+			.iter()
+			.filter(|(m, _, _)| matches!(m, ArmMatch::Const(_)))
+			.count();
+		ensure!(
+			conds.len() == const_arm_count,
+			"one condition per constant union arm"
+		);
+		let mut conds_iter = conds.iter();
+		let expose_tag = is_inline || (ctx.virtual_used)("tag") || !ctx.cast_to.is_empty();
 		let error = |message: &str| {
 			layout::call(
 				quote!(new $perror),
 				vec![quote!("InvalidValue"), quote!($(quoted(message)))],
 			)
 		};
-		let tag_value = |value: &Value| -> Result<js::Tokens> {
-			match ctx.elab.construct(tag_ty, value) {
-				Some(e) => (ctx.lower)(&e, false),
-				None => Ok(quote! {
-					(() => {
-						throw $(error("reconstructing a non-scalar tag"));
-					})()
-				}),
+		let tag_value = |matcher: &ArmMatch| -> Result<js::Tokens> {
+			match matcher {
+				ArmMatch::Const(value) => match ctx.elab.construct(tag_ty, value) {
+					Some(e) => (ctx.lower)(&e, false),
+					None => Ok(quote! {
+						(() => {
+							throw $(error("reconstructing a non-scalar tag"));
+						})()
+					}),
+				},
+				ArmMatch::Pattern(_) => {
+					bail!("cannot reconstruct tag for pattern-matching union arm")
+				}
 			}
 		};
 		let read_tag = match u.tag {
@@ -977,17 +1097,35 @@ impl NativeCodegen<JavaScript> for Union {
 			out.unindent();
 			out
 		};
-		for ((value, variant, vty), cond) in u.arms.iter().zip(&conds) {
+		for (matcher, variant, vty) in &u.arms {
 			let kind: js::Tokens = quote!($(quoted(variant.as_str())));
+			let assert_cond = match matcher {
+				ArmMatch::Const(_) => conds_iter
+					.next()
+					.ok_or_else(|| anyhow!("missing union condition"))?
+					.clone(),
+				ArmMatch::Pattern(pat) => (ctx.match_test)(quote!(__tag), pat)?,
+			};
 			if input.is_void(vty.target) {
 				variants.push(object_type(vec![quote!(kind: $(&kind))]));
 				ser.push(case(&kind, vec![quote!(return;)]));
 				size.push(case(&kind, vec![quote!(return $(size_value(None)))]));
-				de.push(quote! {
-					if ($cond) {
-						return { kind: $(&kind) };
+				match matcher {
+					ArmMatch::Const(_) => {
+						de.push(quote! {
+							if ($(assert_cond.clone())) {
+								return { kind: $(&kind) };
+							}
+						});
 					}
-				});
+					ArmMatch::Pattern(pat) => {
+						de.push((ctx.match_branch)(
+							quote!(__tag),
+							pat,
+							quote!(return { kind: $(&kind) };),
+						)?);
+					}
+				}
 			} else {
 				variants.push(object_type(vec![
 					quote!(kind: $(&kind)),
@@ -1025,14 +1163,26 @@ impl NativeCodegen<JavaScript> for Union {
 					],
 					layout::TS_WIDTH - 2 * layout::TS_TAB - "return {  };".len(),
 				);
-				de.push(quote! {
-					if ($cond) {
-						return $built;
+				match matcher {
+					ArmMatch::Const(_) => {
+						de.push(quote! {
+							if ($(assert_cond.clone())) {
+								return $built;
+							}
+						});
 					}
-				});
+					ArmMatch::Pattern(pat) => {
+						de.push((ctx.match_branch)(quote!(__tag), pat, quote!(return $built;))?);
+					}
+				}
 			}
-			vtag.push(case(&kind, vec![quote!(return $(tag_value(value)?);)]));
-			asserts.push(case(&kind, vec![quote!(ok = $cond;), quote!(break;)]));
+			if expose_tag {
+				vtag.push(case(&kind, vec![quote!(return $(tag_value(matcher)?);)]));
+			}
+			asserts.push(case(
+				&kind,
+				vec![quote!(ok = $assert_cond;), quote!(break;)],
+			));
 		}
 		let de_default = if let Some((dname, dty)) = u.default {
 			let kind: js::Tokens = quote!($(quoted(dname.as_str())));
@@ -1080,7 +1230,6 @@ impl NativeCodegen<JavaScript> for Union {
 			quote!(throw $(error("no union arm matches the tag"));)
 		};
 
-		let expose_tag = is_inline || (ctx.virtual_used)("tag") || !ctx.cast_to.is_empty();
 		let de_params = ctx.de_params(quote!(input: $pinput));
 		Ok(if is_empty {
 			quote! {

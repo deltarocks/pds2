@@ -5,7 +5,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use crate::{
 	ast::{FieldRefSegment, Ident},
 	hir::TypeId,
-	mir::{self, Definition, Expr, Field, NativeType, TypeMap},
+	mir::{self, Definition, Expr, Field, NativeType, Pattern, TypeMap},
+	specializer::{Registry, expr::Elaborator},
 };
 
 #[derive(Default, Debug)]
@@ -47,36 +48,147 @@ impl TypeUsageCollector {
 	}
 }
 
+fn bind_pattern(
+	pat: &Pattern,
+	ty: TypeId,
+	types: &TypeMap,
+	reg: &Registry,
+	locals: &mut BTreeMap<Ident, TypeId>,
+) -> Result<()> {
+	if !ty.is_valid() {
+		// Record every binder as unresolved for now so fixpoint loop waits for `ty`.
+		collect_unresolved_binders(pat, locals);
+		return Ok(());
+	}
+	let elab = Elaborator::new(types, reg);
+	let unwrapped = elab.unwrap_transparent(ty);
+	match pat {
+		Pattern::Wildcard | Pattern::Const(_) | Pattern::Lit(_) => Ok(()),
+		Pattern::Bind(name, _) => {
+			locals.insert(name.clone(), unwrapped);
+			Ok(())
+		}
+		Pattern::At(name, _, inner) => {
+			locals.insert(name.clone(), unwrapped);
+			bind_pattern(inner, unwrapped, types, reg, locals)
+		}
+		Pattern::Variant {
+			variant, payload, ..
+		} => {
+			if let Some(sub) = payload {
+				let (_, v_ty) = elab.lookup_variant(unwrapped, variant)?;
+				bind_pattern(sub, v_ty, types, reg, locals)?;
+			}
+			Ok(())
+		}
+		Pattern::Record { fields, .. } | Pattern::RawRecord { fields, .. } => {
+			if elab.is_variant_type(unwrapped) {
+				if let [(name, sub)] = fields.as_slice() {
+					let (_, v_ty) = elab.lookup_variant(unwrapped, name)?;
+					bind_pattern(sub, v_ty, types, reg, locals)?;
+				}
+				return Ok(());
+			}
+			if let mir::TypeKind::Native(n) = &types[unwrapped].kind {
+				for (name, sub) in fields {
+					if let Some((_, fty)) = n.fields.iter().find(|(f, _)| f == name) {
+						bind_pattern(sub, fty.target, types, reg, locals)?;
+					} else {
+						collect_unresolved_binders(sub, locals);
+					}
+				}
+			}
+			Ok(())
+		}
+	}
+}
+
+fn collect_unresolved_binders(pat: &Pattern, locals: &mut BTreeMap<Ident, TypeId>) {
+	match pat {
+		Pattern::Wildcard | Pattern::Const(_) | Pattern::Lit(_) => {}
+		Pattern::Bind(name, _) => {
+			locals.entry(name.clone()).or_default();
+		}
+		Pattern::At(name, _, inner) => {
+			locals.entry(name.clone()).or_default();
+			collect_unresolved_binders(inner, locals);
+		}
+		Pattern::Variant { payload, .. } => {
+			if let Some(sub) = payload {
+				collect_unresolved_binders(sub, locals);
+			}
+		}
+		Pattern::Record { fields, .. } | Pattern::RawRecord { fields, .. } => {
+			for (_, sub) in fields {
+				collect_unresolved_binders(sub, locals);
+			}
+		}
+	}
+}
+
 impl Definition {
 	fn resolve_types(
 		&self,
 		self_id: TypeId,
 		types: &TypeMap,
+		reg: &Registry,
 		out: &mut TypeUsageCollector,
 	) -> Result<()> {
+		let empty = BTreeMap::new();
 		match &self.kind {
 			mir::TypeKind::Native(native) => {
+				for (n, r) in &native.ref_args {
+					Self::resolve_expr(self_id, types, reg, &empty, r)
+						.with_context(|| format!("argument {n:?}"))?;
+				}
 				for (_, sub) in native
 					.specialization
 					.iter()
 					.chain(native.virtual_fields.iter())
-					.chain(native.fields.iter())
 				{
-					Self::resolve_type_use(self_id, sub, types, out)?;
+					Self::resolve_type_use(self_id, sub, types, reg, &empty, out)?;
 				}
-				for (n, r) in &native.ref_args {
-					Self::resolve_expr(self_id, types, r)
-						.with_context(|| format!("argument {n:?}"))?;
+				// Determine union tag type if this native is an external/inline union so
+				// `variant(name, match: <Pattern>) => ty` can bind pattern variables for `ty.args`.
+				let union_tag_ty = if native
+					.specializer
+					.as_ref()
+					.is_some_and(|(s, _)| s.as_str() == "union")
+				{
+					native
+						.ref_args
+						.iter()
+						.find(|(n, _)| n.as_str() == "tag")
+						.and_then(|(_, e)| e.ty())
+						.or_else(|| {
+							native
+								.specialization
+								.iter()
+								.find(|(n, _)| n.as_str() == "Tag")
+								.map(|(_, t)| t.target)
+						})
+				} else {
+					None
+				};
+				for (idx, (_, sub)) in native.fields.iter().enumerate() {
+					let mut arm_locals = BTreeMap::new();
+					if let Some(tag_ty) = union_tag_ty
+						&& let Some(item) = native.body.get(idx)
+						&& let Some(Expr::Pattern(pat)) = item.arg("match")
+					{
+						bind_pattern(pat, tag_ty, types, reg, &mut arm_locals)?;
+					}
+					Self::resolve_type_use(self_id, sub, types, reg, &arm_locals, out)?;
 				}
 				for item in &native.body {
 					for (n, a) in &item.args {
-						Self::resolve_expr(self_id, types, a)
+						Self::resolve_expr(self_id, types, reg, &empty, a)
 							.with_context(|| format!("body item {:?} argument {n:?}", item.kind))?;
 					}
 				}
 			}
 			mir::TypeKind::Alias(ty) => {
-				Self::resolve_type_use(self_id, ty, types, out)?;
+				Self::resolve_type_use(self_id, ty, types, reg, &empty, out)?;
 			}
 		};
 		Ok(())
@@ -88,51 +200,83 @@ impl Definition {
 		scope: TypeId,
 		ty: &mir::Type,
 		types: &TypeMap,
+		reg: &Registry,
+		locals: &BTreeMap<Ident, TypeId>,
 		out: &mut TypeUsageCollector,
 	) -> Result<()> {
 		for (name, arg) in &ty.args {
-			if let Some(t) = Self::resolve_expr(scope, types, arg)? {
+			if let Some(t) = Self::resolve_expr(scope, types, reg, locals, arg)? {
 				out.used(ty.target, name, t);
 			}
 		}
 		Ok(())
 	}
 
-	fn resolve_expr(scope: TypeId, types: &TypeMap, e: &Expr) -> Result<Option<TypeId>> {
+	fn resolve_expr(
+		scope: TypeId,
+		types: &TypeMap,
+		reg: &Registry,
+		locals: &BTreeMap<Ident, TypeId>,
+		e: &Expr,
+	) -> Result<Option<TypeId>> {
 		Ok(match e {
-			Expr::Field(f) => Some(Self::resolve_ref(scope, types, f)?),
-			Expr::Const(_) => None,
+			Expr::Field(f) => Some(Self::resolve_ref(scope, types, reg, locals, f)?),
+			Expr::Const(_) | Expr::Pattern(_) => None,
 			Expr::Var(_, t) | Expr::Construct(t, _) => Some(*t),
 			Expr::Cast(e, t) | Expr::Typed(e, t) => {
-				Self::resolve_expr(scope, types, e)?;
+				Self::resolve_expr(scope, types, reg, locals, e)?;
 				Some(*t)
 			}
 			Expr::Binary(_, a, b) => {
-				let a = Self::resolve_expr(scope, types, a)?;
-				let b = Self::resolve_expr(scope, types, b)?;
+				let a = Self::resolve_expr(scope, types, reg, locals, a)?;
+				let b = Self::resolve_expr(scope, types, reg, locals, b)?;
 				a.or(b)
 			}
 			Expr::Eq(a, b) => {
-				Self::resolve_expr(scope, types, a)?;
-				Self::resolve_expr(scope, types, b)?;
+				Self::resolve_expr(scope, types, reg, locals, a)?;
+				Self::resolve_expr(scope, types, reg, locals, b)?;
 				None
 			}
 			Expr::Record(fields) => {
 				for (_, e) in fields {
-					Self::resolve_expr(scope, types, e)?;
+					Self::resolve_expr(scope, types, reg, locals, e)?;
 				}
 				None
 			}
 			Expr::List(items) | Expr::Call(_, items) => {
 				for e in items {
-					Self::resolve_expr(scope, types, e)?;
+					Self::resolve_expr(scope, types, reg, locals, e)?;
 				}
 				None
+			}
+			Expr::Match {
+				scrutinee,
+				arms,
+				ty,
+			} => {
+				let scr_ty = Self::resolve_expr(scope, types, reg, locals, scrutinee)?
+					.unwrap_or_default();
+				let mut out_ty = ty.is_valid().then_some(*ty);
+				for (pat, rhs) in arms {
+					let mut arm_locals = locals.clone();
+					bind_pattern(pat, scr_ty, types, reg, &mut arm_locals)?;
+					let rhs_ty = Self::resolve_expr(scope, types, reg, &arm_locals, rhs)?;
+					if out_ty.is_none() {
+						out_ty = rhs_ty;
+					}
+				}
+				out_ty
 			}
 		})
 	}
 
-	fn resolve_ref(from: TypeId, types: &TypeMap, r: &Field) -> Result<TypeId> {
+	fn resolve_ref(
+		from: TypeId,
+		types: &TypeMap,
+		reg: &Registry,
+		locals: &BTreeMap<Ident, TypeId>,
+		r: &Field,
+	) -> Result<TypeId> {
 		let mut cur = from;
 		for (i, item) in r.0.iter().enumerate() {
 			if item.from.get().is_valid() {
@@ -143,18 +287,23 @@ impl Definition {
 			match &item.segment {
 				FieldRefSegment::Arg(name) => {
 					assert_eq!(i, 0);
-					let id = types[from]
-						.params
-						.iter()
-						.find(|f| &f.0 == name)
-						.ok_or_else(|| {
-							anyhow!(
-								"unknown argument: {:?}, defined arguments: {:?}",
-								name,
-								types[from].params
-							)
-						})?
-						.1;
+					let id = if let Some(&local_ty) = locals.get(name) {
+						item.local.set(true);
+						local_ty
+					} else {
+						types[from]
+							.params
+							.iter()
+							.find(|f| &f.0 == name)
+							.ok_or_else(|| {
+								anyhow!(
+									"unknown argument: {:?}, defined arguments: {:?}",
+									name,
+									types[from].params
+								)
+							})?
+							.1
+					};
 					if !id.is_valid() {
 						return Ok(id);
 					}
@@ -166,7 +315,7 @@ impl Definition {
 					}
 				}
 				FieldRefSegment::Down { .. } | FieldRefSegment::Virtual(_) => {
-					cur = types[cur].resolve_ref_single(cur, item.segment.clone(), types)?;
+					cur = types[cur].resolve_ref_single(cur, item.segment.clone(), types, reg)?;
 					if !cur.is_valid() {
 						return Ok(cur);
 					}
@@ -186,7 +335,9 @@ impl Definition {
 		self_id: TypeId,
 		segment: FieldRefSegment,
 		types: &TypeMap,
+		reg: &Registry,
 	) -> Result<TypeId> {
+		let empty = BTreeMap::new();
 		Ok(match (segment, &self.kind) {
 			(FieldRefSegment::Virtual(name), mir::TypeKind::Native(native))
 				if native.arg_virtuals.contains(&name) =>
@@ -198,7 +349,7 @@ impl Definition {
 					.ok_or_else(|| {
 						anyhow!("virtual {name:?} has no argument to take its type from")
 					})?;
-				Self::resolve_expr(self_id, types, r)?
+				Self::resolve_expr(self_id, types, reg, &empty, r)?
 					.ok_or_else(|| anyhow!("argument {name:?} has no type for virtual {name:?}"))?
 			}
 			(
@@ -259,13 +410,13 @@ impl Definition {
 	}
 }
 
-pub fn resolve_types(types: &mut TypeMap) -> Result<()> {
+pub fn resolve_types(types: &mut TypeMap, reg: &Registry) -> Result<()> {
 	let mut collector = TypeUsageCollector::default();
 
 	loop {
 		collector.reset_validity();
 		for (i, d) in types.0.iter() {
-			d.resolve_types(*i, types, &mut collector)
+			d.resolve_types(*i, types, reg, &mut collector)
 				.with_context(|| format!("in {:?}", d.name))?;
 		}
 		if collector.has_invalid && !collector.has_valid {

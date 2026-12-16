@@ -320,6 +320,82 @@ def(Branch) {
 	oneof(middle, number: 8, group: "side") => Twig;
 };
 
+def(PatternMeta) => union(Tag: u8) {
+	variant(req, match: 0) => container {
+		field(sub) => u8;
+
+		field(has_extra) => bool;
+	};
+
+	variant(resp, match: 1) => container {
+		field(code) => u8;
+	};
+
+	variant(ping, match: 2) => void;
+};
+
+def(PatternFrame) {
+	export;
+} => container {
+	virtual_field(
+		meta,
+		value: match(./body) {
+			(req: $r) => (req: (sub: ./$r/payload/@tag, has_extra: ./$r/extra/@tag));
+			(resp: $r) => (resp: (code: ./$r/status/@tag));
+			ping => ping;
+		},
+	) => PatternMeta;
+
+	field(body) => union(tag: ../meta) {
+		variant(req, match: (req: $f)) => container {
+			field(payload) => union(tag: ../../$f/sub) {
+				variant(a, match: 0) => u8;
+
+				variant(b, match: 1) => u16;
+			};
+
+			field(extra) => union(tag: ../../$f/has_extra) {
+				variant(none, match: false) => void;
+
+				variant(some, match: true) => u8;
+			};
+		};
+
+		variant(resp, match: (resp: (code: $c))) => container {
+			field(status) => union(tag: ../../$c) {
+				variant(ok, match: 0) => u8;
+
+				variant(err, match: 1) => u16;
+			};
+		};
+
+		variant(ping, match: ping) => void;
+	};
+};
+
+def(PartialRec) => container {
+	field(a) => u8;
+
+	field(b) => u8;
+
+	field(c) => u8;
+};
+
+def(PartialMatch) {
+	export;
+} => container {
+	field(rec) => PartialRec;
+
+	virtual_field(
+		derived,
+		value: match(./rec) {
+			$w @ (a: 1, b: $x, ..) => ./$x + ./$w/c;
+			(a: 2, ..) => 99;
+			_ => 0;
+		},
+	) => u8;
+};
+
 
 test(counted) {
 	val(sample) => Counted(data: [7, 8]);
@@ -472,4 +548,31 @@ test(branch) {
 		Branch(deserialized(b"\x0a\x02\x08\x01\x42\x02\x08\x01\x32\x02\x08\x02\x42\x02\x10\x05")),
 		Branch(root: (id: 1), middle: (m: 5)),
 	);
+};
+
+test(pattern_match) {
+	val(req_a) => PatternFrame(body: (req: (payload: (a: 42), extra: none)));
+	equals(req_a_encodes, bytes(serialized(req_a)), b"\x00\x00\x00\x2a");
+	equals(req_a_decodes, PatternFrame(deserialized(b"\x00\x00\x00\x2a")), req_a);
+	val(req_b) => PatternFrame(body: (req: (payload: (b: 0x1234), extra: (some: 7))));
+	equals(req_b_encodes, bytes(serialized(req_b)), b"\x00\x01\x01\x12\x34\x07");
+	equals(req_b_decodes, PatternFrame(deserialized(b"\x00\x01\x01\x12\x34\x07")), req_b);
+	val(resp_err) => PatternFrame(body: (resp: (status: (err: 0x0506))));
+	equals(resp_encodes, bytes(serialized(resp_err)), b"\x01\x01\x05\x06");
+	equals(resp_decodes, PatternFrame(deserialized(b"\x01\x01\x05\x06")), resp_err);
+	val(ping_frame) => PatternFrame(body: ping);
+	equals(ping_encodes, bytes(serialized(ping_frame)), b"\x02");
+	equals(ping_decodes, PatternFrame(deserialized(b"\x02")), ping_frame);
+};
+
+test(partial_match) {
+	val(m1) => PartialMatch(rec: (a: 1, b: 10, c: 25));
+	equals(m1_encodes, bytes(serialized(m1)), b"\x01\x0a\x19\x23");
+	equals(m1_decodes, PartialMatch(deserialized(b"\x01\x0a\x19\x23")), m1);
+	val(m2) => PartialMatch(rec: (a: 2, b: 4, c: 5));
+	equals(m2_encodes, bytes(serialized(m2)), b"\x02\x04\x05\x63");
+	equals(m2_decodes, PartialMatch(deserialized(b"\x02\x04\x05\x63")), m2);
+	val(m3) => PartialMatch(rec: (a: 9, b: 4, c: 5));
+	equals(m3_encodes, bytes(serialized(m3)), b"\x09\x04\x05\x00");
+	equals(m3_decodes, PartialMatch(deserialized(b"\x09\x04\x05\x00")), m3);
 };

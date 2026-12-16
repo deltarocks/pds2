@@ -13,6 +13,8 @@ import * as pds$Holders from "./Holders.ts";
 import * as pds$Loop from "./Loop.ts";
 import * as pds$Mapped from "./Mapped.ts";
 import * as pds$Packed from "./Packed.ts";
+import * as pds$PartialMatch from "./PartialMatch.ts";
+import * as pds$PatternFrame from "./PatternFrame.ts";
 import * as pds$Scaled from "./Scaled.ts";
 import * as pds$Tagged from "./Tagged.ts";
 import type * as pds$TopBits_Value from "./TopBits_Value.ts";
@@ -821,4 +823,148 @@ Deno.test("branch", () => {
 		label: new Uint8Array([]),
 		shade: "SHADE_UNSPECIFIED",
 	}, "switched_oneof");
+});
+
+Deno.test("pattern_match", () => {
+	{
+		const value: pds$PatternFrame.Ty = {
+			body: {
+				kind: "req",
+				value: { payload: { kind: "a", value: 42 }, extra: { kind: "none" } },
+			},
+		};
+		const output = new Output();
+		pds$PatternFrame.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x00, 0x00, 0x00, 0x2a]), "req_a_encodes: bytes::serialized");
+		assertEquals(pds$PatternFrame.size_of(value), 4, "req_a_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([0, 0, 0, 42]), new Uint8Array([0, 0, 0, 42]), "req_a_encodes");
+	{
+		const input = new Input(new Uint8Array([0x00, 0x00, 0x00, 0x2a]));
+		assertEquals(pds$PatternFrame.deserialize(input), {
+			body: {
+				kind: "req",
+				value: { payload: { kind: "a", value: 42 }, extra: { kind: "none" } },
+			},
+		}, "req_a_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "req_a_decodes: bytes::deserialized");
+	}
+	assertEquals({
+		body: {
+			kind: "req",
+			value: { payload: { kind: "a", value: 42 }, extra: { kind: "none" } },
+		},
+	}, {
+		body: {
+			kind: "req",
+			value: { payload: { kind: "a", value: 42 }, extra: { kind: "none" } },
+		},
+	}, "req_a_decodes");
+	{
+		const value: pds$PatternFrame.Ty = {
+			body: {
+				kind: "req",
+				value: { payload: { kind: "b", value: 4660 }, extra: { kind: "some", value: 7 } },
+			},
+		};
+		const output = new Output();
+		pds$PatternFrame.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x00, 0x01, 0x01, 0x12, 0x34, 0x07]), "req_b_encodes: bytes::serialized");
+		assertEquals(pds$PatternFrame.size_of(value), 6, "req_b_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([0, 1, 1, 18, 52, 7]), new Uint8Array([0, 1, 1, 18, 52, 7]), "req_b_encodes");
+	{
+		const input = new Input(new Uint8Array([0x00, 0x01, 0x01, 0x12, 0x34, 0x07]));
+		assertEquals(pds$PatternFrame.deserialize(input), {
+			body: {
+				kind: "req",
+				value: { payload: { kind: "b", value: 4660 }, extra: { kind: "some", value: 7 } },
+			},
+		}, "req_b_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "req_b_decodes: bytes::deserialized");
+	}
+	assertEquals({
+		body: {
+			kind: "req",
+			value: { payload: { kind: "b", value: 4660 }, extra: { kind: "some", value: 7 } },
+		},
+	}, {
+		body: {
+			kind: "req",
+			value: { payload: { kind: "b", value: 4660 }, extra: { kind: "some", value: 7 } },
+		},
+	}, "req_b_decodes");
+	{
+		const value: pds$PatternFrame.Ty = { body: { kind: "resp", value: { status: { kind: "err", value: 1286 } } } };
+		const output = new Output();
+		pds$PatternFrame.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x01, 0x05, 0x06]), "resp_encodes: bytes::serialized");
+		assertEquals(pds$PatternFrame.size_of(value), 4, "resp_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([1, 1, 5, 6]), new Uint8Array([1, 1, 5, 6]), "resp_encodes");
+	{
+		const input = new Input(new Uint8Array([0x01, 0x01, 0x05, 0x06]));
+		assertEquals(pds$PatternFrame.deserialize(input), { body: { kind: "resp", value: { status: { kind: "err", value: 1286 } } } }, "resp_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "resp_decodes: bytes::deserialized");
+	}
+	assertEquals({ body: { kind: "resp", value: { status: { kind: "err", value: 1286 } } } }, { body: { kind: "resp", value: { status: { kind: "err", value: 1286 } } } }, "resp_decodes");
+	{
+		const value: pds$PatternFrame.Ty = { body: { kind: "ping" } };
+		const output = new Output();
+		pds$PatternFrame.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02]), "ping_encodes: bytes::serialized");
+		assertEquals(pds$PatternFrame.size_of(value), 1, "ping_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([2]), new Uint8Array([2]), "ping_encodes");
+	{
+		const input = new Input(new Uint8Array([0x02]));
+		assertEquals(pds$PatternFrame.deserialize(input), { body: { kind: "ping" } }, "ping_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "ping_decodes: bytes::deserialized");
+	}
+	assertEquals({ body: { kind: "ping" } }, { body: { kind: "ping" } }, "ping_decodes");
+});
+
+Deno.test("partial_match", () => {
+	{
+		const value: pds$PartialMatch.Ty = { rec: { a: 1, b: 10, c: 25 } };
+		const output = new Output();
+		pds$PartialMatch.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x0a, 0x19, 0x23]), "m1_encodes: bytes::serialized");
+		assertEquals(pds$PartialMatch.size_of(value), 4, "m1_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([1, 10, 25, 35]), new Uint8Array([1, 10, 25, 35]), "m1_encodes");
+	{
+		const input = new Input(new Uint8Array([0x01, 0x0a, 0x19, 0x23]));
+		assertEquals(pds$PartialMatch.deserialize(input), { rec: { a: 1, b: 10, c: 25 } }, "m1_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "m1_decodes: bytes::deserialized");
+	}
+	assertEquals({ rec: { a: 1, b: 10, c: 25 } }, { rec: { a: 1, b: 10, c: 25 } }, "m1_decodes");
+	{
+		const value: pds$PartialMatch.Ty = { rec: { a: 2, b: 4, c: 5 } };
+		const output = new Output();
+		pds$PartialMatch.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0x04, 0x05, 0x63]), "m2_encodes: bytes::serialized");
+		assertEquals(pds$PartialMatch.size_of(value), 4, "m2_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([2, 4, 5, 99]), new Uint8Array([2, 4, 5, 99]), "m2_encodes");
+	{
+		const input = new Input(new Uint8Array([0x02, 0x04, 0x05, 0x63]));
+		assertEquals(pds$PartialMatch.deserialize(input), { rec: { a: 2, b: 4, c: 5 } }, "m2_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "m2_decodes: bytes::deserialized");
+	}
+	assertEquals({ rec: { a: 2, b: 4, c: 5 } }, { rec: { a: 2, b: 4, c: 5 } }, "m2_decodes");
+	{
+		const value: pds$PartialMatch.Ty = { rec: { a: 9, b: 4, c: 5 } };
+		const output = new Output();
+		pds$PartialMatch.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x09, 0x04, 0x05, 0x00]), "m3_encodes: bytes::serialized");
+		assertEquals(pds$PartialMatch.size_of(value), 4, "m3_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([9, 4, 5, 0]), new Uint8Array([9, 4, 5, 0]), "m3_encodes");
+	{
+		const input = new Input(new Uint8Array([0x09, 0x04, 0x05, 0x00]));
+		assertEquals(pds$PartialMatch.deserialize(input), { rec: { a: 9, b: 4, c: 5 } }, "m3_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "m3_decodes: bytes::deserialized");
+	}
+	assertEquals({ rec: { a: 9, b: 4, c: 5 } }, { rec: { a: 9, b: 4, c: 5 } }, "m3_decodes");
 });

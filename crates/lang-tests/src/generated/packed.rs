@@ -9,9 +9,9 @@ pub struct Packed {
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	let mut acc: u128 = 0;
-	acc = (acc << 4) | ((_0.x as u128) & 0xf);
-	acc = (acc << 12) | ((_0.y as u128) & 0xfff);
+	let mut acc: u16 = 0;
+	acc |= ((_0.x as u16) & 0xf) << 12;
+	acc |= (_0.y as u16) & 0xfff;
 	for i in (0..2u32).rev() {
 		super::u8::serialize(&(((acc >> (i * 8)) & 0xff) as u8), output)?;
 	}
@@ -19,12 +19,12 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let mut acc: u128 = 0;
+	let mut acc: u16 = 0;
 	for _ in 0..2u32 {
-		acc = (acc << 8) | (super::u8::deserialize(input)? as u128);
+		acc = (acc << 8) | (super::u8::deserialize(input)? as u16);
 	}
 	let x = (((((acc >> 12) & 0xf) as u8) << 4) as i8) >> 4;
-	let y = ((acc >> 0) & 0xfff) as u16;
+	let y = (acc & 0xfff) as u16;
 	Ok(Ty { x, y })
 }
 

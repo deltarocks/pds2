@@ -53,6 +53,21 @@ fn substitute(template: &Expr, supplied: &[(Ident, Expr)]) -> Expr {
 			Expr::Field(value)
 		}
 		Expr::Const(c) => Expr::Const(c.clone()),
+		Expr::Pattern(p) => Expr::Pattern(p.clone()),
+		Expr::Match(scrutinee, arms) => Expr::Match(
+			Box::new(substitute(scrutinee, supplied)),
+			arms.iter()
+				.map(|(p, e)| {
+					let bound = p.bindings();
+					let filtered: Vec<_> = supplied
+						.iter()
+						.filter(|(n, _)| !bound.contains(n))
+						.cloned()
+						.collect();
+					(p.clone(), substitute(e, &filtered))
+				})
+				.collect(),
+		),
 		Expr::Binary(op, a, b) => Expr::Binary(
 			*op,
 			Box::new(substitute(a, supplied)),

@@ -57,14 +57,29 @@ fn substitute(body: &Expr, bound: &[(Ident, Expr)]) -> Expr {
 	let rec = |e: &Expr| substitute(e, bound);
 	match body {
 		Expr::Field(r) => {
-			let p = param(r).expect("function bodies only reference parameters");
-			bound
-				.iter()
-				.find(|(n, _)| n == p)
-				.map(|(_, v)| v.clone())
-				.expect("every parameter is bound")
+			if let Some(p) = param(r)
+				&& let Some((_, v)) = bound.iter().find(|(n, _)| n == p)
+			{
+				return v.clone();
+			}
+			Expr::Field(r.clone())
 		}
 		Expr::Const(c) => Expr::Const(c.clone()),
+		Expr::Pattern(p) => Expr::Pattern(p.clone()),
+		Expr::Match(scrutinee, arms) => Expr::Match(
+			Box::new(rec(scrutinee)),
+			arms.iter()
+				.map(|(p, e)| {
+					let shadowed = p.bindings();
+					let filtered: Vec<_> = bound
+						.iter()
+						.filter(|(n, _)| !shadowed.contains(n))
+						.cloned()
+						.collect();
+					(p.clone(), substitute(e, &filtered))
+				})
+				.collect(),
+		),
 		Expr::Binary(op, a, b) => Expr::Binary(*op, Box::new(rec(a)), Box::new(rec(b))),
 		Expr::Cast(e, t) => Expr::Cast(Box::new(rec(e)), t.clone()),
 		Expr::Typed(e, t) => Expr::Typed(Box::new(rec(e)), t.clone()),
@@ -176,7 +191,13 @@ impl Inliner<'_> {
 
 	fn expand(&mut self, e: Expr, scope: &Scope) -> Result<Expr> {
 		Ok(match e {
-			Expr::Field(_) | Expr::Const(_) => e,
+			Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_) => e,
+			Expr::Match(scrutinee, arms) => Expr::Match(
+				Box::new(self.expand(*scrutinee, scope)?),
+				arms.into_iter()
+					.map(|(p, e)| Ok((p, self.expand(e, scope)?)))
+					.collect::<Result<_>>()?,
+			),
 			Expr::Binary(op, a, b) => Expr::Binary(
 				op,
 				Box::new(self.expand(*a, scope)?),
