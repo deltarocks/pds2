@@ -17,28 +17,17 @@ pub fn check_count(_0: &Ty, count: &super::U8) -> Result<()> {
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	let _: super::U8 = _0.len().try_into().map_err(|_| Error::InvalidValue)?;
-	for e in _0.iter() {
-		super::u8::serialize(e, output)?;
-	}
+	output.write(_0);
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
-	input.expect(count)?;
-	let mut out = Vec::with_capacity(count.min(input.remaining()));
-	for _ in 0..count {
-		out.push(super::u8::deserialize(input)?);
-	}
-	Ok(out)
+	Ok(input.bytes(count)?.to_vec())
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	let mut n = 0;
-	for e in _0.iter() {
-		n += super::u8::size_of(e);
-	}
-	n
+	_0.len()
 }
 
 pub fn virtual_size(_0: &Ty) -> super::U8 {

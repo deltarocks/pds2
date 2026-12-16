@@ -16,9 +16,7 @@ pub fn check_count<'i>(_0: &Ty<'i>, count: &super::super::super::U8) -> Result<(
 }
 
 pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
-	for b in _0.iter() {
-		super::super::super::u8::serialize(b, output)?;
-	}
+	output.write(_0);
 	Ok(())
 }
 

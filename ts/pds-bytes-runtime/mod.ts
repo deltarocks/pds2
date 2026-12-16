@@ -12,6 +12,7 @@ export class Input {
 	#offset = 0;
 	#maskAt = -1;
 	#mask = 0xff;
+	#needed = 0;
 
 	constructor(data: Uint8Array) {
 		this.#data = data;
@@ -21,8 +22,19 @@ export class Input {
 		return this.#offset;
 	}
 
+	get needed(): number {
+		return this.#needed;
+	}
+
 	remaining(): number {
 		return Math.max(0, this.#data.length - this.#offset);
+	}
+
+	expect(n: number): void {
+		if (n > this.remaining()) {
+			this.#needed = this.#offset + n;
+			throw new PdsError('NotEnoughData');
+		}
 	}
 
 	mask_next(and: number): void {
@@ -32,6 +44,7 @@ export class Input {
 
 	peek(): number {
 		if (this.#offset >= this.#data.length) {
+			this.#needed = this.#offset + 1;
 			throw new PdsError('NotEnoughData');
 		}
 		const byte = this.#data[this.#offset];
@@ -53,15 +66,15 @@ export class Input {
 	}
 
 	read_bytes(n: number): Uint8Array<ArrayBuffer> {
-		if (n > this.remaining()) {
-			throw new PdsError('NotEnoughData');
-		}
-		const out = this.#data.slice(this.#offset, this.#offset + n);
-		if (n > 0 && this.#offset === this.#maskAt) {
+		this.expect(n);
+		const start = this.#offset;
+		this.#offset = start + n;
+		if (n > 0 && start === this.#maskAt) {
+			const out = this.#data.slice(start, start + n);
 			out[0] &= this.#mask;
+			return out;
 		}
-		this.#offset += n;
-		return out;
+		return this.#data.subarray(start, start + n) as Uint8Array<ArrayBuffer>;
 	}
 
 	read_rest(): Uint8Array<ArrayBuffer> {
@@ -74,18 +87,22 @@ export class Input {
 }
 
 export class Output {
-	#buf = new Uint8Array(64);
+	#buf: Uint8Array<ArrayBuffer>;
 	#len = 0;
+
+	constructor(capacity = 64) {
+		this.#buf = new Uint8Array(Math.max(0, capacity));
+	}
 
 	get length(): number {
 		return this.#len;
 	}
 
-	#reserve(n: number): void {
+	reserve(n: number): void {
 		if (this.#len + n <= this.#buf.length) {
 			return;
 		}
-		let size = this.#buf.length * 2;
+		let size = Math.max(this.#buf.length * 2, 64);
 		while (size < this.#len + n) {
 			size *= 2;
 		}
@@ -94,19 +111,30 @@ export class Output {
 		this.#buf = next;
 	}
 
+	clear(): void {
+		this.#len = 0;
+	}
+
 	write(bytes: ArrayLike<number>): void {
-		this.#reserve(bytes.length);
+		this.reserve(bytes.length);
 		this.#buf.set(bytes, this.#len);
 		this.#len += bytes.length;
 	}
 
 	write_byte(byte: number): void {
-		this.#reserve(1);
+		this.reserve(1);
 		this.#buf[this.#len++] = byte & 0xff;
 	}
 
+	as_bytes(): Uint8Array<ArrayBuffer> {
+		return this.#buf.subarray(0, this.#len);
+	}
+
 	into_inner(): Uint8Array<ArrayBuffer> {
-		return this.#buf.slice(0, this.#len);
+		const out = this.#buf.subarray(0, this.#len);
+		this.#buf = new Uint8Array(0);
+		this.#len = 0;
+		return out;
 	}
 }
 
@@ -174,20 +202,31 @@ export interface Native<T> {
 	size_of(v: T): number;
 }
 
+const scratch = new Uint8Array(8);
+const scratchView = new DataView(scratch.buffer);
+const scratchSlices: Record<number, Uint8Array<ArrayBuffer>> = {
+	2: scratch.subarray(0, 2),
+	4: scratch.subarray(0, 4),
+	8: scratch,
+};
+
 function fixed<T>(
 	size: number,
 	get: (view: DataView) => T,
 	set: (view: DataView, v: T) => void,
 ): Native<T> {
+	const slice = scratchSlices[size];
 	return {
 		serialize(v: T, output: Output): void {
-			const bytes = new Uint8Array(size);
-			set(new DataView(bytes.buffer), v);
-			output.write(bytes);
+			set(scratchView, v);
+			output.write(slice);
 		},
 		deserialize(input: Input): T {
-			const bytes = input.read_bytes(size);
-			return get(new DataView(bytes.buffer, bytes.byteOffset, size));
+			input.expect(size);
+			for (let i = 0; i < size; i++) {
+				scratch[i] = input.read();
+			}
+			return get(scratchView);
 		},
 		size_of(_v: T): number {
 			return size;
@@ -195,16 +234,28 @@ function fixed<T>(
 	};
 }
 
-export const pds_u8 = fixed<number>(
-	1,
-	(d) => d.getUint8(0),
-	(d, v) => d.setUint8(0, v),
-);
-export const pds_i8 = fixed<number>(
-	1,
-	(d) => d.getInt8(0),
-	(d, v) => d.setInt8(0, v),
-);
+export const pds_u8: Native<number> = {
+	serialize(v: number, output: Output): void {
+		output.write_byte(v);
+	},
+	deserialize(input: Input): number {
+		return input.read();
+	},
+	size_of(_v: number): number {
+		return 1;
+	},
+};
+export const pds_i8: Native<number> = {
+	serialize(v: number, output: Output): void {
+		output.write_byte(v);
+	},
+	deserialize(input: Input): number {
+		return (input.read() << 24) >> 24;
+	},
+	size_of(_v: number): number {
+		return 1;
+	},
+};
 export const pds_u16 = fixed<number>(
 	2,
 	(d) => d.getUint16(0),

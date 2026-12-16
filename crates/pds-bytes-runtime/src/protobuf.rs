@@ -18,11 +18,15 @@ pub fn read_varint(input: &Input) -> Result<u64> {
 }
 
 pub fn write_varint(output: &mut Output, mut v: u64) {
+	let mut buf = [0u8; 10];
+	let mut i = 0;
 	while v >= 0x80 {
-		output.write(&[(v as u8) | 0x80]);
+		buf[i] = (v as u8) | 0x80;
 		v >>= 7;
+		i += 1;
 	}
-	output.write(&[v as u8]);
+	buf[i] = v as u8;
+	output.write(&buf[..=i]);
 }
 
 pub fn varint_size(v: u64) -> usize {

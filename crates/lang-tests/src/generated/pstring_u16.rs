@@ -9,20 +9,13 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 		&_0.len().try_into().map_err(|_| Error::InvalidValue)?,
 		output,
 	)?;
-	for b in _0.as_bytes() {
-		super::u8::serialize(b, output)?;
-	}
+	output.write(_0.as_bytes());
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let count: usize = super::u16::deserialize(input)?.try_into().map_err(|_| Error::InvalidValue)?;
-	input.expect(count)?;
-	let mut out = Vec::with_capacity(count);
-	for _ in 0..count {
-		out.push(super::u8::deserialize(input)?);
-	}
-	String::from_utf8(out).map_err(|_| Error::InvalidValue)
+	String::from_utf8(input.bytes(count)?.to_vec()).map_err(|_| Error::InvalidValue)
 }
 
 pub fn size_of(_0: &Ty) -> usize {

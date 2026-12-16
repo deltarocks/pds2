@@ -16,20 +16,13 @@ pub fn check_count(_0: &Ty, count: &super::super::U8) -> Result<()> {
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	for b in _0.iter() {
-		super::super::u8::serialize(b, output)?;
-	}
+	output.write(_0);
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
-	input.expect(count)?;
-	let mut out = Vec::with_capacity(count);
-	for _ in 0..count {
-		out.push(super::super::u8::deserialize(input)?);
-	}
-	Ok(out)
+	Ok(input.bytes(count)?.to_vec())
 }
 
 pub fn size_of(_0: &Ty) -> usize {

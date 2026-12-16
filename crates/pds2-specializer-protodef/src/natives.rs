@@ -567,11 +567,14 @@ impl NativeCodegen<Rust> for Array {
 			1 => Some(quote!(input.expect(count)?;)),
 			n => Some(quote!(input.expect(count.saturating_mul($(n.to_string())))?;)),
 		};
+		let raw_u8 =
+			ctx.wire == Wire::Bytes && byte_scalar(ctx.types, value) == Some("u8") && min == 1;
 		let read_items = &match bytes {
 			Some("i8") => {
 				quote!(input.bytes(count).map($(rust::import("crate::pds::view", "as_i8"))))
 			}
 			Some(_) => quote!(input.bytes(count)),
+			None if raw_u8 => quote!(Ok(input.bytes(count)?.to_vec())),
 			None => quote! {
 				$expect
 				let mut out = Vec::with_capacity(count.min(input.remaining()));
@@ -580,6 +583,15 @@ impl NativeCodegen<Rust> for Array {
 				}
 				Ok(out)
 			},
+		};
+		let write_items = &if raw_u8 {
+			quote!(output.write(_0);)
+		} else {
+			quote! {
+				for e in _0.iter() {
+					$(ctx.names.serialize(value))(e, output)?;
+				}
+			}
 		};
 		let adapter = match bytes {
 			Some(_) => quote! {
@@ -598,13 +610,22 @@ impl NativeCodegen<Rust> for Array {
 		let main = match ctx.variant.as_str() {
 			"inline" => {
 				let count = ctx.specialization("Count").context("array count type")?;
+				let size_body = if raw_u8 {
+					quote!($(count_size(ctx, count)) + _0.len())
+				} else {
+					quote! {
+						$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
+						for e in _0.iter() {
+							n += $(ctx.names.size_of(value))(e);
+						}
+						n
+					}
+				};
 				quote! {
 					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$check_size
 						$(write_count(ctx, count))
-						for e in _0.iter() {
-							$(ctx.names.serialize(value))(e, output)?;
-						}
+						$write_items
 						Ok(())
 					}
 
@@ -614,11 +635,7 @@ impl NativeCodegen<Rust> for Array {
 					}
 
 					pub fn size_of$lt(_0: &$this) -> usize {
-						$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
-						for e in _0.iter() {
-							n += $(ctx.names.size_of(value))(e);
-						}
-						n
+						$size_body
 					}
 				}
 			}
@@ -627,14 +644,23 @@ impl NativeCodegen<Rust> for Array {
 					!ctx.params.is_empty(),
 					"array::sized needs a `count` argument"
 				);
+				let size_body = if raw_u8 {
+					quote!(_0.len())
+				} else {
+					quote! {
+						let mut n = 0;
+						for e in _0.iter() {
+							n += $(ctx.names.size_of(value))(e);
+						}
+						n
+					}
+				};
 				quote! {
 					$(check_count_rust(ctx))
 
 					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$check_size
-						for e in _0.iter() {
-							$(ctx.names.serialize(value))(e, output)?;
-						}
+						$write_items
 						Ok(())
 					}
 
@@ -644,11 +670,7 @@ impl NativeCodegen<Rust> for Array {
 					}
 
 					pub fn size_of$lt(_0: &$this) -> usize {
-						let mut n = 0;
-						for e in _0.iter() {
-							n += $(ctx.names.size_of(value))(e);
-						}
-						n
+						$size_body
 					}
 				}
 			}
@@ -1069,7 +1091,7 @@ impl NativeCodegen<Rust> for Buffer {
 		};
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let u8id = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
+		let _ = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
 		let (_, poutput, presult) = pds_io();
 		let (poutput, presult) = (&poutput, &presult);
 		let check_size = check_size(ctx);
@@ -1077,20 +1099,11 @@ impl NativeCodegen<Rust> for Buffer {
 		let read_bytes = if ctx.view {
 			quote!(input.bytes(count))
 		} else {
-			quote! {
-				input.expect(count)?;
-				let mut out = Vec::with_capacity(count);
-				for _ in 0..count {
-					out.push($(ctx.names.deserialize(u8id))(input)?);
-				}
-				Ok(out)
-			}
+			quote!(Ok(input.bytes(count)?.to_vec()))
 		};
 		let write_bytes = quote! {
 			$check_size
-			for b in _0.iter() {
-				$(ctx.names.serialize(u8id))(b, output)?;
-			}
+			output.write(_0);
 		};
 		let main = match ctx.variant.as_str() {
 			"inline" => {
@@ -1356,7 +1369,7 @@ impl NativeCodegen<Rust> for PString {
 		let ty = self
 			.inline_ty(ctx.id, ctx.native, ctx.names)
 			.context("pstring type")?;
-		let u8id = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
+		let _ = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
 		let (pinput, poutput, presult) = pds_io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		let perror = &rust::import("crate::pds", "Error");
@@ -1398,20 +1411,13 @@ impl NativeCodegen<Rust> for PString {
 
 			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(write_count(ctx, count))
-				for b in _0.as_bytes() {
-					$(ctx.names.serialize(u8id))(b, output)?;
-				}
+				output.write(_0.as_bytes());
 				Ok(())
 			}
 
 			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				$(read_count(ctx, count))
-				input.expect(count)?;
-				let mut out = Vec::with_capacity(count);
-				for _ in 0..count {
-					out.push($(ctx.names.deserialize(u8id))(input)?);
-				}
-				String::from_utf8(out).map_err(|_| $perror::InvalidValue)
+				String::from_utf8(input.bytes(count)?.to_vec()).map_err(|_| $perror::InvalidValue)
 			}
 
 			pub fn size_of(_0: &Ty) -> usize {
