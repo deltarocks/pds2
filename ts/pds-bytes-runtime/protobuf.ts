@@ -6,8 +6,12 @@ export const LEN = 2;
 export const I32 = 5;
 
 export function readVarint(input: Input): bigint {
-	let out = 0n;
-	for (let i = 0; i < 10; i++) {
+	const first = input.read();
+	if ((first & 0x80) === 0) {
+		return BigInt(first);
+	}
+	let out = BigInt(first & 0x7f);
+	for (let i = 1; i < 10; i++) {
 		const b = input.read();
 		out |= BigInt(b & 0x7f) << BigInt(7 * i);
 		if ((b & 0x80) === 0) {
@@ -18,6 +22,10 @@ export function readVarint(input: Input): bigint {
 }
 
 export function writeVarint(output: Output, value: bigint): void {
+	if (value >= 0n && value < 0x80n) {
+		output.write_byte(Number(value));
+		return;
+	}
 	let v = BigInt.asUintN(64, value);
 	while (v >= 0x80n) {
 		output.write_byte(Number(v & 0x7fn) | 0x80);
@@ -27,6 +35,9 @@ export function writeVarint(output: Output, value: bigint): void {
 }
 
 export function varintSize(value: bigint): number {
+	if (value >= 0n && value < 0x80n) {
+		return 1;
+	}
 	let v = BigInt.asUintN(64, value);
 	let n = 1;
 	while (v >= 0x80n) {
@@ -117,20 +128,30 @@ export const pds_sint64 = varint<bigint>(
 );
 export const pds_bool = varint<boolean>((v) => v !== 0n, (v) => (v ? 1n : 0n));
 
+const scratch = new Uint8Array(8);
+const scratchView = new DataView(scratch.buffer);
+const scratchSlices: Record<number, Uint8Array<ArrayBuffer>> = {
+	4: scratch.subarray(0, 4),
+	8: scratch,
+};
+
 function fixed<T>(
 	size: number,
 	get: (view: DataView) => T,
 	set: (view: DataView, v: T) => void,
 ): Native<T> {
+	const slice = scratchSlices[size];
 	return {
 		serialize(v: T, output: Output): void {
-			const bytes = new Uint8Array(size);
-			set(new DataView(bytes.buffer), v);
-			output.write(bytes);
+			set(scratchView, v);
+			output.write(slice);
 		},
 		deserialize(input: Input): T {
-			const bytes = input.read_bytes(size);
-			return get(new DataView(bytes.buffer, bytes.byteOffset, size));
+			input.expect(size);
+			for (let i = 0; i < size; i++) {
+				scratch[i] = input.read();
+			}
+			return get(scratchView);
 		},
 		size_of(_v: T): number {
 			return size;

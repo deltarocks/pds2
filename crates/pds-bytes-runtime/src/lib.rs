@@ -106,6 +106,29 @@ impl Output {
 	pub fn new() -> Self {
 		Self::default()
 	}
+	pub fn with_capacity(capacity: usize) -> Self {
+		Self {
+			out: Vec::with_capacity(capacity),
+		}
+	}
+	pub fn from_vec(out: Vec<u8>) -> Self {
+		Self { out }
+	}
+	pub fn reserve(&mut self, additional: usize) {
+		self.out.reserve(additional);
+	}
+	pub fn clear(&mut self) {
+		self.out.clear();
+	}
+	pub fn as_slice(&self) -> &[u8] {
+		&self.out
+	}
+	pub fn len(&self) -> usize {
+		self.out.len()
+	}
+	pub fn is_empty(&self) -> bool {
+		self.out.is_empty()
+	}
 	pub fn write(&mut self, v: &[u8]) {
 		self.out.extend_from_slice(v);
 	}
@@ -168,5 +191,20 @@ mod tests {
 		assert!(matches!(input.exact::<2>(), Err(Error::NotEnoughData)));
 		assert_eq!(input.needed(), 4);
 		assert_eq!(input.exact::<1>().unwrap(), [0x03]);
+	}
+
+	#[test]
+	fn output_preallocation_and_reuse() {
+		let mut out = Output::with_capacity(16);
+		assert!(out.is_empty());
+		out.write(&[1, 2, 3]);
+		assert_eq!(out.len(), 3);
+		assert_eq!(out.as_slice(), &[1, 2, 3]);
+		out.clear();
+		assert!(out.is_empty());
+		out.reserve(32);
+		protobuf::write_varint(&mut out, 300);
+		assert_eq!(out.as_slice(), &[0xac, 0x02]);
+		assert_eq!(out.into_inner(), vec![0xac, 0x02]);
 	}
 }
