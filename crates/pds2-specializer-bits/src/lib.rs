@@ -190,6 +190,13 @@ impl Function for Serialized {
 	) -> Result<Option<genco::lang::rust::Tokens>> {
 		check::rust_serialized(cx, call, Wire::Bits)
 	}
+	fn ts_check(
+		&self,
+		cx: &CheckCx<pds2_core::lang::JavaScript>,
+		call: &Traced,
+	) -> Result<Option<pds2_core::lang::js::Tokens>> {
+		check::ts_serialized_wire(cx, call, Wire::Bits)
+	}
 }
 
 pub struct Deserialized;
@@ -225,6 +232,13 @@ impl Function for Deserialized {
 		call: &Traced,
 	) -> Result<Option<genco::lang::rust::Tokens>> {
 		check::rust_deserialized(cx, call, Wire::Bits)
+	}
+	fn ts_check(
+		&self,
+		cx: &CheckCx<pds2_core::lang::JavaScript>,
+		call: &Traced,
+	) -> Result<Option<pds2_core::lang::js::Tokens>> {
+		check::ts_deserialized_wire(cx, call, Wire::Bits)
 	}
 }
 

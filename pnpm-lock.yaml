@@ -20,12 +20,27 @@ importers:
 
   ts/lang-tests:
     dependencies:
+      '@deltarocks/pds-bits-runtime':
+        specifier: workspace:*
+        version: link:../pds-bits-runtime
       '@deltarocks/pds-bytes-runtime':
         specifier: workspace:*
         version: link:../pds-bytes-runtime
       '@std/assert':
         specifier: 'catalog:'
         version: '@jsr/std__assert@1.0.19'
+
+  ts/pds-bits-runtime:
+    dependencies:
+      '@deltarocks/pds-bytes-runtime':
+        specifier: workspace:*
+        version: link:../pds-bytes-runtime
+    devDependencies:
+      '@std/assert':
+        specifier: 'catalog:'
+        version: '@jsr/std__assert@1.0.19'
+    linkDirectory: false
+    publishDirectory: dist
 
   ts/pds-bytes-runtime:
     linkDirectory: false

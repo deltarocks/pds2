@@ -4,6 +4,7 @@
 	"type": "module",
 	"workspaces": [
 		"ts/pds-bytes-runtime",
+		"ts/pds-bits-runtime",
 		"ts/lang-tests"
 	],
 	"scripts": {

@@ -12,22 +12,22 @@ export type Ty = {
 };
 
 export function serialize(_0: Ty, output: Output): void {
-	let acc = 0n;
-	acc = (acc << 4n) | (BigInt(_0.x) & 0xfn);
-	acc = (acc << 12n) | (BigInt(_0.y) & 0xfffn);
+	let acc = 0;
+	acc |= (_0.x & 0xf) << 12;
+	acc |= _0.y & 0xfff;
 	for (let i = 2 - 1; i >= 0; i--) {
-		pds$u8.serialize(Number((acc >> BigInt(i * 8)) & 0xffn), output);
+		pds$u8.serialize((acc >>> (i * 8)) & 0xff, output);
 	}
 }
 
 export function deserialize(input: Input): Ty {
-	let acc = 0n;
+	let acc = 0;
 	for (let i = 0; i < 2; i++) {
-		acc = (acc << 8n) | BigInt(pds$u8.deserialize(input));
+		acc = (acc << 8) | pds$u8.deserialize(input);
 	}
 	return {
-		x: Number(BigInt.asIntN(4, (acc >> 12n) & 0xfn)),
-		y: Number((acc >> 0n) & 0xfffn),
+		x: (acc << 16) >> 28,
+		y: acc & 0xfff,
 	};
 }
 

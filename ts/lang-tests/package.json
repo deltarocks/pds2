@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
+		"@deltarocks/pds-bits-runtime": "workspace:*",
 		"@deltarocks/pds-bytes-runtime": "workspace:*",
 		"@std/assert": "catalog:"
 	}
