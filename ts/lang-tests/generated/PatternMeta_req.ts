@@ -10,17 +10,23 @@ export type Ty = {
 	b: pds$bool.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.a, output);
-	pds$bool.serialize(_0.b, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.a, output);
+	pds$bool.serialize_bytes(_0.b, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_sub = pds$u8.deserialize(input);
-	const f_has_extra = pds$bool.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_sub = pds$u8.deserialize_bytes(input);
+	const f_has_extra = pds$bool.deserialize_bytes(input);
 	return { a: f_sub, b: f_has_extra };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.a) + pds$bool.size_of(_0.b);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.a) + pds$bool.size_of_bytes(_0.b);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

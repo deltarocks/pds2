@@ -6,30 +6,36 @@ import type { Input, Output } from "../pds.ts";
 
 export type Ty = Uint16Array;
 
-export function serialize(_0: Ty, output: Output): void {
+export function serialize_bytes(_0: Ty, output: Output): void {
 	for (const e of _0) {
-		pds$u16be.serialize(e, output);
+		pds$u16be.serialize_bytes(e, output);
 	}
-	pds$u16be.serialize(65535, output);
+	pds$u16be.serialize_bytes(65535, output);
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	const out: Array<pds$u16be.Ty> = [];
 	for (;;) {
 		const at = input.offset;
-		if (pds$u16be.deserialize(input) === 65535) {
+		if (pds$u16be.deserialize_bytes(input) === 65535) {
 			break;
 		}
 		input.rewind(at);
-		out.push(pds$u16be.deserialize(input));
+		out.push(pds$u16be.deserialize_bytes(input));
 	}
 	return Uint16Array.from(out);
 }
 
-export function size_of(_0: Ty): number {
-	let n = pds$u16be.size_of(65535);
+export function size_of_bytes(_0: Ty): number {
+	let n = pds$u16be.size_of_bytes(65535);
 	for (const e of _0) {
-		n += pds$u16be.size_of(e);
+		n += pds$u16be.size_of_bytes(e);
 	}
 	return n;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

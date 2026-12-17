@@ -239,13 +239,12 @@ fn natives_bound_by_name_must_not_collide() {
 }
 
 #[test]
-fn libraries_with_the_same_specializers_load_together() {
+fn codecs_share_types() {
 	let types = compile(&[(
 		"root.pds",
-		r#"import("specializer:asn1_der", sequence, integer);
-		import("specializer:asn1_ber", sequence as ber_sequence, integer as ber_integer);
-		def(Der) => sequence { field(n) => integer; };
-		def(Ber) => ber_sequence { field(n) => ber_integer; };"#,
+		r#"import("specializer:asn1", sequence, integer);
+		output() { repr(rust::default) { codec(der) { def(Der); }; }; }; def(Der) => sequence { field(n) => integer; };
+		output() { repr(rust::default) { codec(der) { def(Both); }; codec(ber) { def(Both); }; }; }; def(Both) => sequence { field(n) => integer; };"#,
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
@@ -255,9 +254,17 @@ fn libraries_with_the_same_specializers_load_together() {
 		out.get(&PathBuf::from(name))
 			.unwrap_or_else(|| panic!("{name} in {:?}", out.keys()))
 	};
-	assert!(file("der.rs").contains("der::tlv"));
-	assert!(file("ber.rs").contains("ber::tlv"));
-	assert!(file("integer_asn1_ber.rs").contains("ber::tlv"));
+	let der = file("der.rs");
+	assert!(der.contains("pub fn deserialize_der("), "{der}");
+	assert!(!der.contains("_ber"), "{der}");
+	let both = file("both.rs");
+	assert!(both.contains("der::tlv") && both.contains("ber::tlv"), "{both}");
+	assert!(both.contains("pub fn deserialize_ber("), "{both}");
+	assert!(!both.contains(" as serialize"), "{both}");
+	assert!(der.contains("serialize_der as serialize"), "{der}");
+	assert_eq!(both.matches("pub struct Both").count(), 1, "{both}");
+	let integer = file("integer.rs");
+	assert!(integer.contains("pub fn deserialize_ber("), "{integer}");
 	assert!(
 		!out.contains_key(&PathBuf::from("boolean.rs")),
 		"unused natives are left out"
@@ -275,8 +282,7 @@ fn every_prelude_compiles() {
 		"protobuf",
 		"minecraft_data",
 		"bifrostlink",
-		"asn1_der",
-		"asn1_ber",
+		"asn1",
 	] {
 		let prelude = reg.prelude(library).expect("the library has a prelude");
 		let block = pds2_core::ast::parse(prelude).unwrap();
@@ -413,4 +419,207 @@ fn tests_of_imported_files_follow_renamed_items() {
 			&& tests.contains("super::foo_nested::deserialize"),
 		"{tests}"
 	);
+}
+
+#[test]
+fn views_are_declared_by_the_schema() {
+	let types = compile(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container, pstring);
+		output(view) { repr(rust::view) { codec(bytes) { def(Named); }; }; };
+		output() { repr(rust::default) { codec(bytes) { def(Named); }; }; };
+		def(Named) => container { field(name) => pstring(Count: u8); };
+		def(Other) { export; } => container { field(name) => pstring(Count: u8); };"#,
+	)])
+	.unwrap();
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+		.unwrap();
+	let named = out
+		.get(&PathBuf::from("view/named.rs"))
+		.unwrap_or_else(|| panic!("view/named.rs in {:?}", out.keys()));
+	assert!(named.contains("pub fn deserialize_bytes<'i>("), "{named}");
+	assert!(!out.contains_key(&PathBuf::from("view/other.rs")));
+}
+
+#[test]
+fn shared_representation_reads_shared_buffers() {
+	let types = compile(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container, pstring);
+		output() { repr(rust::shared) { codec(bytes) { def(Named); }; }; };
+		def(Named) => container { field(name) => pstring(Count: u8); };"#,
+	)])
+	.unwrap();
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+		.unwrap();
+	let named = &out[&PathBuf::from("named.rs")];
+	assert!(
+		named.contains("pub fn deserialize_bytes(input: &mut BytesInput) -> Result<Ty>"),
+		"{named}"
+	);
+	let pstring = &out[&PathBuf::from("pstring_u8.rs")];
+	assert!(pstring.contains("input: &mut BytesInput"), "{pstring}");
+}
+
+#[test]
+fn one_owned_representation_per_directory() {
+	let types = compile(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8);
+		output() { repr(rust::shared); };
+		output() { repr(rust::default); };
+		output() { repr(rust::shared) { codec(bytes) { def(N); }; }; }; def(N) => u8;"#,
+	)])
+	.unwrap();
+	let mut out = GeneratorOutput::new();
+	let e = pds2_core::generator::rust::generate(
+		&types,
+		&mut out,
+		&pds2::registry(),
+		None,
+		None,
+		&[],
+	)
+	.expect_err("should be rejected");
+	assert!(format!("{e:#}").contains("both output to"), "{e:#}");
+}
+
+#[test]
+fn output_blocks_name_the_roots() {
+	let types = compile(&[
+		(
+			"root.pds",
+			r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container);
+		import("./lib.pds", Imported);
+		output() {
+			repr(rust::shared) {
+				codec(bytes) {
+					def(Imported);
+					namespace(inner);
+				};
+			};
+		};
+		namespace(inner) {
+			def(A) => container { field(x) => u8; };
+			def(B) => container { field(y) => u8; };
+		};
+		def(Unused) => container { field(z) => u8; };"#,
+		),
+		(
+			"lib.pds",
+			r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container);
+		def(Imported) => container { field(v) => u8; };"#,
+		),
+	])
+	.unwrap();
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+		.unwrap();
+	for file in ["imported.rs", "inner/a.rs", "inner/b.rs"] {
+		let text = out
+			.get(&PathBuf::from(file))
+			.unwrap_or_else(|| panic!("{file} in {:?}", out.keys()));
+		assert!(text.contains("input: &mut BytesInput"), "{text}");
+	}
+	assert!(
+		out.get(&PathBuf::from("unused.rs"))
+			.is_none_or(|text| !text.contains("fn deserialize")),
+		"{:?}",
+		out.get(&PathBuf::from("unused.rs"))
+	);
+}
+
+#[test]
+fn only_the_root_schema_declares_outputs() {
+	let e = compile(&[
+		(
+			"root.pds",
+			r#"import("./lib.pds", Imported);
+		def(Mine) { export; } => Imported;"#,
+		),
+		(
+			"lib.pds",
+			r#"import("specializer:bytes", u8);
+		output() { repr(rust::shared); };
+		def(Imported) => u8;"#,
+		),
+	])
+	.unwrap_err();
+	assert!(format!("{e:#}").contains("only the root schema does"), "{e:#}");
+}
+
+#[test]
+fn tests_follow_the_owned_representation() {
+	let program = program(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8, serialized, deserialized);
+		import("specializer:protodef", container);
+		output() { repr(rust::shared); };
+		def(Foo) => container { field(b) => u8; };
+		test(shared) { equals(foo, Foo(deserialized(b"\x02")), Foo(b: 2)); };"#,
+	)])
+	.unwrap();
+	let reg = pds2::registry();
+	let types = mir::from_hir(&program.ns, &reg).unwrap();
+	pds2_core::definition::check(&types, &program.definitions, &reg).unwrap();
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &program.definitions)
+		.unwrap();
+	let tests = &out[&PathBuf::from("tests.rs")];
+	assert!(tests.contains("BytesInput::copy_from_slice(&bytes)"), "{tests}");
+	let foo = &out[&PathBuf::from("foo.rs")];
+	assert!(foo.contains("input: &mut BytesInput"), "{foo}");
+}
+
+#[test]
+fn output_directories_do_not_shadow_namespaces() {
+	let e = compile(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8);
+		output(view) { repr(rust::view); };
+		namespace(view) { def(A) { export; } => u8; };"#,
+	)])
+	.unwrap_err();
+	assert!(format!("{e:#}").contains("is the directory of"), "{e:#}");
+}
+
+#[test]
+fn a_codec_belongs_to_its_representations() {
+	let e = compile(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container);
+		output() { repr(ts::default) { codec(der) { def(A); }; }; };
+		def(A) => container { field(x) => u8; };"#,
+	)])
+	.unwrap_err();
+	assert!(format!("{e:#}").contains("has no codec \"der\""), "{e:#}");
+}
+
+#[test]
+fn outputs_nest_in_namespaces() {
+	let types = compile(&[(
+		"root.pds",
+		r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container);
+		namespace(inner) {
+			output() { repr(rust::shared) { codec(bytes) { def(A); def(Outer); }; }; };
+			def(A) => container { field(x) => u8; };
+		};
+		def(Outer) => container { field(y) => u8; };"#,
+	)])
+	.unwrap();
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+		.unwrap();
+	for file in ["inner/a.rs", "outer.rs"] {
+		let text = &out[&PathBuf::from(file)];
+		assert!(text.contains("input: &mut BytesInput"), "{text}");
+	}
 }

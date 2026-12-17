@@ -28,6 +28,9 @@ pub struct Definition {
 	pub kind: TypeKind,
 	pub derives: Vec<Ident>,
 	pub mangle: bool,
+	pub ts_bool: Option<Ident>,
+	pub nominal: bool,
+	pub reprs: BTreeMap<Ident, Vec<Ident>>,
 }
 
 #[derive(Debug, Clone)]
@@ -158,7 +161,11 @@ impl Value {
 }
 
 #[derive(Debug)]
-pub struct TypeMap(pub BTreeMap<TypeId, Definition>, pub BTreeMap<Path, Expr>);
+pub struct TypeMap(
+	pub BTreeMap<TypeId, Definition>,
+	pub BTreeMap<Path, Expr>,
+	pub BTreeMap<Ident, String>,
+);
 impl Index<TypeId> for TypeMap {
 	type Output = Definition;
 
@@ -177,6 +184,29 @@ impl TypeMap {
 			TypeKind::Native(n) => n.is_void,
 			_ => false,
 		}
+	}
+	pub fn nominal(&self, mut id: TypeId) -> Option<TypeId> {
+		loop {
+			if self[id].nominal {
+				return Some(id);
+			}
+			let TypeKind::Alias(t) = &self[id].kind else {
+				return None;
+			};
+			id = t.target;
+		}
+	}
+	pub fn ts_bool(&self, mut id: TypeId, variant: &str) -> Option<bool> {
+		while id.is_valid()
+			&& let TypeKind::Alias(t) = &self[id].kind
+		{
+			id = t.target;
+		}
+		if !id.is_valid() {
+			return None;
+		}
+		let truthy = self[id].ts_bool.as_ref()?;
+		Some(truthy.as_str() == variant)
 	}
 }
 

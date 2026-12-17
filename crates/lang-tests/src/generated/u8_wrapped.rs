@@ -12,24 +12,29 @@ pub struct U8Wrapped {
 	pub value: super::U8,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::choice::serialize(&_0.choice, output)?;
-	super::u8::serialize(&_0.value, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::choice::serialize_bytes(&_0.choice, output)?;
+	super::u8::serialize_bytes(&_0.value, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(2)?;
-	let f_choice = super::choice::deserialize(input, super::choice::Args { k: args.k })?;
-	let f_value = super::u8::deserialize(input)?;
+	let f_choice = super::choice::deserialize_bytes(input, super::choice::Args { k: args.k })?;
+	let f_value = super::u8::deserialize_bytes(input)?;
 	Ok(Ty {
 		choice: f_choice,
 		value: f_value,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::choice::size_of(&_0.choice) + super::u8::size_of(&_0.value)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::choice::size_of_bytes(&_0.choice) + super::u8::size_of_bytes(&_0.value)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = U8Wrapped;

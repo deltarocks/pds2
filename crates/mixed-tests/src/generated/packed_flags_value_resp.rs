@@ -9,24 +9,29 @@ pub struct PackedFlagsValueResp {
 	pub reserved: super::PackedFlagsValueRespReserved,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::packed_flags_value_resp_status::serialize(&_0.status, output)?;
-	super::packed_flags_value_resp_reserved::serialize(&_0.reserved, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::packed_flags_value_resp_status::serialize_bits(&_0.status, output)?;
+	super::packed_flags_value_resp_reserved::serialize_bits(&_0.reserved, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_status = super::packed_flags_value_resp_status::deserialize(input)?;
-	let f_reserved = super::packed_flags_value_resp_reserved::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_status = super::packed_flags_value_resp_status::deserialize_bits(input)?;
+	let f_reserved = super::packed_flags_value_resp_reserved::deserialize_bits(input)?;
 	Ok(Ty {
 		status: f_status,
 		reserved: f_reserved,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::packed_flags_value_resp_status::size_of(&_0.status)
-		+ super::packed_flags_value_resp_reserved::size_of(&_0.reserved)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::packed_flags_value_resp_status::size_of_bits(&_0.status)
+		+ super::packed_flags_value_resp_reserved::size_of_bits(&_0.reserved)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = PackedFlagsValueResp;

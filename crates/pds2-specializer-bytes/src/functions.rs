@@ -4,21 +4,71 @@ use pds2_core::hir::TypeId;
 use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir::{Construction, Expr, Value};
 use pds2_core::specializer::expr::{Elaborator, Traced, describe};
-use pds2_core::specializer::{CheckCx, Function, Wire, check};
+use pds2_core::specializer::{CheckCx, Function, check};
 
-use crate::Encoding;
+use crate::{Bytes, CodecRoots};
+use pds2_core::specializer::WireCodec;
+
+fn roots<'a>(
+	cx: &'a Elaborator,
+	codec: Option<String>,
+	ty: Option<TypeId>,
+) -> Result<&'a CodecRoots> {
+	let name = match (codec, ty) {
+		(Some(codec), _) => codec,
+		(None, Some(ty)) => default_codec(cx, ty)?,
+		(None, None) => Bytes::NAME.to_owned(),
+	};
+	cx.reg
+		.codec_roots::<CodecRoots>(&name)
+		.with_context(|| format!("no codec {name:?} encodes bytes"))
+}
+
+fn default_codec(cx: &Elaborator, ty: TypeId) -> Result<String> {
+	let mut declared: Vec<&str> = cx.types()[ty]
+		.reprs
+		.values()
+		.flatten()
+		.map(|codec| codec.as_str())
+		.filter(|codec| cx.reg.codec_roots::<CodecRoots>(codec).is_some())
+		.collect();
+	declared.sort_unstable();
+	declared.dedup();
+	match declared.as_slice() {
+		[] => {}
+		[codec] => return Ok((*codec).to_owned()),
+		several => anyhow::bail!(
+			"{} has the codecs {several:?}, name one: `serialized(value, {})`",
+			cx.name(ty),
+			several[0]
+		),
+	}
+	let id = cx.resolve(ty);
+	Ok(cx
+		.encoder_name(id)
+		.ok()
+		.and_then(|(native, name)| {
+			cx.reg
+				.encoder_codecs_of(native, name.as_str())
+				.into_iter()
+				.find(|codec| cx.reg.codec_roots::<CodecRoots>(codec).is_some())
+		})
+		.unwrap_or(Bytes::NAME)
+		.to_owned())
+}
 
 pub struct Serialized;
 
 impl Function for Serialized {
 	fn call(&self, cx: &Elaborator, _ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>> {
-		let [value] = args else {
-			bail!("`serialized(value)` takes one value");
+		let (value, codec) = match args {
+			[value] => (value, None),
+			[value, codec] => (value, Some(check::codec_name(codec)?)),
+			_ => bail!("`serialized(value)` takes one value and an optional codec"),
 		};
 		let value = cx.elaborate(value.clone())?;
-		let bytes = Encoding::new(cx)
-			.encode_root(&value)
-			.context("serialized(...)")?;
+		let roots = roots(cx, codec, value.ty())?;
+		let bytes = (roots.encode)(cx, &value).context("serialized(...)")?;
 		Ok(Some(Expr::Const(Value::Bytes(bytes))))
 	}
 	fn rust_check(
@@ -26,10 +76,10 @@ impl Function for Serialized {
 		cx: &CheckCx<genco::lang::Rust>,
 		call: &Traced,
 	) -> Result<Option<rust::Tokens>> {
-		check::rust_serialized(cx, call, Wire::Bytes)
+		check::rust_serialized::<Bytes>(cx, call)
 	}
 	fn ts_check(&self, cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
-		check::ts_serialized(cx, call)
+		check::ts_serialized::<Bytes>(cx, call)
 	}
 }
 
@@ -40,8 +90,10 @@ impl Function for Deserialized {
 		let Some(ty) = ty else {
 			return Ok(None);
 		};
-		let [bytes] = args else {
-			bail!("`deserialized(bytes)` takes one value");
+		let (bytes, codec) = match args {
+			[bytes] => (bytes, None),
+			[bytes, codec] => (bytes, Some(check::codec_name(codec)?)),
+			_ => bail!("`deserialized(bytes)` takes one value and an optional codec"),
 		};
 		let bytes = match bytes {
 			Expr::Call(..) => cx.elaborate(bytes.clone())?,
@@ -55,11 +107,9 @@ impl Function for Deserialized {
 			}
 			e => bail!("deserialized(...) takes bytes, got {}", describe(&e)),
 		};
-		let enc = Encoding::new(cx);
-		let value = enc
-			.decode_root(ty, &bytes)
+		let roots = roots(cx, codec, Some(ty))?;
+		let (value, skipped) = (roots.decode)(cx, ty, &bytes)
 			.with_context(|| format!("deserialized(...) as {}", cx.name(ty)))?;
-		let skipped = enc.skipped();
 		if !skipped.is_empty() {
 			let list: Vec<String> = skipped
 				.iter()
@@ -78,9 +128,9 @@ impl Function for Deserialized {
 		cx: &CheckCx<genco::lang::Rust>,
 		call: &Traced,
 	) -> Result<Option<rust::Tokens>> {
-		check::rust_deserialized(cx, call, Wire::Bytes)
+		check::rust_deserialized::<Bytes>(cx, call)
 	}
 	fn ts_check(&self, cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
-		check::ts_deserialized(cx, call)
+		check::ts_deserialized::<Bytes>(cx, call)
 	}
 }

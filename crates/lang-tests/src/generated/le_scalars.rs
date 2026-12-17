@@ -14,28 +14,28 @@ pub struct LeScalars {
 	pub h: super::F64le,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u16le::serialize(&_0.a, output)?;
-	super::i16le::serialize(&_0.b, output)?;
-	super::u32le::serialize(&_0.c, output)?;
-	super::i32le::serialize(&_0.d, output)?;
-	super::u64le::serialize(&_0.e, output)?;
-	super::i64le::serialize(&_0.f, output)?;
-	super::f32le::serialize(&_0.g, output)?;
-	super::f64le::serialize(&_0.h, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u16le::serialize_bytes(&_0.a, output)?;
+	super::i16le::serialize_bytes(&_0.b, output)?;
+	super::u32le::serialize_bytes(&_0.c, output)?;
+	super::i32le::serialize_bytes(&_0.d, output)?;
+	super::u64le::serialize_bytes(&_0.e, output)?;
+	super::i64le::serialize_bytes(&_0.f, output)?;
+	super::f32le::serialize_bytes(&_0.g, output)?;
+	super::f64le::serialize_bytes(&_0.h, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(40)?;
-	let f_a = super::u16le::deserialize(input)?;
-	let f_b = super::i16le::deserialize(input)?;
-	let f_c = super::u32le::deserialize(input)?;
-	let f_d = super::i32le::deserialize(input)?;
-	let f_e = super::u64le::deserialize(input)?;
-	let f_f = super::i64le::deserialize(input)?;
-	let f_g = super::f32le::deserialize(input)?;
-	let f_h = super::f64le::deserialize(input)?;
+	let f_a = super::u16le::deserialize_bytes(input)?;
+	let f_b = super::i16le::deserialize_bytes(input)?;
+	let f_c = super::u32le::deserialize_bytes(input)?;
+	let f_d = super::i32le::deserialize_bytes(input)?;
+	let f_e = super::u64le::deserialize_bytes(input)?;
+	let f_f = super::i64le::deserialize_bytes(input)?;
+	let f_g = super::f32le::deserialize_bytes(input)?;
+	let f_h = super::f64le::deserialize_bytes(input)?;
 	Ok(Ty {
 		a: f_a,
 		b: f_b,
@@ -48,15 +48,20 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u16le::size_of(&_0.a)
-		+ super::i16le::size_of(&_0.b)
-		+ super::u32le::size_of(&_0.c)
-		+ super::i32le::size_of(&_0.d)
-		+ super::u64le::size_of(&_0.e)
-		+ super::i64le::size_of(&_0.f)
-		+ super::f32le::size_of(&_0.g)
-		+ super::f64le::size_of(&_0.h)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u16le::size_of_bytes(&_0.a)
+		+ super::i16le::size_of_bytes(&_0.b)
+		+ super::u32le::size_of_bytes(&_0.c)
+		+ super::i32le::size_of_bytes(&_0.d)
+		+ super::u64le::size_of_bytes(&_0.e)
+		+ super::i64le::size_of_bytes(&_0.f)
+		+ super::f32le::size_of_bytes(&_0.g)
+		+ super::f64le::size_of_bytes(&_0.h)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = LeScalars;

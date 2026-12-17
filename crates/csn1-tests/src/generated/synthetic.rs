@@ -6,18 +6,23 @@ use crate::pds::bits::{Input, Output};
 
 pub type Ty = super::SyntheticValue;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::synthetic_value::serialize(_0, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::synthetic_value::serialize_bits(_0, output)?;
 	write_padding(output);
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let v = super::synthetic_value::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let v = super::synthetic_value::deserialize_bits(input)?;
 	skip_padding(input);
 	Ok(v)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::synthetic_value::size_of(_0).next_multiple_of(8)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::synthetic_value::size_of_bits(_0).next_multiple_of(8)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

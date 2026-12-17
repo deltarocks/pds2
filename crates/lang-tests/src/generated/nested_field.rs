@@ -12,32 +12,6 @@ pub enum NestedField {
 	Two(super::U16be),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::One(__v) => super::u8::serialize(__v, output),
-		Ty::Two(__v) => super::u16be::serialize(__v, output),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	input.expect(1)?;
-	let __tag = args.k;
-	if *__tag == 1_u8 {
-		return Ok(Ty::One(super::u8::deserialize(input)?));
-	}
-	if *__tag == 2_u8 {
-		return Ok(Ty::Two(super::u16be::deserialize(input)?));
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::One(__v) => super::u8::size_of(__v),
-		Ty::Two(__v) => super::u16be::size_of(__v),
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::One(_) => "one",
@@ -54,5 +28,36 @@ pub fn debug_assert_tag(_0: &Ty, __tag: &super::U8) {
 		"union variant does not match its external tag",
 	);
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::One(__v) => super::u8::serialize_bytes(__v, output),
+		Ty::Two(__v) => super::u16be::serialize_bytes(__v, output),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	input.expect(1)?;
+	let __tag = args.k;
+	if *__tag == 1_u8 {
+		return Ok(Ty::One(super::u8::deserialize_bytes(input)?));
+	}
+	if *__tag == 2_u8 {
+		return Ok(Ty::Two(super::u16be::deserialize_bytes(input)?));
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::One(__v) => super::u8::size_of_bytes(__v),
+		Ty::Two(__v) => super::u16be::size_of_bytes(__v),
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = NestedField;

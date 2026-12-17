@@ -11,52 +11,6 @@ export type Ty =
 	| { kind: "resp"; value: pds$PatternFrame_body_resp.Ty }
 	| { kind: "ping" };
 
-export function serialize(_0: Ty, output: Output): void {
-	switch (_0.kind) {
-		case "req":
-			pds$PatternFrame_body_req.serialize(_0.value, output);
-			return;
-		case "resp":
-			pds$PatternFrame_body_resp.serialize(_0.value, output);
-			return;
-		case "ping":
-			return;
-	}
-}
-
-export function deserialize(input: Input, a_meta: pds$PatternMeta.Ty): Ty {
-	const __tag = a_meta;
-	if (__tag.kind === "a") {
-		const b_f = __tag.value;
-		return {
-			kind: "req",
-			value: pds$PatternFrame_body_req.deserialize(input, b_f.a, b_f.b),
-		};
-	}
-	if (__tag.kind === "b") {
-		const b_c = __tag.value.a;
-		return {
-			kind: "resp",
-			value: pds$PatternFrame_body_resp.deserialize(input, b_c),
-		};
-	}
-	if (equal(__tag, { kind: "c" })) {
-		return { kind: "ping" };
-	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
-}
-
-export function size_of(_0: Ty): number {
-	switch (_0.kind) {
-		case "req":
-			return pds$PatternFrame_body_req.size_of(_0.value);
-		case "resp":
-			return pds$PatternFrame_body_resp.size_of(_0.value);
-		case "ping":
-			return 0;
-	}
-}
-
 export function assert_tag(_0: Ty, __tag: pds$PatternMeta.Ty): void {
 	let ok = true;
 	switch (_0.kind) {
@@ -77,3 +31,55 @@ export function assert_tag(_0: Ty, __tag: pds$PatternMeta.Ty): void {
 		);
 	}
 }
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	switch (_0.kind) {
+		case "req":
+			pds$PatternFrame_body_req.serialize_bytes(_0.value, output);
+			return;
+		case "resp":
+			pds$PatternFrame_body_resp.serialize_bytes(_0.value, output);
+			return;
+		case "ping":
+			return;
+	}
+}
+
+export function deserialize_bytes(input: Input, a_meta: pds$PatternMeta.Ty): Ty {
+	const __tag = a_meta;
+	if (__tag.kind === "a") {
+		const b_f = __tag.value;
+		return {
+			kind: "req",
+			value: pds$PatternFrame_body_req.deserialize_bytes(input, b_f.a, b_f.b),
+		};
+	}
+	if (__tag.kind === "b") {
+		const b_c = __tag.value.a;
+		return {
+			kind: "resp",
+			value: pds$PatternFrame_body_resp.deserialize_bytes(input, b_c),
+		};
+	}
+	if (equal(__tag, { kind: "c" })) {
+		return { kind: "ping" };
+	}
+	throw new PdsError("InvalidValue", "no union arm matches the tag");
+}
+
+export function size_of_bytes(_0: Ty): number {
+	switch (_0.kind) {
+		case "req":
+			return pds$PatternFrame_body_req.size_of_bytes(_0.value);
+		case "resp":
+			return pds$PatternFrame_body_resp.size_of_bytes(_0.value);
+		case "ping":
+			return 0;
+	}
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

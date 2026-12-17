@@ -4,21 +4,26 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty = [super::U16le; 3];
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn virtual_size(_0: &Ty) -> super::U8 {
+	_0.len().try_into().unwrap_or_default()
+}
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
-		super::u16le::serialize(e, output)?;
+		super::u16le::serialize_bytes(e, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.read_le_array()
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	6
 }
 
-pub fn virtual_size(_0: &Ty) -> super::U8 {
-	_0.len().try_into().unwrap_or_default()
-}
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

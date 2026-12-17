@@ -17,32 +17,35 @@ pub struct Nested {
 	pub wrapped: super::U8Wrapped,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::nested_field::serialize(&_0.field, output)?;
-	super::nested_elements_value_array_sized_2::serialize(&_0.elements, output)?;
-	super::nested_arm::serialize(&_0.arm, output)?;
-	super::nested_deep::serialize(&_0.deep, output)?;
-	super::forward::serialize(&_0.forwarded, output)?;
-	super::choice_array_sized_2::serialize(&_0.choices, output)?;
-	super::u8_wrapped::serialize(&_0.wrapped, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::nested_field::serialize_bytes(&_0.field, output)?;
+	super::nested_elements_value_array_sized_2::serialize_bytes(&_0.elements, output)?;
+	super::nested_arm::serialize_bytes(&_0.arm, output)?;
+	super::nested_deep::serialize_bytes(&_0.deep, output)?;
+	super::forward::serialize_bytes(&_0.forwarded, output)?;
+	super::choice_array_sized_2::serialize_bytes(&_0.choices, output)?;
+	super::u8_wrapped::serialize_bytes(&_0.wrapped, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(10)?;
-	let f_field = super::nested_field::deserialize(input, super::nested_field::Args { k: args.k })?;
-	let f_elements = super::nested_elements_value_array_sized_2::deserialize(
+	let f_field =
+		super::nested_field::deserialize_bytes(input, super::nested_field::Args { k: args.k })?;
+	let f_elements = super::nested_elements_value_array_sized_2::deserialize_bytes(
 		input,
 		super::nested_elements_value_array_sized_2::Args { k: args.k },
 	)?;
-	let f_arm = super::nested_arm::deserialize(input, super::nested_arm::Args { k: args.k })?;
-	let f_deep = super::nested_deep::deserialize(input, super::nested_deep::Args { k: args.k })?;
-	let f_forwarded = super::forward::deserialize(input, super::forward::Args { k: args.k })?;
-	let f_choices = super::choice_array_sized_2::deserialize(
+	let f_arm = super::nested_arm::deserialize_bytes(input, super::nested_arm::Args { k: args.k })?;
+	let f_deep =
+		super::nested_deep::deserialize_bytes(input, super::nested_deep::Args { k: args.k })?;
+	let f_forwarded = super::forward::deserialize_bytes(input, super::forward::Args { k: args.k })?;
+	let f_choices = super::choice_array_sized_2::deserialize_bytes(
 		input,
 		super::choice_array_sized_2::Args { k: args.k },
 	)?;
-	let f_wrapped = super::u8_wrapped::deserialize(input, super::u8_wrapped::Args { k: args.k })?;
+	let f_wrapped =
+		super::u8_wrapped::deserialize_bytes(input, super::u8_wrapped::Args { k: args.k })?;
 	Ok(Ty {
 		field: f_field,
 		elements: f_elements,
@@ -54,14 +57,19 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::nested_field::size_of(&_0.field)
-		+ super::nested_elements_value_array_sized_2::size_of(&_0.elements)
-		+ super::nested_arm::size_of(&_0.arm)
-		+ super::nested_deep::size_of(&_0.deep)
-		+ super::forward::size_of(&_0.forwarded)
-		+ super::choice_array_sized_2::size_of(&_0.choices)
-		+ super::u8_wrapped::size_of(&_0.wrapped)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::nested_field::size_of_bytes(&_0.field)
+		+ super::nested_elements_value_array_sized_2::size_of_bytes(&_0.elements)
+		+ super::nested_arm::size_of_bytes(&_0.arm)
+		+ super::nested_deep::size_of_bytes(&_0.deep)
+		+ super::forward::size_of_bytes(&_0.forwarded)
+		+ super::choice_array_sized_2::size_of_bytes(&_0.choices)
+		+ super::u8_wrapped::size_of_bytes(&_0.wrapped)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Nested;

@@ -9,15 +9,21 @@ export type Ty = {
 	inner: pds$Nested_deep_inner.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$Nested_deep_inner.serialize(_0.inner, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$Nested_deep_inner.serialize_bytes(_0.inner, output);
 }
 
-export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
-	const f_inner = pds$Nested_deep_inner.deserialize(input, a_k);
+export function deserialize_bytes(input: Input, a_k: pds$u8.Ty): Ty {
+	const f_inner = pds$Nested_deep_inner.deserialize_bytes(input, a_k);
 	return { inner: f_inner };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$Nested_deep_inner.size_of(_0.inner);
+export function size_of_bytes(_0: Ty): number {
+	return pds$Nested_deep_inner.size_of_bytes(_0.inner);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

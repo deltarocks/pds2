@@ -7,19 +7,24 @@ pub struct FooExtra {
 	pub b: super::super::U16be,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::super::u16be::serialize(&_0.b, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::super::u16be::serialize_bytes(&_0.b, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(2)?;
-	let f_b = super::super::u16be::deserialize(input)?;
+	let f_b = super::super::u16be::deserialize_bytes(input)?;
 	Ok(Ty { b: f_b })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::super::u16be::size_of(&_0.b)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::super::u16be::size_of_bytes(&_0.b)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FooExtra;

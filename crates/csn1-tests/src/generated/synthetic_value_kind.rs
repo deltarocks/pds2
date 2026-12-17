@@ -11,36 +11,41 @@ pub enum SyntheticValueKind {
 	None,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::Small(v) => {
 			write_bits(output, bits!("0"));
-			super::synthetic_value_kind_small::serialize(v, output)?;
+			super::synthetic_value_kind_small::serialize_bits(v, output)?;
 		}
 		Ty::Large(v) => {
 			write_bits(output, bits!("10"));
-			super::synthetic_value_kind_large::serialize(v, output)?;
+			super::synthetic_value_kind_large::serialize_bits(v, output)?;
 		}
 		Ty::None => write_bits(output, bits!("11")),
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	Ok(match choose(input, &[bits!("0"), bits!("10"), bits!("11")])? {
-		0 => Ty::Small(super::synthetic_value_kind_small::deserialize(input)?),
-		1 => Ty::Large(super::synthetic_value_kind_large::deserialize(input)?),
+		0 => Ty::Small(super::synthetic_value_kind_small::deserialize_bits(input)?),
+		1 => Ty::Large(super::synthetic_value_kind_large::deserialize_bits(input)?),
 		2 => Ty::None,
 		_ => return Err(Error::InvalidValue),
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	match _0 {
-		Ty::Small(v) => 1 + super::synthetic_value_kind_small::size_of(v),
-		Ty::Large(v) => 2 + super::synthetic_value_kind_large::size_of(v),
+		Ty::Small(v) => 1 + super::synthetic_value_kind_small::size_of_bits(v),
+		Ty::Large(v) => 2 + super::synthetic_value_kind_large::size_of_bits(v),
 		Ty::None => 2,
 	}
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = SyntheticValueKind;

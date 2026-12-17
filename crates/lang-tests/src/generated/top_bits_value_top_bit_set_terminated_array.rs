@@ -4,13 +4,13 @@ use crate::pds::{Error, Input, Output, Result};
 
 pub type Ty = Vec<super::TopBitsValue>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if _0.is_empty() {
 		return Err(Error::InvalidValue);
 	}
 	for (i, e) in _0.iter().enumerate() {
 		let mut item = Output::new();
-		super::top_bits_value::serialize(e, &mut item)?;
+		super::top_bits_value::serialize_bytes(e, &mut item)?;
 		let mut item = item.into_inner();
 		let Some(first) = item.first_mut() else {
 			return Err(Error::InvalidValue);
@@ -26,22 +26,27 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Vec::new();
 	loop {
 		let more = input.peek()? & 0x80 != 0;
 		input.mask_next(0x7f);
-		out.push(super::top_bits_value::deserialize(input)?);
+		out.push(super::top_bits_value::deserialize_bytes(input)?);
 		if !more {
 			return Ok(out);
 		}
 	}
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	for e in _0.iter() {
-		n += super::top_bits_value::size_of(e);
+		n += super::top_bits_value::size_of_bytes(e);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

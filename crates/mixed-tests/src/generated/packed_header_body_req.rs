@@ -13,21 +13,21 @@ pub struct PackedHeaderBodyReq {
 	pub rid: super::PackedHeaderBodyReqRid,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::packed_header_body_req_target::serialize(&_0.target, output)?;
-	super::packed_header_body_req_rid::serialize(&_0.rid, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::packed_header_body_req_target::serialize_bytes(&_0.target, output)?;
+	super::packed_header_body_req_rid::serialize_bytes(&_0.rid, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_target = super::packed_header_body_req_target::deserialize(
+	let f_target = super::packed_header_body_req_target::deserialize_bytes(
 		input,
 		super::packed_header_body_req_target::Args {
 			f_target: args.f_target,
 		},
 	)?;
-	let f_rid = super::packed_header_body_req_rid::deserialize(
+	let f_rid = super::packed_header_body_req_rid::deserialize_bytes(
 		input,
 		super::packed_header_body_req_rid::Args {
 			f_has_rid: args.f_has_rid,
@@ -39,9 +39,14 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::packed_header_body_req_target::size_of(&_0.target)
-		+ super::packed_header_body_req_rid::size_of(&_0.rid)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::packed_header_body_req_target::size_of_bytes(&_0.target)
+		+ super::packed_header_body_req_rid::size_of_bytes(&_0.rid)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PackedHeaderBodyReq;

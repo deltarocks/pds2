@@ -9,19 +9,19 @@ pub struct Leaf {
 	pub tag: super::Varint,
 }
 
-fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> {
+fn deserialize_into_bytes(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> {
 	let mut seen = [false; 1];
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 0)?;
-				out.id = super::varint::deserialize(input)?;
+				out.id = super::varint::deserialize_bytes(input)?;
 				seen[0] = true;
 			}
 			2 => {
 				expect(wire, 0)?;
-				out.tag = super::varint::deserialize(input)?;
+				out.tag = super::varint::deserialize_bytes(input)?;
 			}
 			_ => skip(input, wire)?,
 		}
@@ -32,33 +32,38 @@ fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> 
 	Ok(())
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
-	deserialize_into(input, out, false)
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
+	deserialize_into_bytes(input, out, false)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_into(input, &mut out, true)?;
+	deserialize_into_bytes(input, &mut out, true)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	write_key(output, 1, 0);
-	super::varint::serialize(&_0.id, output)?;
+	super::varint::serialize_bytes(&_0.id, output)?;
 	if _0.tag != super::Varint::default() {
 		write_key(output, 2, 0);
-		super::varint::serialize(&_0.tag, output)?;
+		super::varint::serialize_bytes(&_0.tag, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
-	n += key_size(1) + super::varint::size_of(&_0.id);
+	n += key_size(1) + super::varint::size_of_bytes(&_0.id);
 	if _0.tag != super::Varint::default() {
-		n += key_size(2) + super::varint::size_of(&_0.tag);
+		n += key_size(2) + super::varint::size_of_bytes(&_0.tag);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Leaf;

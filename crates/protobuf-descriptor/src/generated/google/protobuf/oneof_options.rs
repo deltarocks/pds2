@@ -9,20 +9,22 @@ pub struct OneofOptions {
 	pub uninterpreted_option: Vec<super::UninterpretedOption>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
 				match &mut out.features {
-					Some(v) => super::feature_set::deserialize_extend(&mut len(input)?, v)?,
-					None => out.features = Some(super::feature_set::deserialize(&mut len(input)?)?),
+					Some(v) => super::feature_set::deserialize_extend_bytes(&mut len(input)?, v)?,
+					None => {
+						out.features = Some(super::feature_set::deserialize_bytes(&mut len(input)?)?)
+					}
 				}
 			}
 			999 => {
 				expect(wire, 2)?;
-				out.uninterpreted_option.push(super::uninterpreted_option::deserialize(&mut len(input)?)?);
+				out.uninterpreted_option.push(super::uninterpreted_option::deserialize_bytes(&mut len(input)?)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -30,35 +32,40 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.features {
 		write_key(output, 1, 2);
-		write_len(output, super::feature_set::size_of(v));
-		super::feature_set::serialize(v, output)?;
+		write_len(output, super::feature_set::size_of_bytes(v));
+		super::feature_set::serialize_bytes(v, output)?;
 	}
 	for v in &_0.uninterpreted_option {
 		write_key(output, 999, 2);
-		write_len(output, super::uninterpreted_option::size_of(v));
-		super::uninterpreted_option::serialize(v, output)?;
+		write_len(output, super::uninterpreted_option::size_of_bytes(v));
+		super::uninterpreted_option::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.features {
-		n += key_size(1) + len_size(super::feature_set::size_of(v));
+		n += key_size(1) + len_size(super::feature_set::size_of_bytes(v));
 	}
 	for v in &_0.uninterpreted_option {
-		n += key_size(999) + len_size(super::uninterpreted_option::size_of(v));
+		n += key_size(999) + len_size(super::uninterpreted_option::size_of_bytes(v));
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = OneofOptions;

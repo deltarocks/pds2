@@ -1,9 +1,9 @@
 use anyhow::{Result, ensure};
-use genco::lang::{Rust, rust};
+use genco::lang::rust;
 use genco::prelude::*;
 use pds_bytes_runtime::asn1::{Class, Tag, identifier};
 use pds2_core::ast::Ident;
-use pds2_core::specializer::{NativeCodegenCtx, pds_io};
+use pds2_core::specializer::{CodecCx, RustCodecCx, RustCx};
 
 use crate::Rules;
 use crate::tags::Own;
@@ -44,14 +44,14 @@ pub fn bytes(b: &[u8]) -> String {
 	format!("&[{}]", items.join(", "))
 }
 
-pub fn check(ctx: &NativeCodegenCtx<Rust>) -> Result<()> {
+pub fn check(ctx: &RustCx) -> Result<()> {
 	ensure!(!ctx.view, "ASN.1 types have no views");
-	ensure!(ctx.params.is_empty(), "ASN.1 types take no arguments");
+	ensure!(ctx.core.params.is_empty(), "ASN.1 types take no arguments");
 	Ok(())
 }
 
-pub fn deref_slot(ctx: &NativeCodegenCtx<Rust>, slot: &Ident, value: rust::Tokens) -> rust::Tokens {
-	if ctx.boxed(slot) {
+pub fn deref_slot(ctx: &RustCx, slot: &Ident, value: rust::Tokens) -> rust::Tokens {
+	if ctx.core.boxed(slot) {
 		quote!((*$value))
 	} else {
 		value
@@ -64,39 +64,40 @@ pub struct Body {
 	pub size: rust::Tokens,
 }
 
-pub fn tlv_module(rules_of: Rules, own: Own, decl: rust::Tokens, body: Body) -> rust::Tokens {
-	let (pinput, poutput, presult) = pds_io();
+pub fn tlv_functions(ctx: &RustCodecCx, rules_of: Rules, own: Own, body: Body) -> rust::Tokens {
+	let content_size = &ctx.func("content_size");
+	let serialize_content = &ctx.func("serialize_content");
+	let deserialize_content = &ctx.func("deserialize_content");
+	let (pinput, poutput, presult) = ctx.io();
 	let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 	let a = &asn1();
 	let id = identifier(own.tag, own.constructed);
 	quote! {
-		$decl
-
-		pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
-			$a::write_header(output, $(bytes(&id)), content_size(_0));
-			serialize_content(_0, output)
+		pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			$a::write_header(output, $(bytes(&id)), $content_size(_0));
+			$serialize_content(_0, output)
 		}
 
-		pub fn deserialize(input: &mut $pinput) -> $presult<Ty> {
+		pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $presult<Ty> {
 			let (constructed, mut content) = $(rules(rules_of))::tlv(input, $(tag(own.tag)))?;
-			let v = deserialize_content(&mut content, constructed)?;
+			let v = $deserialize_content(&mut content, constructed)?;
 			$a::done(&content)?;
 			Ok(v)
 		}
 
-		pub fn size_of(_0: &Ty) -> usize {
-			$a::tlv_size($(id.len().to_string()), content_size(_0))
+		pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			$a::tlv_size($(id.len().to_string()), $content_size(_0))
 		}
 
-		pub fn serialize_content(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+		pub fn $serialize_content(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 			$(body.ser)
 		}
 
-		pub fn deserialize_content(input: &mut $pinput, constructed: bool) -> $presult<Ty> {
+		pub fn $deserialize_content(input: &mut $pinput, constructed: bool) -> $presult<Ty> {
 			$(body.de)
 		}
 
-		pub fn content_size(_0: &Ty) -> usize {
+		pub fn $content_size(_0: &Ty) -> usize {
 			$(body.size)
 		}
 	}

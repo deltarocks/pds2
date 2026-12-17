@@ -11,8 +11,9 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, int_of};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::{
-	AstHir, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout, SlotVisitor,
-	specialization_use,
+	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, Members, StructCodegen, TsCx, NativeCx,
+	NativeLayout, SlotVisitor, specialization_use, RustRepr, RustCx, RustCodecCx, RustWireCodec,
+	TsCodecCx, TsDefault, TsWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
@@ -206,36 +207,34 @@ impl Encoder for Enum {
 	}
 }
 
-fn literals<L: Lang>(ctx: &NativeCodegenCtx<L>, e: &EnumView) -> Result<Vec<Tokens<L>>> {
+fn literals<L: Lang>(core: &NativeCx<L>, e: &EnumView) -> Result<Vec<Tokens<L>>> {
 	ensure!(
-		scalar_of(ctx.types, e.tag.target).is_some_and(|s| s.is_number()),
+		scalar_of(core.types, e.tag.target).is_some_and(|s| s.is_number()),
 		"enum `Tag` should be an integer scalar"
 	);
 	e.values
 		.iter()
 		.map(|(_, n)| {
-			let lit = ctx
+			let lit = core
 				.elab
 				.build(e.tag.target, &Expr::Const(Value::Signed(*n)))?;
-			(ctx.lower)(&lit, false)
+			(core.lower)(&lit, false)
 		})
 		.collect()
 }
 
-impl NativeCodegen<Rust> for Enum {
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let e = view_of(ctx.native)?;
-		let lits = literals(ctx, &e)?;
+impl Enum {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let e = view_of(ctx.core.native)?;
+		let lits = literals(&ctx.core, &e)?;
 		let tag = e.tag.target;
-		let names = ctx.names;
-		let unknown = ctx.variant(e.unknown.as_str());
-		let v = |v: &Ident| ctx.variant(v.as_str());
-		let (pinput, poutput, presult) = pds2_core::specializer::pds_io();
-		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+		let names = ctx.core.names;
+		let unknown = ctx.core.variant(e.unknown.as_str());
+		let v = |v: &Ident| ctx.core.variant(v.as_str());
 		let tag_ty = names.ty(tag);
-		let zero = (ctx.lower)(&ctx.elab.build(tag, &Expr::Const(Value::Signed(0)))?, false)?;
+		let zero = (ctx.core.lower)(&ctx.core.elab.build(tag, &Expr::Const(Value::Signed(0)))?, false)?;
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			#[derive(Debug, Clone, PartialEq)]
 			pub enum $(ctx.nominal()) {
@@ -262,19 +261,42 @@ impl NativeCodegen<Rust> for Enum {
 					n => Ty::$(&unknown)(n),
 				}
 			}
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let e = view_of(ctx.core.native)?;
+		let tag = e.tag.target;
+		let names = ctx.core.names;
+		let (pinput, poutput, presult) = ctx.io();
+		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+		Ok(quote! {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(names.serialize(tag))(&number(_0), output)
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				Ok(from_number($(ctx.deserialize_call(e.tag))?))
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$(names.size_of(tag))(&number(_0))
 			}
 		})
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enum {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl<R: RustRepr> StructCodegen<Rust, R> for Enum {
+	fn nominal(&self) -> bool {
+		true
+	}
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
 	}
 	fn construct(
 		&self,
@@ -311,26 +333,30 @@ impl NativeCodegen<Rust> for Enum {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Enum {
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let e = view_of(ctx.native)?;
-		let lits = literals(ctx, &e)?;
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Enum {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Enum {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let e = view_of(ctx.core.native)?;
+		let lits = literals(&ctx.core, &e)?;
 		let tag = e.tag.target;
-		let names = ctx.names;
+		let names = ctx.core.names;
 		let tag_ty = names.ty(tag);
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty =
-				$(for (v, _) in &e.values => | $(quoted(ctx.variant(v.as_str())))$['\r'])
+				$(for (v, _) in &e.values => | $(quoted(ctx.core.variant(v.as_str())))$['\r'])
 				| $(&tag_ty);
 
 			export function number(_0: Ty): $(&tag_ty) {
 				switch (_0) {
 					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
-						case $(quoted(ctx.variant(v.as_str()))):
+						case $(quoted(ctx.core.variant(v.as_str()))):
 							return $lit;
 					)
 					default:
@@ -342,25 +368,39 @@ impl NativeCodegen<JavaScript> for Enum {
 				switch (n) {
 					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
 						case $lit:
-							return $(quoted(ctx.variant(v.as_str())));
+							return $(quoted(ctx.core.variant(v.as_str())));
 					)
 					default:
 						return n;
 				}
 			}
-
-			export function serialize(_0: Ty, output: $poutput): void {
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let e = view_of(ctx.core.native)?;
+		let tag = e.tag.target;
+		let names = ctx.core.names;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(names.serialize(tag))(number(_0), output);
 			}
 
-			export function deserialize(input: $pinput): Ty {
+			export function $(ctx.func("deserialize"))(input: $pinput): Ty {
 				return from_number($(ctx.deserialize_call(e.tag)));
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $(names.size_of(tag))(number(_0));
 			}
 		})
+	}
+}
+
+impl StructCodegen<JavaScript, TsDefault> for Enum {
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
 	}
 	fn construct(
 		&self,

@@ -31,14 +31,20 @@ export function from_number(n: pds$varint.Ty): Ty {
 	}
 }
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$varint.serialize(number(_0), output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$varint.serialize_bytes(number(_0), output);
 }
 
-export function deserialize(input: Input): Ty {
-	return from_number(pds$varint.deserialize(input));
+export function deserialize_bytes(input: Input): Ty {
+	return from_number(pds$varint.deserialize_bytes(input));
 }
 
-export function size_of(_0: Ty): number {
-	return pds$varint.size_of(number(_0));
+export function size_of_bytes(_0: Ty): number {
+	return pds$varint.size_of_bytes(number(_0));
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

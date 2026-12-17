@@ -11,6 +11,8 @@ import * as pds$EndianArrays from "./EndianArrays.ts";
 import * as pds$FixedArm from "./FixedArm.ts";
 import * as pds$FixedArrays from "./FixedArrays.ts";
 import * as pds$Flags from "./Flags.ts";
+import type * as pds$Handle from "./Handle.ts";
+import * as pds$Handled from "./Handled.ts";
 import * as pds$Holders from "./Holders.ts";
 import * as pds$LeScalars from "./LeScalars.ts";
 import * as pds$Loop from "./Loop.ts";
@@ -19,6 +21,7 @@ import * as pds$Packed from "./Packed.ts";
 import * as pds$PartialMatch from "./PartialMatch.ts";
 import * as pds$PatternFrame from "./PatternFrame.ts";
 import * as pds$Scaled from "./Scaled.ts";
+import * as pds$Switched from "./Switched.ts";
 import * as pds$Tagged from "./Tagged.ts";
 import type * as pds$TopBits_Value from "./TopBits_Value.ts";
 import * as pds$TopBits_Value_topBitSetTerminatedArray from "./TopBits_Value_topBitSetTerminatedArray.ts";
@@ -1236,4 +1239,38 @@ Deno.test("fixed_arrays", () => {
 			if (input.remaining() !== 0) throw new Error("input is left over");
 		}, "short: bytes::deserialized");
 	}
+});
+
+Deno.test("switched", () => {
+	{
+		const value: pds$Switched.Ty = { state: true };
+		const output = new Output();
+		pds$Switched.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x09]), "encodes: bytes::serialized");
+		assertEquals(pds$Switched.size_of(value), 2, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([1, 9]), new Uint8Array([1, 9]), "encodes");
+	{
+		const input = new Input(new Uint8Array([0x00, 0x00]));
+		assertEquals(pds$Switched.deserialize(input), { state: false }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ state: false }, { state: false }, "decodes");
+});
+
+Deno.test("handled", () => {
+	{
+		const value: pds$Handled.Ty = { handle: (258 as pds$Handle.Ty), n: 1, more: [(3 as pds$Handle.Ty)] };
+		const output = new Output();
+		pds$Handled.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x02, 0x01, 0x00, 0x03]), "encodes: bytes::serialized");
+		assertEquals(pds$Handled.size_of(value), 5, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([1, 2, 1, 0, 3]), new Uint8Array([1, 2, 1, 0, 3]), "encodes");
+	{
+		const input = new Input(new Uint8Array([0x01, 0x02, 0x00]));
+		assertEquals(pds$Handled.deserialize(input), { handle: (258 as pds$Handle.Ty), n: 0, more: [] }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ handle: (258 as pds$Handle.Ty), n: 0, more: [] }, { handle: (258 as pds$Handle.Ty), n: 0, more: [] }, "decodes");
 });

@@ -8,8 +8,9 @@ use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::reflect::use_of;
 use pds2_core::specializer::{
-	AstHir, Embed, LowerCx, Names, NativeCodegen, NativeCodegenCtx, NativeLayout, SlotVisitor,
-	VALUE, specialization_use, visit_specialization,
+	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, Names, StructCodegen, TsCx, NativeLayout,
+	SlotVisitor, VALUE, specialization_use, visit_specialization, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx,
+	TsDefault, TsWireCodec,
 };
 use pds2_specializer_bytes as bytes;
 
@@ -87,29 +88,34 @@ macro_rules! transparent {
 transparent!(Bits);
 transparent!(Octets);
 
-fn module(
-	ctx: &NativeCodegenCtx<Rust>,
+fn declaration(ctx: &RustCx) -> Result<rust::Tokens> {
+	ensure!(!ctx.view, "crossings between bits and bytes have no views");
+	let value = ctx.core.specialization(VALUE)?;
+	Ok(quote! {
+		$((ctx.code.args_struct)())
+
+		pub type Ty = $(ctx.core.names.ty(value));
+	})
+}
+
+fn codec_functions(
+	ctx: &RustCodecCx,
 	serialize: rust::Tokens,
 	deserialize: rust::Tokens,
 	size: rust::Tokens,
 ) -> Result<rust::Tokens> {
 	ensure!(!ctx.view, "crossings between bits and bytes have no views");
-	let value = ctx.specialization(VALUE)?;
 	let (pinput, poutput, presult) = ctx.io();
 	Ok(quote! {
-		$((ctx.args_struct)())
-
-		pub type Ty = $(ctx.names.ty(value));
-
-		pub fn serialize(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
+		pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
 			$serialize
 		}
 
-		pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $(&presult)<Ty> {
+		pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $(&presult)<Ty> {
 			$deserialize
 		}
 
-		pub fn size_of(_0: &Ty) -> usize {
+		pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 			$size
 		}
 	})
@@ -122,7 +128,7 @@ fn inline<L: genco::lang::Lang>(
 	Some(names.ty(specialization_use(native, VALUE)?.target))
 }
 
-impl NativeCodegen<Rust> for Bits {
+impl<R: RustRepr> StructCodegen<Rust, R> for Bits {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -140,14 +146,31 @@ impl NativeCodegen<Rust> for Bits {
 	) -> Result<rust::Tokens> {
 		(cx.lower)(wrapped(c)?)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let value_use = ctx.specialization_use(VALUE)?;
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Bits {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Bits {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		ctx.core.specialization_use(VALUE)?;
+		octets_arg(ctx.core.native)?;
+		declaration(ctx)
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let value_use = ctx.core.specialization_use(VALUE)?;
 		let value = value_use.target;
-		let ser = quote!(|v, o| $(ctx.names.serialize(value))(v, o));
+		let ser = quote!(|v, o| $(ctx.core.names.serialize(value))(v, o));
 		let de = quote!(|i| $(ctx.deserialize_from(value_use, quote!(i))));
-		let inner_size = quote!($(ctx.names.size_of(value))(_0));
-		match octets_arg(ctx.native)? {
-			None => module(
+		let inner_size = quote!($(ctx.core.names.size_of(value))(_0));
+		match octets_arg(ctx.core.native)? {
+			None => codec_functions(
 				ctx,
 				quote!($(cross("bits_serialize"))(_0, output, $ser)),
 				quote!($(cross("bits_deserialize"))(input, $de)),
@@ -158,10 +181,10 @@ impl NativeCodegen<Rust> for Bits {
 					&& let Some(plan) = packed::plan_rust(ctx, n, value)
 				{
 					let (s, d, sz) = packed::gen_rust(ctx, &plan)?;
-					return module(ctx, s, d, sz);
+					return codec_functions(ctx, s, d, sz);
 				}
 				let n = &n.to_string();
-				module(
+				codec_functions(
 					ctx,
 					quote!($(cross("bits_serialize_to"))(_0, output, $n, $ser)),
 					quote!($(cross("bits_deserialize_to"))(input, $n, $de)),
@@ -172,7 +195,7 @@ impl NativeCodegen<Rust> for Bits {
 	}
 }
 
-impl NativeCodegen<Rust> for Octets {
+impl<R: RustRepr> StructCodegen<Rust, R> for Octets {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -190,47 +213,67 @@ impl NativeCodegen<Rust> for Octets {
 	) -> Result<rust::Tokens> {
 		(cx.lower)(wrapped(c)?)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let value_use = ctx.specialization_use(VALUE)?;
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Octets {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Octets {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		ctx.core.specialization_use(VALUE)?;
+		declaration(ctx)
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let value_use = ctx.core.specialization_use(VALUE)?;
 		let value = value_use.target;
-		module(
+		codec_functions(
 			ctx,
-			quote!($(cross("octets_serialize"))(_0, output, |v, o| $(ctx.names.serialize(value))(v, o))),
+			quote!($(cross("octets_serialize"))(_0, output, |v, o| $(ctx.core.names.serialize(value))(v, o))),
 			quote!($(cross("octets_deserialize"))(input, |i| $(ctx.deserialize_from(value_use, quote!(i))))),
-			quote!($(ctx.names.size_of(value))(_0) * 8),
+			quote!($(ctx.core.names.size_of(value))(_0) * 8),
 		)
 	}
 }
 
-fn ts_module(
-	ctx: &NativeCodegenCtx<JavaScript>,
+fn ts_declaration(ctx: &TsCx) -> Result<js::Tokens> {
+	let value = ctx.core.specialization(VALUE)?;
+	Ok(quote! {
+		$((ctx.code.args_struct)())
+
+		export type Ty = $(ctx.core.names.ty(value));
+	})
+}
+
+fn ts_codec_functions(
+	ctx: &TsCodecCx,
 	serialize: js::Tokens,
 	deserialize: js::Tokens,
 	size: js::Tokens,
 ) -> Result<js::Tokens> {
-	let value = ctx.specialization(VALUE)?;
-	let pinput = &ctx.runtime_type("Input");
-	let poutput = &ctx.runtime_type("Output");
+	let pinput = &ctx.input();
+	let poutput = &ctx.output();
 	Ok(quote! {
-		$((ctx.args_struct)())
-
-		export type Ty = $(ctx.names.ty(value));
-
-		export function serialize(_0: Ty, output: $poutput): void {
+		export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 			$serialize
 		}
 
-		export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+		export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 			$deserialize
 		}
 
-		export function size_of(_0: Ty): number {
+		export function $(ctx.func("size_of"))(_0: Ty): number {
 			return $size;
 		}
 	})
 }
 
-impl NativeCodegen<JavaScript> for Bits {
+impl StructCodegen<JavaScript, TsDefault> for Bits {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -248,15 +291,32 @@ impl NativeCodegen<JavaScript> for Bits {
 	) -> Result<js::Tokens> {
 		(cx.lower)(wrapped(c)?)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let value_use = ctx.specialization_use(VALUE)?;
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Bits {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Bits {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		ctx.core.specialization_use(VALUE)?;
+		octets_arg(ctx.core.native)?;
+		ts_declaration(ctx)
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let value_use = ctx.core.specialization_use(VALUE)?;
 		let value = value_use.target;
-		let bits_mod = &ctx.runtime("bits");
-		let ser = quote!((v, o) => $(ctx.names.serialize(value))(v, o));
+		let bits_mod = &ctx.core.runtime("bits");
+		let ser = quote!((v, o) => $(ctx.core.names.serialize(value))(v, o));
 		let de = quote!((i) => $(ctx.deserialize_from(value_use, quote!(i))));
-		let inner_size = quote!($(ctx.names.size_of(value))(_0));
-		match octets_arg(ctx.native)? {
-			None => ts_module(
+		let inner_size = quote!($(ctx.core.names.size_of(value))(_0));
+		match octets_arg(ctx.core.native)? {
+			None => ts_codec_functions(
 				ctx,
 				quote!($bits_mod.cross.bits_serialize(_0, output, $ser);),
 				quote!(return $bits_mod.cross.bits_deserialize(input, $de);),
@@ -267,10 +327,10 @@ impl NativeCodegen<JavaScript> for Bits {
 					&& let Some(plan) = packed::plan_ts(ctx, n, value)
 				{
 					let (s, d, sz) = packed::gen_ts(ctx, &plan)?;
-					return ts_module(ctx, s, d, sz);
+					return ts_codec_functions(ctx, s, d, sz);
 				}
 				let n = &n.to_string();
-				ts_module(
+				ts_codec_functions(
 					ctx,
 					quote!($bits_mod.cross.bits_serialize_to(_0, output, $n, $ser);),
 					quote!(return $bits_mod.cross.bits_deserialize_to(input, $n, $de);),
@@ -281,7 +341,7 @@ impl NativeCodegen<JavaScript> for Bits {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Octets {
+impl StructCodegen<JavaScript, TsDefault> for Octets {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -299,15 +359,31 @@ impl NativeCodegen<JavaScript> for Octets {
 	) -> Result<js::Tokens> {
 		(cx.lower)(wrapped(c)?)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let value_use = ctx.specialization_use(VALUE)?;
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Octets {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Octets {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		ctx.core.specialization_use(VALUE)?;
+		ts_declaration(ctx)
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let value_use = ctx.core.specialization_use(VALUE)?;
 		let value = value_use.target;
-		let bits_mod = &ctx.runtime("bits");
-		ts_module(
+		let bits_mod = &ctx.core.runtime("bits");
+		ts_codec_functions(
 			ctx,
-			quote!($bits_mod.cross.octets_serialize(_0, output, (v, o) => $(ctx.names.serialize(value))(v, o));),
+			quote!($bits_mod.cross.octets_serialize(_0, output, (v, o) => $(ctx.core.names.serialize(value))(v, o));),
 			quote!(return $bits_mod.cross.octets_deserialize(input, (i) => $(ctx.deserialize_from(value_use, quote!(i))));),
-			quote!($(ctx.names.size_of(value))(_0) * 8),
+			quote!($(ctx.core.names.size_of(value))(_0) * 8),
 		)
 	}
 }
@@ -362,7 +438,7 @@ impl bytes::Encoder for Bits {
 
 impl wire::Encoder for Octets {
 	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Output) -> Result<()> {
-		let bytes_cx = bytes::Encoding::new(cx.elab);
+		let bytes_cx = <bytes::Encoding>::new(cx.elab);
 		let mut octets = Vec::new();
 		bytes_cx.encode_use(
 			use_of(v.native, VALUE)?,
@@ -377,7 +453,7 @@ impl wire::Encoder for Octets {
 	}
 
 	fn decode(&self, cx: &Encoding, t: &Target, input: &Input) -> Result<Construction> {
-		let bytes_cx = bytes::Encoding::new(cx.elab);
+		let bytes_cx = <bytes::Encoding>::new(cx.elab);
 		let start = input.offset();
 		let whole = input.remaining() / 8;
 		let realigned = (0..whole)

@@ -23,24 +23,24 @@ export type Ty = {
 	wrapped: pds$u8_Wrapped.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$Nested_field.serialize(_0.field, output);
-	pds$Nested_elements_Value_array_sized_2.serialize(_0.elements, output);
-	pds$Nested_arm.serialize(_0.arm, output);
-	pds$Nested_deep.serialize(_0.deep, output);
-	pds$Forward.serialize(_0.forwarded, output);
-	pds$Choice_array_sized_2.serialize(_0.choices, output);
-	pds$u8_Wrapped.serialize(_0.wrapped, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$Nested_field.serialize_bytes(_0.field, output);
+	pds$Nested_elements_Value_array_sized_2.serialize_bytes(_0.elements, output);
+	pds$Nested_arm.serialize_bytes(_0.arm, output);
+	pds$Nested_deep.serialize_bytes(_0.deep, output);
+	pds$Forward.serialize_bytes(_0.forwarded, output);
+	pds$Choice_array_sized_2.serialize_bytes(_0.choices, output);
+	pds$u8_Wrapped.serialize_bytes(_0.wrapped, output);
 }
 
-export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
-	const f_field = pds$Nested_field.deserialize(input, a_k);
-	const f_elements = pds$Nested_elements_Value_array_sized_2.deserialize(input, a_k);
-	const f_arm = pds$Nested_arm.deserialize(input, a_k);
-	const f_deep = pds$Nested_deep.deserialize(input, a_k);
-	const f_forwarded = pds$Forward.deserialize(input, a_k);
-	const f_choices = pds$Choice_array_sized_2.deserialize(input, a_k);
-	const f_wrapped = pds$u8_Wrapped.deserialize(input, a_k);
+export function deserialize_bytes(input: Input, a_k: pds$u8.Ty): Ty {
+	const f_field = pds$Nested_field.deserialize_bytes(input, a_k);
+	const f_elements = pds$Nested_elements_Value_array_sized_2.deserialize_bytes(input, a_k);
+	const f_arm = pds$Nested_arm.deserialize_bytes(input, a_k);
+	const f_deep = pds$Nested_deep.deserialize_bytes(input, a_k);
+	const f_forwarded = pds$Forward.deserialize_bytes(input, a_k);
+	const f_choices = pds$Choice_array_sized_2.deserialize_bytes(input, a_k);
+	const f_wrapped = pds$u8_Wrapped.deserialize_bytes(input, a_k);
 	return {
 		field: f_field,
 		elements: f_elements,
@@ -52,11 +52,18 @@ export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
 	};
 }
 
-export function size_of(_0: Ty): number {
-	return pds$Nested_field.size_of(_0.field) +
-		pds$Nested_elements_Value_array_sized_2.size_of(_0.elements) +
-		pds$Nested_arm.size_of(_0.arm) + pds$Nested_deep.size_of(_0.deep) +
-		pds$Forward.size_of(_0.forwarded) +
-		pds$Choice_array_sized_2.size_of(_0.choices) +
-		pds$u8_Wrapped.size_of(_0.wrapped);
+export function size_of_bytes(_0: Ty): number {
+	return pds$Nested_field.size_of_bytes(_0.field) +
+		pds$Nested_elements_Value_array_sized_2.size_of_bytes(_0.elements) +
+		pds$Nested_arm.size_of_bytes(_0.arm) +
+		pds$Nested_deep.size_of_bytes(_0.deep) +
+		pds$Forward.size_of_bytes(_0.forwarded) +
+		pds$Choice_array_sized_2.size_of_bytes(_0.choices) +
+		pds$u8_Wrapped.size_of_bytes(_0.wrapped);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

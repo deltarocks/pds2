@@ -12,32 +12,6 @@ pub enum PackedHeaderBodyReqTarget {
 	Cap(super::U16be),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::Service(__v) => super::u8::serialize(__v, output),
-		Ty::Cap(__v) => super::u16be::serialize(__v, output),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	input.expect(1)?;
-	let __tag = args.f_target;
-	if *__tag == 0_u8 {
-		return Ok(Ty::Service(super::u8::deserialize(input)?));
-	}
-	if *__tag == 1_u8 {
-		return Ok(Ty::Cap(super::u16be::deserialize(input)?));
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::Service(__v) => super::u8::size_of(__v),
-		Ty::Cap(__v) => super::u16be::size_of(__v),
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::Service(_) => "service",
@@ -61,5 +35,36 @@ pub fn virtual_tag(_0: &Ty) -> super::PackedFlagsValueReqTarget {
 		Ty::Cap(_) => 1_u8,
 	}
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::Service(__v) => super::u8::serialize_bytes(__v, output),
+		Ty::Cap(__v) => super::u16be::serialize_bytes(__v, output),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	input.expect(1)?;
+	let __tag = args.f_target;
+	if *__tag == 0_u8 {
+		return Ok(Ty::Service(super::u8::deserialize_bytes(input)?));
+	}
+	if *__tag == 1_u8 {
+		return Ok(Ty::Cap(super::u16be::deserialize_bytes(input)?));
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::Service(__v) => super::u8::size_of_bytes(__v),
+		Ty::Cap(__v) => super::u16be::size_of_bytes(__v),
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PackedHeaderBodyReqTarget;

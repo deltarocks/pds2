@@ -11,47 +11,6 @@ export type Ty =
 	| { kind: "b"; value: pds$PatternMeta_resp.Ty }
 	| { kind: "c" };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(virtual_tag(_0), output);
-	switch (_0.kind) {
-		case "a":
-			pds$PatternMeta_req.serialize(_0.value, output);
-			return;
-		case "b":
-			pds$PatternMeta_resp.serialize(_0.value, output);
-			return;
-		case "c":
-			return;
-	}
-}
-
-export function deserialize(input: Input): Ty {
-	const __tag = pds$u8.deserialize(input);
-	if (__tag === 0) {
-		return { kind: "a", value: pds$PatternMeta_req.deserialize(input) };
-	}
-	if (__tag === 1) {
-		return { kind: "b", value: pds$PatternMeta_resp.deserialize(input) };
-	}
-	if (__tag === 2) {
-		return { kind: "c" };
-	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
-}
-
-export function size_of(_0: Ty): number {
-	switch (_0.kind) {
-		case "a":
-			return pds$u8.size_of(virtual_tag(_0)) +
-				pds$PatternMeta_req.size_of(_0.value);
-		case "b":
-			return pds$u8.size_of(virtual_tag(_0)) +
-				pds$PatternMeta_resp.size_of(_0.value);
-		case "c":
-			return pds$u8.size_of(virtual_tag(_0));
-	}
-}
-
 export function virtual_tag(_0: Ty): pds$u8.Ty {
 	switch (_0.kind) {
 		case "a":
@@ -62,3 +21,50 @@ export function virtual_tag(_0: Ty): pds$u8.Ty {
 			return 2;
 	}
 }
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(virtual_tag(_0), output);
+	switch (_0.kind) {
+		case "a":
+			pds$PatternMeta_req.serialize_bytes(_0.value, output);
+			return;
+		case "b":
+			pds$PatternMeta_resp.serialize_bytes(_0.value, output);
+			return;
+		case "c":
+			return;
+	}
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	const __tag = pds$u8.deserialize_bytes(input);
+	if (__tag === 0) {
+		return { kind: "a", value: pds$PatternMeta_req.deserialize_bytes(input) };
+	}
+	if (__tag === 1) {
+		return { kind: "b", value: pds$PatternMeta_resp.deserialize_bytes(input) };
+	}
+	if (__tag === 2) {
+		return { kind: "c" };
+	}
+	throw new PdsError("InvalidValue", "no union arm matches the tag");
+}
+
+export function size_of_bytes(_0: Ty): number {
+	switch (_0.kind) {
+		case "a":
+			return pds$u8.size_of_bytes(virtual_tag(_0)) +
+				pds$PatternMeta_req.size_of_bytes(_0.value);
+		case "b":
+			return pds$u8.size_of_bytes(virtual_tag(_0)) +
+				pds$PatternMeta_resp.size_of_bytes(_0.value);
+		case "c":
+			return pds$u8.size_of_bytes(virtual_tag(_0));
+	}
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

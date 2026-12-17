@@ -8,49 +8,54 @@ pub enum HoldersIds {
 	Ids(Vec<super::Varint>),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::Named(v) => {
-			super::varint::serialize(&0, output)?;
-			super::pstring_u8::serialize(v, output)
+			super::varint::serialize_bytes(&0, output)?;
+			super::pstring_u8::serialize_bytes(v, output)
 		}
 		Ty::Ids(ids) => {
-			super::varint::serialize(
+			super::varint::serialize_bytes(
 				&(ids.len() + 1).try_into().map_err(|_| Error::InvalidValue)?,
 				output,
 			)?;
 			for id in ids.iter() {
-				super::varint::serialize(id, output)?;
+				super::varint::serialize_bytes(id, output)?;
 			}
 			Ok(())
 		}
 	}
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let n: usize = super::varint::deserialize(input)?.try_into().map_err(|_| Error::InvalidValue)?;
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	let n: usize = super::varint::deserialize_bytes(input)?.try_into().map_err(|_| Error::InvalidValue)?;
 	Ok(if n == 0 {
-		Ty::Named(super::pstring_u8::deserialize(input)?)
+		Ty::Named(super::pstring_u8::deserialize_bytes(input)?)
 	} else {
 		let mut ids = Vec::with_capacity((n - 1).min(input.remaining()));
 		for _ in 0..n - 1 {
-			ids.push(super::varint::deserialize(input)?);
+			ids.push(super::varint::deserialize_bytes(input)?);
 		}
 		Ty::Ids(ids)
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	match _0 {
-		Ty::Named(v) => 1 + super::pstring_u8::size_of(v),
+		Ty::Named(v) => 1 + super::pstring_u8::size_of_bytes(v),
 		Ty::Ids(ids) => {
-			let mut n = super::varint::size_of(&(ids.len() + 1).try_into().unwrap_or_default());
+			let mut n = super::varint::size_of_bytes(&(ids.len() + 1).try_into().unwrap_or_default());
 			for id in ids.iter() {
-				n += super::varint::size_of(id);
+				n += super::varint::size_of_bytes(id);
 			}
 			n
 		}
 	}
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = HoldersIds;

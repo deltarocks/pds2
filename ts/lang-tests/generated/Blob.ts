@@ -16,26 +16,32 @@ export type Ty = {
 	rest: pds$bytes.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$buffer_inline_u8.serialize(_0.raw, output);
-	pds$u8.serialize(_0.n, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$buffer_inline_u8.serialize_bytes(_0.raw, output);
+	pds$u8.serialize_bytes(_0.n, output);
 	pds$buffer$sized.check_count(_0.fixed, _0.n);
-	pds$buffer$sized.serialize(_0.fixed, output);
-	pds$pstring_u16be.serialize(_0.name, output);
-	pds$bytes.serialize(_0.rest, output);
+	pds$buffer$sized.serialize_bytes(_0.fixed, output);
+	pds$pstring_u16be.serialize_bytes(_0.name, output);
+	pds$bytes.serialize_bytes(_0.rest, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_raw = pds$buffer_inline_u8.deserialize(input);
-	const f_n = pds$u8.deserialize(input);
-	const f_fixed = pds$buffer$sized.deserialize(input, f_n);
-	const f_name = pds$pstring_u16be.deserialize(input);
-	const f_rest = pds$bytes.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_raw = pds$buffer_inline_u8.deserialize_bytes(input);
+	const f_n = pds$u8.deserialize_bytes(input);
+	const f_fixed = pds$buffer$sized.deserialize_bytes(input, f_n);
+	const f_name = pds$pstring_u16be.deserialize_bytes(input);
+	const f_rest = pds$bytes.deserialize_bytes(input);
 	return { raw: f_raw, n: f_n, fixed: f_fixed, name: f_name, rest: f_rest };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$buffer_inline_u8.size_of(_0.raw) + pds$u8.size_of(_0.n) +
-		pds$buffer$sized.size_of(_0.fixed) + pds$pstring_u16be.size_of(_0.name) +
-		pds$bytes.size_of(_0.rest);
+export function size_of_bytes(_0: Ty): number {
+	return pds$buffer_inline_u8.size_of_bytes(_0.raw) +
+		pds$u8.size_of_bytes(_0.n) + pds$buffer$sized.size_of_bytes(_0.fixed) +
+		pds$pstring_u16be.size_of_bytes(_0.name) + pds$bytes.size_of_bytes(_0.rest);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

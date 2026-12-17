@@ -5,27 +5,27 @@ use std::collections::BTreeMap;
 
 pub type Ty = BTreeMap<String, super::U16be>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::varint::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::varint::serialize_bytes(
 		&_0.len().try_into().map_err(|_| Error::InvalidValue)?,
 		output,
 	)?;
 	for (k, v) in _0.iter() {
-		super::pstring_u8::serialize(k, output)?;
-		super::u16be::serialize(v, output)?;
+		super::pstring_u8::serialize_bytes(k, output)?;
+		super::u16be::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let count: usize = super::varint::deserialize(input)?
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	let count: usize = super::varint::deserialize_bytes(input)?
 		.try_into()
 		.map_err(|_| Error::InvalidValue)?;
 	input.expect(count.saturating_mul(3))?;
 	let mut out = BTreeMap::new();
 	for _ in 0..count {
-		let k = super::pstring_u8::deserialize(input)?;
-		let v = super::u16be::deserialize(input)?;
+		let k = super::pstring_u8::deserialize_bytes(input)?;
+		let v = super::u16be::deserialize_bytes(input)?;
 		if out.insert(k, v).is_some() {
 			return Err(Error::InvalidValue);
 		}
@@ -33,11 +33,16 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(out)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	let mut n = super::varint::size_of(&_0.len().try_into().unwrap_or_default());
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	let mut n = super::varint::size_of_bytes(&_0.len().try_into().unwrap_or_default());
 	for (k, v) in _0.iter() {
-		n += super::pstring_u8::size_of(k);
-		n += super::u16be::size_of(v);
+		n += super::pstring_u8::size_of_bytes(k);
+		n += super::u16be::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

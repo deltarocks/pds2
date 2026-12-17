@@ -9,40 +9,6 @@ pub enum PatternMeta {
 	C,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&virtual_tag(_0), output)?;
-	match _0 {
-		Ty::A(__v) => super::pattern_meta_req::serialize(__v, output),
-		Ty::B(__v) => super::pattern_meta_resp::serialize(__v, output),
-		Ty::C => Ok(()),
-	}
-}
-
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	input.expect(1)?;
-	let __tagv = super::u8::deserialize(input)?;
-	let __tag = &__tagv;
-	if *__tag == 0_u8 {
-		return Ok(Ty::A(super::pattern_meta_req::deserialize(input)?));
-	}
-	if *__tag == 1_u8 {
-		return Ok(Ty::B(super::pattern_meta_resp::deserialize(input)?));
-	}
-	if *__tag == 2_u8 {
-		return Ok(Ty::C);
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&virtual_tag(_0))
-		+ match _0 {
-			Ty::A(__v) => super::pattern_meta_req::size_of(__v),
-			Ty::B(__v) => super::pattern_meta_resp::size_of(__v),
-			Ty::C => 0,
-		}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::A(_) => "A",
@@ -58,5 +24,44 @@ pub fn virtual_tag(_0: &Ty) -> super::U8 {
 		Ty::C => 2_u8,
 	}
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&virtual_tag(_0), output)?;
+	match _0 {
+		Ty::A(__v) => super::pattern_meta_req::serialize_bytes(__v, output),
+		Ty::B(__v) => super::pattern_meta_resp::serialize_bytes(__v, output),
+		Ty::C => Ok(()),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	input.expect(1)?;
+	let __tagv = super::u8::deserialize_bytes(input)?;
+	let __tag = &__tagv;
+	if *__tag == 0_u8 {
+		return Ok(Ty::A(super::pattern_meta_req::deserialize_bytes(input)?));
+	}
+	if *__tag == 1_u8 {
+		return Ok(Ty::B(super::pattern_meta_resp::deserialize_bytes(input)?));
+	}
+	if *__tag == 2_u8 {
+		return Ok(Ty::C);
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&virtual_tag(_0))
+		+ match _0 {
+			Ty::A(__v) => super::pattern_meta_req::size_of_bytes(__v),
+			Ty::B(__v) => super::pattern_meta_resp::size_of_bytes(__v),
+			Ty::C => 0,
+		}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternMeta;

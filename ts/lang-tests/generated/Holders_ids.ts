@@ -9,25 +9,25 @@ export type Ty =
 	| { kind: "named"; value: string }
 	| { kind: "ids"; value: Int32Array };
 
-export function serialize(_0: Ty, output: Output): void {
+export function serialize_bytes(_0: Ty, output: Output): void {
 	switch (_0.kind) {
 		case "named":
-			pds$varint.serialize(0, output);
-			pds$pstring_u8.serialize(_0.value, output);
+			pds$varint.serialize_bytes(0, output);
+			pds$pstring_u8.serialize_bytes(_0.value, output);
 			return;
 		case "ids":
-			pds$varint.serialize(_0.value.length + 1, output);
+			pds$varint.serialize_bytes(_0.value.length + 1, output);
 			for (const id of _0.value) {
-				pds$varint.serialize(id, output);
+				pds$varint.serialize_bytes(id, output);
 			}
 			return;
 	}
 }
 
-export function deserialize(input: Input): Ty {
-	const n = pds$varint.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const n = pds$varint.deserialize_bytes(input);
 	if (n === 0) {
-		return { kind: "named", value: pds$pstring_u8.deserialize(input) };
+		return { kind: "named", value: pds$pstring_u8.deserialize_bytes(input) };
 	}
 	const count = n - 1;
 	if (count < 0 || count > input.remaining()) {
@@ -35,21 +35,27 @@ export function deserialize(input: Input): Ty {
 	}
 	const ids = new Int32Array(count);
 	for (let i = 0; i < count; i++) {
-		ids[i] = pds$varint.deserialize(input);
+		ids[i] = pds$varint.deserialize_bytes(input);
 	}
 	return { kind: "ids", value: ids };
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	switch (_0.kind) {
 		case "named":
-			return 1 + pds$pstring_u8.size_of(_0.value);
+			return 1 + pds$pstring_u8.size_of_bytes(_0.value);
 		case "ids": {
-			let n = pds$varint.size_of(_0.value.length + 1);
+			let n = pds$varint.size_of_bytes(_0.value.length + 1);
 			for (const id of _0.value) {
-				n += pds$varint.size_of(id);
+				n += pds$varint.size_of_bytes(id);
 			}
 			return n;
 		}
 	}
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

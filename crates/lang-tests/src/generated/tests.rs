@@ -11,15 +11,15 @@ fn counted() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 3] = [0x03, 0x07, 0x08];
-		super::counted::serialize(&value, &mut output).unwrap();
+		super::counted::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
-		assert_eq!(super::counted::size_of(&value), 3, "encodes: bytes::serialized");
+		assert_eq!(super::counted::size_of_bytes(&value), 3, "encodes: bytes::serialized");
 	}
 	assert_eq!(vec![3_u8, 7_u8, 8_u8], vec![3_u8, 7_u8, 8_u8], "encodes");
 	{
 		let bytes: [u8; 3] = [0x03, 0x07, 0x08];
 		let mut input = Input::new(&bytes);
-		let value = super::counted::deserialize(&mut input).unwrap();
+		let value = super::counted::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
 		assert_eq!(value, super::Counted {
 			data: vec![7_u8, 8_u8],
@@ -36,14 +36,14 @@ fn counted() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 3] = [0x03, 0x07, 0x08];
-		super::counted::serialize(&value, &mut output).unwrap();
+		super::counted::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::counted::size_of(&value), 3, "sample: bytes::serialized");
+		assert_eq!(super::counted::size_of_bytes(&value), 3, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 3] = [0x03, 0x07, 0x08];
 		let mut input = Input::new(&bytes);
-		let value = super::counted::deserialize(&mut input).unwrap();
+		let value = super::counted::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Counted {
 			data: vec![7_u8, 8_u8],
@@ -57,13 +57,13 @@ fn counted() {
 	{
 		let bytes: [u8; 2] = [0x05, 0x07];
 		let mut input = Input::new(&bytes);
-		let accepted = super::counted::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::counted::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "short: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 1] = [0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::counted::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::counted::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "no_length: bytes::deserialized");
 	}
 }
@@ -77,14 +77,14 @@ fn widened() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 9] = [0x02, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0xff, 0xff];
-		super::widened::serialize(&value, &mut output).unwrap();
+		super::widened::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::widened::size_of(&value), 9, "sample: bytes::serialized");
+		assert_eq!(super::widened::size_of_bytes(&value), 9, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 9] = [0x02, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0xff, 0xff];
 		let mut input = Input::new(&bytes);
-		let value = super::widened::deserialize(&mut input).unwrap();
+		let value = super::widened::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Widened {
 			n: 2_u8,
@@ -109,14 +109,14 @@ fn scaled() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 17] = [0x04, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0xff, 0xff, 0x00, 0x05, 0x00, 0x06, 0x00, 0x07, 0x00, 0x08];
-		super::scaled::serialize(&value, &mut output).unwrap();
+		super::scaled::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::scaled::size_of(&value), 17, "sample: bytes::serialized");
+		assert_eq!(super::scaled::size_of_bytes(&value), 17, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 17] = [0x04, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0xff, 0xff, 0x00, 0x05, 0x00, 0x06, 0x00, 0x07, 0x00, 0x08];
 		let mut input = Input::new(&bytes);
-		let value = super::scaled::deserialize(&mut input).unwrap();
+		let value = super::scaled::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Scaled {
 			n: 4_u8,
@@ -137,7 +137,7 @@ fn words() {
 	{
 		let bytes: [u8; 6] = [0x00, 0x01, 0xff, 0x00, 0xff, 0xff];
 		let mut input = Input::new(&bytes);
-		let value = super::words::deserialize(&mut input).unwrap();
+		let value = super::words::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "inferred_decodes: bytes::deserialized");
 		assert_eq!(value, vec![1_u16, 65280_u16], "inferred_decodes: bytes::deserialized");
 	}
@@ -146,15 +146,15 @@ fn words() {
 		let value = vec![1_u16, 65280_u16];
 		let mut output = Output::new();
 		let expected: [u8; 6] = [0x00, 0x01, 0xff, 0x00, 0xff, 0xff];
-		super::words::serialize(&value, &mut output).unwrap();
+		super::words::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "inferred_encodes: bytes::serialized");
-		assert_eq!(super::words::size_of(&value), 6, "inferred_encodes: bytes::serialized");
+		assert_eq!(super::words::size_of_bytes(&value), 6, "inferred_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![0_u8, 1_u8, 255_u8, 0_u8, 255_u8, 255_u8], vec![0_u8, 1_u8, 255_u8, 0_u8, 255_u8, 255_u8], "inferred_encodes");
 	{
 		let bytes: [u8; 6] = [0x00, 0x01, 0xff, 0x00, 0xff, 0xff];
 		let mut input = Input::new(&bytes);
-		let value = super::bound_words::deserialize(&mut input).unwrap();
+		let value = super::bound_words::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "bound_decodes: bytes::deserialized");
 		assert_eq!(value, vec![1_u16, 65280_u16], "bound_decodes: bytes::deserialized");
 	}
@@ -163,9 +163,9 @@ fn words() {
 		let value = vec![1_u16, 65280_u16];
 		let mut output = Output::new();
 		let expected: [u8; 6] = [0x00, 0x01, 0xff, 0x00, 0xff, 0xff];
-		super::bound_words::serialize(&value, &mut output).unwrap();
+		super::bound_words::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "bound_encodes: bytes::serialized");
-		assert_eq!(super::bound_words::size_of(&value), 6, "bound_encodes: bytes::serialized");
+		assert_eq!(super::bound_words::size_of_bytes(&value), 6, "bound_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![0_u8, 1_u8, 255_u8, 0_u8, 255_u8, 255_u8], vec![0_u8, 1_u8, 255_u8, 0_u8, 255_u8, 255_u8], "bound_encodes");
 }
@@ -180,15 +180,15 @@ fn choices() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 5] = [0x02, 0x00, 0x09, 0x00, 0x07];
-		super::choices::serialize(&value, &mut output).unwrap();
+		super::choices::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
-		assert_eq!(super::choices::size_of(&value), 5, "encodes: bytes::serialized");
+		assert_eq!(super::choices::size_of_bytes(&value), 5, "encodes: bytes::serialized");
 	}
 	assert_eq!(vec![2_u8, 0_u8, 9_u8, 0_u8, 7_u8], vec![2_u8, 0_u8, 9_u8, 0_u8, 7_u8], "encodes");
 	{
 		let bytes: [u8; 5] = [0x02, 0x00, 0x09, 0x00, 0x07];
 		let mut input = Input::new(&bytes);
-		let value = super::choices::deserialize(&mut input).unwrap();
+		let value = super::choices::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
 		assert_eq!(value, super::Choices {
 			k: 2_u8,
@@ -208,7 +208,7 @@ fn choices() {
 	{
 		let bytes: [u8; 4] = [0x01, 0x05, 0x00, 0x07];
 		let mut input = Input::new(&bytes);
-		let value = super::choices::deserialize(&mut input).unwrap();
+		let value = super::choices::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "constant_tag: bytes::deserialized");
 		assert_eq!(value, super::Choices {
 			k: 1_u8,
@@ -224,9 +224,9 @@ fn choices() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x01, 0x05, 0x00, 0x07];
-		super::choices::serialize(&value, &mut output).unwrap();
+		super::choices::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "constant_tag: bytes::serialized");
-		assert_eq!(super::choices::size_of(&value), 4, "constant_tag: bytes::serialized");
+		assert_eq!(super::choices::size_of_bytes(&value), 4, "constant_tag: bytes::serialized");
 	}
 	assert_eq!(vec![1_u8, 5_u8, 0_u8, 7_u8], vec![1_u8, 5_u8, 0_u8, 7_u8], "constant_tag");
 }
@@ -236,7 +236,7 @@ fn arguments() {
 	{
 		let bytes: [u8; 12] = [0x01, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
 		let mut input = Input::new(&bytes);
-		let value = super::arguments::deserialize(&mut input).unwrap();
+		let value = super::arguments::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "one_decodes: bytes::deserialized");
 		assert_eq!(value, super::Arguments {
 			k: 1_u8,
@@ -337,9 +337,9 @@ fn arguments() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 12] = [0x01, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
-		super::arguments::serialize(&value, &mut output).unwrap();
+		super::arguments::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "one_encodes: bytes::serialized");
-		assert_eq!(super::arguments::size_of(&value), 12, "one_encodes: bytes::serialized");
+		assert_eq!(super::arguments::size_of_bytes(&value), 12, "one_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![
 		1_u8, 5_u8, 6_u8, 7_u8, 0_u8, 8_u8, 9_u8, 10_u8, 11_u8, 12_u8, 13_u8, 14_u8,
@@ -349,7 +349,7 @@ fn arguments() {
 	{
 		let bytes: [u8; 21] = [0x02, 0x00, 0x05, 0x00, 0x06, 0x00, 0x07, 0x00, 0x00, 0x08, 0x00, 0x09, 0x00, 0x0a, 0x00, 0x0b, 0x00, 0x0c, 0x00, 0x0d, 0x0e];
 		let mut input = Input::new(&bytes);
-		let value = super::arguments::deserialize(&mut input).unwrap();
+		let value = super::arguments::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "two_decodes: bytes::deserialized");
 		assert_eq!(value, super::Arguments {
 			k: 2_u8,
@@ -450,9 +450,9 @@ fn arguments() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 21] = [0x02, 0x00, 0x05, 0x00, 0x06, 0x00, 0x07, 0x00, 0x00, 0x08, 0x00, 0x09, 0x00, 0x0a, 0x00, 0x0b, 0x00, 0x0c, 0x00, 0x0d, 0x0e];
-		super::arguments::serialize(&value, &mut output).unwrap();
+		super::arguments::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "two_encodes: bytes::serialized");
-		assert_eq!(super::arguments::size_of(&value), 21, "two_encodes: bytes::serialized");
+		assert_eq!(super::arguments::size_of_bytes(&value), 21, "two_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![
 		2_u8, 0_u8, 5_u8, 0_u8, 6_u8, 0_u8, 7_u8, 0_u8, 0_u8, 8_u8, 0_u8, 9_u8, 0_u8, 10_u8, 0_u8,
@@ -464,7 +464,7 @@ fn arguments() {
 	{
 		let bytes: [u8; 11] = [0x01, 0x05, 0x06, 0x07, 0x03, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
 		let mut input = Input::new(&bytes);
-		let value = super::arguments::deserialize(&mut input).unwrap();
+		let value = super::arguments::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "default_arm: bytes::deserialized");
 		assert_eq!(value, super::Arguments {
 			k: 1_u8,
@@ -518,9 +518,9 @@ fn arguments() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 11] = [0x01, 0x05, 0x06, 0x07, 0x03, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
-		super::arguments::serialize(&value, &mut output).unwrap();
+		super::arguments::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "default_arm: bytes::serialized");
-		assert_eq!(super::arguments::size_of(&value), 11, "default_arm: bytes::serialized");
+		assert_eq!(super::arguments::size_of_bytes(&value), 11, "default_arm: bytes::serialized");
 	}
 	assert_eq!(vec![
 		1_u8, 5_u8, 6_u8, 7_u8, 3_u8, 9_u8, 10_u8, 11_u8, 12_u8, 13_u8, 14_u8,
@@ -530,7 +530,7 @@ fn arguments() {
 	{
 		let bytes: [u8; 12] = [0x03, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
 		let mut input = Input::new(&bytes);
-		let accepted = super::arguments::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::arguments::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "unknown_tag: bytes::deserialized");
 	}
 }
@@ -540,7 +540,7 @@ fn tree() {
 	{
 		let bytes: [u8; 4] = [0x02, 0x00, 0x01, 0x00];
 		let mut input = Input::new(&bytes);
-		let value = super::tree::deserialize_guarded(&mut input).unwrap();
+		let value = super::tree::deserialize_guarded_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
 		assert_eq!(value, super::Tree {
 			n: 2_u8,
@@ -617,9 +617,9 @@ fn tree() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x02, 0x00, 0x01, 0x00];
-		super::tree::serialize_guarded(&value, &mut output).unwrap();
+		super::tree::serialize_guarded_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
-		assert_eq!(super::tree::size_of(&value), 4, "encodes: bytes::serialized");
+		assert_eq!(super::tree::size_of_bytes(&value), 4, "encodes: bytes::serialized");
 	}
 	assert_eq!(vec![2_u8, 0_u8, 1_u8, 0_u8], vec![2_u8, 0_u8, 1_u8, 0_u8], "encodes");
 }
@@ -635,15 +635,15 @@ fn tagged() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 6] = [0x02, 0x09, 0x05, 0x01, 0x03, 0x04];
-		super::tagged::serialize(&value, &mut output).unwrap();
+		super::tagged::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
-		assert_eq!(super::tagged::size_of(&value), 6, "encodes: bytes::serialized");
+		assert_eq!(super::tagged::size_of_bytes(&value), 6, "encodes: bytes::serialized");
 	}
 	assert_eq!(vec![2_u8, 9_u8, 5_u8, 1_u8, 3_u8, 4_u8], vec![2_u8, 9_u8, 5_u8, 1_u8, 3_u8, 4_u8], "encodes");
 	{
 		let bytes: [u8; 6] = [0x02, 0x09, 0x05, 0x01, 0x03, 0x04];
 		let mut input = Input::new(&bytes);
-		let value = super::tagged::deserialize(&mut input).unwrap();
+		let value = super::tagged::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
 		assert_eq!(value, super::Tagged {
 			k: super::Kind::B(9_u8),
@@ -672,15 +672,15 @@ fn tagged() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 2] = [0x07, 0x00];
-		super::tagged::serialize(&value, &mut output).unwrap();
+		super::tagged::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "default_encodes: bytes::serialized");
-		assert_eq!(super::tagged::size_of(&value), 2, "default_encodes: bytes::serialized");
+		assert_eq!(super::tagged::size_of_bytes(&value), 2, "default_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![7_u8, 0_u8], vec![7_u8, 0_u8], "default_encodes");
 	{
 		let bytes: [u8; 2] = [0x07, 0x00];
 		let mut input = Input::new(&bytes);
-		let value = super::tagged::deserialize(&mut input).unwrap();
+		let value = super::tagged::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "default_decodes: bytes::deserialized");
 		assert_eq!(value, super::Tagged {
 			k: super::Kind::Default(7_u8),
@@ -703,7 +703,7 @@ fn tagged() {
 	{
 		let bytes: [u8; 2] = [0x01, 0x00];
 		let mut input = Input::new(&bytes);
-		let value = super::tagged::deserialize(&mut input).unwrap();
+		let value = super::tagged::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "unit_arm: bytes::deserialized");
 		assert_eq!(value, super::Tagged {
 			k: super::Kind::A,
@@ -721,15 +721,15 @@ fn tagged() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 2] = [0x01, 0x00];
-		super::tagged::serialize(&value, &mut output).unwrap();
+		super::tagged::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "unit_arm: bytes::serialized");
-		assert_eq!(super::tagged::size_of(&value), 2, "unit_arm: bytes::serialized");
+		assert_eq!(super::tagged::size_of_bytes(&value), 2, "unit_arm: bytes::serialized");
 	}
 	assert_eq!(vec![1_u8, 0_u8], vec![1_u8, 0_u8], "unit_arm");
 	{
 		let bytes: [u8; 5] = [0x02, 0x09, 0x05, 0x01, 0x06];
 		let mut input = Input::new(&bytes);
-		let value = super::tagged::deserialize(&mut input).unwrap();
+		let value = super::tagged::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "default_w: bytes::deserialized");
 		assert_eq!(value, super::Tagged {
 			k: super::Kind::B(9_u8),
@@ -747,15 +747,15 @@ fn tagged() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 5] = [0x02, 0x09, 0x05, 0x01, 0x06];
-		super::tagged::serialize(&value, &mut output).unwrap();
+		super::tagged::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "default_w: bytes::serialized");
-		assert_eq!(super::tagged::size_of(&value), 5, "default_w: bytes::serialized");
+		assert_eq!(super::tagged::size_of_bytes(&value), 5, "default_w: bytes::serialized");
 	}
 	assert_eq!(vec![2_u8, 9_u8, 5_u8, 1_u8, 6_u8], vec![2_u8, 9_u8, 5_u8, 1_u8, 6_u8], "default_w");
 	{
 		let bytes: [u8; 2] = [0x08, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::tagged::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::tagged::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "unknown_kind: bytes::deserialized");
 	}
 }
@@ -769,14 +769,14 @@ fn packed() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 2] = [0xdf, 0xa0];
-		super::packed::serialize(&value, &mut output).unwrap();
+		super::packed::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::packed::size_of(&value), 2, "sample: bytes::serialized");
+		assert_eq!(super::packed::size_of_bytes(&value), 2, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 2] = [0xdf, 0xa0];
 		let mut input = Input::new(&bytes);
-		let value = super::packed::deserialize(&mut input).unwrap();
+		let value = super::packed::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Packed {
 			x: -3_i8,
@@ -802,14 +802,14 @@ fn flags() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 1] = [0x05];
-		super::flags::serialize(&value, &mut output).unwrap();
+		super::flags::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::flags::size_of(&value), 1, "sample: bytes::serialized");
+		assert_eq!(super::flags::size_of_bytes(&value), 1, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 1] = [0x05];
 		let mut input = Input::new(&bytes);
-		let value = super::flags::deserialize(&mut input).unwrap();
+		let value = super::flags::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Flags {
 			a: true,
@@ -840,14 +840,14 @@ fn blob() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 13] = [0x02, 0x01, 0xff, 0x03, 0x61, 0x62, 0x63, 0x00, 0x03, 0x70, 0x64, 0x73, 0x21];
-		super::blob::serialize(&value, &mut output).unwrap();
+		super::blob::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::blob::size_of(&value), 13, "sample: bytes::serialized");
+		assert_eq!(super::blob::size_of_bytes(&value), 13, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 13] = [0x02, 0x01, 0xff, 0x03, 0x61, 0x62, 0x63, 0x00, 0x03, 0x70, 0x64, 0x73, 0x21];
 		let mut input = Input::new(&bytes);
-		let value = super::blob::deserialize(&mut input).unwrap();
+		let value = super::blob::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Blob {
 			raw: vec![1_u8, 255_u8],
@@ -879,7 +879,7 @@ fn blob() {
 			rest: vec![33_u8],
 		};
 		let mut output = Output::new();
-		assert!(super::blob::serialize(&value, &mut output).is_err(), "short_fixed: bytes::serialized");
+		assert!(super::blob::serialize_bytes(&value, &mut output).is_err(), "short_fixed: bytes::serialized");
 	}
 }
 
@@ -889,15 +889,15 @@ fn fixed_arm() {
 		let value = super::FixedArm::Four(vec![1_u8, 2_u8, 3_u8, 4_u8]);
 		let mut output = Output::new();
 		let expected: [u8; 5] = [0x00, 0x01, 0x02, 0x03, 0x04];
-		super::fixed_arm::serialize(&value, &mut output).unwrap();
+		super::fixed_arm::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "four: bytes::serialized");
-		assert_eq!(super::fixed_arm::size_of(&value), 5, "four: bytes::serialized");
+		assert_eq!(super::fixed_arm::size_of_bytes(&value), 5, "four: bytes::serialized");
 	}
 	assert_eq!(vec![0_u8, 1_u8, 2_u8, 3_u8, 4_u8], vec![0_u8, 1_u8, 2_u8, 3_u8, 4_u8], "four");
 	{
 		let value = super::FixedArm::Four(vec![1_u8, 2_u8, 3_u8]);
 		let mut output = Output::new();
-		assert!(super::fixed_arm::serialize(&value, &mut output).is_err(), "three: bytes::serialized");
+		assert!(super::fixed_arm::serialize_bytes(&value, &mut output).is_err(), "three: bytes::serialized");
 	}
 }
 
@@ -909,14 +909,14 @@ fn mapped() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 10] = [0x02, 0x01, 0x61, 0x00, 0x01, 0x02, 0x62, 0x63, 0x02, 0x01];
-		super::mapped::serialize(&value, &mut output).unwrap();
+		super::mapped::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::mapped::size_of(&value), 10, "sample: bytes::serialized");
+		assert_eq!(super::mapped::size_of_bytes(&value), 10, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 10] = [0x02, 0x01, 0x61, 0x00, 0x01, 0x02, 0x62, 0x63, 0x02, 0x01];
 		let mut input = Input::new(&bytes);
-		let value = super::mapped::deserialize(&mut input).unwrap();
+		let value = super::mapped::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Mapped {
 			entries: BTreeMap::from([(String::from("a"), 1_u16), (String::from("bc"), 513_u16)]),
@@ -930,7 +930,7 @@ fn mapped() {
 	{
 		let bytes: [u8; 10] = [0x02, 0x01, 0x61, 0x00, 0x01, 0x02, 0x62, 0x63, 0x02, 0x01];
 		let mut input = Input::new(&bytes);
-		let value = super::mapped::deserialize(&mut input).unwrap();
+		let value = super::mapped::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
 		assert_eq!(value, super::Mapped {
 			entries: BTreeMap::from([(String::from("a"), 1_u16), (String::from("bc"), 513_u16)]),
@@ -944,7 +944,7 @@ fn mapped() {
 	{
 		let bytes: [u8; 9] = [0x02, 0x01, 0x61, 0x00, 0x01, 0x01, 0x61, 0x00, 0x02];
 		let mut input = Input::new(&bytes);
-		let accepted = super::mapped::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::mapped::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "duplicate_keys: bytes::deserialized");
 	}
 }
@@ -960,14 +960,14 @@ fn holders() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 13] = [0x08, 0x00, 0x02, 0x01, 0x03, 0x01, 0xac, 0x02, 0x00, 0x03, 0x74, 0x61, 0x67];
-		super::holders::serialize(&value, &mut output).unwrap();
+		super::holders::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::holders::size_of(&value), 13, "sample: bytes::serialized");
+		assert_eq!(super::holders::size_of_bytes(&value), 13, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 13] = [0x08, 0x00, 0x02, 0x01, 0x03, 0x01, 0xac, 0x02, 0x00, 0x03, 0x74, 0x61, 0x67];
 		let mut input = Input::new(&bytes);
-		let value = super::holders::deserialize(&mut input).unwrap();
+		let value = super::holders::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Holders {
 			by_id: super::HoldersById::Id(7_i32),
@@ -995,14 +995,14 @@ fn r#loop() {
 		let value = vec![1_u8, 2_u8, 254_u8];
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x01, 0x02, 0xfe, 0xff];
-		super::r#loop::serialize(&value, &mut output).unwrap();
+		super::r#loop::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::r#loop::size_of(&value), 4, "sample: bytes::serialized");
+		assert_eq!(super::r#loop::size_of_bytes(&value), 4, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 4] = [0x01, 0x02, 0xfe, 0xff];
 		let mut input = Input::new(&bytes);
-		let value = super::r#loop::deserialize(&mut input).unwrap();
+		let value = super::r#loop::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, vec![1_u8, 2_u8, 254_u8], "sample: bytes::deserialized");
 	}
@@ -1024,14 +1024,14 @@ fn top_bits() {
 		];
 		let mut output = Output::new();
 		let expected: [u8; 6] = [0x81, 0x00, 0x0a, 0x05, 0x01, 0x2c];
-		super::top_bits_value_top_bit_set_terminated_array::serialize(&value, &mut output).unwrap();
+		super::top_bits_value_top_bit_set_terminated_array::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::top_bits_value_top_bit_set_terminated_array::size_of(&value), 6, "sample: bytes::serialized");
+		assert_eq!(super::top_bits_value_top_bit_set_terminated_array::size_of_bytes(&value), 6, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 6] = [0x81, 0x00, 0x0a, 0x05, 0x01, 0x2c];
 		let mut input = Input::new(&bytes);
-		let value = super::top_bits_value_top_bit_set_terminated_array::deserialize(&mut input).unwrap();
+		let value = super::top_bits_value_top_bit_set_terminated_array::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, vec![
 			super::TopBitsValue {
@@ -1085,14 +1085,14 @@ fn branch() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 23] = [0x0a, 0x02, 0x08, 0x00, 0x12, 0x04, 0x08, 0x03, 0x10, 0x04, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x28, 0x01, 0x38, 0x00];
-		super::branch::serialize(&value, &mut output).unwrap();
+		super::branch::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::branch::size_of(&value), 23, "sample: bytes::serialized");
+		assert_eq!(super::branch::size_of_bytes(&value), 23, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 23] = [0x0a, 0x02, 0x08, 0x00, 0x12, 0x04, 0x08, 0x03, 0x10, 0x04, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x28, 0x01, 0x38, 0x00];
 		let mut input = Input::new(&bytes);
-		let value = super::branch::deserialize(&mut input).unwrap();
+		let value = super::branch::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::Branch {
 			root: super::Leaf {
@@ -1153,27 +1153,27 @@ fn branch() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x0a, 0x02, 0x08, 0x01];
-		super::branch::serialize(&value, &mut output).unwrap();
+		super::branch::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "defaults_are_skipped: bytes::serialized");
-		assert_eq!(super::branch::size_of(&value), 4, "defaults_are_skipped: bytes::serialized");
+		assert_eq!(super::branch::size_of_bytes(&value), 4, "defaults_are_skipped: bytes::serialized");
 	}
 	assert_eq!(vec![10_u8, 2_u8, 8_u8, 1_u8], vec![10_u8, 2_u8, 8_u8, 1_u8], "defaults_are_skipped");
 	{
 		let bytes: [u8; 0] = [];
 		let mut input = Input::new(&bytes);
-		let accepted = super::branch::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::branch::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "empty: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 4] = [0x0a, 0x02, 0x10, 0x04];
 		let mut input = Input::new(&bytes);
-		let accepted = super::branch::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::branch::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "root_without_id: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 26] = [0x0a, 0x02, 0x10, 0x04, 0x0a, 0x02, 0x08, 0x03, 0x12, 0x02, 0x10, 0x07, 0x12, 0x02, 0x08, 0x09, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01, 0x32, 0x02, 0x08, 0x02];
 		let mut input = Input::new(&bytes);
-		let value = super::branch::deserialize(&mut input).unwrap();
+		let value = super::branch::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "split_fields_merge: bytes::deserialized");
 		assert_eq!(value, super::Branch {
 			root: super::Leaf {
@@ -1232,13 +1232,13 @@ fn branch() {
 	{
 		let bytes: [u8; 14] = [0x0a, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01];
 		let mut input = Input::new(&bytes);
-		let accepted = super::branch::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::branch::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "restarted_oneof: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 16] = [0x0a, 0x02, 0x08, 0x01, 0x42, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x42, 0x02, 0x10, 0x05];
 		let mut input = Input::new(&bytes);
-		let value = super::branch::deserialize(&mut input).unwrap();
+		let value = super::branch::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "switched_oneof: bytes::deserialized");
 		assert_eq!(value, super::Branch {
 			root: super::Leaf {
@@ -1286,15 +1286,15 @@ fn pattern_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x00, 0x00, 0x00, 0x2a];
-		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		super::pattern_frame::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "req_a_encodes: bytes::serialized");
-		assert_eq!(super::pattern_frame::size_of(&value), 4, "req_a_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of_bytes(&value), 4, "req_a_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![0_u8, 0_u8, 0_u8, 42_u8], vec![0_u8, 0_u8, 0_u8, 42_u8], "req_a_encodes");
 	{
 		let bytes: [u8; 4] = [0x00, 0x00, 0x00, 0x2a];
 		let mut input = Input::new(&bytes);
-		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		let value = super::pattern_frame::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "req_a_decodes: bytes::deserialized");
 		assert_eq!(value, super::PatternFrame {
 			body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
@@ -1323,15 +1323,15 @@ fn pattern_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 6] = [0x00, 0x01, 0x01, 0x12, 0x34, 0x07];
-		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		super::pattern_frame::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "req_b_encodes: bytes::serialized");
-		assert_eq!(super::pattern_frame::size_of(&value), 6, "req_b_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of_bytes(&value), 6, "req_b_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![0_u8, 1_u8, 1_u8, 18_u8, 52_u8, 7_u8], vec![0_u8, 1_u8, 1_u8, 18_u8, 52_u8, 7_u8], "req_b_encodes");
 	{
 		let bytes: [u8; 6] = [0x00, 0x01, 0x01, 0x12, 0x34, 0x07];
 		let mut input = Input::new(&bytes);
-		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		let value = super::pattern_frame::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "req_b_decodes: bytes::deserialized");
 		assert_eq!(value, super::PatternFrame {
 			body: super::PatternFrameBody::Req(super::PatternFrameBodyReq {
@@ -1359,15 +1359,15 @@ fn pattern_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x01, 0x01, 0x05, 0x06];
-		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		super::pattern_frame::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "resp_encodes: bytes::serialized");
-		assert_eq!(super::pattern_frame::size_of(&value), 4, "resp_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of_bytes(&value), 4, "resp_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![1_u8, 1_u8, 5_u8, 6_u8], vec![1_u8, 1_u8, 5_u8, 6_u8], "resp_encodes");
 	{
 		let bytes: [u8; 4] = [0x01, 0x01, 0x05, 0x06];
 		let mut input = Input::new(&bytes);
-		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		let value = super::pattern_frame::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "resp_decodes: bytes::deserialized");
 		assert_eq!(value, super::PatternFrame {
 			body: super::PatternFrameBody::Resp(super::PatternFrameBodyResp {
@@ -1390,15 +1390,15 @@ fn pattern_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 1] = [0x02];
-		super::pattern_frame::serialize(&value, &mut output).unwrap();
+		super::pattern_frame::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "ping_encodes: bytes::serialized");
-		assert_eq!(super::pattern_frame::size_of(&value), 1, "ping_encodes: bytes::serialized");
+		assert_eq!(super::pattern_frame::size_of_bytes(&value), 1, "ping_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![2_u8], vec![2_u8], "ping_encodes");
 	{
 		let bytes: [u8; 1] = [0x02];
 		let mut input = Input::new(&bytes);
-		let value = super::pattern_frame::deserialize(&mut input).unwrap();
+		let value = super::pattern_frame::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "ping_decodes: bytes::deserialized");
 		assert_eq!(value, super::PatternFrame {
 			body: super::PatternFrameBody::Ping,
@@ -1423,15 +1423,15 @@ fn partial_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x01, 0x0a, 0x19, 0x23];
-		super::partial_match::serialize(&value, &mut output).unwrap();
+		super::partial_match::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "m1_encodes: bytes::serialized");
-		assert_eq!(super::partial_match::size_of(&value), 4, "m1_encodes: bytes::serialized");
+		assert_eq!(super::partial_match::size_of_bytes(&value), 4, "m1_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![1_u8, 10_u8, 25_u8, 35_u8], vec![1_u8, 10_u8, 25_u8, 35_u8], "m1_encodes");
 	{
 		let bytes: [u8; 4] = [0x01, 0x0a, 0x19, 0x23];
 		let mut input = Input::new(&bytes);
-		let value = super::partial_match::deserialize(&mut input).unwrap();
+		let value = super::partial_match::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "m1_decodes: bytes::deserialized");
 		assert_eq!(value, super::PartialMatch {
 			rec: super::PartialRec {
@@ -1464,15 +1464,15 @@ fn partial_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x02, 0x04, 0x05, 0x63];
-		super::partial_match::serialize(&value, &mut output).unwrap();
+		super::partial_match::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "m2_encodes: bytes::serialized");
-		assert_eq!(super::partial_match::size_of(&value), 4, "m2_encodes: bytes::serialized");
+		assert_eq!(super::partial_match::size_of_bytes(&value), 4, "m2_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![2_u8, 4_u8, 5_u8, 99_u8], vec![2_u8, 4_u8, 5_u8, 99_u8], "m2_encodes");
 	{
 		let bytes: [u8; 4] = [0x02, 0x04, 0x05, 0x63];
 		let mut input = Input::new(&bytes);
-		let value = super::partial_match::deserialize(&mut input).unwrap();
+		let value = super::partial_match::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "m2_decodes: bytes::deserialized");
 		assert_eq!(value, super::PartialMatch {
 			rec: super::PartialRec {
@@ -1505,15 +1505,15 @@ fn partial_match() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x09, 0x04, 0x05, 0x00];
-		super::partial_match::serialize(&value, &mut output).unwrap();
+		super::partial_match::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "m3_encodes: bytes::serialized");
-		assert_eq!(super::partial_match::size_of(&value), 4, "m3_encodes: bytes::serialized");
+		assert_eq!(super::partial_match::size_of_bytes(&value), 4, "m3_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![9_u8, 4_u8, 5_u8, 0_u8], vec![9_u8, 4_u8, 5_u8, 0_u8], "m3_encodes");
 	{
 		let bytes: [u8; 4] = [0x09, 0x04, 0x05, 0x00];
 		let mut input = Input::new(&bytes);
-		let value = super::partial_match::deserialize(&mut input).unwrap();
+		let value = super::partial_match::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "m3_decodes: bytes::deserialized");
 		assert_eq!(value, super::PartialMatch {
 			rec: super::PartialRec {
@@ -1553,14 +1553,14 @@ fn le_scalars() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 40] = [0x34, 0x12, 0xfe, 0xff, 0x04, 0x03, 0x02, 0x01, 0x60, 0x79, 0xfe, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00, 0xf0, 0x5a, 0x2b, 0x17, 0xff, 0xff, 0xff, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
-		super::le_scalars::serialize(&value, &mut output).unwrap();
+		super::le_scalars::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::le_scalars::size_of(&value), 40, "sample: bytes::serialized");
+		assert_eq!(super::le_scalars::size_of_bytes(&value), 40, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 40] = [0x34, 0x12, 0xfe, 0xff, 0x04, 0x03, 0x02, 0x01, 0x60, 0x79, 0xfe, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00, 0xf0, 0x5a, 0x2b, 0x17, 0xff, 0xff, 0xff, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
 		let mut input = Input::new(&bytes);
-		let value = super::le_scalars::deserialize(&mut input).unwrap();
+		let value = super::le_scalars::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::LeScalars {
 			a: 4660_u16,
@@ -1605,9 +1605,9 @@ fn le_scalars() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 40] = [0x02, 0x01, 0x04, 0x03, 0x08, 0x07, 0x06, 0x05, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-		super::le_scalars::serialize(&value, &mut output).unwrap();
+		super::le_scalars::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "wire_order: bytes::serialized");
-		assert_eq!(super::le_scalars::size_of(&value), 40, "wire_order: bytes::serialized");
+		assert_eq!(super::le_scalars::size_of_bytes(&value), 40, "wire_order: bytes::serialized");
 	}
 	assert_eq!(vec![
 		2_u8, 1_u8, 4_u8, 3_u8, 8_u8, 7_u8, 6_u8, 5_u8, 1_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
@@ -1639,14 +1639,14 @@ fn endian_arrays() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 99] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab, 0xcd, 0x02, 0x01, 0xcd, 0xab, 0x02, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x02, 0xff, 0xff, 0xff, 0xff, 0x78, 0x56, 0x34, 0x12, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x02, 0x3f, 0xc0, 0x00, 0x00, 0xc0, 0x20, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x02, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
-		super::endian_arrays::serialize(&value, &mut output).unwrap();
+		super::endian_arrays::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::endian_arrays::size_of(&value), 99, "sample: bytes::serialized");
+		assert_eq!(super::endian_arrays::size_of_bytes(&value), 99, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 99] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab, 0xcd, 0x02, 0x01, 0xcd, 0xab, 0x02, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x02, 0xff, 0xff, 0xff, 0xff, 0x78, 0x56, 0x34, 0x12, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x02, 0x3f, 0xc0, 0x00, 0x00, 0xc0, 0x20, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x02, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
 		let mut input = Input::new(&bytes);
-		let value = super::endian_arrays::deserialize(&mut input).unwrap();
+		let value = super::endian_arrays::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::EndianArrays {
 			n: 2_u8,
@@ -1707,14 +1707,14 @@ fn endian_arrays() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-		super::endian_arrays::serialize(&value, &mut output).unwrap();
+		super::endian_arrays::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "empty: bytes::serialized");
-		assert_eq!(super::endian_arrays::size_of(&value), 9, "empty: bytes::serialized");
+		assert_eq!(super::endian_arrays::size_of_bytes(&value), 9, "empty: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let value = super::endian_arrays::deserialize(&mut input).unwrap();
+		let value = super::endian_arrays::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "empty: bytes::deserialized");
 		assert_eq!(value, super::EndianArrays {
 			n: 0_u8,
@@ -1761,7 +1761,7 @@ fn endian_arrays() {
 	{
 		let bytes: [u8; 6] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab];
 		let mut input = Input::new(&bytes);
-		let accepted = super::endian_arrays::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::endian_arrays::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "short_be16: bytes::deserialized");
 	}
 }
@@ -1779,14 +1779,14 @@ fn fixed_arrays() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 34] = [0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12];
-		super::fixed_arrays::serialize(&value, &mut output).unwrap();
+		super::fixed_arrays::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
-		assert_eq!(super::fixed_arrays::size_of(&value), 34, "sample: bytes::serialized");
+		assert_eq!(super::fixed_arrays::size_of_bytes(&value), 34, "sample: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 34] = [0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12];
 		let mut input = Input::new(&bytes);
-		let value = super::fixed_arrays::deserialize(&mut input).unwrap();
+		let value = super::fixed_arrays::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "sample: bytes::deserialized");
 		assert_eq!(value, super::FixedArrays {
 			raw: [1_u8, 2_u8, 3_u8, 4_u8],
@@ -1823,9 +1823,9 @@ fn fixed_arrays() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 34] = [0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12];
-		super::fixed_arrays::serialize(&value, &mut output).unwrap();
+		super::fixed_arrays::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "wire: bytes::serialized");
-		assert_eq!(super::fixed_arrays::size_of(&value), 34, "wire: bytes::serialized");
+		assert_eq!(super::fixed_arrays::size_of_bytes(&value), 34, "wire: bytes::serialized");
 	}
 	assert_eq!(vec![
 		1_u8, 2_u8, 3_u8, 4_u8, 255_u8, 0_u8, 127_u8, 128_u8, 1_u8, 2_u8, 3_u8, 4_u8, 171_u8,
@@ -1839,7 +1839,73 @@ fn fixed_arrays() {
 	{
 		let bytes: [u8; 3] = [0x01, 0x02, 0x03];
 		let mut input = Input::new(&bytes);
-		let accepted = super::fixed_arrays::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		let accepted = super::fixed_arrays::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
 		assert!(!accepted, "short: bytes::deserialized");
 	}
+}
+
+#[test]
+fn switched() {
+	{
+		let value = super::Switched {
+			state: super::Switch::On,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 2] = [0x01, 0x09];
+		super::switched::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::switched::size_of_bytes(&value), 2, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![1_u8, 9_u8], vec![1_u8, 9_u8], "encodes");
+	{
+		let bytes: [u8; 2] = [0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::switched::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Switched {
+			state: super::Switch::Off,
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Switched {
+		state: super::Switch::Off,
+	}, super::Switched {
+		state: super::Switch::Off,
+	}, "decodes");
+}
+
+#[test]
+fn handled() {
+	{
+		let value = super::Handled {
+			handle: super::handle::Handle(258_u16),
+			n: 1_u8,
+			more: vec![super::handle::Handle(3_u16)],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 5] = [0x01, 0x02, 0x01, 0x00, 0x03];
+		super::handled::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::handled::size_of_bytes(&value), 5, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![1_u8, 2_u8, 1_u8, 0_u8, 3_u8], vec![1_u8, 2_u8, 1_u8, 0_u8, 3_u8], "encodes");
+	{
+		let bytes: [u8; 3] = [0x01, 0x02, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::handled::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Handled {
+			handle: super::handle::Handle(258_u16),
+			n: 0_u8,
+			more: vec![],
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Handled {
+		handle: super::handle::Handle(258_u16),
+		n: 0_u8,
+		more: vec![],
+	}, super::Handled {
+		handle: super::handle::Handle(258_u16),
+		n: 0_u8,
+		more: vec![],
+	}, "decodes");
 }

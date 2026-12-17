@@ -8,24 +8,29 @@ pub struct Both {
 	pub theirs: super::Holder,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::ns::foo::serialize(&_0.mine, output)?;
-	super::holder::serialize(&_0.theirs, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::ns::foo::serialize_bytes(&_0.mine, output)?;
+	super::holder::serialize_bytes(&_0.theirs, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(3)?;
-	let f_mine = super::ns::foo::deserialize(input)?;
-	let f_theirs = super::holder::deserialize(input)?;
+	let f_mine = super::ns::foo::deserialize_bytes(input)?;
+	let f_theirs = super::holder::deserialize_bytes(input)?;
 	Ok(Ty {
 		mine: f_mine,
 		theirs: f_theirs,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::ns::foo::size_of(&_0.mine) + super::holder::size_of(&_0.theirs)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::ns::foo::size_of_bytes(&_0.mine) + super::holder::size_of_bytes(&_0.theirs)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Both;

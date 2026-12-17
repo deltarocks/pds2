@@ -6,14 +6,19 @@ use crate::pds::bits::{Input, Output};
 
 pub type Ty = super::U16be;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	octets_serialize(_0, output, |v, o| super::u16be::serialize(v, o))
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	octets_serialize(_0, output, |v, o| super::u16be::serialize_bytes(v, o))
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	octets_deserialize(input, |i| super::u16be::deserialize(i))
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	octets_deserialize(input, |i| super::u16be::deserialize_bytes(i))
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u16be::size_of(_0) * 8
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::u16be::size_of_bytes(_0) * 8
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

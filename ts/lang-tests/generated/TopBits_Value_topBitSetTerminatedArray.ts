@@ -6,7 +6,7 @@ import { type Input, Output, PdsError } from "../pds.ts";
 
 export type Ty = Array<pds$TopBits_Value.Ty>;
 
-export function serialize(_0: Ty, output: Output): void {
+export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.length === 0) {
 		throw new PdsError(
 			"InvalidValue",
@@ -15,7 +15,7 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 	for (let i = 0; i < _0.length; i++) {
 		const item = new Output();
-		pds$TopBits_Value.serialize(_0[i], item);
+		pds$TopBits_Value.serialize_bytes(_0[i], item);
 		const bytes = item.into_inner();
 		if (bytes.length === 0 || (bytes[0] & 0x80) !== 0) {
 			throw new PdsError("InvalidValue", "element must start with a 7-bit byte");
@@ -27,22 +27,28 @@ export function serialize(_0: Ty, output: Output): void {
 	}
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	const out: Array<pds$TopBits_Value.Ty> = [];
 	while (true) {
 		const more = (input.peek() & 0x80) !== 0;
 		input.mask_next(0x7f);
-		out.push(pds$TopBits_Value.deserialize(input));
+		out.push(pds$TopBits_Value.deserialize_bytes(input));
 		if (!more) {
 			return out;
 		}
 	}
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
 	for (const e of _0) {
-		n += pds$TopBits_Value.size_of(e);
+		n += pds$TopBits_Value.size_of_bytes(e);
 	}
 	return n;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

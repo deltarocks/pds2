@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
+use pds2_core::specializer::{RustDefault, TsDefault, output_root};
+use pds2_specializer_bytes::Bytes;
+
 use anyhow::{Context as _, Result, anyhow, bail};
 use protobuf_descriptor::{
 	DescriptorProto, Edition, EnumDescriptorProto, FeatureSet, FeatureSetFieldPresence,
@@ -206,7 +209,17 @@ fn message(
 	presence: Presence,
 	extensions: &[(String, &FieldDescriptorProto)],
 ) -> Result<()> {
-	write!(out, "def({local}) => message {{")?;
+	write!(out, "@implied yes\noutput() {{ ")?;
+	for (language, repr, codec) in [
+		output_root::<Bytes, RustDefault>(),
+		output_root::<Bytes, TsDefault>(),
+	] {
+		write!(
+			out,
+			"repr({language}::{repr}) {{ codec({codec}) {{ def({local}); }}; }}; "
+		)?;
+	}
+	write!(out, "}};\ndef({local}) => message {{")?;
 	let mut taken = BTreeSet::new();
 	for f in &msg.field {
 		let fname = name(&f.name)?;

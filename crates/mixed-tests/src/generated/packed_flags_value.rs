@@ -10,33 +10,38 @@ pub enum PackedFlagsValue {
 	Resp(super::PackedFlagsValueResp),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::Req(v) => {
 			write_bits(output, bits!("0"));
-			super::packed_flags_value_req::serialize(v, output)?;
+			super::packed_flags_value_req::serialize_bits(v, output)?;
 		}
 		Ty::Resp(v) => {
 			write_bits(output, bits!("1"));
-			super::packed_flags_value_resp::serialize(v, output)?;
+			super::packed_flags_value_resp::serialize_bits(v, output)?;
 		}
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	Ok(match choose(input, &[bits!("0"), bits!("1")])? {
-		0 => Ty::Req(super::packed_flags_value_req::deserialize(input)?),
-		1 => Ty::Resp(super::packed_flags_value_resp::deserialize(input)?),
+		0 => Ty::Req(super::packed_flags_value_req::deserialize_bits(input)?),
+		1 => Ty::Resp(super::packed_flags_value_resp::deserialize_bits(input)?),
 		_ => return Err(Error::InvalidValue),
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	match _0 {
-		Ty::Req(v) => 1 + super::packed_flags_value_req::size_of(v),
-		Ty::Resp(v) => 1 + super::packed_flags_value_resp::size_of(v),
+		Ty::Req(v) => 1 + super::packed_flags_value_req::size_of_bits(v),
+		Ty::Resp(v) => 1 + super::packed_flags_value_resp::size_of_bits(v),
 	}
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = PackedFlagsValue;

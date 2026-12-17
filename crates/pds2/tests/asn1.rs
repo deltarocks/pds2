@@ -2,30 +2,27 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use pds2_core::mir::{self, TypeMap};
-use pds2_core::specializer::Registry;
+use pds2_core::specializer::{Registry, WireCodec};
 use pds2_core::specializer::expr::Elaborator;
+use pds2_specializer_asn1::{Ber, Der};
 use pds2_specializer_bytes::Encoding;
 
-const IMPORTS: &str = r#"import("specializer:asn1_der", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, generalized_time, relative_oid, oid);
+const IMPORTS: &str = r#"import("specializer:asn1", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, generalized_time, relative_oid, oid);
 import("specializer:bytes", serialized, deserialized);"#;
 
-const DER: &str = "der.pds";
-const BER: &str = "ber.pds";
 
-fn schema(root: &str, reg: &Registry) -> Result<TypeMap> {
-	let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-		.join("../asn1-tests")
-		.join(root);
+fn schema(reg: &Registry) -> Result<TypeMap> {
+	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../asn1-tests/asn1.pds");
 	let (loader, root) = pds2_core::module::FsLoader::for_file(&path)?;
 	let program = pds2_core::module::parse_program(&root, None, &loader, reg)?;
 	mir::from_hir(&program.ns, reg)
 }
 
-fn reencode(root: &str, ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+fn reencode<C: WireCodec>(ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
 	let reg = pds2::registry();
-	let types = schema(root, &reg)?;
+	let types = schema(&reg)?;
 	let elab = Elaborator::new(&types, &reg);
-	let enc = Encoding::new(&elab);
+	let enc = Encoding::<C>::new(&elab);
 	let value = enc.decode_root(elab.resolve_name(ty)?, bytes)?;
 	enc.encode_root(&value)
 }
@@ -41,17 +38,16 @@ fn err(def: &str) -> String {
 }
 
 #[test]
-fn the_schema_compiles_under_both_rules() {
-	schema(BER, &pds2::registry()).unwrap();
-	schema(DER, &pds2::registry()).unwrap();
+fn the_schema_compiles() {
+	schema(&pds2::registry()).unwrap();
 }
 
 #[test]
 fn der_sorts_what_ber_keeps_in_order() {
 	let record = b"\x31\x07\x80\x01\x05\x83\x02\x01\xa0";
 	let declared = b"\x31\x07\x83\x02\x01\xa0\x80\x01\x05";
-	assert_eq!(reencode(DER, "Record", record).unwrap(), record);
-	assert_eq!(reencode(BER, "Record", record).unwrap(), declared);
+	assert_eq!(reencode::<Der>("Record", record).unwrap(), record);
+	assert_eq!(reencode::<Ber>("Record", record).unwrap(), declared);
 }
 
 #[test]
@@ -190,8 +186,8 @@ fn times_print_and_read_back() {
 #[test]
 fn ber_keeps_time_parts_but_not_their_spelling() {
 	assert_eq!(
-		reencode(BER, "generalized_time", b"\x18\x102025010203,25-05").unwrap(),
+		reencode::<Ber>("generalized_time", b"\x18\x102025010203,25-05").unwrap(),
 		b"\x18\x122025010203.25-0500"
 	);
-	assert!(reencode(DER, "generalized_time", b"\x18\x102025010203,25-05").is_err());
+	assert!(reencode::<Der>("generalized_time", b"\x18\x102025010203,25-05").is_err());
 }

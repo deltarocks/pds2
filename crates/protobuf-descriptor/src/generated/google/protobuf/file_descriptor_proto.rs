@@ -21,87 +21,91 @@ pub struct FileDescriptorProto {
 	pub edition: Option<super::Edition>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
-				out.name = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.name = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			2 => {
 				expect(wire, 2)?;
-				out.package = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.package = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			3 => {
 				expect(wire, 2)?;
-				out.dependency.push(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.dependency.push(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			10 => {
 				if wire == 2 {
 					let mut sub = len(input)?;
 					while sub.remaining() > 0 {
-						out.public_dependency.push(super::super::super::int32::deserialize(&mut sub)?);
+						out.public_dependency.push(super::super::super::int32::deserialize_bytes(&mut sub)?);
 					}
 				} else {
 					expect(wire, 0)?;
-					out.public_dependency.push(super::super::super::int32::deserialize(input)?);
+					out.public_dependency.push(super::super::super::int32::deserialize_bytes(input)?);
 				}
 			}
 			11 => {
 				if wire == 2 {
 					let mut sub = len(input)?;
 					while sub.remaining() > 0 {
-						out.weak_dependency.push(super::super::super::int32::deserialize(&mut sub)?);
+						out.weak_dependency.push(super::super::super::int32::deserialize_bytes(&mut sub)?);
 					}
 				} else {
 					expect(wire, 0)?;
-					out.weak_dependency.push(super::super::super::int32::deserialize(input)?);
+					out.weak_dependency.push(super::super::super::int32::deserialize_bytes(input)?);
 				}
 			}
 			15 => {
 				expect(wire, 2)?;
-				out.option_dependency.push(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.option_dependency.push(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			4 => {
 				expect(wire, 2)?;
-				out.message_type.push(super::descriptor_proto::deserialize_guarded(&mut len(input)?)?);
+				out.message_type.push(super::descriptor_proto::deserialize_guarded_bytes(&mut len(input)?)?);
 			}
 			5 => {
 				expect(wire, 2)?;
-				out.enum_type.push(super::enum_descriptor_proto::deserialize(&mut len(input)?)?);
+				out.enum_type.push(super::enum_descriptor_proto::deserialize_bytes(&mut len(input)?)?);
 			}
 			6 => {
 				expect(wire, 2)?;
-				out.service.push(super::service_descriptor_proto::deserialize(&mut len(input)?)?);
+				out.service.push(super::service_descriptor_proto::deserialize_bytes(&mut len(input)?)?);
 			}
 			7 => {
 				expect(wire, 2)?;
-				out.extension.push(super::field_descriptor_proto::deserialize(&mut len(input)?)?);
+				out.extension.push(super::field_descriptor_proto::deserialize_bytes(&mut len(input)?)?);
 			}
 			8 => {
 				expect(wire, 2)?;
 				match &mut out.options {
-					Some(v) => super::file_options::deserialize_extend(&mut len(input)?, v)?,
-					None => out.options = Some(super::file_options::deserialize(&mut len(input)?)?),
+					Some(v) => super::file_options::deserialize_extend_bytes(&mut len(input)?, v)?,
+					None => {
+						out.options = Some(super::file_options::deserialize_bytes(&mut len(input)?)?)
+					}
 				}
 			}
 			9 => {
 				expect(wire, 2)?;
 				match &mut out.source_code_info {
-					Some(v) => super::source_code_info::deserialize_extend(&mut len(input)?, v)?,
+					Some(v) => {
+						super::source_code_info::deserialize_extend_bytes(&mut len(input)?, v)?
+					}
 					None => {
-						out.source_code_info = Some(super::source_code_info::deserialize(&mut len(input)?)?)
+						out.source_code_info = Some(super::source_code_info::deserialize_bytes(&mut len(input)?)?)
 					}
 				}
 			}
 			12 => {
 				expect(wire, 2)?;
-				out.syntax = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.syntax = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			14 => {
 				expect(wire, 0)?;
-				out.edition = Some(super::edition::deserialize(input)?);
+				out.edition = Some(super::edition::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -109,150 +113,155 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.name {
 		write_key(output, 1, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.package {
 		write_key(output, 2, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	for v in &_0.dependency {
 		write_key(output, 3, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	for v in &_0.message_type {
 		write_key(output, 4, 2);
-		write_len(output, super::descriptor_proto::size_of(v));
-		super::descriptor_proto::serialize_guarded(v, output)?;
+		write_len(output, super::descriptor_proto::size_of_bytes(v));
+		super::descriptor_proto::serialize_guarded_bytes(v, output)?;
 	}
 	for v in &_0.enum_type {
 		write_key(output, 5, 2);
-		write_len(output, super::enum_descriptor_proto::size_of(v));
-		super::enum_descriptor_proto::serialize(v, output)?;
+		write_len(output, super::enum_descriptor_proto::size_of_bytes(v));
+		super::enum_descriptor_proto::serialize_bytes(v, output)?;
 	}
 	for v in &_0.service {
 		write_key(output, 6, 2);
-		write_len(output, super::service_descriptor_proto::size_of(v));
-		super::service_descriptor_proto::serialize(v, output)?;
+		write_len(output, super::service_descriptor_proto::size_of_bytes(v));
+		super::service_descriptor_proto::serialize_bytes(v, output)?;
 	}
 	for v in &_0.extension {
 		write_key(output, 7, 2);
-		write_len(output, super::field_descriptor_proto::size_of(v));
-		super::field_descriptor_proto::serialize(v, output)?;
+		write_len(output, super::field_descriptor_proto::size_of_bytes(v));
+		super::field_descriptor_proto::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.options {
 		write_key(output, 8, 2);
-		write_len(output, super::file_options::size_of(v));
-		super::file_options::serialize(v, output)?;
+		write_len(output, super::file_options::size_of_bytes(v));
+		super::file_options::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.source_code_info {
 		write_key(output, 9, 2);
-		write_len(output, super::source_code_info::size_of(v));
-		super::source_code_info::serialize(v, output)?;
+		write_len(output, super::source_code_info::size_of_bytes(v));
+		super::source_code_info::serialize_bytes(v, output)?;
 	}
 	if !_0.public_dependency.is_empty() {
 		write_key(output, 10, 2);
 		let size = _0.public_dependency
 			.iter()
-			.map(|v| super::super::super::int32::size_of(v))
+			.map(|v| super::super::super::int32::size_of_bytes(v))
 			.sum::<usize>();
 		write_len(output, size);
 		for v in &_0.public_dependency {
-			super::super::super::int32::serialize(v, output)?;
+			super::super::super::int32::serialize_bytes(v, output)?;
 		}
 	}
 	if !_0.weak_dependency.is_empty() {
 		write_key(output, 11, 2);
 		let size = _0.weak_dependency
 			.iter()
-			.map(|v| super::super::super::int32::size_of(v))
+			.map(|v| super::super::super::int32::size_of_bytes(v))
 			.sum::<usize>();
 		write_len(output, size);
 		for v in &_0.weak_dependency {
-			super::super::super::int32::serialize(v, output)?;
+			super::super::super::int32::serialize_bytes(v, output)?;
 		}
 	}
 	if let Some(v) = &_0.syntax {
 		write_key(output, 12, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.edition {
 		write_key(output, 14, 0);
-		super::edition::serialize(v, output)?;
+		super::edition::serialize_bytes(v, output)?;
 	}
 	for v in &_0.option_dependency {
 		write_key(output, 15, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.name {
-		n += key_size(1) + len_size(super::super::super::string::size_of(v));
+		n += key_size(1) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.package {
-		n += key_size(2) + len_size(super::super::super::string::size_of(v));
+		n += key_size(2) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	for v in &_0.dependency {
-		n += key_size(3) + len_size(super::super::super::string::size_of(v));
+		n += key_size(3) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	for v in &_0.message_type {
-		n += key_size(4) + len_size(super::descriptor_proto::size_of(v));
+		n += key_size(4) + len_size(super::descriptor_proto::size_of_bytes(v));
 	}
 	for v in &_0.enum_type {
-		n += key_size(5) + len_size(super::enum_descriptor_proto::size_of(v));
+		n += key_size(5) + len_size(super::enum_descriptor_proto::size_of_bytes(v));
 	}
 	for v in &_0.service {
-		n += key_size(6) + len_size(super::service_descriptor_proto::size_of(v));
+		n += key_size(6) + len_size(super::service_descriptor_proto::size_of_bytes(v));
 	}
 	for v in &_0.extension {
-		n += key_size(7) + len_size(super::field_descriptor_proto::size_of(v));
+		n += key_size(7) + len_size(super::field_descriptor_proto::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.options {
-		n += key_size(8) + len_size(super::file_options::size_of(v));
+		n += key_size(8) + len_size(super::file_options::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.source_code_info {
-		n += key_size(9) + len_size(super::source_code_info::size_of(v));
+		n += key_size(9) + len_size(super::source_code_info::size_of_bytes(v));
 	}
 	if !_0.public_dependency.is_empty() {
 		let size = _0.public_dependency
 			.iter()
-			.map(|v| super::super::super::int32::size_of(v))
+			.map(|v| super::super::super::int32::size_of_bytes(v))
 			.sum::<usize>();
 		n += key_size(10) + len_size(size);
 	}
 	if !_0.weak_dependency.is_empty() {
 		let size = _0.weak_dependency
 			.iter()
-			.map(|v| super::super::super::int32::size_of(v))
+			.map(|v| super::super::super::int32::size_of_bytes(v))
 			.sum::<usize>();
 		n += key_size(11) + len_size(size);
 	}
 	if let Some(v) = &_0.syntax {
-		n += key_size(12) + len_size(super::super::super::string::size_of(v));
+		n += key_size(12) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.edition {
-		n += key_size(14) + super::edition::size_of(v);
+		n += key_size(14) + super::edition::size_of_bytes(v);
 	}
 	for v in &_0.option_dependency {
-		n += key_size(15) + len_size(super::super::super::string::size_of(v));
+		n += key_size(15) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FileDescriptorProto;

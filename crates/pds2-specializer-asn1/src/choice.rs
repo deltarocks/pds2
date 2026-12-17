@@ -8,12 +8,13 @@ use pds2_core::hir::{HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
-use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	Projection, SlotVisitor, pds_io,
+use pds2_core::specializer::{CodecCx, FunctionCodegen, 
+	AstHir, BoxCost, Embed, LowerCx, Members, StructCodegen, NativeLayout,
+	Projection, SlotVisitor, RustCx, RustCodecCx, RustRepr, RustWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
+use crate::Asn1Codec;
 use crate::code::{asn1, check, error, tag_pattern};
 use crate::tags::{Tags, distinct, show};
 use crate::wire::peek;
@@ -109,7 +110,10 @@ impl ValueModel for Choice {
 	}
 }
 
-impl NativeCodegen<Rust> for Choice {
+impl<R: RustRepr> StructCodegen<Rust, R> for Choice {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
@@ -130,44 +134,62 @@ impl NativeCodegen<Rust> for Choice {
 		))
 	}
 
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Choice {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Choice {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		check(ctx)?;
-		let arms = arms(ctx.types, ctx.native)?;
-		let names = ctx.names;
-		let a = &asn1();
-		let (pinput, poutput, presult) = pds_io();
-		let v = |arm: &Arm| ctx.variant(arm.name.as_str());
+		let arms = arms(ctx.core.types, ctx.core.native)?;
+		let v = |arm: &Arm| ctx.core.variant(arm.name.as_str());
 		let decl = arms
 			.iter()
-			.map(|arm| quote!($(v(arm))($(ctx.slot_ty(arm.name, arm.ty.target))),))
+			.map(|arm| quote!($(v(arm))($(ctx.core.slot_ty(arm.name, arm.ty.target))),))
 			.collect();
+		Ok(quote! {
+			$(ctx.derive())
+			pub enum $(ctx.nominal()) $(layout::block(decl))
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let arms = arms(ctx.core.types, ctx.core.native)?;
+		let names = ctx.core.names;
+		let a = &asn1();
+		let (pinput, poutput, presult) = ctx.io();
+		let v = |arm: &Arm| ctx.core.variant(arm.name.as_str());
 		let de = arms.iter().map(|arm| {
 			let pattern = match &arm.tags {
 				Tags::Any => quote!(_),
 				Tags::Of(t) => tag_pattern(t),
 			};
-			let read = ctx.slot_new(arm.name, quote!($(ctx.deserialize_call(arm.ty))?));
+			let read = ctx.core.slot_new(arm.name, quote!($(ctx.deserialize_call(arm.ty))?));
 			quote!($pattern => Ty::$(v(arm))($read),)
 		});
 		let exhaustive = arms.iter().any(|arm| arm.tags == Tags::Any);
 		Ok(quote! {
-			$(ctx.derive())
-			pub enum $(ctx.nominal()) $(layout::block(decl))
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
 				match _0 {
 					$(for arm in &arms join($['\r']) => Ty::$(v(arm))(v) => $(names.serialize(arm.ty.target))(v, output),)
 				}
 			}
 
-			pub fn deserialize(input: &mut $pinput) -> $(&presult)<Ty> {
+			pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $(&presult)<Ty> {
 				Ok(match $a::tag(input)? {
 					$(for d in de join($['\r']) => $d)
 					$(if !exhaustive => _ => return Err($(error("InvalidValue"))),)
 				})
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				match _0 {
 					$(for arm in &arms join($['\r']) => Ty::$(v(arm))(v) => $(names.size_of(arm.ty.target))(v),)
 				}
@@ -176,8 +198,8 @@ impl NativeCodegen<Rust> for Choice {
 	}
 }
 
-impl Encoder for Choice {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+impl<C: Asn1Codec> Encoder<C> for Choice {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
 		let Construction::Variant(name, payload) = v.c else {
 			bail!("{} is constructed from a variant", cx.name(v.id));
 		};
@@ -193,7 +215,7 @@ impl Encoder for Choice {
 			.with_context(|| format!("variant {name:?}"))
 	}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
 		let at = input.position();
 		let name = cx.name(t.id);
 		let arms = arms(cx.types(), t.native)?;

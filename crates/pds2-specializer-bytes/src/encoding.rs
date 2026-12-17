@@ -1,30 +1,105 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 use std::ops::Deref;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr};
-use pds2_core::specializer::Facets;
+use pds2_core::specializer::{
+	Codec, Facets, Registry, RustDefault, RustIo, RustShared, RustView, RustWireCodec, TsDefault,
+	TsIo, TsWireCodec, Wire, WireCodec,
+};
 use pds2_core::specializer::eval::{Args, Scope, Target, Val};
 use pds2_core::specializer::expr::{Elaborator, describe};
 
 use crate::Input;
 
-pub trait Encoder {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()>;
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction>;
-	fn min_size(&self, _cx: &Encoding, _id: TypeId, _native: &mir::NativeType) -> usize {
+pub struct Bytes;
+
+impl WireCodec for Bytes {
+	const NAME: &'static str = "bytes";
+	const WIRE: Wire = Wire::Bytes;
+}
+
+const BORROWED: RustIo = RustIo {
+	input: ("crate::pds", "Input"),
+	output: ("crate::pds", "Output"),
+	from_slice: "new",
+};
+
+const SHARED: RustIo = RustIo {
+	input: ("crate::pds", "BytesInput"),
+	from_slice: "copy_from_slice",
+	..BORROWED
+};
+
+impl Codec<RustDefault> for Bytes {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
+}
+
+impl RustWireCodec<RustDefault> for Bytes {
+	const IO: RustIo = BORROWED;
+}
+
+impl Codec<RustShared> for Bytes {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
+}
+
+impl RustWireCodec<RustShared> for Bytes {
+	const IO: RustIo = SHARED;
+}
+
+impl Codec<RustView> for Bytes {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
+}
+
+impl RustWireCodec<RustView> for Bytes {
+	const IO: RustIo = BORROWED;
+}
+
+impl Codec<TsDefault> for Bytes {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
+}
+
+impl TsWireCodec for Bytes {
+	const IO: TsIo = TsIo { namespace: None };
+}
+
+pub trait Encoder<C: WireCodec = Bytes> {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()>;
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction>;
+	fn min_size(&self, _cx: &Encoding<C>, _id: TypeId, _native: &mir::NativeType) -> usize {
 		0
 	}
 }
 
-pub fn register_encoder(reg: &mut Facets, name: &str, encoder: impl Encoder + 'static) {
-	reg.set_domain(
-		name,
-		pds2_core::specializer::Domain::On(pds2_core::specializer::Wire::Bytes),
+pub fn register_encoder<C: WireCodec>(
+	reg: &mut Facets,
+	name: &str,
+	encoder: impl Encoder<C> + 'static,
+) {
+	reg.register_encoder::<dyn Encoder<C>>(name, C::NAME, Box::new(encoder));
+}
+
+pub struct CodecRoots {
+	pub encode: fn(&Elaborator, &Expr) -> Result<Vec<u8>>,
+	pub decode: fn(&Elaborator, TypeId, &[u8]) -> Result<(Expr, BTreeMap<String, usize>)>,
+}
+
+pub fn register_codec<C: WireCodec>(reg: &mut Registry) {
+	reg.register_codec_wire::<C>();
+	reg.register_codec_roots(
+		C::NAME,
+		CodecRoots {
+			encode: |elab, value| Encoding::<C>::new(elab).encode_root(value),
+			decode: |elab, ty, bytes| {
+				let enc = Encoding::<C>::new(elab);
+				let value = enc.decode_root(ty, bytes)?;
+				Ok((value, enc.skipped()))
+			},
+		},
 	);
-	reg.register_encoder::<dyn Encoder>(name, Box::new(encoder));
 }
 
 pub fn write_varint(out: &mut Vec<u8>, mut v: u64) {
@@ -35,25 +110,27 @@ pub fn write_varint(out: &mut Vec<u8>, mut v: u64) {
 	out.push(v as u8);
 }
 
-pub struct Encoding<'a> {
+pub struct Encoding<'a, C: WireCodec = Bytes> {
 	pub elab: &'a Elaborator<'a>,
 	skipped: RefCell<BTreeMap<String, usize>>,
 	sizes: RefCell<BTreeMap<TypeId, Option<usize>>>,
+	codec: PhantomData<C>,
 }
 
-impl<'a> Deref for Encoding<'a> {
+impl<'a, C: WireCodec> Deref for Encoding<'a, C> {
 	type Target = Elaborator<'a>;
 	fn deref(&self) -> &Elaborator<'a> {
 		self.elab
 	}
 }
 
-impl<'a> Encoding<'a> {
+impl<'a, C: WireCodec> Encoding<'a, C> {
 	pub fn new(elab: &'a Elaborator<'a>) -> Self {
 		Encoding {
 			elab,
 			skipped: RefCell::default(),
 			sizes: RefCell::default(),
+			codec: PhantomData,
 		}
 	}
 
@@ -86,16 +163,17 @@ impl<'a> Encoding<'a> {
 		self.encode(&self.number(ty, n)?, &Args::new(), out)
 	}
 
-	fn encoder(&self, id: TypeId) -> Result<(&'a mir::NativeType, &'a dyn Encoder)> {
+	fn encoder(&self, id: TypeId) -> Result<(&'a mir::NativeType, &'a dyn Encoder<C>)> {
 		let (native, name) = self.elab.encoder_name(id)?;
 		let reg = self.elab.reg;
 		let encoder = reg
-			.encoder_of::<dyn Encoder>(native, name.as_str())
+			.encoder_of::<dyn Encoder<C>>(native, name.as_str())
 			.ok_or_else(|| {
 				if reg.has_encoder_of(native, name.as_str()) {
 					anyhow!(
-						"{} uses encoder {name:?}, which doesn't write bytes",
-						self.name(id)
+						"{} uses encoder {name:?}, which doesn't write {}",
+						self.name(id),
+						C::NAME
 					)
 				} else {
 					anyhow!(
@@ -146,13 +224,14 @@ impl<'a> Encoding<'a> {
 	}
 
 	pub fn decode(&self, id: TypeId, args: &Args, input: &mut Input) -> Result<Expr> {
+		let named = self.types().nominal(id);
 		let id = self.elab.resolve(id);
 		if self.types().is_void(id) {
 			return Ok(Expr::Construct(id, Construction::Record(vec![])));
 		}
 		let (native, encoder) = self.encoder(id)?;
 		let c = encoder.decode(self, &Target { id, native, args }, input)?;
-		Ok(Expr::Construct(id, c))
+		Ok(Expr::Construct(named.unwrap_or(id), c))
 	}
 
 	pub fn decode_use(&self, u: &mir::Type, scope: &Scope, input: &mut Input) -> Result<Expr> {

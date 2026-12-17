@@ -160,7 +160,7 @@ mod tests {
 			0x08, 0x09, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01, 0x32, 0x02, 0x08, 0x02,
 		];
 		let mut merged = t::deserialize(&mut Input::new(&split)).unwrap();
-		t::deserialize_extend(&mut Input::new(&[0x0a, 0x02, 0x10, 0x08]), &mut merged).unwrap();
+		t::deserialize_extend_bytes(&mut Input::new(&[0x0a, 0x02, 0x10, 0x08]), &mut merged).unwrap();
 		assert_eq!((merged.root.id, merged.root.tag), (3, 8));
 	}
 

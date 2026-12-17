@@ -5,14 +5,19 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty = super::RestOctetsValue;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	bits_serialize_to(_0, output, 4, |v, o| super::rest_octets::serialize(v, o))
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	bits_serialize_to(_0, output, 4, |v, o| super::rest_octets::serialize_bits(v, o))
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	bits_deserialize_to(input, 4, |i| super::rest_octets::deserialize(i))
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	bits_deserialize_to(input, 4, |i| super::rest_octets::deserialize_bits(i))
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	4
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

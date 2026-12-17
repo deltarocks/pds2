@@ -21,83 +21,85 @@ pub struct FieldOptions {
 	pub uninterpreted_option: Vec<super::UninterpretedOption>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 0)?;
-				out.ctype = Some(super::field_options_c_type::deserialize(input)?);
+				out.ctype = Some(super::field_options_c_type::deserialize_bytes(input)?);
 			}
 			2 => {
 				expect(wire, 0)?;
-				out.packed = Some(super::super::super::bool::deserialize(input)?);
+				out.packed = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			6 => {
 				expect(wire, 0)?;
-				out.jstype = Some(super::field_options_js_type::deserialize(input)?);
+				out.jstype = Some(super::field_options_js_type::deserialize_bytes(input)?);
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.lazy = Some(super::super::super::bool::deserialize(input)?);
+				out.lazy = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			15 => {
 				expect(wire, 0)?;
-				out.unverified_lazy = Some(super::super::super::bool::deserialize(input)?);
+				out.unverified_lazy = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			3 => {
 				expect(wire, 0)?;
-				out.deprecated = Some(super::super::super::bool::deserialize(input)?);
+				out.deprecated = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			10 => {
 				expect(wire, 0)?;
-				out.weak = Some(super::super::super::bool::deserialize(input)?);
+				out.weak = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			16 => {
 				expect(wire, 0)?;
-				out.debug_redact = Some(super::super::super::bool::deserialize(input)?);
+				out.debug_redact = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			17 => {
 				expect(wire, 0)?;
-				out.retention = Some(super::field_options_option_retention::deserialize(input)?);
+				out.retention = Some(super::field_options_option_retention::deserialize_bytes(input)?);
 			}
 			19 => {
 				if wire == 2 {
 					let mut sub = len(input)?;
 					while sub.remaining() > 0 {
-						out.targets.push(super::field_options_option_target_type::deserialize(&mut sub)?);
+						out.targets.push(super::field_options_option_target_type::deserialize_bytes(&mut sub)?);
 					}
 				} else {
 					expect(wire, 0)?;
-					out.targets.push(super::field_options_option_target_type::deserialize(input)?);
+					out.targets.push(super::field_options_option_target_type::deserialize_bytes(input)?);
 				}
 			}
 			20 => {
 				expect(wire, 2)?;
-				out.edition_defaults.push(super::field_options_edition_default::deserialize(&mut len(input)?)?);
+				out.edition_defaults.push(super::field_options_edition_default::deserialize_bytes(&mut len(input)?)?);
 			}
 			21 => {
 				expect(wire, 2)?;
 				match &mut out.features {
-					Some(v) => super::feature_set::deserialize_extend(&mut len(input)?, v)?,
-					None => out.features = Some(super::feature_set::deserialize(&mut len(input)?)?),
+					Some(v) => super::feature_set::deserialize_extend_bytes(&mut len(input)?, v)?,
+					None => {
+						out.features = Some(super::feature_set::deserialize_bytes(&mut len(input)?)?)
+					}
 				}
 			}
 			22 => {
 				expect(wire, 2)?;
 				match &mut out.feature_support {
-					Some(v) => super::field_options_feature_support::deserialize_extend(
+					Some(v) => super::field_options_feature_support::deserialize_extend_bytes(
 						&mut len(input)?,
 						v,
 					)?,
 					None => {
-						out.feature_support = Some(super::field_options_feature_support::deserialize(&mut len(input)?)?)
+						out.feature_support = Some(super::field_options_feature_support::deserialize_bytes(&mut len(input)?)?)
 					}
 				}
 			}
 			999 => {
 				expect(wire, 2)?;
-				out.uninterpreted_option.push(super::uninterpreted_option::deserialize(&mut len(input)?)?);
+				out.uninterpreted_option.push(super::uninterpreted_option::deserialize_bytes(&mut len(input)?)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -105,132 +107,143 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.ctype {
 		write_key(output, 1, 0);
-		super::field_options_c_type::serialize(v, output)?;
+		super::field_options_c_type::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.packed {
 		write_key(output, 2, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.deprecated {
 		write_key(output, 3, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.lazy {
 		write_key(output, 5, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.jstype {
 		write_key(output, 6, 0);
-		super::field_options_js_type::serialize(v, output)?;
+		super::field_options_js_type::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.weak {
 		write_key(output, 10, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.unverified_lazy {
 		write_key(output, 15, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.debug_redact {
 		write_key(output, 16, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.retention {
 		write_key(output, 17, 0);
-		super::field_options_option_retention::serialize(v, output)?;
+		super::field_options_option_retention::serialize_bytes(v, output)?;
 	}
 	if !_0.targets.is_empty() {
 		write_key(output, 19, 2);
 		let size = _0.targets
 			.iter()
-			.map(|v| super::field_options_option_target_type::size_of(v))
+			.map(|v| super::field_options_option_target_type::size_of_bytes(v))
 			.sum::<usize>();
 		write_len(output, size);
 		for v in &_0.targets {
-			super::field_options_option_target_type::serialize(v, output)?;
+			super::field_options_option_target_type::serialize_bytes(v, output)?;
 		}
 	}
 	for v in &_0.edition_defaults {
 		write_key(output, 20, 2);
-		write_len(output, super::field_options_edition_default::size_of(v));
-		super::field_options_edition_default::serialize(v, output)?;
+		write_len(
+			output,
+			super::field_options_edition_default::size_of_bytes(v),
+		);
+		super::field_options_edition_default::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.features {
 		write_key(output, 21, 2);
-		write_len(output, super::feature_set::size_of(v));
-		super::feature_set::serialize(v, output)?;
+		write_len(output, super::feature_set::size_of_bytes(v));
+		super::feature_set::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.feature_support {
 		write_key(output, 22, 2);
-		write_len(output, super::field_options_feature_support::size_of(v));
-		super::field_options_feature_support::serialize(v, output)?;
+		write_len(
+			output,
+			super::field_options_feature_support::size_of_bytes(v),
+		);
+		super::field_options_feature_support::serialize_bytes(v, output)?;
 	}
 	for v in &_0.uninterpreted_option {
 		write_key(output, 999, 2);
-		write_len(output, super::uninterpreted_option::size_of(v));
-		super::uninterpreted_option::serialize(v, output)?;
+		write_len(output, super::uninterpreted_option::size_of_bytes(v));
+		super::uninterpreted_option::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.ctype {
-		n += key_size(1) + super::field_options_c_type::size_of(v);
+		n += key_size(1) + super::field_options_c_type::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.packed {
-		n += key_size(2) + super::super::super::bool::size_of(v);
+		n += key_size(2) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.deprecated {
-		n += key_size(3) + super::super::super::bool::size_of(v);
+		n += key_size(3) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.lazy {
-		n += key_size(5) + super::super::super::bool::size_of(v);
+		n += key_size(5) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.jstype {
-		n += key_size(6) + super::field_options_js_type::size_of(v);
+		n += key_size(6) + super::field_options_js_type::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.weak {
-		n += key_size(10) + super::super::super::bool::size_of(v);
+		n += key_size(10) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.unverified_lazy {
-		n += key_size(15) + super::super::super::bool::size_of(v);
+		n += key_size(15) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.debug_redact {
-		n += key_size(16) + super::super::super::bool::size_of(v);
+		n += key_size(16) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.retention {
-		n += key_size(17) + super::field_options_option_retention::size_of(v);
+		n += key_size(17) + super::field_options_option_retention::size_of_bytes(v);
 	}
 	if !_0.targets.is_empty() {
 		let size = _0.targets
 			.iter()
-			.map(|v| super::field_options_option_target_type::size_of(v))
+			.map(|v| super::field_options_option_target_type::size_of_bytes(v))
 			.sum::<usize>();
 		n += key_size(19) + len_size(size);
 	}
 	for v in &_0.edition_defaults {
-		n += key_size(20) + len_size(super::field_options_edition_default::size_of(v));
+		n += key_size(20) + len_size(super::field_options_edition_default::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.features {
-		n += key_size(21) + len_size(super::feature_set::size_of(v));
+		n += key_size(21) + len_size(super::feature_set::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.feature_support {
-		n += key_size(22) + len_size(super::field_options_feature_support::size_of(v));
+		n += key_size(22) + len_size(super::field_options_feature_support::size_of_bytes(v));
 	}
 	for v in &_0.uninterpreted_option {
-		n += key_size(999) + len_size(super::uninterpreted_option::size_of(v));
+		n += key_size(999) + len_size(super::uninterpreted_option::size_of_bytes(v));
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FieldOptions;

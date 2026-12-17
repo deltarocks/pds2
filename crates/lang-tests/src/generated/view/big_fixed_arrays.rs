@@ -8,32 +8,37 @@ pub struct BigFixedArrays<'i> {
 	pub le16: super::super::U16leArraySized129,
 }
 
-pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
-	super::u8_array_sized_130::serialize(&_0.raw, output)?;
-	super::super::u16le_array_sized_129::serialize(&_0.le16, output)?;
-	Ok(())
-}
-
-pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
-	input.expect(388)?;
-	let f_raw = super::u8_array_sized_130::deserialize(input)?;
-	let f_le16 = super::super::u16le_array_sized_129::deserialize(input)?;
-	Ok(Ty {
-		raw: f_raw,
-		le16: f_le16,
-	})
-}
-
-pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
-	super::u8_array_sized_130::size_of(&_0.raw)
-		+ super::super::u16le_array_sized_129::size_of(&_0.le16)
-}
-
 pub fn view<'i>(_0: &'i super::super::BigFixedArrays) -> Ty<'i> {
 	Ty {
 		raw: super::u8_array_sized_130::view(&_0.raw),
 		le16: ::core::clone::Clone::clone(&_0.le16),
 	}
 }
+
+pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
+	super::u8_array_sized_130::serialize_bytes(&_0.raw, output)?;
+	super::super::u16le_array_sized_129::serialize_bytes(&_0.le16, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
+	input.expect(388)?;
+	let f_raw = super::u8_array_sized_130::deserialize_bytes(input)?;
+	let f_le16 = super::super::u16le_array_sized_129::deserialize_bytes(input)?;
+	Ok(Ty {
+		raw: f_raw,
+		le16: f_le16,
+	})
+}
+
+pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
+	super::u8_array_sized_130::size_of_bytes(&_0.raw)
+		+ super::super::u16le_array_sized_129::size_of_bytes(&_0.le16)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty<'i> = BigFixedArrays<'i>;

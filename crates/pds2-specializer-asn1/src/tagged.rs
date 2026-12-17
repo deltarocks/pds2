@@ -7,21 +7,20 @@ use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
-use pds2_core::specializer::{
-	AstHir, Embed, LowerCx, Names, NativeCodegen, NativeCodegenCtx, NativeLayout, SlotVisitor,
-	VALUE, specialization_use, visit_specialization,
+use pds2_core::specializer::{CodecCx, FunctionCodegen, 
+	AstHir, Embed, LowerCx, Names, StructCodegen, NativeLayout, SlotVisitor,
+	VALUE, specialization_use, visit_specialization, RustCx, RustCodecCx, RustRepr, RustWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
-use crate::Rules;
-use crate::code::{Body, asn1, check, tlv_module};
+use crate::{Asn1Codec, Rules};
+use crate::code::{Body, asn1, check, tlv_functions};
 use crate::tags::{own, show, value};
 use crate::wire::{done, element, expect, put, rt};
 
 #[derive(Clone, Copy)]
 pub struct Tagged {
 	pub explicit: bool,
-	pub rules: Rules,
 }
 
 impl AstHir for Tagged {}
@@ -54,7 +53,7 @@ fn wrapped(c: &Construction) -> Result<&Expr> {
 	}
 }
 
-impl NativeCodegen<Rust> for Tagged {
+impl<R: RustRepr> StructCodegen<Rust, R> for Tagged {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -74,12 +73,30 @@ impl NativeCodegen<Rust> for Tagged {
 		(cx.lower)(wrapped(c)?)
 	}
 
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Tagged {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)
+	}
+}
+
+impl Tagged {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		check(ctx)?;
-		let own = own(ctx.types, ctx.id)?.context("a tagged type has a tag")?;
-		let inner = value(ctx.native)?;
+		own(ctx.core.types, ctx.core.id)?.context("a tagged type has a tag")?;
+		let inner = value(ctx.core.native)?;
+		Ok(quote!(pub type Ty = $(ctx.core.names.ty(inner.target));))
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let own = own(ctx.core.types, ctx.core.id)?.context("a tagged type has a tag")?;
+		let inner = value(ctx.core.native)?;
 		let t = inner.target;
-		let names = ctx.names;
+		let names = ctx.core.names;
 		let body = match self.explicit {
 			true => Body {
 				ser: quote!($(names.serialize(t))(_0, output)),
@@ -97,27 +114,22 @@ impl NativeCodegen<Rust> for Tagged {
 				Body {
 					ser: quote! {
 						$(&guard)
-						$(names.item(t, "serialize_content"))(_0, output)
+						$(names.codec_fn(t, "serialize_content", None))(_0, output)
 					},
 					de: quote! {
 						$(&guard)
-						$(names.item(t, "deserialize_content"))(input, constructed)
+						$(names.codec_fn(t, "deserialize_content", None))(input, constructed)
 					},
-					size: quote!($(names.item(t, "content_size"))(_0)),
+					size: quote!($(names.codec_fn(t, "content_size", None))(_0)),
 				}
 			}
 		};
-		Ok(tlv_module(
-			self.rules,
-			own,
-			quote!(pub type Ty = $(names.ty(t));),
-			body,
-		))
+		Ok(tlv_functions(ctx, rules_of, own, body))
 	}
 }
 
-impl Encoder for Tagged {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+impl<C: Asn1Codec> Encoder<C> for Tagged {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
 		let own = own(cx.types(), v.id)?.context("a tagged type has a tag")?;
 		let mut inner = Vec::new();
 		cx.encode_use(value(v.native)?, wrapped(v.c)?, &v.scope(), &mut inner)?;
@@ -132,8 +144,8 @@ impl Encoder for Tagged {
 		Ok(())
 	}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = self.rules.der();
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
+		let der = C::RULES.der();
 		let name = cx.name(t.id);
 		let own = own(cx.types(), t.id)?.context("a tagged type has a tag")?;
 		let inner = value(t.native)?;

@@ -16,7 +16,7 @@ use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, TypeMap, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	CheckCx, LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, Wire,
+	CheckCx, LowerCx, Names, StructCodegen, CodeCx, NativeCx, TsCx, Registry, Scalar, TsDefault, Wire, repr_name,
 	specialization_use,
 };
 
@@ -32,6 +32,8 @@ struct TsMeta<'a> {
 	reg: &'a Registry,
 	inlining: RefCell<BTreeSet<TypeId>>,
 	wire: Wire,
+	codecs: Rc<common::Codecs>,
+	codec: Option<Rc<str>>,
 }
 
 impl<'a> TsMeta<'a> {
@@ -39,6 +41,15 @@ impl<'a> TsMeta<'a> {
 		let mut fields = BTreeMap::new();
 		let mut variants = BTreeMap::new();
 		for (id, def) in &types.0 {
+			if let Some(truthy) = &def.ts_bool {
+				let TypeKind::Native(n) = &def.kind else {
+					bail!("ts_bool on {:?}, which is not a union", def.name);
+				};
+				reg.codegen_as::<TsDefault>(n)
+					.with_context(|| format!("no TypeScript codegen for {:?}", def.name))?
+					.check_ts_bool(types, n, truthy)
+					.with_context(|| format!("in {:?}", def.name))?;
+			}
 			if def.mangle
 				&& let TypeKind::Native(n) = &def.kind
 				&& let Some(layout) = reg.layout_of(n)
@@ -80,6 +91,8 @@ impl<'a> TsMeta<'a> {
 			reg,
 			inlining: RefCell::default(),
 			wire: Wire::Bytes,
+			codecs: Rc::new(common::codecs::<TsDefault>(types, reg)?),
+			codec: None,
 		})
 	}
 	fn at(&self, id: TypeId) -> Self {
@@ -97,6 +110,32 @@ impl<'a> TsMeta<'a> {
 			reg: self.reg,
 			inlining: RefCell::default(),
 			wire: crate::mir::domain::wire(self.types, self.reg, id).unwrap_or(Wire::Bytes),
+			codecs: self.codecs.clone(),
+			codec: self.codec.clone(),
+		}
+	}
+	fn io_type(&self, item: &str) -> Tokens {
+		match self.reg.ts_io(self.wire).and_then(|io| io.namespace) {
+			Some(namespace) => quote!($(Names::runtime_type(self, namespace)).$item),
+			None => Names::runtime_type(self, item),
+		}
+	}
+	fn with_codec(&self, id: TypeId, codec: Option<&str>) -> Self {
+		Self {
+			codec: codec.map(Rc::from),
+			..self.at(id)
+		}
+	}
+	fn codec_name(&self, id: TypeId, name: &str, codec: Option<&str>) -> String {
+		match (codec, self.codecs.get(&id)) {
+			(Some(codec), Some(set)) if !set.is_empty() => {
+				let codec = match set.iter().any(|s| s.as_str() == codec) {
+					true => codec,
+					false => set[0].as_str(),
+				};
+				format!("{name}_{codec}")
+			}
+			_ => name.to_owned(),
 		}
 	}
 	fn up(&self) -> String {
@@ -137,7 +176,7 @@ impl<'a> TsMeta<'a> {
 		let TypeKind::Native(native) = &self.types[id].kind else {
 			return None;
 		};
-		let codegen = self.reg.codegen_of::<JavaScript>(native)?;
+		let codegen = self.reg.codegen_as::<TsDefault>(native)?;
 		if !self.inlining.borrow_mut().insert(id) {
 			return None;
 		}
@@ -148,11 +187,11 @@ impl<'a> TsMeta<'a> {
 	fn native_codegen(
 		&self,
 		id: TypeId,
-	) -> Option<(&mir::NativeType, &dyn NativeCodegen<JavaScript>)> {
+	) -> Option<(&mir::NativeType, &dyn StructCodegen<JavaScript, TsDefault>)> {
 		let TypeKind::Native(native) = &self.types[id].kind else {
 			return None;
 		};
-		Some((native, self.reg.codegen_of::<JavaScript>(native)?))
+		Some((native, self.reg.codegen_as::<TsDefault>(native)?))
 	}
 	fn nullable(&self, id: TypeId) -> bool {
 		match &self.types[id].kind {
@@ -167,6 +206,9 @@ impl<'a> TsMeta<'a> {
 		if let Value::UnionDescriminator(id) = value
 			&& ty.is_valid()
 		{
+			if let Some(b) = self.types.ts_bool(ty, id.as_str()) {
+				return quote!($(b.to_string()));
+			}
 			return quote!({ kind: $(quoted(Names::variant(self, ty, id.as_str()))) });
 		}
 		literal(self.types, value, ty)
@@ -217,13 +259,17 @@ impl Names<JavaScript> for TsMeta<'_> {
 		})
 	}
 	fn serialize(&self, id: TypeId) -> Tokens {
-		self.item(id, "serialize")
+		self.codec_fn(id, "serialize", None)
 	}
 	fn deserialize(&self, id: TypeId) -> Tokens {
-		self.item(id, "deserialize")
+		self.codec_fn(id, "deserialize", None)
 	}
 	fn size_of(&self, id: TypeId) -> Tokens {
-		self.item(id, "size_of")
+		self.codec_fn(id, "size_of", None)
+	}
+	fn codec_fn(&self, id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
+		let name = self.codec_name(id, name, codec.or(self.codec.as_deref()));
+		self.item(id, &name)
 	}
 	fn boxed(&self, owner: TypeId, slot: &Ident) -> bool {
 		self.native_codegen(owner).is_some_and(|(n, c)| {
@@ -246,6 +292,9 @@ impl Names<JavaScript> for TsMeta<'_> {
 			value
 		}
 	}
+	fn nominal(&self, id: TypeId) -> bool {
+		self.types.nominal(id).is_some()
+	}
 	fn scalar(&self, id: TypeId) -> Option<Scalar> {
 		scalar_of(self.types, id)
 	}
@@ -256,12 +305,7 @@ impl Names<JavaScript> for TsMeta<'_> {
 		quote!($(js::import(format!("{}pds.ts", self.up()), item)))
 	}
 	fn runtime_type(&self, item: &str) -> Tokens {
-		if self.wire == Wire::Bits && matches!(item, "Input" | "Output") {
-			let bits = js::import(format!("{}pds.ts", self.up()), "bits").into_type();
-			quote!($bits.$item)
-		} else {
-			quote!($(js::import(format!("{}pds.ts", self.up()), item).into_type()))
-		}
+		quote!($(js::import(format!("{}pds.ts", self.up()), item).into_type()))
 	}
 	fn field(&self, owner: TypeId, name: &str) -> String {
 		let mut id = owner;
@@ -434,7 +478,7 @@ fn args_passing(meta: &TsMeta, input: &Type) -> Tokens {
 fn native_codegen<'m>(
 	meta: &TsMeta<'m>,
 	id: TypeId,
-) -> Result<(&'m mir::NativeType, &'m dyn NativeCodegen<JavaScript>)> {
+) -> Result<(&'m mir::NativeType, &'m dyn StructCodegen<JavaScript, TsDefault>)> {
 	let TypeKind::Native(n) = &meta.types[id].kind else {
 		bail!("{} is not a native", meta.name_str(id));
 	};
@@ -444,7 +488,7 @@ fn native_codegen<'m>(
 		.ok_or_else(|| anyhow!("{} has no specializer", meta.name_str(id)))?;
 	let codegen = meta
 		.reg
-		.codegen_of::<JavaScript>(n)
+		.codegen_as::<TsDefault>(n)
 		.ok_or_else(|| anyhow!("no typescript codegen for specializer {spec:?}"))?;
 	Ok((n, codegen))
 }
@@ -484,6 +528,9 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 		}
 		Expr::Construct(id, _) if meta.types.is_void(*id) => Ex::postfix(quote!(null)),
 		Expr::Construct(id, c) => match (scalar_of(meta.types, *id), c) {
+			(Some(_), Construction::Literal(v)) if meta.types[*id].nominal => Ex::postfix(
+				quote!(($(literal(meta.types, v, *id)) as $(Names::ty(meta, *id)))),
+			),
 			(Some(_), Construction::Literal(v)) => {
 				Ex::new(literal(meta.types, v, *id), literal_prec(v))
 			}
@@ -602,8 +649,13 @@ fn ts_pattern_parts(
 			variant,
 			payload,
 		} => {
-			let vname = Names::variant(meta, *ty, variant.as_str());
-			conds.push(quote!($(&subject).kind === $(quoted(vname))));
+			match meta.types.ts_bool(*ty, variant.as_str()) {
+				Some(b) => conds.push(quote!($(&subject) === $(b.to_string()))),
+				None => {
+					let vname = Names::variant(meta, *ty, variant.as_str());
+					conds.push(quote!($(&subject).kind === $(quoted(vname))));
+				}
+			}
 			if let Some(sub) = payload {
 				ts_pattern_parts(meta, quote!($subject.value), sub, conds, bindings)?;
 			}
@@ -663,6 +715,7 @@ fn ts_match_test(meta: &TsMeta, subject: Tokens, pat: &mir::Pattern) -> Result<T
 }
 
 pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()> {
+	common::check_nominals(input)?;
 	let root = TsMeta::new(input, reg)?;
 	let virtuals_used = common::virtuals_used(input);
 	let elab = Elaborator::new(input, reg);
@@ -677,8 +730,8 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 
 	for (id, ty) in &input.0 {
 		let meta = root.at(*id);
-		let pinput = &Names::runtime_type(&meta, "Input");
-		let poutput = &Names::runtime_type(&meta, "Output");
+		let pinput = &meta.io_type("Input");
+		let poutput = &meta.io_type("Output");
 		let has_args = !ty.params.is_empty();
 		let param_ty = |par: TypeId| -> Tokens {
 			if par.is_valid() {
@@ -705,25 +758,51 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 					.chain(args_passing_list(&meta, target))
 					.collect();
 				let extra = args_param();
-				quote! {
-					export type Ty = $(Names::ty(&meta, target.target));
+				let brand = ty.nominal.then(|| ty.name.readable_name());
+				let declaration = quote! {
+					export type Ty = $(Names::ty(&meta, target.target))$(for b in &brand => $[' ']& { readonly __brand: $(quoted(b.as_str())) });
+				};
+				let functions = |meta: &TsMeta, suffix: &str| -> Tokens {
+					quote! {
+						export function serialize$suffix(_0: Ty, output: $poutput): void {
+							$(Names::serialize(meta, target.target))(_0, output);
+						}
 
-					export function serialize(_0: Ty, output: $poutput): void {
-						$(meta.item(target.target, "serialize"))(_0, output);
-					}
+						export function deserialize$suffix(input: $pinput$(if !extra.is_empty() => , $(&extra))): Ty {
+							return $(layout::call(Names::deserialize(meta, target.target), de_args.clone()))$(if ty.nominal => $[' ']as Ty);
+						}
 
-					export function deserialize(input: $pinput$(if !extra.is_empty() => , $extra)): Ty {
-						return $(layout::call(meta.item(target.target, "deserialize"), de_args));
+						export function size_of$suffix(_0: Ty): number {
+							return $(Names::size_of(meta, target.target))(_0);
+						}
 					}
-
-					export function size_of(_0: Ty): number {
-						return $(meta.item(target.target, "size_of"))(_0);
-					}
+				};
+				let set: Vec<&str> = meta
+					.codecs
+					.get(id)
+					.into_iter()
+					.flatten()
+					.map(Ident::as_str)
+					.collect();
+				let coded = !common::supported_codecs::<TsDefault>(input, reg, *id).is_empty();
+				let mut parts = vec![declaration];
+				if !coded {
+					parts.push(functions(&meta, ""));
 				}
+				for codec in &set {
+					parts.push(functions(
+						&meta.with_codec(*id, Some(codec)),
+						&format!("_{codec}"),
+					));
+				}
+				if let [codec] = *set {
+					parts.push(plain_names(codec));
+				}
+				layout::paragraphs(parts)
 			}
 			TypeKind::Native(native) => match &native.specializer {
 				Some((specializer, variant)) => {
-					let Some(codegen) = reg.codegen_of::<JavaScript>(native) else {
+					let Some(codegen) = reg.codegen_as::<TsDefault>(native) else {
 						anyhow::bail!("no typescript codegen for specializer {specializer:?}");
 					};
 					let args_struct_gen = || args_struct.clone();
@@ -736,40 +815,70 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 					};
 					let virtual_used =
 						|name: &str| virtuals_used.contains(&(*id, Ident::new(name)));
-					codegen
-						.generate(&NativeCodegenCtx {
-							id: *id,
-							variant,
-							native,
-							params: &ty.params,
-							names: &meta,
-							args_struct: &args_struct_gen,
-							args_param: &args_param,
-							pass_args: &pass_args,
-							types: input,
-							elab: &elab,
-							exprs: elaborated.exprs(*id),
-							cast_to: elaborated.cast_to(*id),
-							virtual_used: &virtual_used,
-							read: &|v, from_locals| {
-								read_or_const_reference(&meta, from_locals, v, TypeId::default())
+					let with = |meta: &TsMeta,
+					            run: &dyn Fn(&TsCx) -> Result<Tokens>|
+					 -> Result<Tokens> {
+						run(&TsCx {
+							core: NativeCx {
+								id: *id,
+								variant,
+								native,
+								params: &ty.params,
+								names: meta,
+								types: input,
+								elab: &elab,
+								lower: &|e, from_locals| lower(meta, e, from_locals),
+								match_branch: &|subject, pat, body| {
+									ts_match_branch(meta, subject, pat, body)
+								},
+								match_test: &|subject, pat| ts_match_test(meta, subject, pat),
 							},
-							operand: &|v, from_locals| {
-								read_or_const_reference(&meta, from_locals, v, TypeId::default())
+							code: CodeCx {
+								args_struct: &args_struct_gen,
+								args_param: &args_param,
+								pass_args: &pass_args,
+								exprs: elaborated.exprs(*id),
+								cast_to: elaborated.cast_to(*id),
+								virtual_used: &virtual_used,
+								read: &|v, from_locals| {
+									read_or_const_reference(meta, from_locals, v, TypeId::default())
+								},
 							},
-							lower: &|e, from_locals| lower(&meta, e, from_locals),
-							match_branch: &|subject, pat, body| {
-								ts_match_branch(&meta, subject, pat, body)
-							},
-							match_test: &|subject, pat| ts_match_test(&meta, subject, pat),
-							view: false,
-							take: false,
-							type_name: None,
-							declared: &Default::default(),
-							move_only: false,
-							wire: meta.wire,
 						})
-						.with_context(|| format!("typescript codegen for {:?}", ty.name))?
+					};
+					let functions = reg.functions_as::<TsDefault>(native);
+					if functions.is_empty() {
+						with(&meta, &|ctx| codegen.generate(ctx))
+							.with_context(|| format!("typescript codegen for {:?}", ty.name))?
+					} else {
+						let set: Vec<&str> = meta
+							.codecs
+							.get(id)
+							.into_iter()
+							.flatten()
+							.map(Ident::as_str)
+							.collect();
+						let mut parts = vec![
+							with(&meta, &|ctx| codegen.declare(ctx))
+								.with_context(|| format!("declaration of {:?}", ty.name))?,
+						];
+						for codec in &set {
+							let (_, of_codec) = functions
+								.iter()
+								.find(|(name, _)| name == codec)
+								.with_context(|| format!("{:?} has no codec {codec}", ty.name))?;
+							parts.push(
+								with(&meta.with_codec(*id, Some(codec)), &|ctx| {
+									of_codec.functions(ctx)
+								})
+								.with_context(|| format!("{codec} functions of {:?}", ty.name))?,
+							);
+						}
+						if let [codec] = *set {
+							parts.push(plain_names(codec));
+						}
+						layout::paragraphs(parts)
+					}
 				}
 				None => {
 					let native_import =
@@ -779,6 +888,13 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 						export const serialize = $native_import.serialize;
 						export const deserialize = $native_import.deserialize;
 						export const size_of = $native_import.size_of;
+						$(for codec in meta.codecs.get(id).into_iter().flatten() join($['\r']) =>
+							export {
+								deserialize as deserialize_$(codec.as_str()),
+								serialize as serialize_$(codec.as_str()),
+								size_of as size_of_$(codec.as_str()),
+							};
+						)
 					}
 				}
 			},
@@ -811,6 +927,16 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		);
 	}
 	Ok(())
+}
+
+fn plain_names(codec: &str) -> Tokens {
+	quote! {
+		export {
+			deserialize_$codec as deserialize,
+			serialize_$codec as serialize,
+			size_of_$codec as size_of,
+		};
+	}
 }
 
 fn test_value(meta: &TsMeta, e: &Expr) -> Result<Tokens> {
@@ -849,6 +975,7 @@ pub(crate) fn test_file(
 		for outcome in mir::test::evaluate(input, reg, test)? {
 			let label = outcome.label.as_str();
 			let cx = CheckCx {
+				repr: &repr_name::<TsDefault>(),
 				elab: &elab,
 				names: root,
 				lower: &lower_value,

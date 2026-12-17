@@ -9,24 +9,29 @@ pub struct GprsIndicator {
 	pub si13_position: super::super::Bit,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::gprs_indicator_ra_colour::serialize(&_0.ra_colour, output)?;
-	super::super::bit::serialize(&_0.si13_position, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::gprs_indicator_ra_colour::serialize_bits(&_0.ra_colour, output)?;
+	super::super::bit::serialize_bits(&_0.si13_position, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_ra_colour = super::gprs_indicator_ra_colour::deserialize(input)?;
-	let f_si13_position = super::super::bit::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_ra_colour = super::gprs_indicator_ra_colour::deserialize_bits(input)?;
+	let f_si13_position = super::super::bit::deserialize_bits(input)?;
 	Ok(Ty {
 		ra_colour: f_ra_colour,
 		si13_position: f_si13_position,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::gprs_indicator_ra_colour::size_of(&_0.ra_colour)
-		+ super::super::bit::size_of(&_0.si13_position)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::gprs_indicator_ra_colour::size_of_bits(&_0.ra_colour)
+		+ super::super::bit::size_of_bits(&_0.si13_position)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = GprsIndicator;

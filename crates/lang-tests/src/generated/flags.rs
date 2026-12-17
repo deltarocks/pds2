@@ -23,12 +23,12 @@ fn pack(_0: &Ty) -> u64 {
 	acc
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&(pack(_0) as super::U8), output)
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&(pack(_0) as super::U8), output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let acc = super::u8::deserialize(input)? as u64;
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	let acc = super::u8::deserialize_bytes(input)? as u64;
 	Ok(Ty {
 		a: acc & 0x1 != 0,
 		b: acc & 0x2 != 0,
@@ -36,8 +36,13 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&(pack(_0) as super::U8))
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&(pack(_0) as super::U8))
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Flags;

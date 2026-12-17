@@ -4,7 +4,7 @@ use crate::pds::{Error, Input, Output, Result};
 
 pub type Ty = super::PackedFlagsValue;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	let mut __acc: u8 = 0;
 	match _0 {
 		super::PackedFlagsValue::Req(__v0) => {
@@ -26,7 +26,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let __acc = input.exact::<1>()?[0];
 	Ok({
 		if ((__acc >> 7) & 0x1_u8) == 0_u8 {
@@ -46,6 +46,11 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	1
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

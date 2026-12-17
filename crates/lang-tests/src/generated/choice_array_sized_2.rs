@@ -8,26 +8,31 @@ pub struct Args<'a> {
 
 pub type Ty = [super::Choice; 2];
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn virtual_size(_0: &Ty) -> super::U8 {
+	_0.len().try_into().unwrap_or_default()
+}
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
-		super::choice::serialize(e, output)?;
+		super::choice::serialize_bytes(e, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(2)?;
-	try_array(|| super::choice::deserialize(input, super::choice::Args { k: args.k }))
+	try_array(|| super::choice::deserialize_bytes(input, super::choice::Args { k: args.k }))
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	for e in _0.iter() {
-		n += super::choice::size_of(e);
+		n += super::choice::size_of_bytes(e);
 	}
 	n
 }
 
-pub fn virtual_size(_0: &Ty) -> super::U8 {
-	_0.len().try_into().unwrap_or_default()
-}
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

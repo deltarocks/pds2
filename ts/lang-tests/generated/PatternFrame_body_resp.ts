@@ -9,15 +9,21 @@ export type Ty = {
 	status: pds$PatternFrame_body_resp_status.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$PatternFrame_body_resp_status.serialize(_0.status, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$PatternFrame_body_resp_status.serialize_bytes(_0.status, output);
 }
 
-export function deserialize(input: Input, a_c: pds$u8.Ty): Ty {
-	const f_status = pds$PatternFrame_body_resp_status.deserialize(input, a_c);
+export function deserialize_bytes(input: Input, a_c: pds$u8.Ty): Ty {
+	const f_status = pds$PatternFrame_body_resp_status.deserialize_bytes(input, a_c);
 	return { status: f_status };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$PatternFrame_body_resp_status.size_of(_0.status);
+export function size_of_bytes(_0: Ty): number {
+	return pds$PatternFrame_body_resp_status.size_of_bytes(_0.status);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

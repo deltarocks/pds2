@@ -14,23 +14,30 @@ export type Ty = {
 	named: pds$Holders_named.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$Holders_by_id.serialize(_0.by_id, output);
-	pds$Holders_inline.serialize(_0.inline, output);
-	pds$Holders_ids.serialize(_0.ids, output);
-	pds$Holders_named.serialize(_0.named, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$Holders_by_id.serialize_bytes(_0.by_id, output);
+	pds$Holders_inline.serialize_bytes(_0.inline, output);
+	pds$Holders_ids.serialize_bytes(_0.ids, output);
+	pds$Holders_named.serialize_bytes(_0.named, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_by_id = pds$Holders_by_id.deserialize(input);
-	const f_inline = pds$Holders_inline.deserialize(input);
-	const f_ids = pds$Holders_ids.deserialize(input);
-	const f_named = pds$Holders_named.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_by_id = pds$Holders_by_id.deserialize_bytes(input);
+	const f_inline = pds$Holders_inline.deserialize_bytes(input);
+	const f_ids = pds$Holders_ids.deserialize_bytes(input);
+	const f_named = pds$Holders_named.deserialize_bytes(input);
 	return { by_id: f_by_id, inline: f_inline, ids: f_ids, named: f_named };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$Holders_by_id.size_of(_0.by_id) +
-		pds$Holders_inline.size_of(_0.inline) + pds$Holders_ids.size_of(_0.ids) +
-		pds$Holders_named.size_of(_0.named);
+export function size_of_bytes(_0: Ty): number {
+	return pds$Holders_by_id.size_of_bytes(_0.by_id) +
+		pds$Holders_inline.size_of_bytes(_0.inline) +
+		pds$Holders_ids.size_of_bytes(_0.ids) +
+		pds$Holders_named.size_of_bytes(_0.named);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -8,7 +8,10 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Args, Scope, Target, Val};
 use pds2_core::specializer::expr::Traced;
 use pds2_core::specializer::expr::{Elaborator, describe};
-use pds2_core::specializer::{CheckCx, Facets, Function, Registry, Wire, check};
+use pds2_core::specializer::{
+	CheckCx, Facets, Function, Registry, RustDefault, RustIo, RustShared, RustView, RustWireCodec,
+	TsIo, TsWireCodec, Wire, check,
+};
 
 pub use pds_bits_runtime::{Input, Output};
 
@@ -20,12 +23,55 @@ pub trait Encoder {
 	}
 }
 
+pub struct Bits;
+
+impl pds2_core::specializer::WireCodec for Bits {
+	const NAME: &'static str = "bits";
+	const WIRE: Wire = Wire::Bits;
+}
+
+const IO: RustIo = RustIo {
+	input: ("crate::pds::bits", "Input"),
+	output: ("crate::pds::bits", "Output"),
+	from_slice: "new",
+};
+
+impl RustWireCodec<RustDefault> for Bits {
+	const IO: RustIo = IO;
+}
+
+impl RustWireCodec<RustShared> for Bits {
+	const IO: RustIo = IO;
+}
+
+impl RustWireCodec<RustView> for Bits {
+	const IO: RustIo = IO;
+}
+
+impl TsWireCodec for Bits {
+	const IO: TsIo = TsIo {
+		namespace: Some("bits"),
+	};
+}
+
+impl pds2_core::specializer::Codec<pds2_core::specializer::RustDefault> for Bits {
+	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+}
+
+impl pds2_core::specializer::Codec<pds2_core::specializer::RustShared> for Bits {
+	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+}
+
+impl pds2_core::specializer::Codec<pds2_core::specializer::RustView> for Bits {
+	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+}
+
+impl pds2_core::specializer::Codec<pds2_core::specializer::TsDefault> for Bits {
+	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+}
+
 pub fn register_encoder(reg: &mut Facets, name: &str, encoder: impl Encoder + 'static) {
-	reg.set_domain(
-		name,
-		pds2_core::specializer::Domain::On(pds2_core::specializer::Wire::Bits),
-	);
-	reg.register_encoder::<dyn Encoder>(name, Box::new(encoder));
+	reg.register_encoder::<dyn Encoder>(name, "bits", Box::new(encoder));
 }
 
 pub fn read(input: &Input, n: u32) -> Result<u64> {
@@ -139,13 +185,14 @@ impl<'a> Encoding<'a> {
 	}
 
 	pub fn decode(&self, id: TypeId, args: &Args, input: &Input) -> Result<Expr> {
+		let named = self.types().nominal(id);
 		let id = self.elab.resolve(id);
 		if self.types().is_void(id) {
 			return Ok(Expr::Construct(id, Construction::Record(vec![])));
 		}
 		let (native, encoder) = self.encoder(id)?;
 		let c = encoder.decode(self, &Target { id, native, args }, input)?;
-		Ok(Expr::Construct(id, c))
+		Ok(Expr::Construct(named.unwrap_or(id), c))
 	}
 
 	pub fn decode_use(&self, u: &mir::Type, scope: &Scope, input: &Input) -> Result<Expr> {
@@ -188,14 +235,14 @@ impl Function for Serialized {
 		cx: &CheckCx<genco::lang::Rust>,
 		call: &Traced,
 	) -> Result<Option<genco::lang::rust::Tokens>> {
-		check::rust_serialized(cx, call, Wire::Bits)
+		check::rust_serialized::<Bits>(cx, call)
 	}
 	fn ts_check(
 		&self,
 		cx: &CheckCx<pds2_core::lang::JavaScript>,
 		call: &Traced,
 	) -> Result<Option<pds2_core::lang::js::Tokens>> {
-		check::ts_serialized_wire(cx, call, Wire::Bits)
+		check::ts_serialized::<Bits>(cx, call)
 	}
 }
 
@@ -231,20 +278,25 @@ impl Function for Deserialized {
 		cx: &CheckCx<genco::lang::Rust>,
 		call: &Traced,
 	) -> Result<Option<genco::lang::rust::Tokens>> {
-		check::rust_deserialized(cx, call, Wire::Bits)
+		check::rust_deserialized::<Bits>(cx, call)
 	}
 	fn ts_check(
 		&self,
 		cx: &CheckCx<pds2_core::lang::JavaScript>,
 		call: &Traced,
 	) -> Result<Option<pds2_core::lang::js::Tokens>> {
-		check::ts_deserialized_wire(cx, call, Wire::Bits)
+		check::ts_deserialized::<Bits>(cx, call)
 	}
 }
 
 pub fn register(reg: &mut Registry) {
+	reg.register_codec_wire::<Bits>();
+	reg.register_rust_wire_codec::<Bits, RustDefault>();
+	reg.register_rust_wire_codec::<Bits, RustShared>();
+	reg.register_rust_wire_codec::<Bits, RustView>();
+	reg.register_ts_wire_codec::<Bits>();
 	reg.library("bits")
-		.set_codec(pds2_core::specializer::Wire::Bits)
+		.set_wire(Wire::Bits)
 		.register_function("serialized", Serialized)
 		.register_function("deserialized", Deserialized);
 }

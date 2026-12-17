@@ -1,5 +1,3 @@
-use genco::lang::Rust;
-use pds2_core::lang::JavaScript;
 use pds2_core::specializer::{Facets, Registry};
 use pds2_specializer_bytes::register_encoder;
 
@@ -15,8 +13,14 @@ pub use terminated::Terminated;
 pub fn register_terminated(reg: &mut Facets, name: &str) {
 	reg.register_asthir(name, Terminated);
 	reg.register_layout(name, Terminated);
-	reg.register_codegen::<Rust>(name, Terminated);
-	reg.register_codegen::<JavaScript>(name, Terminated);
+	reg.register_codegen::<pds2_core::specializer::RustDefault>(name, Terminated);
+	reg.register_codegen::<pds2_core::specializer::RustShared>(name, Terminated);
+	reg.register_codegen::<pds2_core::specializer::RustView>(name, Terminated);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustDefault>(name, Terminated);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustShared>(name, Terminated);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustView>(name, Terminated);
+	reg.register_codegen::<pds2_core::specializer::TsDefault>(name, Terminated);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>(name, Terminated);
 	reg.register_value(name, Terminated);
 	register_encoder(reg, name, Terminated);
 }
@@ -24,11 +28,17 @@ pub fn register_terminated(reg: &mut Facets, name: &str) {
 fn register_facets(reg: &mut Facets) {
 	reg.register_asthir("const", Const);
 	reg.register_layout("const", Const);
-	reg.register_codegen::<Rust>("const", Const);
-	reg.register_codegen::<JavaScript>("const", Const);
+	reg.register_codegen::<pds2_core::specializer::RustDefault>("const", Const);
+	reg.register_codegen::<pds2_core::specializer::RustShared>("const", Const);
+	reg.register_codegen::<pds2_core::specializer::RustView>("const", Const);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustDefault>("const", Const);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustShared>("const", Const);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustView>("const", Const);
+	reg.register_codegen::<pds2_core::specializer::TsDefault>("const", Const);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("const", Const);
 	reg.register_value("const", Const);
 	register_encoder(reg, "const", Const);
-	reg.set_domain("const", pds2_core::specializer::Domain::Inherit);
+	reg.set_transparent("const");
 	reg.register_asthir("quote", Quote);
 	register_terminated(reg, "terminated");
 }

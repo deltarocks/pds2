@@ -30,37 +30,37 @@ export type Ty = {
 	lef64: Float64Array;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.n, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.n, output);
 	pds$i8_array_sized.check_count(_0.bytes_i8, _0.n);
-	pds$i8_array_sized.serialize(_0.bytes_i8, output);
+	pds$i8_array_sized.serialize_bytes(_0.bytes_i8, output);
 	pds$u16be_array_sized.check_count(_0.be16, _0.n & 0xffff);
-	pds$u16be_array_sized.serialize(_0.be16, output);
+	pds$u16be_array_sized.serialize_bytes(_0.be16, output);
 	pds$u16le_array_sized.check_count(_0.le16, _0.n);
-	pds$u16le_array_sized.serialize(_0.le16, output);
-	pds$i32be_array_inline_u8.serialize(_0.be32, output);
-	pds$i32le_array_inline_u8.serialize(_0.le32, output);
-	pds$u64be_array_inline_u8.serialize(_0.be64, output);
-	pds$u64le_array_inline_u8.serialize(_0.le64, output);
-	pds$f32be_array_inline_u8.serialize(_0.bef32, output);
-	pds$f32le_array_inline_u8.serialize(_0.lef32, output);
-	pds$f64be_array_inline_u8.serialize(_0.bef64, output);
-	pds$f64le_array_inline_u8.serialize(_0.lef64, output);
+	pds$u16le_array_sized.serialize_bytes(_0.le16, output);
+	pds$i32be_array_inline_u8.serialize_bytes(_0.be32, output);
+	pds$i32le_array_inline_u8.serialize_bytes(_0.le32, output);
+	pds$u64be_array_inline_u8.serialize_bytes(_0.be64, output);
+	pds$u64le_array_inline_u8.serialize_bytes(_0.le64, output);
+	pds$f32be_array_inline_u8.serialize_bytes(_0.bef32, output);
+	pds$f32le_array_inline_u8.serialize_bytes(_0.lef32, output);
+	pds$f64be_array_inline_u8.serialize_bytes(_0.bef64, output);
+	pds$f64le_array_inline_u8.serialize_bytes(_0.lef64, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_n = pds$u8.deserialize(input);
-	const f_bytes_i8 = pds$i8_array_sized.deserialize(input, f_n);
-	const f_be16 = pds$u16be_array_sized.deserialize(input, f_n & 0xffff);
-	const f_le16 = pds$u16le_array_sized.deserialize(input, f_n);
-	const f_be32 = pds$i32be_array_inline_u8.deserialize(input);
-	const f_le32 = pds$i32le_array_inline_u8.deserialize(input);
-	const f_be64 = pds$u64be_array_inline_u8.deserialize(input);
-	const f_le64 = pds$u64le_array_inline_u8.deserialize(input);
-	const f_bef32 = pds$f32be_array_inline_u8.deserialize(input);
-	const f_lef32 = pds$f32le_array_inline_u8.deserialize(input);
-	const f_bef64 = pds$f64be_array_inline_u8.deserialize(input);
-	const f_lef64 = pds$f64le_array_inline_u8.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_n = pds$u8.deserialize_bytes(input);
+	const f_bytes_i8 = pds$i8_array_sized.deserialize_bytes(input, f_n);
+	const f_be16 = pds$u16be_array_sized.deserialize_bytes(input, f_n & 0xffff);
+	const f_le16 = pds$u16le_array_sized.deserialize_bytes(input, f_n);
+	const f_be32 = pds$i32be_array_inline_u8.deserialize_bytes(input);
+	const f_le32 = pds$i32le_array_inline_u8.deserialize_bytes(input);
+	const f_be64 = pds$u64be_array_inline_u8.deserialize_bytes(input);
+	const f_le64 = pds$u64le_array_inline_u8.deserialize_bytes(input);
+	const f_bef32 = pds$f32be_array_inline_u8.deserialize_bytes(input);
+	const f_lef32 = pds$f32le_array_inline_u8.deserialize_bytes(input);
+	const f_bef64 = pds$f64be_array_inline_u8.deserialize_bytes(input);
+	const f_lef64 = pds$f64le_array_inline_u8.deserialize_bytes(input);
 	return {
 		n: f_n,
 		bytes_i8: f_bytes_i8,
@@ -77,16 +77,23 @@ export function deserialize(input: Input): Ty {
 	};
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.n) + pds$i8_array_sized.size_of(_0.bytes_i8) +
-		pds$u16be_array_sized.size_of(_0.be16) +
-		pds$u16le_array_sized.size_of(_0.le16) +
-		pds$i32be_array_inline_u8.size_of(_0.be32) +
-		pds$i32le_array_inline_u8.size_of(_0.le32) +
-		pds$u64be_array_inline_u8.size_of(_0.be64) +
-		pds$u64le_array_inline_u8.size_of(_0.le64) +
-		pds$f32be_array_inline_u8.size_of(_0.bef32) +
-		pds$f32le_array_inline_u8.size_of(_0.lef32) +
-		pds$f64be_array_inline_u8.size_of(_0.bef64) +
-		pds$f64le_array_inline_u8.size_of(_0.lef64);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.n) +
+		pds$i8_array_sized.size_of_bytes(_0.bytes_i8) +
+		pds$u16be_array_sized.size_of_bytes(_0.be16) +
+		pds$u16le_array_sized.size_of_bytes(_0.le16) +
+		pds$i32be_array_inline_u8.size_of_bytes(_0.be32) +
+		pds$i32le_array_inline_u8.size_of_bytes(_0.le32) +
+		pds$u64be_array_inline_u8.size_of_bytes(_0.be64) +
+		pds$u64le_array_inline_u8.size_of_bytes(_0.le64) +
+		pds$f32be_array_inline_u8.size_of_bytes(_0.bef32) +
+		pds$f32le_array_inline_u8.size_of_bytes(_0.lef32) +
+		pds$f64be_array_inline_u8.size_of_bytes(_0.bef64) +
+		pds$f64le_array_inline_u8.size_of_bytes(_0.lef64);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

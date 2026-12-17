@@ -20,7 +20,7 @@ pub enum Side {
 	Middle(super::Twig),
 }
 
-fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> {
+fn deserialize_into_bytes(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> {
 	let mut seen = [false; 1];
 	let mut pending_0: Option<Vec<u8>> = None;
 	let mut pending_1: Option<Vec<u8>> = None;
@@ -43,15 +43,15 @@ fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> 
 			}
 			3 => {
 				expect(wire, 1)?;
-				out.weight = super::double::deserialize(input)?;
+				out.weight = super::double::deserialize_bytes(input)?;
 			}
 			4 => {
 				expect(wire, 2)?;
-				out.label = super::bytes::deserialize(&mut len(input)?)?;
+				out.label = super::bytes::deserialize_bytes(&mut len(input)?)?;
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.shade = super::shade::deserialize(input)?;
+				out.shade = super::shade::deserialize_bytes(input)?;
 			}
 			6 => {
 				expect(wire, 2)?;
@@ -65,14 +65,18 @@ fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> 
 			7 => {
 				expect(wire, 0)?;
 				pending_5 = None;
-				out.side = Some(Side::Right(super::varint::deserialize(input)?));
+				out.side = Some(Side::Right(super::varint::deserialize_bytes(input)?));
 			}
 			8 => {
 				expect(wire, 2)?;
 				pending_5 = None;
 				match &mut out.side {
-					Some(Side::Middle(v)) => super::twig::deserialize_extend(&mut len(input)?, v)?,
-					_ => out.side = Some(Side::Middle(super::twig::deserialize(&mut len(input)?)?)),
+					Some(Side::Middle(v)) => {
+						super::twig::deserialize_extend_bytes(&mut len(input)?, v)?
+					}
+					_ => {
+						out.side = Some(Side::Middle(super::twig::deserialize_bytes(&mut len(input)?)?))
+					}
 				}
 			}
 			_ => skip(input, wire)?,
@@ -81,23 +85,23 @@ fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> 
 	if let Some(bytes) = pending_0 {
 		let input = &mut Input::new(&bytes);
 		if check {
-			out.root = super::leaf::deserialize(input)?;
+			out.root = super::leaf::deserialize_bytes(input)?;
 		} else {
-			super::leaf::deserialize_extend(input, &mut out.root)?;
+			super::leaf::deserialize_extend_bytes(input, &mut out.root)?;
 		}
 	}
 	if let Some(bytes) = pending_1 {
 		let input = &mut Input::new(&bytes);
 		match &mut out.leaf {
-			Some(v) => super::leaf::deserialize_extend(input, v)?,
-			None => out.leaf = Some(super::leaf::deserialize(input)?),
+			Some(v) => super::leaf::deserialize_extend_bytes(input, v)?,
+			None => out.leaf = Some(super::leaf::deserialize_bytes(input)?),
 		}
 	}
 	if let Some(bytes) = pending_5 {
 		let input = &mut Input::new(&bytes);
 		match &mut out.side {
-			Some(Side::Left(v)) => super::leaf::deserialize_extend(input, v)?,
-			_ => out.side = Some(Side::Left(super::leaf::deserialize(input)?)),
+			Some(Side::Left(v)) => super::leaf::deserialize_extend_bytes(input, v)?,
+			_ => out.side = Some(Side::Left(super::leaf::deserialize_bytes(input)?)),
 		}
 	}
 	if check && seen.contains(&false) {
@@ -106,80 +110,85 @@ fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> 
 	Ok(())
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
-	deserialize_into(input, out, false)
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
+	deserialize_into_bytes(input, out, false)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_into(input, &mut out, true)?;
+	deserialize_into_bytes(input, &mut out, true)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	write_key(output, 1, 2);
-	write_len(output, super::leaf::size_of(&_0.root));
-	super::leaf::serialize(&_0.root, output)?;
+	write_len(output, super::leaf::size_of_bytes(&_0.root));
+	super::leaf::serialize_bytes(&_0.root, output)?;
 	if let Some(v) = &_0.leaf {
 		write_key(output, 2, 2);
-		write_len(output, super::leaf::size_of(v));
-		super::leaf::serialize(v, output)?;
+		write_len(output, super::leaf::size_of_bytes(v));
+		super::leaf::serialize_bytes(v, output)?;
 	}
 	if _0.weight.to_bits() != 0 {
 		write_key(output, 3, 1);
-		super::double::serialize(&_0.weight, output)?;
+		super::double::serialize_bytes(&_0.weight, output)?;
 	}
 	if _0.label != super::Bytes::default() {
 		write_key(output, 4, 2);
-		write_len(output, super::bytes::size_of(&_0.label));
-		super::bytes::serialize(&_0.label, output)?;
+		write_len(output, super::bytes::size_of_bytes(&_0.label));
+		super::bytes::serialize_bytes(&_0.label, output)?;
 	}
 	if _0.shade != super::Shade::default() {
 		write_key(output, 5, 0);
-		super::shade::serialize(&_0.shade, output)?;
+		super::shade::serialize_bytes(&_0.shade, output)?;
 	}
 	if let Some(Side::Left(v)) = &_0.side {
 		write_key(output, 6, 2);
-		write_len(output, super::leaf::size_of(v));
-		super::leaf::serialize(v, output)?;
+		write_len(output, super::leaf::size_of_bytes(v));
+		super::leaf::serialize_bytes(v, output)?;
 	}
 	if let Some(Side::Right(v)) = &_0.side {
 		write_key(output, 7, 0);
-		super::varint::serialize(v, output)?;
+		super::varint::serialize_bytes(v, output)?;
 	}
 	if let Some(Side::Middle(v)) = &_0.side {
 		write_key(output, 8, 2);
-		write_len(output, super::twig::size_of(v));
-		super::twig::serialize(v, output)?;
+		write_len(output, super::twig::size_of_bytes(v));
+		super::twig::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
-	n += key_size(1) + len_size(super::leaf::size_of(&_0.root));
+	n += key_size(1) + len_size(super::leaf::size_of_bytes(&_0.root));
 	if let Some(v) = &_0.leaf {
-		n += key_size(2) + len_size(super::leaf::size_of(v));
+		n += key_size(2) + len_size(super::leaf::size_of_bytes(v));
 	}
 	if _0.weight.to_bits() != 0 {
-		n += key_size(3) + super::double::size_of(&_0.weight);
+		n += key_size(3) + super::double::size_of_bytes(&_0.weight);
 	}
 	if _0.label != super::Bytes::default() {
-		n += key_size(4) + len_size(super::bytes::size_of(&_0.label));
+		n += key_size(4) + len_size(super::bytes::size_of_bytes(&_0.label));
 	}
 	if _0.shade != super::Shade::default() {
-		n += key_size(5) + super::shade::size_of(&_0.shade);
+		n += key_size(5) + super::shade::size_of_bytes(&_0.shade);
 	}
 	if let Some(Side::Left(v)) = &_0.side {
-		n += key_size(6) + len_size(super::leaf::size_of(v));
+		n += key_size(6) + len_size(super::leaf::size_of_bytes(v));
 	}
 	if let Some(Side::Right(v)) = &_0.side {
-		n += key_size(7) + super::varint::size_of(v);
+		n += key_size(7) + super::varint::size_of_bytes(v);
 	}
 	if let Some(Side::Middle(v)) = &_0.side {
-		n += key_size(8) + len_size(super::twig::size_of(v));
+		n += key_size(8) + len_size(super::twig::size_of_bytes(v));
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Branch;

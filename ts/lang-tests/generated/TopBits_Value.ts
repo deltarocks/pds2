@@ -10,17 +10,23 @@ export type Ty = {
 	v: pds$u16be.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.slot, output);
-	pds$u16be.serialize(_0.v, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.slot, output);
+	pds$u16be.serialize_bytes(_0.v, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_slot = pds$u8.deserialize(input);
-	const f_v = pds$u16be.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_slot = pds$u8.deserialize_bytes(input);
+	const f_v = pds$u16be.deserialize_bytes(input);
 	return { slot: f_slot, v: f_v };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.slot) + pds$u16be.size_of(_0.v);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.slot) + pds$u16be.size_of_bytes(_0.v);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -15,20 +15,25 @@ pub fn check_count<'i>(_0: &Ty<'i>, count: &super::super::super::U8) -> Result<(
 	Ok(())
 }
 
-pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
+pub fn view<'i>(_0: &'i super::super::super::buffer::Sized) -> Ty<'i> {
+	_0.as_slice()
+}
+
+pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
 	output.write(_0);
 	Ok(())
 }
 
-pub fn deserialize<'i>(input: &mut Input<'i>, args: Args<'_>) -> Result<Ty<'i>> {
+pub fn deserialize_bytes<'i>(input: &mut Input<'i>, args: Args<'_>) -> Result<Ty<'i>> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
 	input.u8_slice(count)
 }
 
-pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
+pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
 	_0.len()
 }
 
-pub fn view<'i>(_0: &'i super::super::super::buffer::Sized) -> Ty<'i> {
-	_0.as_slice()
-}
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

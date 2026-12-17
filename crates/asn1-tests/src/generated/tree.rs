@@ -10,35 +10,35 @@ pub struct Tree {
 	pub child: Option<Box<super::Tree>>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	asn1::write_header(output, &[0x30], content_size(_0));
-	serialize_content(_0, output)
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	asn1::write_header(output, &[0x30], content_size_der(_0));
+	serialize_content_der(_0, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	let (constructed, mut content) = der::tlv(input, asn1::Tag { class: asn1::Class::Universal, number: 16 })?;
-	let v = deserialize_content(&mut content, constructed)?;
+	let v = deserialize_content_der(&mut content, constructed)?;
 	asn1::done(&content)?;
 	Ok(v)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size(_0))
+pub fn size_of_der(_0: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::integer::serialize(&_0.leaf, output)?;
+pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::integer::serialize_der(&_0.leaf, output)?;
 	if let Some(v) = &_0.child {
-		super::tree_child::serialize(v, output)?;
+		super::tree_child::serialize_der(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
+pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> Result<Ty> {
 	asn1::constructed(constructed)?;
-	let f_leaf = super::integer::deserialize(input)?;
+	let f_leaf = super::integer::deserialize_der(input)?;
 	let f_child = match asn1::peek_in(input, &[asn1::Tag { class: asn1::Class::Context, number: 0 }])? {
-		true => Some(Box::new(super::tree_child::deserialize(input)?)),
+		true => Some(Box::new(super::tree_child::deserialize_der(input)?)),
 		false => None,
 	};
 	Ok(Ty {
@@ -47,23 +47,28 @@ pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
 	})
 }
 
-pub fn content_size(_0: &Ty) -> usize {
+pub fn content_size_der(_0: &Ty) -> usize {
 	let mut n = 0;
-	n += super::integer::size_of(&_0.leaf);
+	n += super::integer::size_of_der(&_0.leaf);
 	if let Some(v) = &_0.child {
-		n += super::tree_child::size_of(v);
+		n += super::tree_child::size_of_der(v);
 	}
 	n
 }
 
+pub use self::{
+	deserialize_der as deserialize, serialize_der as serialize,
+	size_of_der as size_of,
+};
+
 pub type Ty = Tree;
 
-pub fn serialize_guarded(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_guarded_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	stack::check()?;
-	serialize(_0, output)
+	serialize_der(_0, output)
 }
 
-pub fn deserialize_guarded(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_guarded_der(input: &mut Input) -> Result<Ty> {
 	stack::check()?;
-	deserialize(input)
+	deserialize_der(input)
 }

@@ -12,11 +12,15 @@ export function check_count(_0: Ty, count: number | bigint): void {
 	}
 }
 
-export function serialize(_0: Ty, output: Output): void {
+export function virtual_size(_0: Ty): pds$u8.Ty {
+	return _0.length;
+}
+
+export function serialize_bytes(_0: Ty, output: Output): void {
 	output.write(_0);
 }
 
-export function deserialize(input: Input, a_count: pds$u8.Ty): Ty {
+export function deserialize_bytes(input: Input, a_count: pds$u8.Ty): Ty {
 	const count = Number(a_count);
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new PdsError("InvalidValue", "invalid length");
@@ -24,10 +28,12 @@ export function deserialize(input: Input, a_count: pds$u8.Ty): Ty {
 	return input.copy_bytes(count);
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	return _0.length;
 }
 
-export function virtual_size(_0: Ty): pds$u8.Ty {
-	return _0.length;
-}
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

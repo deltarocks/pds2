@@ -13,32 +13,38 @@ export function check_count(_0: Ty, count: number | bigint): void {
 	}
 }
 
-export function serialize(_0: Ty, output: Output): void {
+export function virtual_size(_0: Ty): pds$u8.Ty {
+	return _0.length;
+}
+
+export function serialize_bytes(_0: Ty, output: Output): void {
 	for (const e of _0) {
-		pds$Tree.serialize(e, output);
+		pds$Tree.serialize_bytes(e, output);
 	}
 }
 
-export function deserialize(input: Input, a_count: pds$u8.Ty): Ty {
+export function deserialize_bytes(input: Input, a_count: pds$u8.Ty): Ty {
 	const count = Number(a_count);
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new PdsError("InvalidValue", "invalid length");
 	}
 	const out: Ty = [];
 	for (let i = 0; i < count; i++) {
-		out.push(pds$Tree.deserialize(input));
+		out.push(pds$Tree.deserialize_bytes(input));
 	}
 	return out;
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
 	for (const e of _0) {
-		n += pds$Tree.size_of(e);
+		n += pds$Tree.size_of_bytes(e);
 	}
 	return n;
 }
 
-export function virtual_size(_0: Ty): pds$u8.Ty {
-	return _0.length;
-}
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

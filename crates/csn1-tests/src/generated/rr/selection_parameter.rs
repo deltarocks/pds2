@@ -11,20 +11,23 @@ pub struct SelectionParameter {
 	pub penalty_time: super::SelectionParameterPenaltyTime,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::super::bit::serialize(&_0.cbq, output)?;
-	super::selection_parameter_cell_reselect_offset::serialize(&_0.cell_reselect_offset, output)?;
-	super::selection_parameter_temporary_offset::serialize(&_0.temporary_offset, output)?;
-	super::selection_parameter_penalty_time::serialize(&_0.penalty_time, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::super::bit::serialize_bits(&_0.cbq, output)?;
+	super::selection_parameter_cell_reselect_offset::serialize_bits(
+		&_0.cell_reselect_offset,
+		output,
+	)?;
+	super::selection_parameter_temporary_offset::serialize_bits(&_0.temporary_offset, output)?;
+	super::selection_parameter_penalty_time::serialize_bits(&_0.penalty_time, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_cbq = super::super::bit::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_cbq = super::super::bit::deserialize_bits(input)?;
 	let f_cell_reselect_offset =
-		super::selection_parameter_cell_reselect_offset::deserialize(input)?;
-	let f_temporary_offset = super::selection_parameter_temporary_offset::deserialize(input)?;
-	let f_penalty_time = super::selection_parameter_penalty_time::deserialize(input)?;
+		super::selection_parameter_cell_reselect_offset::deserialize_bits(input)?;
+	let f_temporary_offset = super::selection_parameter_temporary_offset::deserialize_bits(input)?;
+	let f_penalty_time = super::selection_parameter_penalty_time::deserialize_bits(input)?;
 	Ok(Ty {
 		cbq: f_cbq,
 		cell_reselect_offset: f_cell_reselect_offset,
@@ -33,11 +36,16 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::super::bit::size_of(&_0.cbq)
-		+ super::selection_parameter_cell_reselect_offset::size_of(&_0.cell_reselect_offset)
-		+ super::selection_parameter_temporary_offset::size_of(&_0.temporary_offset)
-		+ super::selection_parameter_penalty_time::size_of(&_0.penalty_time)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::super::bit::size_of_bits(&_0.cbq)
+		+ super::selection_parameter_cell_reselect_offset::size_of_bits(&_0.cell_reselect_offset)
+		+ super::selection_parameter_temporary_offset::size_of_bits(&_0.temporary_offset)
+		+ super::selection_parameter_penalty_time::size_of_bits(&_0.penalty_time)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = SelectionParameter;

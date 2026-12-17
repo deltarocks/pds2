@@ -10,18 +10,24 @@ export type Ty = {
 	le16: Uint16Array;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8_array_sized_130.serialize(_0.raw, output);
-	pds$u16le_array_sized_129.serialize(_0.le16, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8_array_sized_130.serialize_bytes(_0.raw, output);
+	pds$u16le_array_sized_129.serialize_bytes(_0.le16, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_raw = pds$u8_array_sized_130.deserialize(input);
-	const f_le16 = pds$u16le_array_sized_129.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_raw = pds$u8_array_sized_130.deserialize_bytes(input);
+	const f_le16 = pds$u16le_array_sized_129.deserialize_bytes(input);
 	return { raw: f_raw, le16: f_le16 };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8_array_sized_130.size_of(_0.raw) +
-		pds$u16le_array_sized_129.size_of(_0.le16);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8_array_sized_130.size_of_bytes(_0.raw) +
+		pds$u16le_array_sized_129.size_of_bytes(_0.le16);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

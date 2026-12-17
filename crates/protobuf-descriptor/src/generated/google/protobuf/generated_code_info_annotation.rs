@@ -12,7 +12,7 @@ pub struct GeneratedCodeInfoAnnotation {
 	pub semantic: Option<super::GeneratedCodeInfoAnnotationSemantic>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
@@ -20,28 +20,28 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 				if wire == 2 {
 					let mut sub = len(input)?;
 					while sub.remaining() > 0 {
-						out.path.push(super::super::super::int32::deserialize(&mut sub)?);
+						out.path.push(super::super::super::int32::deserialize_bytes(&mut sub)?);
 					}
 				} else {
 					expect(wire, 0)?;
-					out.path.push(super::super::super::int32::deserialize(input)?);
+					out.path.push(super::super::super::int32::deserialize_bytes(input)?);
 				}
 			}
 			2 => {
 				expect(wire, 2)?;
-				out.source_file = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.source_file = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			3 => {
 				expect(wire, 0)?;
-				out.begin = Some(super::super::super::int32::deserialize(input)?);
+				out.begin = Some(super::super::super::int32::deserialize_bytes(input)?);
 			}
 			4 => {
 				expect(wire, 0)?;
-				out.end = Some(super::super::super::int32::deserialize(input)?);
+				out.end = Some(super::super::super::int32::deserialize_bytes(input)?);
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.semantic = Some(super::generated_code_info_annotation_semantic::deserialize(input)?);
+				out.semantic = Some(super::generated_code_info_annotation_semantic::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -49,66 +49,71 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if !_0.path.is_empty() {
 		write_key(output, 1, 2);
 		let size = _0.path
 			.iter()
-			.map(|v| super::super::super::int32::size_of(v))
+			.map(|v| super::super::super::int32::size_of_bytes(v))
 			.sum::<usize>();
 		write_len(output, size);
 		for v in &_0.path {
-			super::super::super::int32::serialize(v, output)?;
+			super::super::super::int32::serialize_bytes(v, output)?;
 		}
 	}
 	if let Some(v) = &_0.source_file {
 		write_key(output, 2, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.begin {
 		write_key(output, 3, 0);
-		super::super::super::int32::serialize(v, output)?;
+		super::super::super::int32::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.end {
 		write_key(output, 4, 0);
-		super::super::super::int32::serialize(v, output)?;
+		super::super::super::int32::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.semantic {
 		write_key(output, 5, 0);
-		super::generated_code_info_annotation_semantic::serialize(v, output)?;
+		super::generated_code_info_annotation_semantic::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if !_0.path.is_empty() {
 		let size = _0.path
 			.iter()
-			.map(|v| super::super::super::int32::size_of(v))
+			.map(|v| super::super::super::int32::size_of_bytes(v))
 			.sum::<usize>();
 		n += key_size(1) + len_size(size);
 	}
 	if let Some(v) = &_0.source_file {
-		n += key_size(2) + len_size(super::super::super::string::size_of(v));
+		n += key_size(2) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.begin {
-		n += key_size(3) + super::super::super::int32::size_of(v);
+		n += key_size(3) + super::super::super::int32::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.end {
-		n += key_size(4) + super::super::super::int32::size_of(v);
+		n += key_size(4) + super::super::super::int32::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.semantic {
-		n += key_size(5) + super::generated_code_info_annotation_semantic::size_of(v);
+		n += key_size(5) + super::generated_code_info_annotation_semantic::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = GeneratedCodeInfoAnnotation;

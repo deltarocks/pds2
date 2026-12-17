@@ -6,27 +6,32 @@ use crate::pds::bits::{Input, Output, bits};
 
 pub type Ty = Vec<super::SyntheticValueDeltasValue>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	for v in _0.iter() {
 		write_bits(output, bits!("1"));
-		super::synthetic_value_deltas_value::serialize(v, output)?;
+		super::synthetic_value_deltas_value::serialize_bits(v, output)?;
 	}
 	write_bits(output, bits!("0"));
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	let mut out = Vec::new();
 	while choose(input, &[bits!("1"), bits!("0")])? == 0 {
-		out.push(super::synthetic_value_deltas_value::deserialize(input)?);
+		out.push(super::synthetic_value_deltas_value::deserialize_bits(input)?);
 	}
 	Ok(out)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	let mut n = 1;
 	for v in _0.iter() {
-		n += 1 + super::synthetic_value_deltas_value::size_of(v);
+		n += 1 + super::synthetic_value_deltas_value::size_of_bits(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

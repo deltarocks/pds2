@@ -11,9 +11,9 @@ use pds2_core::specializer::eval::{Args, Target, Val, const_eq};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::reflect::{list_of, use_of};
 use pds2_core::specializer::{
-	AstHir, Embed, LowerCx, Names, NativeCodegen, NativeCodegenCtx, NativeLayout, SlotVisitor,
-	VALUE, ViewPolicy, construct_vec, into_view_vec, list_value, pds_io, vec_of_value, view_vec,
-	visit_specialization,
+	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, Names, StructCodegen, NativeCx, RustCodecCx, RustWireCodec,
+	NativeLayout, SlotVisitor, VALUE, ViewPolicy, construct_vec, into_view_vec, list_value, vec_of_value, view_vec,
+	visit_specialization, RustRepr, RustCx,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
@@ -37,8 +37,8 @@ impl NativeLayout for Terminated {
 	}
 }
 
-pub fn terminator<L: Lang>(ctx: &NativeCodegenCtx<L>) -> Result<(TypeId, Tokens<L>)> {
-	let end = ctx
+pub fn terminator<L: Lang>(core: &NativeCx<L>) -> Result<(TypeId, Tokens<L>)> {
+	let end = core
 		.native
 		.ref_args
 		.iter()
@@ -50,10 +50,10 @@ pub fn terminator<L: Lang>(ctx: &NativeCodegenCtx<L>) -> Result<(TypeId, Tokens<
 	let ty = end.ty().ok_or_else(|| {
 		anyhow!("terminator `end` has no type, declare `argument(end) => <type>`")
 	})?;
-	Ok((ty, (ctx.lower)(end, false)?))
+	Ok((ty, (core.lower)(end, false)?))
 }
 
-impl NativeCodegen<Rust> for Terminated {
+impl<R: RustRepr> StructCodegen<Rust, R> for Terminated {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -80,45 +80,70 @@ impl NativeCodegen<Rust> for Terminated {
 	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
 		let value = ctx
+			.core
 			.specialization("Value")
 			.context("terminated array value")?;
 		Ok(Some(into_view_vec(ctx, value)))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Terminated {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Terminated {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let value = ctx
+			.core
+			.specialization("Value")
+			.context("terminated array value")?;
+		let ty = vec_of_value(ctx.core.native, ctx.core.names).context("terminated array type")?;
+		terminator(&ctx.core)?;
+		let this = &ctx.this();
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type $this = $ty;
+
+			$(if ctx.converts => $(view_vec(ctx, value)))
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let value_use = ctx
+			.core
 			.specialization_use("Value")
 			.context("terminated array value")?;
 		let value = value_use.target;
-		let ty = vec_of_value(ctx.native, ctx.names).context("terminated array type")?;
-		let (end_ty, end) = terminator(ctx)?;
+		let (end_ty, end) = terminator(&ctx.core)?;
 		let end = &if Rust::text(&end).contains(' ') {
 			quote!(($end))
 		} else {
 			end
 		};
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let lt = &ctx.lt();
 		let this = &ctx.this();
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type $this = $ty;
-
-			pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 				for e in _0.iter() {
-					$(ctx.names.serialize(value))(e, output)?;
+					$(ctx.core.names.serialize(value))(e, output)?;
 				}
-				$(ctx.names.serialize(end_ty))(&$end, output)
+				$(ctx.core.names.serialize(end_ty))(&$end, output)
 			}
 
-			pub fn deserialize$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
 				let mut out = Vec::new();
 				loop {
 					let at = input.offset();
-					if $(ctx.names.deserialize(end_ty))(input)? == $end {
+					if $(ctx.core.names.deserialize(end_ty))(input)? == $end {
 						return Ok(out);
 					}
 					input.rewind(at);
@@ -126,15 +151,13 @@ impl NativeCodegen<Rust> for Terminated {
 				}
 			}
 
-			pub fn size_of$lt(_0: &$this) -> usize {
-				let mut n = $(ctx.names.size_of(end_ty))(&$end);
+			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+				let mut n = $(ctx.core.names.size_of(end_ty))(&$end);
 				for e in _0.iter() {
-					n += $(ctx.names.size_of(value))(e);
+					n += $(ctx.core.names.size_of(value))(e);
 				}
 				n
 			}
-
-			$(if ctx.view => $(view_vec(ctx, value)))
 		})
 	}
 }

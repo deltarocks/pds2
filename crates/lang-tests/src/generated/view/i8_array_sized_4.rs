@@ -4,21 +4,6 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty<'i> = &'i [i8; 4];
 
-pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
-	for e in _0.iter() {
-		super::super::i8::serialize(e, output)?;
-	}
-	Ok(())
-}
-
-pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
-	input.i8_array()
-}
-
-pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
-	4
-}
-
 pub fn virtual_size<'i>(_0: &Ty<'i>) -> super::super::U8 {
 	_0.len().try_into().unwrap_or_default()
 }
@@ -26,3 +11,23 @@ pub fn virtual_size<'i>(_0: &Ty<'i>) -> super::super::U8 {
 pub fn view<'i>(_0: &'i super::super::I8ArraySized4) -> Ty<'i> {
 	_0
 }
+
+pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
+	for e in _0.iter() {
+		super::super::i8::serialize_bytes(e, output)?;
+	}
+	Ok(())
+}
+
+pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
+	input.i8_array()
+}
+
+pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
+	4
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

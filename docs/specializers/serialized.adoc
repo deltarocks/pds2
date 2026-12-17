@@ -1,6 +1,9 @@
 = Serialized values
 :order: 2
 
+`serialized(value, codec)` and `deserialized(bytes, codec)` name the codec to
+use when a type has several; without it they use the first one.
+
 `serialized(value)` encodes a typed value at compile time and yields its bytes,
 usable wherever a `@scalar bytes` value is expected. It is how a protobuf `Any`
 carries a message in a data file:

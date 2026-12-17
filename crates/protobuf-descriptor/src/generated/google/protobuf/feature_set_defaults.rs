@@ -10,21 +10,21 @@ pub struct FeatureSetDefaults {
 	pub maximum_edition: Option<super::Edition>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
-				out.defaults.push(super::feature_set_defaults_feature_set_edition_default::deserialize(&mut len(input)?)?);
+				out.defaults.push(super::feature_set_defaults_feature_set_edition_default::deserialize_bytes(&mut len(input)?)?);
 			}
 			4 => {
 				expect(wire, 0)?;
-				out.minimum_edition = Some(super::edition::deserialize(input)?);
+				out.minimum_edition = Some(super::edition::deserialize_bytes(input)?);
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.maximum_edition = Some(super::edition::deserialize(input)?);
+				out.maximum_edition = Some(super::edition::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -32,45 +32,50 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	for v in &_0.defaults {
 		write_key(output, 1, 2);
 		write_len(
 			output,
-			super::feature_set_defaults_feature_set_edition_default::size_of(v),
+			super::feature_set_defaults_feature_set_edition_default::size_of_bytes(v),
 		);
-		super::feature_set_defaults_feature_set_edition_default::serialize(v, output)?;
+		super::feature_set_defaults_feature_set_edition_default::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.minimum_edition {
 		write_key(output, 4, 0);
-		super::edition::serialize(v, output)?;
+		super::edition::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.maximum_edition {
 		write_key(output, 5, 0);
-		super::edition::serialize(v, output)?;
+		super::edition::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	for v in &_0.defaults {
 		n += key_size(1)
-			+ len_size(super::feature_set_defaults_feature_set_edition_default::size_of(v));
+			+ len_size(super::feature_set_defaults_feature_set_edition_default::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.minimum_edition {
-		n += key_size(4) + super::edition::size_of(v);
+		n += key_size(4) + super::edition::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.maximum_edition {
-		n += key_size(5) + super::edition::size_of(v);
+		n += key_size(5) + super::edition::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FeatureSetDefaults;

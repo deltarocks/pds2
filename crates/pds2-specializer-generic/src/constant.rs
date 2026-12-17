@@ -9,16 +9,17 @@ use pds2_core::mir::{self, Construction, Expr};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::{
-	AstHir, Embed, LowerCx, NativeCodegen, NativeCodegenCtx, NativeLayout, SlotVisitor, VALUE,
+	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, StructCodegen, TsCx, NativeCx, NativeLayout,
+	SlotVisitor, VALUE, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx, TsDefault, TsWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
 pub struct Const;
 
-fn value_of<'c, L: Lang>(ctx: &NativeCodegenCtx<'c, L>) -> Result<(&'c mir::Type, Tokens<L>)> {
-	let value_use = pds2_core::specializer::specialization_use(ctx.native, VALUE)
+fn value_of<'c, L: Lang>(core: &NativeCx<'c, L>) -> Result<(&'c mir::Type, Tokens<L>)> {
+	let value_use = pds2_core::specializer::specialization_use(core.native, VALUE)
 		.ok_or_else(|| anyhow!("const needs its `Value` type"))?;
-	let value = ctx
+	let value = core
 		.native
 		.ref_args
 		.iter()
@@ -27,7 +28,7 @@ fn value_of<'c, L: Lang>(ctx: &NativeCodegenCtx<'c, L>) -> Result<(&'c mir::Type
 		.ok_or_else(|| {
 			anyhow!("const needs `value`, declared as `argument(value) => Value; body;`")
 		})?;
-	Ok((value_use, (ctx.lower)(value, false)?))
+	Ok((value_use, (core.lower)(value, false)?))
 }
 
 fn inner(c: &Construction) -> Result<&Expr> {
@@ -90,34 +91,52 @@ impl NativeLayout for Const {
 	}
 }
 
-impl NativeCodegen<Rust> for Const {
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let (value_use, built) = value_of(ctx)?;
+impl Const {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let (value_use, built) = value_of(&ctx.core)?;
 		let ty = value_use.target;
-		let names = ctx.names;
-		let (pinput, poutput, presult) = ctx.io();
-		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+		let names = ctx.core.names;
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			pub type Ty = $(names.ty(ty));
 
 			pub fn value() -> Ty {
 				$built
 			}
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let (value_use, _) = value_of(&ctx.core)?;
+		let ty = value_use.target;
+		let names = ctx.core.names;
+		let (pinput, poutput, presult) = ctx.io();
+		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+		Ok(quote! {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(names.serialize(ty))(_0, output)
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				$(ctx.deserialize_call(value_use))
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$(names.size_of(ty))(_0)
 			}
 		})
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Const {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl<R: RustRepr> StructCodegen<Rust, R> for Const {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
 	}
 	fn construct(
 		&self,
@@ -130,34 +149,52 @@ impl NativeCodegen<Rust> for Const {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Const {
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let (value_use, built) = value_of(ctx)?;
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Const {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Const {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let (value_use, built) = value_of(&ctx.core)?;
 		let ty = value_use.target;
-		let names = ctx.names;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
+		let names = ctx.core.names;
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = $(names.ty(ty));
 
 			export function value(): Ty {
 				return $built;
 			}
-
-			export function serialize(_0: Ty, output: $poutput): void {
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let (value_use, _) = value_of(&ctx.core)?;
+		let ty = value_use.target;
+		let names = ctx.core.names;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(names.serialize(ty))(_0, output);
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				return $(ctx.deserialize_call(value_use));
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $(names.size_of(ty))(_0);
 			}
 		})
+	}
+}
+
+impl StructCodegen<JavaScript, TsDefault> for Const {
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
 	}
 	fn construct(
 		&self,

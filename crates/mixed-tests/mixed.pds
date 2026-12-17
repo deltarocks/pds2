@@ -3,6 +3,19 @@ import("specializer:protobuf", bytes);
 import("specializer:protodef", container, union);
 import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
+output() {
+	repr(rust::default) {
+		codec(bytes) {
+			def(Both);
+		};
+	};
+	repr(ts::default) {
+		codec(bytes) {
+			def(Both);
+		};
+	};
+};
+
 def(RestOctets) => padded_to(octets: 4) => bits_container {
 	field(present) => optional(present: 'b1, absent: 'b0) => uint8(size: 3);
 	field(word) => octets => u16be;

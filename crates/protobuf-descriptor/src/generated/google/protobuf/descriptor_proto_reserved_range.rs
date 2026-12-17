@@ -9,17 +9,17 @@ pub struct DescriptorProtoReservedRange {
 	pub end: Option<super::super::super::Int32>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 0)?;
-				out.start = Some(super::super::super::int32::deserialize(input)?);
+				out.start = Some(super::super::super::int32::deserialize_bytes(input)?);
 			}
 			2 => {
 				expect(wire, 0)?;
-				out.end = Some(super::super::super::int32::deserialize(input)?);
+				out.end = Some(super::super::super::int32::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -27,33 +27,38 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.start {
 		write_key(output, 1, 0);
-		super::super::super::int32::serialize(v, output)?;
+		super::super::super::int32::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.end {
 		write_key(output, 2, 0);
-		super::super::super::int32::serialize(v, output)?;
+		super::super::super::int32::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.start {
-		n += key_size(1) + super::super::super::int32::size_of(v);
+		n += key_size(1) + super::super::super::int32::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.end {
-		n += key_size(2) + super::super::super::int32::size_of(v);
+		n += key_size(2) + super::super::super::int32::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = DescriptorProtoReservedRange;

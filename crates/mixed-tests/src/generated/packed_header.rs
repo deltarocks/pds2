@@ -8,8 +8,8 @@ pub struct PackedHeader {
 	pub body: super::PackedHeaderBody,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::packed_flags::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::packed_flags::serialize_bytes(
 		&match &_0.body {
 			super::PackedHeaderBody::Req(b_r) => super::PackedFlagsValue::Req(super::PackedFlagsValueReq {
 				target: super::packed_header_body_req_target::virtual_tag(&b_r.target),
@@ -23,14 +23,14 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 		},
 		output,
 	)?;
-	super::packed_header_body::serialize(&_0.body, output)?;
+	super::packed_header_body::serialize_bytes(&_0.body, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_flags = super::packed_flags::deserialize(input)?;
-	let f_body = super::packed_header_body::deserialize(
+	let f_flags = super::packed_flags::deserialize_bytes(input)?;
+	let f_body = super::packed_header_body::deserialize_bytes(
 		input,
 		super::packed_header_body::Args { flags: &f_flags },
 	)?;
@@ -51,8 +51,8 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(Ty { body: f_body })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::packed_flags::size_of(&match &_0.body {
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::packed_flags::size_of_bytes(&match &_0.body {
 		super::PackedHeaderBody::Req(b_r) => super::PackedFlagsValue::Req(super::PackedFlagsValueReq {
 			target: super::packed_header_body_req_target::virtual_tag(&b_r.target),
 			has_rid: super::packed_header_body_req_rid::virtual_tag(&b_r.rid),
@@ -63,7 +63,12 @@ pub fn size_of(_0: &Ty) -> usize {
 			reserved: (),
 		}),
 	})
-		+ super::packed_header_body::size_of(&_0.body)
+		+ super::packed_header_body::size_of_bytes(&_0.body)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PackedHeader;

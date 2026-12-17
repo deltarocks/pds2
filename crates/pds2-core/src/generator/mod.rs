@@ -8,6 +8,7 @@ pub(crate) mod boxing;
 pub mod common;
 mod imports;
 pub mod layout;
+pub mod lean;
 pub mod naming;
 pub mod recursion;
 pub mod rust;

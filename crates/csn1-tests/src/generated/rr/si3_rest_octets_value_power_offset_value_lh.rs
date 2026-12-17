@@ -6,11 +6,11 @@ use crate::pds::bits::{Input, Output, bits};
 
 pub type Ty = Option<super::Si3RestOctetsValuePowerOffsetValue>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Some(v) => {
 			write_lh(output, bits!("1"));
-			super::si3_rest_octets_value_power_offset_value::serialize(v, output)
+			super::si3_rest_octets_value_power_offset_value::serialize_bits(v, output)
 		}
 		None => {
 			write_lh(output, bits!("0"));
@@ -19,16 +19,21 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	}
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	Ok(match choose_lh(input, &[bits!("1"), bits!("0")])? {
-		0 => Some(super::si3_rest_octets_value_power_offset_value::deserialize(input)?),
+		0 => Some(super::si3_rest_octets_value_power_offset_value::deserialize_bits(input)?),
 		_ => None,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	match _0 {
-		Some(v) => 1 + super::si3_rest_octets_value_power_offset_value::size_of(v),
+		Some(v) => 1 + super::si3_rest_octets_value_power_offset_value::size_of_bits(v),
 		None => 1,
 	}
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

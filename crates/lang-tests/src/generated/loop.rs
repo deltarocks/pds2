@@ -4,29 +4,34 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty = Vec<super::U8>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
-		super::u8::serialize(e, output)?;
+		super::u8::serialize_bytes(e, output)?;
 	}
-	super::u8::serialize(&255_u8, output)
+	super::u8::serialize_bytes(&255_u8, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Vec::new();
 	loop {
 		let at = input.offset();
-		if super::u8::deserialize(input)? == 255_u8 {
+		if super::u8::deserialize_bytes(input)? == 255_u8 {
 			return Ok(out);
 		}
 		input.rewind(at);
-		out.push(super::u8::deserialize(input)?);
+		out.push(super::u8::deserialize_bytes(input)?);
 	}
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	let mut n = super::u8::size_of(&255_u8);
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	let mut n = super::u8::size_of_bytes(&255_u8);
 	for e in _0.iter() {
-		n += super::u8::size_of(e);
+		n += super::u8::size_of_bytes(e);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

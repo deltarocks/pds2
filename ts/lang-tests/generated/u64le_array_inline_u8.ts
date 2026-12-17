@@ -7,21 +7,27 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = BigUint64Array;
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.length, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.length, output);
 	for (const e of _0) {
-		pds$u64le.serialize(e, output);
+		pds$u64le.serialize_bytes(e, output);
 	}
 }
 
-export function deserialize(input: Input): Ty {
-	const count = Number(pds$u8.deserialize(input));
+export function deserialize_bytes(input: Input): Ty {
+	const count = Number(pds$u8.deserialize_bytes(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new PdsError("InvalidValue", "invalid length");
 	}
 	return new BigUint64Array(input.copy_bytes(count * 8).buffer);
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.length) + _0.length * 8;
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.length) + _0.length * 8;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

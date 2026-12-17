@@ -13,53 +13,6 @@ pub enum PatternFrameBody {
 	Ping,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::Req(__v) => super::pattern_frame_body_req::serialize(__v, output),
-		Ty::Resp(__v) => super::pattern_frame_body_resp::serialize(__v, output),
-		Ty::Ping => Ok(()),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	let __tag = args.meta;
-	#[allow(unreachable_patterns, unused_variables)]
-	match __tag {
-		super::PatternMeta::A(b_f) => {
-			return Ok(Ty::Req(super::pattern_frame_body_req::deserialize(
-				input,
-				super::pattern_frame_body_req::Args {
-					f_sub: &b_f.a,
-					f_has_extra: &b_f.b,
-				},
-			)?));
-		}
-		_ => {}
-	}
-	#[allow(unreachable_patterns, unused_variables)]
-	match __tag {
-		super::PatternMeta::B(super::PatternMetaResp { a: b_c }) => {
-			return Ok(Ty::Resp(super::pattern_frame_body_resp::deserialize(
-				input,
-				super::pattern_frame_body_resp::Args { c: b_c },
-			)?));
-		}
-		_ => {}
-	}
-	if *__tag == super::PatternMeta::C {
-		return Ok(Ty::Ping);
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::Req(__v) => super::pattern_frame_body_req::size_of(__v),
-		Ty::Resp(__v) => super::pattern_frame_body_resp::size_of(__v),
-		Ty::Ping => 0,
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::Req(_) => "req",
@@ -78,5 +31,57 @@ pub fn debug_assert_tag(_0: &Ty, __tag: &super::PatternMeta) {
 		"union variant does not match its external tag",
 	);
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::Req(__v) => super::pattern_frame_body_req::serialize_bytes(__v, output),
+		Ty::Resp(__v) => super::pattern_frame_body_resp::serialize_bytes(__v, output),
+		Ty::Ping => Ok(()),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	let __tag = args.meta;
+	#[allow(unreachable_patterns, unused_variables)]
+	match __tag {
+		super::PatternMeta::A(b_f) => {
+			return Ok(Ty::Req(super::pattern_frame_body_req::deserialize_bytes(
+				input,
+				super::pattern_frame_body_req::Args {
+					f_sub: &b_f.a,
+					f_has_extra: &b_f.b,
+				},
+			)?));
+		}
+		_ => {}
+	}
+	#[allow(unreachable_patterns, unused_variables)]
+	match __tag {
+		super::PatternMeta::B(super::PatternMetaResp { a: b_c }) => {
+			return Ok(Ty::Resp(super::pattern_frame_body_resp::deserialize_bytes(
+				input,
+				super::pattern_frame_body_resp::Args { c: b_c },
+			)?));
+		}
+		_ => {}
+	}
+	if *__tag == super::PatternMeta::C {
+		return Ok(Ty::Ping);
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::Req(__v) => super::pattern_frame_body_req::size_of_bytes(__v),
+		Ty::Resp(__v) => super::pattern_frame_body_resp::size_of_bytes(__v),
+		Ty::Ping => 0,
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternFrameBody;

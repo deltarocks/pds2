@@ -12,18 +12,24 @@ export type Ty = {
 	extra: pds$PatternFrame_body_req_extra.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$PatternFrame_body_req_payload.serialize(_0.payload, output);
-	pds$PatternFrame_body_req_extra.serialize(_0.extra, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$PatternFrame_body_req_payload.serialize_bytes(_0.payload, output);
+	pds$PatternFrame_body_req_extra.serialize_bytes(_0.extra, output);
 }
 
-export function deserialize(input: Input, a_f_sub: pds$u8.Ty, a_f_has_extra: pds$bool.Ty): Ty {
-	const f_payload = pds$PatternFrame_body_req_payload.deserialize(input, a_f_sub);
-	const f_extra = pds$PatternFrame_body_req_extra.deserialize(input, a_f_has_extra);
+export function deserialize_bytes(input: Input, a_f_sub: pds$u8.Ty, a_f_has_extra: pds$bool.Ty): Ty {
+	const f_payload = pds$PatternFrame_body_req_payload.deserialize_bytes(input, a_f_sub);
+	const f_extra = pds$PatternFrame_body_req_extra.deserialize_bytes(input, a_f_has_extra);
 	return { payload: f_payload, extra: f_extra };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$PatternFrame_body_req_payload.size_of(_0.payload) +
-		pds$PatternFrame_body_req_extra.size_of(_0.extra);
+export function size_of_bytes(_0: Ty): number {
+	return pds$PatternFrame_body_req_payload.size_of_bytes(_0.payload) +
+		pds$PatternFrame_body_req_extra.size_of_bytes(_0.extra);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

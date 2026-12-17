@@ -10,20 +10,20 @@ pub struct Frame {
 	pub trailer: super::U16be,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.kind, output)?;
-	super::frame_rest::serialize(&_0.rest, output)?;
-	super::frame_packed::serialize(&_0.packed, output)?;
-	super::u16be::serialize(&_0.trailer, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.kind, output)?;
+	super::frame_rest::serialize_bytes(&_0.rest, output)?;
+	super::frame_packed::serialize_bytes(&_0.packed, output)?;
+	super::u16be::serialize_bytes(&_0.trailer, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(3)?;
-	let f_kind = super::u8::deserialize(input)?;
-	let f_rest = super::frame_rest::deserialize(input)?;
-	let f_packed = super::frame_packed::deserialize(input)?;
-	let f_trailer = super::u16be::deserialize(input)?;
+	let f_kind = super::u8::deserialize_bytes(input)?;
+	let f_rest = super::frame_rest::deserialize_bytes(input)?;
+	let f_packed = super::frame_packed::deserialize_bytes(input)?;
+	let f_trailer = super::u16be::deserialize_bytes(input)?;
 	Ok(Ty {
 		kind: f_kind,
 		rest: f_rest,
@@ -32,11 +32,16 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.kind)
-		+ super::frame_rest::size_of(&_0.rest)
-		+ super::frame_packed::size_of(&_0.packed)
-		+ super::u16be::size_of(&_0.trailer)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.kind)
+		+ super::frame_rest::size_of_bytes(&_0.rest)
+		+ super::frame_packed::size_of_bytes(&_0.packed)
+		+ super::u16be::size_of_bytes(&_0.trailer)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Frame;

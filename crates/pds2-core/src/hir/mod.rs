@@ -50,6 +50,23 @@ pub struct Namespace {
 	pub items: BTreeMap<Ident, NamespaceItem>,
 	pub functions: BTreeMap<Ident, Function>,
 	pub overloads: bool,
+	pub outputs: Outputs,
+}
+
+#[derive(Debug, Clone)]
+pub struct OutputRoot {
+	pub repr: Ident,
+	pub codec: Ident,
+	pub path: crate::ast::Path,
+	pub namespace: bool,
+	pub scope: Vec<Ident>,
+	pub implied: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Outputs {
+	pub dirs: BTreeMap<Ident, String>,
+	pub roots: Vec<OutputRoot>,
 }
 impl Namespace {
 	/// The per-variant native types of an overload set, or `None` for a regular
@@ -670,6 +687,9 @@ pub struct Type {
 	pub names_target: bool,
 	pub deferred: bool,
 	pub mangle: bool,
+	pub ts_bool: Option<Ident>,
+	pub nominal: bool,
+	pub reprs: BTreeMap<Ident, Vec<Ident>>,
 }
 impl Traverse for Type {
 	fn traverse(
@@ -741,6 +761,9 @@ impl Type {
 			names_target: false,
 			deferred: false,
 			mangle: false,
+			ts_bool: None,
+			nominal: false,
+			reprs: BTreeMap::new(),
 		}
 	}
 	pub fn id(&self) -> TypeId {

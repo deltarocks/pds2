@@ -8,24 +8,29 @@ pub struct Arguments {
 	pub nested: super::Nested,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.k, output)?;
-	super::nested::serialize(&_0.nested, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.k, output)?;
+	super::nested::serialize_bytes(&_0.nested, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(11)?;
-	let f_k = super::u8::deserialize(input)?;
-	let f_nested = super::nested::deserialize(input, super::nested::Args { k: &f_k })?;
+	let f_k = super::u8::deserialize_bytes(input)?;
+	let f_nested = super::nested::deserialize_bytes(input, super::nested::Args { k: &f_k })?;
 	Ok(Ty {
 		k: f_k,
 		nested: f_nested,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.k) + super::nested::size_of(&_0.nested)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.k) + super::nested::size_of_bytes(&_0.nested)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Arguments;

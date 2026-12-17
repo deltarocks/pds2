@@ -8,25 +8,47 @@ pub enum Time {
 	GeneralTime(super::super::GeneralizedTime),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
-		Ty::UtcTime(v) => super::super::utc_time::serialize(v, output),
-		Ty::GeneralTime(v) => super::super::generalized_time::serialize(v, output),
+		Ty::UtcTime(v) => super::super::utc_time::serialize_der(v, output),
+		Ty::GeneralTime(v) => super::super::generalized_time::serialize_der(v, output),
 	}
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	Ok(match asn1::tag(input)? {
-		asn1::Tag { class: asn1::Class::Universal, number: 23 } => Ty::UtcTime(super::super::utc_time::deserialize(input)?),
-		asn1::Tag { class: asn1::Class::Universal, number: 24 } => Ty::GeneralTime(super::super::generalized_time::deserialize(input)?),
+		asn1::Tag { class: asn1::Class::Universal, number: 23 } => Ty::UtcTime(super::super::utc_time::deserialize_der(input)?),
+		asn1::Tag { class: asn1::Class::Universal, number: 24 } => Ty::GeneralTime(super::super::generalized_time::deserialize_der(input)?),
 		_ => return Err(Error::InvalidValue),
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_der(_0: &Ty) -> usize {
 	match _0 {
-		Ty::UtcTime(v) => super::super::utc_time::size_of(v),
-		Ty::GeneralTime(v) => super::super::generalized_time::size_of(v),
+		Ty::UtcTime(v) => super::super::utc_time::size_of_der(v),
+		Ty::GeneralTime(v) => super::super::generalized_time::size_of_der(v),
+	}
+}
+
+pub fn serialize_ber(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::UtcTime(v) => super::super::utc_time::serialize_ber(v, output),
+		Ty::GeneralTime(v) => super::super::generalized_time::serialize_ber(v, output),
+	}
+}
+
+pub fn deserialize_ber(input: &mut Input) -> Result<Ty> {
+	Ok(match asn1::tag(input)? {
+		asn1::Tag { class: asn1::Class::Universal, number: 23 } => Ty::UtcTime(super::super::utc_time::deserialize_ber(input)?),
+		asn1::Tag { class: asn1::Class::Universal, number: 24 } => Ty::GeneralTime(super::super::generalized_time::deserialize_ber(input)?),
+		_ => return Err(Error::InvalidValue),
+	})
+}
+
+pub fn size_of_ber(_0: &Ty) -> usize {
+	match _0 {
+		Ty::UtcTime(v) => super::super::utc_time::size_of_ber(v),
+		Ty::GeneralTime(v) => super::super::generalized_time::size_of_ber(v),
 	}
 }
 

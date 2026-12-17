@@ -10,17 +10,17 @@ pub struct RestOctetsValue {
 	pub tail: super::RestOctetsValueTail,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::rest_octets_value_present::serialize(&_0.present, output)?;
-	super::rest_octets_value_word::serialize(&_0.word, output)?;
-	super::rest_octets_value_tail::serialize(&_0.tail, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::rest_octets_value_present::serialize_bits(&_0.present, output)?;
+	super::rest_octets_value_word::serialize_bits(&_0.word, output)?;
+	super::rest_octets_value_tail::serialize_bits(&_0.tail, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_present = super::rest_octets_value_present::deserialize(input)?;
-	let f_word = super::rest_octets_value_word::deserialize(input)?;
-	let f_tail = super::rest_octets_value_tail::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_present = super::rest_octets_value_present::deserialize_bits(input)?;
+	let f_word = super::rest_octets_value_word::deserialize_bits(input)?;
+	let f_tail = super::rest_octets_value_tail::deserialize_bits(input)?;
 	Ok(Ty {
 		present: f_present,
 		word: f_word,
@@ -28,10 +28,15 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::rest_octets_value_present::size_of(&_0.present)
-		+ super::rest_octets_value_word::size_of(&_0.word)
-		+ super::rest_octets_value_tail::size_of(&_0.tail)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::rest_octets_value_present::size_of_bits(&_0.present)
+		+ super::rest_octets_value_word::size_of_bits(&_0.word)
+		+ super::rest_octets_value_tail::size_of_bits(&_0.tail)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = RestOctetsValue;

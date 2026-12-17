@@ -4,26 +4,31 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty = Option<super::U8>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::bool::serialize(&_0.is_some(), output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::bool::serialize_bytes(&_0.is_some(), output)?;
 	if let Some(v) = _0 {
-		super::u8::serialize(v, output)?;
+		super::u8::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	Ok(if super::bool::deserialize(input)? {
-		Some(super::u8::deserialize(input)?)
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	Ok(if super::bool::deserialize_bytes(input)? {
+		Some(super::u8::deserialize_bytes(input)?)
 	} else {
 		None
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	let mut n = super::bool::size_of(&_0.is_some());
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	let mut n = super::bool::size_of_bytes(&_0.is_some());
 	if let Some(v) = _0 {
-		n += super::u8::size_of(v);
+		n += super::u8::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -8,19 +8,24 @@ pub struct Mapped {
 	pub entries: BTreeMap<String, super::U16be>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u16be_map_varint_pstring_u8::serialize(&_0.entries, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u16be_map_varint_pstring_u8::serialize_bytes(&_0.entries, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_entries = super::u16be_map_varint_pstring_u8::deserialize(input)?;
+	let f_entries = super::u16be_map_varint_pstring_u8::deserialize_bytes(input)?;
 	Ok(Ty { entries: f_entries })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u16be_map_varint_pstring_u8::size_of(&_0.entries)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u16be_map_varint_pstring_u8::size_of_bytes(&_0.entries)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Mapped;

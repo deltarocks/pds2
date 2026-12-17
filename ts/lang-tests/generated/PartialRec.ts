@@ -10,19 +10,26 @@ export type Ty = {
 	c: pds$u8.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.a, output);
-	pds$u8.serialize(_0.b, output);
-	pds$u8.serialize(_0.c, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.a, output);
+	pds$u8.serialize_bytes(_0.b, output);
+	pds$u8.serialize_bytes(_0.c, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_a = pds$u8.deserialize(input);
-	const f_b = pds$u8.deserialize(input);
-	const f_c = pds$u8.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_a = pds$u8.deserialize_bytes(input);
+	const f_b = pds$u8.deserialize_bytes(input);
+	const f_c = pds$u8.deserialize_bytes(input);
 	return { a: f_a, b: f_b, c: f_c };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.a) + pds$u8.size_of(_0.b) + pds$u8.size_of(_0.c);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.a) + pds$u8.size_of_bytes(_0.b) +
+		pds$u8.size_of_bytes(_0.c);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

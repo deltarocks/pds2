@@ -8,34 +8,40 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Map<string, pds$u16be.Ty>;
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$varint.serialize(_0.size, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$varint.serialize_bytes(_0.size, output);
 	for (const [k, v] of _0) {
-		pds$pstring_u8.serialize(k, output);
-		pds$u16be.serialize(v, output);
+		pds$pstring_u8.serialize_bytes(k, output);
+		pds$u16be.serialize_bytes(v, output);
 	}
 }
 
-export function deserialize(input: Input): Ty {
-	const count = Number(pds$varint.deserialize(input));
+export function deserialize_bytes(input: Input): Ty {
+	const count = Number(pds$varint.deserialize_bytes(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new PdsError("InvalidValue", "invalid length");
 	}
 	const out: Ty = new Map();
 	for (let i = 0; i < count; i++) {
-		const k = pds$pstring_u8.deserialize(input);
+		const k = pds$pstring_u8.deserialize_bytes(input);
 		if (out.has(k)) {
 			throw new PdsError("InvalidValue", "duplicate map key");
 		}
-		out.set(k, pds$u16be.deserialize(input));
+		out.set(k, pds$u16be.deserialize_bytes(input));
 	}
 	return out;
 }
 
-export function size_of(_0: Ty): number {
-	let n = pds$varint.size_of(_0.size);
+export function size_of_bytes(_0: Ty): number {
+	let n = pds$varint.size_of_bytes(_0.size);
 	for (const [k, v] of _0) {
-		n += pds$pstring_u8.size_of(k) + pds$u16be.size_of(v);
+		n += pds$pstring_u8.size_of_bytes(k) + pds$u16be.size_of_bytes(v);
 	}
 	return n;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

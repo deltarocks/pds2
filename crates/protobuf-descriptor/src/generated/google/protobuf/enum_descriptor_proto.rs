@@ -13,36 +13,38 @@ pub struct EnumDescriptorProto {
 	pub visibility: Option<super::SymbolVisibility>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
-				out.name = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.name = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			2 => {
 				expect(wire, 2)?;
-				out.value.push(super::enum_value_descriptor_proto::deserialize(&mut len(input)?)?);
+				out.value.push(super::enum_value_descriptor_proto::deserialize_bytes(&mut len(input)?)?);
 			}
 			3 => {
 				expect(wire, 2)?;
 				match &mut out.options {
-					Some(v) => super::enum_options::deserialize_extend(&mut len(input)?, v)?,
-					None => out.options = Some(super::enum_options::deserialize(&mut len(input)?)?),
+					Some(v) => super::enum_options::deserialize_extend_bytes(&mut len(input)?, v)?,
+					None => {
+						out.options = Some(super::enum_options::deserialize_bytes(&mut len(input)?)?)
+					}
 				}
 			}
 			4 => {
 				expect(wire, 2)?;
-				out.reserved_range.push(super::enum_descriptor_proto_enum_reserved_range::deserialize(&mut len(input)?)?);
+				out.reserved_range.push(super::enum_descriptor_proto_enum_reserved_range::deserialize_bytes(&mut len(input)?)?);
 			}
 			5 => {
 				expect(wire, 2)?;
-				out.reserved_name.push(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.reserved_name.push(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			6 => {
 				expect(wire, 0)?;
-				out.visibility = Some(super::symbol_visibility::deserialize(input)?);
+				out.visibility = Some(super::symbol_visibility::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -50,69 +52,75 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.name {
 		write_key(output, 1, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	for v in &_0.value {
 		write_key(output, 2, 2);
-		write_len(output, super::enum_value_descriptor_proto::size_of(v));
-		super::enum_value_descriptor_proto::serialize(v, output)?;
+		write_len(output, super::enum_value_descriptor_proto::size_of_bytes(v));
+		super::enum_value_descriptor_proto::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.options {
 		write_key(output, 3, 2);
-		write_len(output, super::enum_options::size_of(v));
-		super::enum_options::serialize(v, output)?;
+		write_len(output, super::enum_options::size_of_bytes(v));
+		super::enum_options::serialize_bytes(v, output)?;
 	}
 	for v in &_0.reserved_range {
 		write_key(output, 4, 2);
 		write_len(
 			output,
-			super::enum_descriptor_proto_enum_reserved_range::size_of(v),
+			super::enum_descriptor_proto_enum_reserved_range::size_of_bytes(v),
 		);
-		super::enum_descriptor_proto_enum_reserved_range::serialize(v, output)?;
+		super::enum_descriptor_proto_enum_reserved_range::serialize_bytes(v, output)?;
 	}
 	for v in &_0.reserved_name {
 		write_key(output, 5, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.visibility {
 		write_key(output, 6, 0);
-		super::symbol_visibility::serialize(v, output)?;
+		super::symbol_visibility::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.name {
-		n += key_size(1) + len_size(super::super::super::string::size_of(v));
+		n += key_size(1) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	for v in &_0.value {
-		n += key_size(2) + len_size(super::enum_value_descriptor_proto::size_of(v));
+		n += key_size(2) + len_size(super::enum_value_descriptor_proto::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.options {
-		n += key_size(3) + len_size(super::enum_options::size_of(v));
+		n += key_size(3) + len_size(super::enum_options::size_of_bytes(v));
 	}
 	for v in &_0.reserved_range {
-		n += key_size(4) + len_size(super::enum_descriptor_proto_enum_reserved_range::size_of(v));
+		n += key_size(4)
+			+ len_size(super::enum_descriptor_proto_enum_reserved_range::size_of_bytes(v));
 	}
 	for v in &_0.reserved_name {
-		n += key_size(5) + len_size(super::super::super::string::size_of(v));
+		n += key_size(5) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.visibility {
-		n += key_size(6) + super::symbol_visibility::size_of(v);
+		n += key_size(6) + super::symbol_visibility::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = EnumDescriptorProto;

@@ -9,37 +9,6 @@ export type Ty =
 	| { kind: "ok"; value: pds$u8.Ty }
 	| { kind: "err"; value: pds$u16be.Ty };
 
-export function serialize(_0: Ty, output: Output): void {
-	switch (_0.kind) {
-		case "ok":
-			pds$u8.serialize(_0.value, output);
-			return;
-		case "err":
-			pds$u16be.serialize(_0.value, output);
-			return;
-	}
-}
-
-export function deserialize(input: Input, a_c: pds$u8.Ty): Ty {
-	const __tag = a_c;
-	if (__tag === 0) {
-		return { kind: "ok", value: pds$u8.deserialize(input) };
-	}
-	if (__tag === 1) {
-		return { kind: "err", value: pds$u16be.deserialize(input) };
-	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
-}
-
-export function size_of(_0: Ty): number {
-	switch (_0.kind) {
-		case "ok":
-			return pds$u8.size_of(_0.value);
-		case "err":
-			return pds$u16be.size_of(_0.value);
-	}
-}
-
 export function assert_tag(_0: Ty, __tag: pds$u8.Ty): void {
 	let ok = true;
 	switch (_0.kind) {
@@ -66,3 +35,40 @@ export function virtual_tag(_0: Ty): pds$u8.Ty {
 			return 1;
 	}
 }
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	switch (_0.kind) {
+		case "ok":
+			pds$u8.serialize_bytes(_0.value, output);
+			return;
+		case "err":
+			pds$u16be.serialize_bytes(_0.value, output);
+			return;
+	}
+}
+
+export function deserialize_bytes(input: Input, a_c: pds$u8.Ty): Ty {
+	const __tag = a_c;
+	if (__tag === 0) {
+		return { kind: "ok", value: pds$u8.deserialize_bytes(input) };
+	}
+	if (__tag === 1) {
+		return { kind: "err", value: pds$u16be.deserialize_bytes(input) };
+	}
+	throw new PdsError("InvalidValue", "no union arm matches the tag");
+}
+
+export function size_of_bytes(_0: Ty): number {
+	switch (_0.kind) {
+		case "ok":
+			return pds$u8.size_of_bytes(_0.value);
+		case "err":
+			return pds$u16be.size_of_bytes(_0.value);
+	}
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

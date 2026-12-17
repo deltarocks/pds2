@@ -11,22 +11,28 @@ export type Ty = {
 	fixed: pds$Choice.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.k, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.k, output);
 	pds$Choice.assert_tag(_0.picked, _0.k);
-	pds$Choice.serialize(_0.picked, output);
+	pds$Choice.serialize_bytes(_0.picked, output);
 	pds$Choice.assert_tag(_0.fixed, 2);
-	pds$Choice.serialize(_0.fixed, output);
+	pds$Choice.serialize_bytes(_0.fixed, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_k = pds$u8.deserialize(input);
-	const f_picked = pds$Choice.deserialize(input, f_k);
-	const f_fixed = pds$Choice.deserialize(input, 2);
+export function deserialize_bytes(input: Input): Ty {
+	const f_k = pds$u8.deserialize_bytes(input);
+	const f_picked = pds$Choice.deserialize_bytes(input, f_k);
+	const f_fixed = pds$Choice.deserialize_bytes(input, 2);
 	return { k: f_k, picked: f_picked, fixed: f_fixed };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.k) + pds$Choice.size_of(_0.picked) +
-		pds$Choice.size_of(_0.fixed);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.k) + pds$Choice.size_of_bytes(_0.picked) +
+		pds$Choice.size_of_bytes(_0.fixed);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -5,14 +5,19 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty = super::FramePackedValue;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	bits_serialize(_0, output, |v, o| super::frame_packed_value::serialize(v, o))
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	bits_serialize(_0, output, |v, o| super::frame_packed_value::serialize_bits(v, o))
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	bits_deserialize(input, |i| super::frame_packed_value::deserialize(i))
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	bits_deserialize(input, |i| super::frame_packed_value::deserialize_bits(i))
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::frame_packed_value::size_of(_0).div_ceil(8)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::frame_packed_value::size_of_bits(_0).div_ceil(8)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

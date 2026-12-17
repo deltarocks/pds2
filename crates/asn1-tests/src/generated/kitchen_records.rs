@@ -5,43 +5,48 @@ use crate::pds::{Input, Output, Result, asn1};
 
 pub type Ty = Vec<super::Record>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	asn1::write_header(output, &[0x31], content_size(_0));
-	serialize_content(_0, output)
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	asn1::write_header(output, &[0x31], content_size_der(_0));
+	serialize_content_der(_0, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	let (constructed, mut content) = der::tlv(input, asn1::Tag { class: asn1::Class::Universal, number: 17 })?;
-	let v = deserialize_content(&mut content, constructed)?;
+	let v = deserialize_content_der(&mut content, constructed)?;
 	asn1::done(&content)?;
 	Ok(v)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size(_0))
+pub fn size_of_der(_0: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	let parts = _0
 		.iter()
-		.map(|v| asn1::encoded(|o| super::record::serialize(v, o)))
+		.map(|v| asn1::encoded(|o| super::record::serialize_der(v, o)))
 		.collect::<Result<Vec<_>>>()?;
 	der::write_set_of(output, parts);
 	Ok(())
 }
 
-pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
+pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> Result<Ty> {
 	asn1::constructed(constructed)?;
 	let mut out = Vec::new();
 	let mut prev = None;
 	while input.remaining() > 0 {
 		let item = &mut Input::new(der::set_of_item(input, &mut prev)?);
-		out.push(super::record::deserialize(item)?);
+		out.push(super::record::deserialize_der(item)?);
 		asn1::done(item)?;
 	}
 	Ok(out)
 }
 
-pub fn content_size(_0: &Ty) -> usize {
-	_0.iter().map(|v| super::record::size_of(v)).sum()
+pub fn content_size_der(_0: &Ty) -> usize {
+	_0.iter().map(|v| super::record::size_of_der(v)).sum()
 }
+
+pub use self::{
+	deserialize_der as deserialize, serialize_der as serialize,
+	size_of_der as size_of,
+};

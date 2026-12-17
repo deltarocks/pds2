@@ -7,14 +7,20 @@ import type { Input, Output } from "../pds.ts";
 
 export type Ty = Array<pds$TopBits_Value.Ty>;
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$TopBits_Value_topBitSetTerminatedArray.serialize(_0, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$TopBits_Value_topBitSetTerminatedArray.serialize_bytes(_0, output);
 }
 
-export function deserialize(input: Input): Ty {
-	return pds$TopBits_Value_topBitSetTerminatedArray.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	return pds$TopBits_Value_topBitSetTerminatedArray.deserialize_bytes(input);
 }
 
-export function size_of(_0: Ty): number {
-	return pds$TopBits_Value_topBitSetTerminatedArray.size_of(_0);
+export function size_of_bytes(_0: Ty): number {
+	return pds$TopBits_Value_topBitSetTerminatedArray.size_of_bytes(_0);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

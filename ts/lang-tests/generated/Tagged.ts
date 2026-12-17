@@ -15,24 +15,30 @@ export type Ty = {
 	w: pds$Tagged_w.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$Kind.serialize(_0.k, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$Kind.serialize_bytes(_0.k, output);
 	pds$Tagged_v.assert_tag(_0.v, _0.k);
-	pds$Tagged_v.serialize(_0.v, output);
-	pds$u8_option.serialize(_0.o, output);
+	pds$Tagged_v.serialize_bytes(_0.v, output);
+	pds$u8_option.serialize_bytes(_0.o, output);
 	pds$Tagged_w.assert_tag(_0.w, _0.o);
-	pds$Tagged_w.serialize(_0.w, output);
+	pds$Tagged_w.serialize_bytes(_0.w, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_k = pds$Kind.deserialize(input);
-	const f_v = pds$Tagged_v.deserialize(input, f_k);
-	const f_o = pds$u8_option.deserialize(input);
-	const f_w = pds$Tagged_w.deserialize(input, f_o);
+export function deserialize_bytes(input: Input): Ty {
+	const f_k = pds$Kind.deserialize_bytes(input);
+	const f_v = pds$Tagged_v.deserialize_bytes(input, f_k);
+	const f_o = pds$u8_option.deserialize_bytes(input);
+	const f_w = pds$Tagged_w.deserialize_bytes(input, f_o);
 	return { k: f_k, v: f_v, o: f_o, w: f_w };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$Kind.size_of(_0.k) + pds$Tagged_v.size_of(_0.v) +
-		pds$u8_option.size_of(_0.o) + pds$Tagged_w.size_of(_0.w);
+export function size_of_bytes(_0: Ty): number {
+	return pds$Kind.size_of_bytes(_0.k) + pds$Tagged_v.size_of_bytes(_0.v) +
+		pds$u8_option.size_of_bytes(_0.o) + pds$Tagged_w.size_of_bytes(_0.w);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

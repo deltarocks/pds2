@@ -11,19 +11,24 @@ pub struct Forward {
 	pub choice: super::Choice,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::choice::serialize(&_0.choice, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::choice::serialize_bytes(&_0.choice, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_choice = super::choice::deserialize(input, super::choice::Args { k: args.k })?;
+	let f_choice = super::choice::deserialize_bytes(input, super::choice::Args { k: args.k })?;
 	Ok(Ty { choice: f_choice })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::choice::size_of(&_0.choice)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::choice::size_of_bytes(&_0.choice)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Forward;

@@ -6,9 +6,9 @@ use crate::pds::{Error, Result};
 
 pub type Ty = super::RestOctetsValue;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	let end = output.len() + 32;
-	super::rest_octets_value::serialize(_0, output)?;
+	super::rest_octets_value::serialize_bits(_0, output)?;
 	if output.len() > end {
 		return Err(Error::InvalidValue);
 	}
@@ -16,11 +16,16 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	let input = &mut input.take(32)?;
-	super::rest_octets_value::deserialize(input)
+	super::rest_octets_value::deserialize_bits(input)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	32
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

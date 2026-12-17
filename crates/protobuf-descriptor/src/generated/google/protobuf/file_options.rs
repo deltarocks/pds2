@@ -28,96 +28,98 @@ pub struct FileOptions {
 	pub uninterpreted_option: Vec<super::UninterpretedOption>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
-				out.java_package = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.java_package = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			8 => {
 				expect(wire, 2)?;
-				out.java_outer_classname = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.java_outer_classname = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			10 => {
 				expect(wire, 0)?;
-				out.java_multiple_files = Some(super::super::super::bool::deserialize(input)?);
+				out.java_multiple_files = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			20 => {
 				expect(wire, 0)?;
-				out.java_generate_equals_and_hash = Some(super::super::super::bool::deserialize(input)?);
+				out.java_generate_equals_and_hash = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			27 => {
 				expect(wire, 0)?;
-				out.java_string_check_utf8 = Some(super::super::super::bool::deserialize(input)?);
+				out.java_string_check_utf8 = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			9 => {
 				expect(wire, 0)?;
-				out.optimize_for = Some(super::file_options_optimize_mode::deserialize(input)?);
+				out.optimize_for = Some(super::file_options_optimize_mode::deserialize_bytes(input)?);
 			}
 			11 => {
 				expect(wire, 2)?;
-				out.go_package = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.go_package = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			16 => {
 				expect(wire, 0)?;
-				out.cc_generic_services = Some(super::super::super::bool::deserialize(input)?);
+				out.cc_generic_services = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			17 => {
 				expect(wire, 0)?;
-				out.java_generic_services = Some(super::super::super::bool::deserialize(input)?);
+				out.java_generic_services = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			18 => {
 				expect(wire, 0)?;
-				out.py_generic_services = Some(super::super::super::bool::deserialize(input)?);
+				out.py_generic_services = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			23 => {
 				expect(wire, 0)?;
-				out.deprecated = Some(super::super::super::bool::deserialize(input)?);
+				out.deprecated = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			31 => {
 				expect(wire, 0)?;
-				out.cc_enable_arenas = Some(super::super::super::bool::deserialize(input)?);
+				out.cc_enable_arenas = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			36 => {
 				expect(wire, 2)?;
-				out.objc_class_prefix = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.objc_class_prefix = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			37 => {
 				expect(wire, 2)?;
-				out.csharp_namespace = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.csharp_namespace = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			39 => {
 				expect(wire, 2)?;
-				out.swift_prefix = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.swift_prefix = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			40 => {
 				expect(wire, 2)?;
-				out.php_class_prefix = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.php_class_prefix = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			41 => {
 				expect(wire, 2)?;
-				out.php_namespace = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.php_namespace = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			44 => {
 				expect(wire, 2)?;
-				out.php_metadata_namespace = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.php_metadata_namespace = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			45 => {
 				expect(wire, 2)?;
-				out.ruby_package = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.ruby_package = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			50 => {
 				expect(wire, 2)?;
 				match &mut out.features {
-					Some(v) => super::feature_set::deserialize_extend(&mut len(input)?, v)?,
-					None => out.features = Some(super::feature_set::deserialize(&mut len(input)?)?),
+					Some(v) => super::feature_set::deserialize_extend_bytes(&mut len(input)?, v)?,
+					None => {
+						out.features = Some(super::feature_set::deserialize_bytes(&mut len(input)?)?)
+					}
 				}
 			}
 			999 => {
 				expect(wire, 2)?;
-				out.uninterpreted_option.push(super::uninterpreted_option::deserialize(&mut len(input)?)?);
+				out.uninterpreted_option.push(super::uninterpreted_option::deserialize_bytes(&mut len(input)?)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -125,178 +127,183 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.java_package {
 		write_key(output, 1, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.java_outer_classname {
 		write_key(output, 8, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.optimize_for {
 		write_key(output, 9, 0);
-		super::file_options_optimize_mode::serialize(v, output)?;
+		super::file_options_optimize_mode::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.java_multiple_files {
 		write_key(output, 10, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.go_package {
 		write_key(output, 11, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.cc_generic_services {
 		write_key(output, 16, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.java_generic_services {
 		write_key(output, 17, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.py_generic_services {
 		write_key(output, 18, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.java_generate_equals_and_hash {
 		write_key(output, 20, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.deprecated {
 		write_key(output, 23, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.java_string_check_utf8 {
 		write_key(output, 27, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.cc_enable_arenas {
 		write_key(output, 31, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.objc_class_prefix {
 		write_key(output, 36, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.csharp_namespace {
 		write_key(output, 37, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.swift_prefix {
 		write_key(output, 39, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.php_class_prefix {
 		write_key(output, 40, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.php_namespace {
 		write_key(output, 41, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.php_metadata_namespace {
 		write_key(output, 44, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.ruby_package {
 		write_key(output, 45, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.features {
 		write_key(output, 50, 2);
-		write_len(output, super::feature_set::size_of(v));
-		super::feature_set::serialize(v, output)?;
+		write_len(output, super::feature_set::size_of_bytes(v));
+		super::feature_set::serialize_bytes(v, output)?;
 	}
 	for v in &_0.uninterpreted_option {
 		write_key(output, 999, 2);
-		write_len(output, super::uninterpreted_option::size_of(v));
-		super::uninterpreted_option::serialize(v, output)?;
+		write_len(output, super::uninterpreted_option::size_of_bytes(v));
+		super::uninterpreted_option::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.java_package {
-		n += key_size(1) + len_size(super::super::super::string::size_of(v));
+		n += key_size(1) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.java_outer_classname {
-		n += key_size(8) + len_size(super::super::super::string::size_of(v));
+		n += key_size(8) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.optimize_for {
-		n += key_size(9) + super::file_options_optimize_mode::size_of(v);
+		n += key_size(9) + super::file_options_optimize_mode::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.java_multiple_files {
-		n += key_size(10) + super::super::super::bool::size_of(v);
+		n += key_size(10) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.go_package {
-		n += key_size(11) + len_size(super::super::super::string::size_of(v));
+		n += key_size(11) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.cc_generic_services {
-		n += key_size(16) + super::super::super::bool::size_of(v);
+		n += key_size(16) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.java_generic_services {
-		n += key_size(17) + super::super::super::bool::size_of(v);
+		n += key_size(17) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.py_generic_services {
-		n += key_size(18) + super::super::super::bool::size_of(v);
+		n += key_size(18) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.java_generate_equals_and_hash {
-		n += key_size(20) + super::super::super::bool::size_of(v);
+		n += key_size(20) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.deprecated {
-		n += key_size(23) + super::super::super::bool::size_of(v);
+		n += key_size(23) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.java_string_check_utf8 {
-		n += key_size(27) + super::super::super::bool::size_of(v);
+		n += key_size(27) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.cc_enable_arenas {
-		n += key_size(31) + super::super::super::bool::size_of(v);
+		n += key_size(31) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.objc_class_prefix {
-		n += key_size(36) + len_size(super::super::super::string::size_of(v));
+		n += key_size(36) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.csharp_namespace {
-		n += key_size(37) + len_size(super::super::super::string::size_of(v));
+		n += key_size(37) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.swift_prefix {
-		n += key_size(39) + len_size(super::super::super::string::size_of(v));
+		n += key_size(39) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.php_class_prefix {
-		n += key_size(40) + len_size(super::super::super::string::size_of(v));
+		n += key_size(40) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.php_namespace {
-		n += key_size(41) + len_size(super::super::super::string::size_of(v));
+		n += key_size(41) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.php_metadata_namespace {
-		n += key_size(44) + len_size(super::super::super::string::size_of(v));
+		n += key_size(44) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.ruby_package {
-		n += key_size(45) + len_size(super::super::super::string::size_of(v));
+		n += key_size(45) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.features {
-		n += key_size(50) + len_size(super::feature_set::size_of(v));
+		n += key_size(50) + len_size(super::feature_set::size_of_bytes(v));
 	}
 	for v in &_0.uninterpreted_option {
-		n += key_size(999) + len_size(super::uninterpreted_option::size_of(v));
+		n += key_size(999) + len_size(super::uninterpreted_option::size_of_bytes(v));
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FileOptions;

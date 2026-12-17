@@ -8,19 +8,19 @@ pub struct Counted {
 	pub data: Vec<super::U8>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(
 		&super::u8_array_sized::virtual_size(&_0.data).wrapping_add(1_u8),
 		output,
 	)?;
-	super::u8_array_sized::serialize(&_0.data, output)?;
+	super::u8_array_sized::serialize_bytes(&_0.data, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_len = super::u8::deserialize(input)?;
-	let f_data = super::u8_array_sized::deserialize(
+	let f_len = super::u8::deserialize_bytes(input)?;
+	let f_data = super::u8_array_sized::deserialize_bytes(
 		input,
 		super::u8_array_sized::Args {
 			count: &f_len.wrapping_sub(1_u8),
@@ -33,9 +33,14 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(Ty { data: f_data })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&super::u8_array_sized::virtual_size(&_0.data).wrapping_add(1_u8))
-		+ super::u8_array_sized::size_of(&_0.data)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&super::u8_array_sized::virtual_size(&_0.data).wrapping_add(1_u8))
+		+ super::u8_array_sized::size_of_bytes(&_0.data)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Counted;

@@ -9,17 +9,17 @@ export type Ty = {
 	data: Uint8Array;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(
 		(pds$u8_array_sized.virtual_size(_0.data) + 1) & 0xff,
 		output,
 	);
-	pds$u8_array_sized.serialize(_0.data, output);
+	pds$u8_array_sized.serialize_bytes(_0.data, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_len = pds$u8.deserialize(input);
-	const f_data = pds$u8_array_sized.deserialize(input, (f_len - 1) & 0xff);
+export function deserialize_bytes(input: Input): Ty {
+	const f_len = pds$u8.deserialize_bytes(input);
+	const f_data = pds$u8_array_sized.deserialize_bytes(input, (f_len - 1) & 0xff);
 	if (!equal(f_len, (pds$u8_array_sized.virtual_size(f_data) + 1) & 0xff)) {
 		throw new PdsError(
 			"InvalidValue",
@@ -29,7 +29,13 @@ export function deserialize(input: Input): Ty {
 	return { data: f_data };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of((pds$u8_array_sized.virtual_size(_0.data) + 1) & 0xff) +
-		pds$u8_array_sized.size_of(_0.data);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes((pds$u8_array_sized.virtual_size(_0.data) + 1) & 0xff) +
+		pds$u8_array_sized.size_of_bytes(_0.data);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

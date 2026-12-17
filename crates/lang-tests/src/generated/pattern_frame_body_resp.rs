@@ -11,22 +11,27 @@ pub struct PatternFrameBodyResp {
 	pub status: super::PatternFrameBodyRespStatus,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::pattern_frame_body_resp_status::serialize(&_0.status, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::pattern_frame_body_resp_status::serialize_bytes(&_0.status, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_status = super::pattern_frame_body_resp_status::deserialize(
+	let f_status = super::pattern_frame_body_resp_status::deserialize_bytes(
 		input,
 		super::pattern_frame_body_resp_status::Args { c: args.c },
 	)?;
 	Ok(Ty { status: f_status })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::pattern_frame_body_resp_status::size_of(&_0.status)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::pattern_frame_body_resp_status::size_of_bytes(&_0.status)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternFrameBodyResp;

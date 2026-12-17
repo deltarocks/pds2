@@ -12,29 +12,29 @@ pub struct ExtensionRangeOptionsDeclaration {
 	pub repeated: Option<super::super::super::Bool>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 0)?;
-				out.number = Some(super::super::super::int32::deserialize(input)?);
+				out.number = Some(super::super::super::int32::deserialize_bytes(input)?);
 			}
 			2 => {
 				expect(wire, 2)?;
-				out.full_name = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.full_name = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			3 => {
 				expect(wire, 2)?;
-				out.r#type = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.r#type = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.reserved = Some(super::super::super::bool::deserialize(input)?);
+				out.reserved = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			6 => {
 				expect(wire, 0)?;
-				out.repeated = Some(super::super::super::bool::deserialize(input)?);
+				out.repeated = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -42,56 +42,61 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.number {
 		write_key(output, 1, 0);
-		super::super::super::int32::serialize(v, output)?;
+		super::super::super::int32::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.full_name {
 		write_key(output, 2, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.r#type {
 		write_key(output, 3, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.reserved {
 		write_key(output, 5, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.repeated {
 		write_key(output, 6, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.number {
-		n += key_size(1) + super::super::super::int32::size_of(v);
+		n += key_size(1) + super::super::super::int32::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.full_name {
-		n += key_size(2) + len_size(super::super::super::string::size_of(v));
+		n += key_size(2) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.r#type {
-		n += key_size(3) + len_size(super::super::super::string::size_of(v));
+		n += key_size(3) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.reserved {
-		n += key_size(5) + super::super::super::bool::size_of(v);
+		n += key_size(5) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.repeated {
-		n += key_size(6) + super::super::super::bool::size_of(v);
+		n += key_size(6) + super::super::super::bool::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = ExtensionRangeOptionsDeclaration;

@@ -10,22 +10,22 @@ pub struct Tagged {
 	pub w: super::TaggedW,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::kind::serialize(&_0.k, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::kind::serialize_bytes(&_0.k, output)?;
 	super::tagged_v::debug_assert_tag(&_0.v, &_0.k);
-	super::tagged_v::serialize(&_0.v, output)?;
-	super::u8_option::serialize(&_0.o, output)?;
+	super::tagged_v::serialize_bytes(&_0.v, output)?;
+	super::u8_option::serialize_bytes(&_0.o, output)?;
 	super::tagged_w::debug_assert_tag(&_0.w, &_0.o);
-	super::tagged_w::serialize(&_0.w, output)?;
+	super::tagged_w::serialize_bytes(&_0.w, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(2)?;
-	let f_k = super::kind::deserialize(input)?;
-	let f_v = super::tagged_v::deserialize(input, super::tagged_v::Args { k: &f_k })?;
-	let f_o = super::u8_option::deserialize(input)?;
-	let f_w = super::tagged_w::deserialize(input, super::tagged_w::Args { o: &f_o })?;
+	let f_k = super::kind::deserialize_bytes(input)?;
+	let f_v = super::tagged_v::deserialize_bytes(input, super::tagged_v::Args { k: &f_k })?;
+	let f_o = super::u8_option::deserialize_bytes(input)?;
+	let f_w = super::tagged_w::deserialize_bytes(input, super::tagged_w::Args { o: &f_o })?;
 	Ok(Ty {
 		k: f_k,
 		v: f_v,
@@ -34,11 +34,16 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::kind::size_of(&_0.k)
-		+ super::tagged_v::size_of(&_0.v)
-		+ super::u8_option::size_of(&_0.o)
-		+ super::tagged_w::size_of(&_0.w)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::kind::size_of_bytes(&_0.k)
+		+ super::tagged_v::size_of_bytes(&_0.v)
+		+ super::u8_option::size_of_bytes(&_0.o)
+		+ super::tagged_w::size_of_bytes(&_0.w)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Tagged;

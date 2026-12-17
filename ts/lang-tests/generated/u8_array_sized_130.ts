@@ -6,21 +6,27 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Uint8Array;
 
-export function serialize(_0: Ty, output: Output): void {
+export function virtual_size(_0: Ty): pds$u8.Ty {
+	return _0.length;
+}
+
+export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.length !== 130) {
 		throw new PdsError("InvalidValue", "length does not match count");
 	}
 	output.write(_0);
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	return input.copy_bytes(130);
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	return 130;
 }
 
-export function virtual_size(_0: Ty): pds$u8.Ty {
-	return _0.length;
-}
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

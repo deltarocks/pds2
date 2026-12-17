@@ -9,17 +9,17 @@ pub struct Twig {
 	pub m: Option<super::Varint>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 0)?;
-				out.n = super::varint::deserialize(input)?;
+				out.n = super::varint::deserialize_bytes(input)?;
 			}
 			2 => {
 				expect(wire, 0)?;
-				out.m = Some(super::varint::deserialize(input)?);
+				out.m = Some(super::varint::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -27,33 +27,38 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if _0.n != super::Varint::default() {
 		write_key(output, 1, 0);
-		super::varint::serialize(&_0.n, output)?;
+		super::varint::serialize_bytes(&_0.n, output)?;
 	}
 	if let Some(v) = &_0.m {
 		write_key(output, 2, 0);
-		super::varint::serialize(v, output)?;
+		super::varint::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if _0.n != super::Varint::default() {
-		n += key_size(1) + super::varint::size_of(&_0.n);
+		n += key_size(1) + super::varint::size_of_bytes(&_0.n);
 	}
 	if let Some(v) = &_0.m {
-		n += key_size(2) + super::varint::size_of(v);
+		n += key_size(2) + super::varint::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Twig;

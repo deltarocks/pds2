@@ -8,9 +8,9 @@ pub struct PartialMatch {
 	// derived - virtual field
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::partial_rec::serialize(&_0.rec, output)?;
-	super::u8::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::partial_rec::serialize_bytes(&_0.rec, output)?;
+	super::u8::serialize_bytes(
 		&match &_0.rec {
 			b_w @ super::PartialRec { a: 1_u8, b: b_x, .. } => (*b_x).wrapping_add(b_w.c),
 			super::PartialRec { a: 2_u8, .. } => 99_u8,
@@ -21,10 +21,10 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(4)?;
-	let f_rec = super::partial_rec::deserialize(input)?;
-	let f_derived = super::u8::deserialize(input)?;
+	let f_rec = super::partial_rec::deserialize_bytes(input)?;
+	let f_derived = super::u8::deserialize_bytes(input)?;
 	debug_assert!(
 		f_derived == match &f_rec {
 			b_w @ super::PartialRec { a: 1_u8, b: b_x, .. } => (*b_x).wrapping_add(b_w.c),
@@ -36,13 +36,18 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(Ty { rec: f_rec })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::partial_rec::size_of(&_0.rec)
-		+ super::u8::size_of(&match &_0.rec {
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::partial_rec::size_of_bytes(&_0.rec)
+		+ super::u8::size_of_bytes(&match &_0.rec {
 			b_w @ super::PartialRec { a: 1_u8, b: b_x, .. } => (*b_x).wrapping_add(b_w.c),
 			super::PartialRec { a: 2_u8, .. } => 99_u8,
 			_ => 0_u8,
 		})
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PartialMatch;

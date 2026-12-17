@@ -1,4 +1,4 @@
-use crate::{Input, Output, Result};
+use crate::{Backing, Input, Output, Result};
 
 macro_rules! int_native {
 	($name:ident, $ty:ty, $to:ident, $from:ident) => {
@@ -9,7 +9,7 @@ macro_rules! int_native {
 				output.write(&_0.$to());
 				Ok(())
 			}
-			pub fn deserialize(input: &mut Input) -> Result<Ty> {
+			pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 				Ok(<$ty>::$from(input.exact()?))
 			}
 			pub fn size_of(_0: &Ty) -> usize {
@@ -46,7 +46,7 @@ pub mod pds_bool {
 		output.write(&[*_0 as u8]);
 		Ok(())
 	}
-	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 		Ok(input.read()? != 0)
 	}
 	pub fn size_of(_0: &Ty) -> usize {
@@ -77,7 +77,7 @@ pub mod pds_varu32 {
 		write_varint(output, u64::from(*_0));
 		Ok(())
 	}
-	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 		u32::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)
 	}
 	pub fn size_of(_0: &Ty) -> usize {
@@ -93,7 +93,7 @@ pub mod pds_varu64 {
 		write_varint(output, *_0);
 		Ok(())
 	}
-	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 		read_varint(input)
 	}
 	pub fn size_of(_0: &Ty) -> usize {
@@ -113,7 +113,7 @@ pub mod pds_vari32 {
 		write_varint(output, encode(*_0));
 		Ok(())
 	}
-	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 		let v = u32::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)?;
 		Ok(((v >> 1) as i32) ^ -((v & 1) as i32))
 	}
@@ -133,7 +133,7 @@ pub mod pds_vari64 {
 		write_varint(output, encode(*_0));
 		Ok(())
 	}
-	pub fn deserialize(input: &mut Input) -> Result<Ty> {
+	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 		let v = read_varint(input)?;
 		Ok(((v >> 1) as i64) ^ -((v & 1) as i64))
 	}

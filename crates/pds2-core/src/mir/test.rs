@@ -65,8 +65,8 @@ fn value(elab: &Elaborator, e: &Expr) -> Result<Expr> {
 
 fn codec(reg: &Registry, wire: Wire, name: &str) -> Result<Callee> {
 	let library = reg
-		.codec(wire)
-		.ok_or_else(|| anyhow!("no specializer library encodes {wire:?} values"))?;
+		.wire_library(wire)
+		.ok_or_else(|| anyhow!("no specializer library encodes {} values", wire.name()))?;
 	Ok(Callee {
 		library: Some(Ident::new(library)),
 		name: Ident::new(name),

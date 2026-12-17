@@ -5,31 +5,36 @@ use crate::pds::{Input, Output, Result, asn1};
 
 pub type Ty = super::Integer;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	asn1::write_header(output, &[0xe5], content_size(_0));
-	serialize_content(_0, output)
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	asn1::write_header(output, &[0xe5], content_size_der(_0));
+	serialize_content_der(_0, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	let (constructed, mut content) = der::tlv(input, asn1::Tag { class: asn1::Class::Private, number: 5 })?;
-	let v = deserialize_content(&mut content, constructed)?;
+	let v = deserialize_content_der(&mut content, constructed)?;
 	asn1::done(&content)?;
 	Ok(v)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size(_0))
+pub fn size_of_der(_0: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::kitchen_private_value::serialize(_0, output)
+pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::kitchen_private_value::serialize_der(_0, output)
 }
 
-pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
+pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> Result<Ty> {
 	asn1::constructed(constructed)?;
-	super::kitchen_private_value::deserialize(input)
+	super::kitchen_private_value::deserialize_der(input)
 }
 
-pub fn content_size(_0: &Ty) -> usize {
-	super::kitchen_private_value::size_of(_0)
+pub fn content_size_der(_0: &Ty) -> usize {
+	super::kitchen_private_value::size_of_der(_0)
 }
+
+pub use self::{
+	deserialize_der as deserialize, serialize_der as serialize,
+	size_of_der as size_of,
+};

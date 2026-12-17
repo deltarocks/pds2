@@ -11,18 +11,25 @@ export type Ty = {
 	children: Array<pds$Tree.Ty>;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.n, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.n, output);
 	pds$Tree_array_sized.check_count(_0.children, _0.n);
-	pds$Tree_array_sized.serialize(_0.children, output);
+	pds$Tree_array_sized.serialize_bytes(_0.children, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_n = pds$u8.deserialize(input);
-	const f_children = pds$Tree_array_sized.deserialize(input, f_n);
+export function deserialize_bytes(input: Input): Ty {
+	const f_n = pds$u8.deserialize_bytes(input);
+	const f_children = pds$Tree_array_sized.deserialize_bytes(input, f_n);
 	return { n: f_n, children: f_children };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.n) + pds$Tree_array_sized.size_of(_0.children);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.n) +
+		pds$Tree_array_sized.size_of_bytes(_0.children);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

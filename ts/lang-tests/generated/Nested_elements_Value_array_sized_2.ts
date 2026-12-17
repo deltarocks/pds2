@@ -7,31 +7,37 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Array<pds$Nested_elements_Value.Ty>;
 
-export function serialize(_0: Ty, output: Output): void {
+export function virtual_size(_0: Ty): pds$u8.Ty {
+	return _0.length;
+}
+
+export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.length !== 2) {
 		throw new PdsError("InvalidValue", "length does not match count");
 	}
 	for (const e of _0) {
-		pds$Nested_elements_Value.serialize(e, output);
+		pds$Nested_elements_Value.serialize_bytes(e, output);
 	}
 }
 
-export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
+export function deserialize_bytes(input: Input, a_k: pds$u8.Ty): Ty {
 	const out: Ty = [];
 	for (let i = 0; i < 2; i++) {
-		out.push(pds$Nested_elements_Value.deserialize(input, a_k));
+		out.push(pds$Nested_elements_Value.deserialize_bytes(input, a_k));
 	}
 	return out;
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
 	for (const e of _0) {
-		n += pds$Nested_elements_Value.size_of(e);
+		n += pds$Nested_elements_Value.size_of_bytes(e);
 	}
 	return n;
 }
 
-export function virtual_size(_0: Ty): pds$u8.Ty {
-	return _0.length;
-}
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

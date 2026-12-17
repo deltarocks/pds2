@@ -9,20 +9,20 @@ pub struct Choices {
 	pub fixed: super::Choice,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.k, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.k, output)?;
 	super::choice::debug_assert_tag(&_0.picked, &_0.k);
-	super::choice::serialize(&_0.picked, output)?;
+	super::choice::serialize_bytes(&_0.picked, output)?;
 	super::choice::debug_assert_tag(&_0.fixed, &2_u8);
-	super::choice::serialize(&_0.fixed, output)?;
+	super::choice::serialize_bytes(&_0.fixed, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(3)?;
-	let f_k = super::u8::deserialize(input)?;
-	let f_picked = super::choice::deserialize(input, super::choice::Args { k: &f_k })?;
-	let f_fixed = super::choice::deserialize(input, super::choice::Args { k: &2_u8 })?;
+	let f_k = super::u8::deserialize_bytes(input)?;
+	let f_picked = super::choice::deserialize_bytes(input, super::choice::Args { k: &f_k })?;
+	let f_fixed = super::choice::deserialize_bytes(input, super::choice::Args { k: &2_u8 })?;
 	Ok(Ty {
 		k: f_k,
 		picked: f_picked,
@@ -30,10 +30,15 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.k)
-		+ super::choice::size_of(&_0.picked)
-		+ super::choice::size_of(&_0.fixed)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.k)
+		+ super::choice::size_of_bytes(&_0.picked)
+		+ super::choice::size_of_bytes(&_0.fixed)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Choices;

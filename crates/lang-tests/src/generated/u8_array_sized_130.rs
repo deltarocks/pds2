@@ -4,19 +4,24 @@ use crate::pds::{Input, Output, Result};
 
 pub type Ty = Box<[super::U8; 130]>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn virtual_size(_0: &Ty) -> super::U8 {
+	_0.len().try_into().unwrap_or_default()
+}
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	output.write(_0.as_slice());
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.read_be_boxed_array()
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	130
 }
 
-pub fn virtual_size(_0: &Ty) -> super::U8 {
-	_0.len().try_into().unwrap_or_default()
-}
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

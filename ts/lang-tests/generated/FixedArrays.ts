@@ -18,22 +18,22 @@ export type Ty = {
 	nested: Array<Uint16Array>;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8_array_sized_4.serialize(_0.raw, output);
-	pds$i8_array_sized_4.serialize(_0.signed, output);
-	pds$u16be_array_sized_3.serialize(_0.be16, output);
-	pds$u16le_array_sized_4.serialize(_0.le16, output);
-	pds$u32le_array_sized_0.serialize(_0.empty, output);
-	pds$u16le_array_sized_array_sized_2.serialize(_0.nested, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8_array_sized_4.serialize_bytes(_0.raw, output);
+	pds$i8_array_sized_4.serialize_bytes(_0.signed, output);
+	pds$u16be_array_sized_3.serialize_bytes(_0.be16, output);
+	pds$u16le_array_sized_4.serialize_bytes(_0.le16, output);
+	pds$u32le_array_sized_0.serialize_bytes(_0.empty, output);
+	pds$u16le_array_sized_array_sized_2.serialize_bytes(_0.nested, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_raw = pds$u8_array_sized_4.deserialize(input);
-	const f_signed = pds$i8_array_sized_4.deserialize(input);
-	const f_be16 = pds$u16be_array_sized_3.deserialize(input);
-	const f_le16 = pds$u16le_array_sized_4.deserialize(input);
-	const f_empty = pds$u32le_array_sized_0.deserialize(input);
-	const f_nested = pds$u16le_array_sized_array_sized_2.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_raw = pds$u8_array_sized_4.deserialize_bytes(input);
+	const f_signed = pds$i8_array_sized_4.deserialize_bytes(input);
+	const f_be16 = pds$u16be_array_sized_3.deserialize_bytes(input);
+	const f_le16 = pds$u16le_array_sized_4.deserialize_bytes(input);
+	const f_empty = pds$u32le_array_sized_0.deserialize_bytes(input);
+	const f_nested = pds$u16le_array_sized_array_sized_2.deserialize_bytes(input);
 	return {
 		raw: f_raw,
 		signed: f_signed,
@@ -44,11 +44,17 @@ export function deserialize(input: Input): Ty {
 	};
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8_array_sized_4.size_of(_0.raw) +
-		pds$i8_array_sized_4.size_of(_0.signed) +
-		pds$u16be_array_sized_3.size_of(_0.be16) +
-		pds$u16le_array_sized_4.size_of(_0.le16) +
-		pds$u32le_array_sized_0.size_of(_0.empty) +
-		pds$u16le_array_sized_array_sized_2.size_of(_0.nested);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8_array_sized_4.size_of_bytes(_0.raw) +
+		pds$i8_array_sized_4.size_of_bytes(_0.signed) +
+		pds$u16be_array_sized_3.size_of_bytes(_0.be16) +
+		pds$u16le_array_sized_4.size_of_bytes(_0.le16) +
+		pds$u32le_array_sized_0.size_of_bytes(_0.empty) +
+		pds$u16le_array_sized_array_sized_2.size_of_bytes(_0.nested);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -7,22 +7,41 @@ pub enum Name {
 	RdnSequence(Vec<Vec<super::AttributeTypeAndValue>>),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
-		Ty::RdnSequence(v) => super::name_rdn_sequence::serialize(v, output),
+		Ty::RdnSequence(v) => super::name_rdn_sequence::serialize_der(v, output),
 	}
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	Ok(match asn1::tag(input)? {
-		asn1::Tag { class: asn1::Class::Universal, number: 16 } => Ty::RdnSequence(super::name_rdn_sequence::deserialize(input)?),
+		asn1::Tag { class: asn1::Class::Universal, number: 16 } => Ty::RdnSequence(super::name_rdn_sequence::deserialize_der(input)?),
 		_ => return Err(Error::InvalidValue),
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_der(_0: &Ty) -> usize {
 	match _0 {
-		Ty::RdnSequence(v) => super::name_rdn_sequence::size_of(v),
+		Ty::RdnSequence(v) => super::name_rdn_sequence::size_of_der(v),
+	}
+}
+
+pub fn serialize_ber(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::RdnSequence(v) => super::name_rdn_sequence::serialize_ber(v, output),
+	}
+}
+
+pub fn deserialize_ber(input: &mut Input) -> Result<Ty> {
+	Ok(match asn1::tag(input)? {
+		asn1::Tag { class: asn1::Class::Universal, number: 16 } => Ty::RdnSequence(super::name_rdn_sequence::deserialize_ber(input)?),
+		_ => return Err(Error::InvalidValue),
+	})
+}
+
+pub fn size_of_ber(_0: &Ty) -> usize {
+	match _0 {
+		Ty::RdnSequence(v) => super::name_rdn_sequence::size_of_ber(v),
 	}
 }
 

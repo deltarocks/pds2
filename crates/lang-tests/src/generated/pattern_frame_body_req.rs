@@ -13,19 +13,19 @@ pub struct PatternFrameBodyReq {
 	pub extra: super::PatternFrameBodyReqExtra,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::pattern_frame_body_req_payload::serialize(&_0.payload, output)?;
-	super::pattern_frame_body_req_extra::serialize(&_0.extra, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::pattern_frame_body_req_payload::serialize_bytes(&_0.payload, output)?;
+	super::pattern_frame_body_req_extra::serialize_bytes(&_0.extra, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_payload = super::pattern_frame_body_req_payload::deserialize(
+	let f_payload = super::pattern_frame_body_req_payload::deserialize_bytes(
 		input,
 		super::pattern_frame_body_req_payload::Args { f_sub: args.f_sub },
 	)?;
-	let f_extra = super::pattern_frame_body_req_extra::deserialize(
+	let f_extra = super::pattern_frame_body_req_extra::deserialize_bytes(
 		input,
 		super::pattern_frame_body_req_extra::Args {
 			f_has_extra: args.f_has_extra,
@@ -37,9 +37,14 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::pattern_frame_body_req_payload::size_of(&_0.payload)
-		+ super::pattern_frame_body_req_extra::size_of(&_0.extra)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::pattern_frame_body_req_payload::size_of_bytes(&_0.payload)
+		+ super::pattern_frame_body_req_extra::size_of_bytes(&_0.extra)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternFrameBodyReq;

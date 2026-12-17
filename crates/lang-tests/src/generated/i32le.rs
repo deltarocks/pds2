@@ -3,3 +3,8 @@
 use crate::pds_native::pds_i32le;
 
 pub use pds_i32le::*;
+
+pub use self::{
+	deserialize as deserialize_bytes, serialize as serialize_bytes,
+	size_of as size_of_bytes,
+};

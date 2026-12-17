@@ -16,26 +16,31 @@ pub fn check_count(_0: &Ty, count: &super::SyntheticValueN) -> Result<()> {
 	Ok(())
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
-		super::synthetic_value_items_value::serialize(e, output)?;
+		super::synthetic_value_items_value::serialize_bits(e, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
 	let mut out = Vec::with_capacity(count.min(input.remaining()));
 	for _ in 0..count {
-		out.push(super::synthetic_value_items_value::deserialize(input)?);
+		out.push(super::synthetic_value_items_value::deserialize_bits(input)?);
 	}
 	Ok(out)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	let mut n = 0;
 	for e in _0.iter() {
-		n += super::synthetic_value_items_value::size_of(e);
+		n += super::synthetic_value_items_value::size_of_bits(e);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

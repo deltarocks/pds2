@@ -22,61 +22,61 @@ pub struct Kitchen {
 	pub trailer: Option<super::Any>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	asn1::write_header(output, &[0x30], content_size(_0));
-	serialize_content(_0, output)
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	asn1::write_header(output, &[0x30], content_size_der(_0));
+	serialize_content_der(_0, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	let (constructed, mut content) = der::tlv(input, asn1::Tag { class: asn1::Class::Universal, number: 16 })?;
-	let v = deserialize_content(&mut content, constructed)?;
+	let v = deserialize_content_der(&mut content, constructed)?;
 	asn1::done(&content)?;
 	Ok(v)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size(_0))
+pub fn size_of_der(_0: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::boolean::serialize(&_0.flag, output)?;
-	super::int8::serialize(&_0.small, output)?;
-	super::null::serialize(&_0.nothing, output)?;
-	super::printable_string::serialize(&_0.printable, output)?;
-	super::bmp_string::serialize(&_0.bmp, output)?;
-	super::numeric_string::serialize(&_0.numeric, output)?;
-	super::teletex_string::serialize(&_0.teletex, output)?;
-	super::generalized_time::serialize(&_0.when, output)?;
-	super::relative_oid::serialize(&_0.relative, output)?;
-	super::object_identifier::serialize(&_0.example, output)?;
-	super::kitchen_app::serialize(&_0.app, output)?;
-	super::kitchen_private::serialize(&_0.private, output)?;
-	super::kitchen_records::serialize(&_0.records, output)?;
-	super::pick::serialize_guarded(&_0.pick, output)?;
+pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::boolean::serialize_der(&_0.flag, output)?;
+	super::int8::serialize_der(&_0.small, output)?;
+	super::null::serialize_der(&_0.nothing, output)?;
+	super::printable_string::serialize_der(&_0.printable, output)?;
+	super::bmp_string::serialize_der(&_0.bmp, output)?;
+	super::numeric_string::serialize_der(&_0.numeric, output)?;
+	super::teletex_string::serialize_der(&_0.teletex, output)?;
+	super::generalized_time::serialize_der(&_0.when, output)?;
+	super::relative_oid::serialize_der(&_0.relative, output)?;
+	super::object_identifier::serialize_der(&_0.example, output)?;
+	super::kitchen_app::serialize_der(&_0.app, output)?;
+	super::kitchen_private::serialize_der(&_0.private, output)?;
+	super::kitchen_records::serialize_der(&_0.records, output)?;
+	super::pick::serialize_guarded_der(&_0.pick, output)?;
 	if let Some(v) = &_0.trailer {
-		super::any::serialize(v, output)?;
+		super::any::serialize_der(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
+pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> Result<Ty> {
 	asn1::constructed(constructed)?;
-	let f_flag = super::boolean::deserialize(input)?;
-	let f_small = super::int8::deserialize(input)?;
-	let f_nothing = super::null::deserialize(input)?;
-	let f_printable = super::printable_string::deserialize(input)?;
-	let f_bmp = super::bmp_string::deserialize(input)?;
-	let f_numeric = super::numeric_string::deserialize(input)?;
-	let f_teletex = super::teletex_string::deserialize(input)?;
-	let f_when = super::generalized_time::deserialize(input)?;
-	let f_relative = super::relative_oid::deserialize(input)?;
-	let f_example = super::object_identifier::deserialize(input)?;
-	let f_app = super::kitchen_app::deserialize(input)?;
-	let f_private = super::kitchen_private::deserialize(input)?;
-	let f_records = super::kitchen_records::deserialize(input)?;
-	let f_pick = super::pick::deserialize_guarded(input)?;
+	let f_flag = super::boolean::deserialize_der(input)?;
+	let f_small = super::int8::deserialize_der(input)?;
+	let f_nothing = super::null::deserialize_der(input)?;
+	let f_printable = super::printable_string::deserialize_der(input)?;
+	let f_bmp = super::bmp_string::deserialize_der(input)?;
+	let f_numeric = super::numeric_string::deserialize_der(input)?;
+	let f_teletex = super::teletex_string::deserialize_der(input)?;
+	let f_when = super::generalized_time::deserialize_der(input)?;
+	let f_relative = super::relative_oid::deserialize_der(input)?;
+	let f_example = super::object_identifier::deserialize_der(input)?;
+	let f_app = super::kitchen_app::deserialize_der(input)?;
+	let f_private = super::kitchen_private::deserialize_der(input)?;
+	let f_records = super::kitchen_records::deserialize_der(input)?;
+	let f_pick = super::pick::deserialize_guarded_der(input)?;
 	let f_trailer = match input.remaining() > 0 {
-		true => Some(super::any::deserialize(input)?),
+		true => Some(super::any::deserialize_der(input)?),
 		false => None,
 	};
 	Ok(Ty {
@@ -98,26 +98,31 @@ pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
 	})
 }
 
-pub fn content_size(_0: &Ty) -> usize {
+pub fn content_size_der(_0: &Ty) -> usize {
 	let mut n = 0;
-	n += super::boolean::size_of(&_0.flag);
-	n += super::int8::size_of(&_0.small);
-	n += super::null::size_of(&_0.nothing);
-	n += super::printable_string::size_of(&_0.printable);
-	n += super::bmp_string::size_of(&_0.bmp);
-	n += super::numeric_string::size_of(&_0.numeric);
-	n += super::teletex_string::size_of(&_0.teletex);
-	n += super::generalized_time::size_of(&_0.when);
-	n += super::relative_oid::size_of(&_0.relative);
-	n += super::object_identifier::size_of(&_0.example);
-	n += super::kitchen_app::size_of(&_0.app);
-	n += super::kitchen_private::size_of(&_0.private);
-	n += super::kitchen_records::size_of(&_0.records);
-	n += super::pick::size_of(&_0.pick);
+	n += super::boolean::size_of_der(&_0.flag);
+	n += super::int8::size_of_der(&_0.small);
+	n += super::null::size_of_der(&_0.nothing);
+	n += super::printable_string::size_of_der(&_0.printable);
+	n += super::bmp_string::size_of_der(&_0.bmp);
+	n += super::numeric_string::size_of_der(&_0.numeric);
+	n += super::teletex_string::size_of_der(&_0.teletex);
+	n += super::generalized_time::size_of_der(&_0.when);
+	n += super::relative_oid::size_of_der(&_0.relative);
+	n += super::object_identifier::size_of_der(&_0.example);
+	n += super::kitchen_app::size_of_der(&_0.app);
+	n += super::kitchen_private::size_of_der(&_0.private);
+	n += super::kitchen_records::size_of_der(&_0.records);
+	n += super::pick::size_of_der(&_0.pick);
 	if let Some(v) = &_0.trailer {
-		n += super::any::size_of(v);
+		n += super::any::size_of_der(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_der as deserialize, serialize_der as serialize,
+	size_of_der as size_of,
+};
 
 pub type Ty = Kitchen;

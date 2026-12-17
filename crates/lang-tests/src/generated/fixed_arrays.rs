@@ -12,24 +12,24 @@ pub struct FixedArrays {
 	pub nested: [[super::U16le; 3]; 2],
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8_array_sized_4::serialize(&_0.raw, output)?;
-	super::i8_array_sized_4::serialize(&_0.signed, output)?;
-	super::u16be_array_sized_3::serialize(&_0.be16, output)?;
-	super::u16le_array_sized_4::serialize(&_0.le16, output)?;
-	super::u32le_array_sized_0::serialize(&_0.empty, output)?;
-	super::u16le_array_sized_array_sized_2::serialize(&_0.nested, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8_array_sized_4::serialize_bytes(&_0.raw, output)?;
+	super::i8_array_sized_4::serialize_bytes(&_0.signed, output)?;
+	super::u16be_array_sized_3::serialize_bytes(&_0.be16, output)?;
+	super::u16le_array_sized_4::serialize_bytes(&_0.le16, output)?;
+	super::u32le_array_sized_0::serialize_bytes(&_0.empty, output)?;
+	super::u16le_array_sized_array_sized_2::serialize_bytes(&_0.nested, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(34)?;
-	let f_raw = super::u8_array_sized_4::deserialize(input)?;
-	let f_signed = super::i8_array_sized_4::deserialize(input)?;
-	let f_be16 = super::u16be_array_sized_3::deserialize(input)?;
-	let f_le16 = super::u16le_array_sized_4::deserialize(input)?;
-	let f_empty = super::u32le_array_sized_0::deserialize(input)?;
-	let f_nested = super::u16le_array_sized_array_sized_2::deserialize(input)?;
+	let f_raw = super::u8_array_sized_4::deserialize_bytes(input)?;
+	let f_signed = super::i8_array_sized_4::deserialize_bytes(input)?;
+	let f_be16 = super::u16be_array_sized_3::deserialize_bytes(input)?;
+	let f_le16 = super::u16le_array_sized_4::deserialize_bytes(input)?;
+	let f_empty = super::u32le_array_sized_0::deserialize_bytes(input)?;
+	let f_nested = super::u16le_array_sized_array_sized_2::deserialize_bytes(input)?;
 	Ok(Ty {
 		raw: f_raw,
 		signed: f_signed,
@@ -40,13 +40,18 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8_array_sized_4::size_of(&_0.raw)
-		+ super::i8_array_sized_4::size_of(&_0.signed)
-		+ super::u16be_array_sized_3::size_of(&_0.be16)
-		+ super::u16le_array_sized_4::size_of(&_0.le16)
-		+ super::u32le_array_sized_0::size_of(&_0.empty)
-		+ super::u16le_array_sized_array_sized_2::size_of(&_0.nested)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8_array_sized_4::size_of_bytes(&_0.raw)
+		+ super::i8_array_sized_4::size_of_bytes(&_0.signed)
+		+ super::u16be_array_sized_3::size_of_bytes(&_0.be16)
+		+ super::u16le_array_sized_4::size_of_bytes(&_0.le16)
+		+ super::u32le_array_sized_0::size_of_bytes(&_0.empty)
+		+ super::u16le_array_sized_array_sized_2::size_of_bytes(&_0.nested)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FixedArrays;

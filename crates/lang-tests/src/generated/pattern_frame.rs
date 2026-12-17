@@ -8,8 +8,8 @@ pub struct PatternFrame {
 	pub body: super::PatternFrameBody,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::pattern_meta::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::pattern_meta::serialize_bytes(
 		&match &_0.body {
 			super::PatternFrameBody::Req(b_r) => super::PatternMeta::A(super::PatternMetaReq {
 				a: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
@@ -22,14 +22,14 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 		},
 		output,
 	)?;
-	super::pattern_frame_body::serialize(&_0.body, output)?;
+	super::pattern_frame_body::serialize_bytes(&_0.body, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_meta = super::pattern_meta::deserialize(input)?;
-	let f_body = super::pattern_frame_body::deserialize(
+	let f_meta = super::pattern_meta::deserialize_bytes(input)?;
+	let f_body = super::pattern_frame_body::deserialize_bytes(
 		input,
 		super::pattern_frame_body::Args { meta: &f_meta },
 	)?;
@@ -49,8 +49,8 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	Ok(Ty { body: f_body })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::pattern_meta::size_of(&match &_0.body {
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::pattern_meta::size_of_bytes(&match &_0.body {
 		super::PatternFrameBody::Req(b_r) => super::PatternMeta::A(super::PatternMetaReq {
 			a: super::pattern_frame_body_req_payload::virtual_tag(&b_r.payload),
 			b: super::pattern_frame_body_req_extra::virtual_tag(&b_r.extra),
@@ -60,7 +60,12 @@ pub fn size_of(_0: &Ty) -> usize {
 		}),
 		super::PatternFrameBody::Ping => super::PatternMeta::C,
 	})
-		+ super::pattern_frame_body::size_of(&_0.body)
+		+ super::pattern_frame_body::size_of_bytes(&_0.body)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternFrame;

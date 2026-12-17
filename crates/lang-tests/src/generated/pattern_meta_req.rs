@@ -8,24 +8,29 @@ pub struct PatternMetaReq {
 	pub b: super::Bool,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.a, output)?;
-	super::bool::serialize(&_0.b, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.a, output)?;
+	super::bool::serialize_bytes(&_0.b, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(2)?;
-	let f_sub = super::u8::deserialize(input)?;
-	let f_has_extra = super::bool::deserialize(input)?;
+	let f_sub = super::u8::deserialize_bytes(input)?;
+	let f_has_extra = super::bool::deserialize_bytes(input)?;
 	Ok(Ty {
 		a: f_sub,
 		b: f_has_extra,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.a) + super::bool::size_of(&_0.b)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.a) + super::bool::size_of_bytes(&_0.b)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternMetaReq;

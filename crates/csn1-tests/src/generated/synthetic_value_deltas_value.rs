@@ -5,7 +5,7 @@ use crate::pds::{Error, Result};
 
 pub type Ty = i8;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	if !(-16..=15).contains(&(*_0 as i128)) {
 		return Err(Error::InvalidValue);
 	}
@@ -13,10 +13,15 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	Ok((((input.read(5)? << 59) as i64) >> 59) as i8)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	5
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

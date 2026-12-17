@@ -9,20 +9,26 @@ pub struct FramePackedValue {
 	pub b: super::U16be,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::frame_packed_value_a::serialize(&_0.a, output)?;
-	super::frame_packed_value_b::serialize(&_0.b, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::frame_packed_value_a::serialize_bits(&_0.a, output)?;
+	super::frame_packed_value_b::serialize_bits(&_0.b, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_a = super::frame_packed_value_a::deserialize(input)?;
-	let f_b = super::frame_packed_value_b::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_a = super::frame_packed_value_a::deserialize_bits(input)?;
+	let f_b = super::frame_packed_value_b::deserialize_bits(input)?;
 	Ok(Ty { a: f_a, b: f_b })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::frame_packed_value_a::size_of(&_0.a) + super::frame_packed_value_b::size_of(&_0.b)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::frame_packed_value_a::size_of_bits(&_0.a)
+		+ super::frame_packed_value_b::size_of_bits(&_0.b)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = FramePackedValue;

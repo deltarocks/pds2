@@ -10,17 +10,23 @@ export type Ty = {
 	nested: pds$Nested.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.k, output);
-	pds$Nested.serialize(_0.nested, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.k, output);
+	pds$Nested.serialize_bytes(_0.nested, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_k = pds$u8.deserialize(input);
-	const f_nested = pds$Nested.deserialize(input, f_k);
+export function deserialize_bytes(input: Input): Ty {
+	const f_k = pds$u8.deserialize_bytes(input);
+	const f_nested = pds$Nested.deserialize_bytes(input, f_k);
 	return { k: f_k, nested: f_nested };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.k) + pds$Nested.size_of(_0.nested);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.k) + pds$Nested.size_of_bytes(_0.nested);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

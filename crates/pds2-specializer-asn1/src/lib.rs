@@ -1,7 +1,10 @@
 use genco::lang::Rust;
 use pds2_core::specializer::expr::ValueModel;
-use pds2_core::specializer::{AstHir, Facets, NativeCodegen, NativeLayout, Registry};
-use pds2_specializer_bytes::{Encoder, register_encoder};
+use pds2_core::specializer::{
+	AstHir, Codec, Facets, FunctionCodegen, NativeLayout, Registry, RustDefault, RustIo, RustShared, RustWireCodec,
+	StructCodegen, WireCodec,
+};
+use pds2_specializer_bytes::{Encoder, register_codec, register_encoder};
 
 mod choice;
 mod code;
@@ -36,25 +39,99 @@ impl Rules {
 	}
 }
 
-fn specializer<S>(reg: &mut Facets, name: &str, s: S)
-where
-	S: AstHir + NativeLayout + NativeCodegen<Rust> + Encoder + Clone + 'static,
-{
-	reg.register_asthir(name, s.clone());
-	reg.register_layout(name, s.clone());
-	reg.register_codegen::<Rust>(name, s.clone());
-	register_encoder(reg, name, s);
+const IO: RustIo = RustIo {
+	input: ("crate::pds", "Input"),
+	output: ("crate::pds", "Output"),
+	from_slice: "new",
+};
+
+pub struct Der;
+
+impl WireCodec for Der {
+	const NAME: &'static str = "der";
+	const WIRE: pds2_core::specializer::Wire = pds2_core::specializer::Wire::Bytes;
 }
 
-fn valued<S>(reg: &mut Facets, name: &str, s: S)
-where
-	S: AstHir + NativeLayout + NativeCodegen<Rust> + Encoder + ValueModel + Clone + 'static,
+impl Codec<RustDefault> for Der {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
+}
+
+impl RustWireCodec<RustDefault> for Der {
+	const IO: RustIo = IO;
+}
+
+pub struct Ber;
+
+impl WireCodec for Ber {
+	const NAME: &'static str = "ber";
+	const WIRE: pds2_core::specializer::Wire = pds2_core::specializer::Wire::Bytes;
+}
+
+impl Codec<RustDefault> for Ber {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
+}
+
+impl RustWireCodec<RustDefault> for Ber {
+	const IO: RustIo = IO;
+}
+
+trait Asn1Codec: WireCodec {
+	const RULES: Rules;
+}
+
+impl Asn1Codec for Der {
+	const RULES: Rules = Rules::Der;
+}
+
+impl Asn1Codec for Ber {
+	const RULES: Rules = Rules::Ber;
+}
+
+trait Specializer:
+	AstHir
+	+ NativeLayout
+	+ StructCodegen<Rust, RustDefault>
+	+ StructCodegen<Rust, RustShared>
+	+ FunctionCodegen<Rust, Der, RustDefault>
+	+ FunctionCodegen<Rust, Ber, RustDefault>
+	+ Encoder<Der>
+	+ Encoder<Ber>
+	+ Clone
+	+ 'static
 {
+}
+
+impl<S> Specializer for S where
+	S: AstHir
+		+ NativeLayout
+		+ StructCodegen<Rust, RustDefault>
+		+ StructCodegen<Rust, RustShared>
+		+ FunctionCodegen<Rust, Der, RustDefault>
+		+ FunctionCodegen<Rust, Ber, RustDefault>
+		+ Encoder<Der>
+		+ Encoder<Ber>
+		+ Clone
+		+ 'static
+{
+}
+
+fn specializer<S: Specializer>(reg: &mut Facets, name: &str, s: S) {
+	reg.register_asthir(name, s.clone());
+	reg.register_layout(name, s.clone());
+	reg.register_codegen::<pds2_core::specializer::RustDefault>(name, s.clone());
+	reg.register_codegen::<pds2_core::specializer::RustShared>(name, s.clone());
+	reg.register_functions::<Der, pds2_core::specializer::RustDefault>(name, s.clone());
+	reg.register_functions::<Ber, pds2_core::specializer::RustDefault>(name, s.clone());
+	register_encoder::<Der>(reg, name, s.clone());
+	register_encoder::<Ber>(reg, name, s);
+}
+
+fn valued<S: Specializer + ValueModel>(reg: &mut Facets, name: &str, s: S) {
 	specializer(reg, name, s.clone());
 	reg.register_value(name, s);
 }
 
-fn register_rules(reg: &mut Facets, rules: Rules) {
+fn register_natives(reg: &mut Facets) {
 	for (name, prim) in [
 		("asn1_boolean", Prim::Boolean),
 		("asn1_integer", Prim::Integer),
@@ -62,7 +139,7 @@ fn register_rules(reg: &mut Facets, rules: Rules) {
 		("asn1_string", Prim::String),
 		("asn1_any", Prim::Any),
 	] {
-		specializer(reg, name, Primitive { prim, rules });
+		specializer(reg, name, Primitive { prim });
 	}
 	for (name, prim) in [
 		("asn1_object_identifier", Prim::Oid),
@@ -70,56 +147,44 @@ fn register_rules(reg: &mut Facets, rules: Rules) {
 		("asn1_utc_time", Prim::UtcTime),
 		("asn1_generalized_time", Prim::GeneralizedTime),
 	] {
-		valued(reg, name, Primitive { prim, rules });
+		valued(reg, name, Primitive { prim });
 	}
 	valued(
 		reg,
 		"asn1_null",
-		Primitive {
-			prim: Prim::Null,
-			rules,
-		},
+		Primitive { prim: Prim::Null },
 	);
 	valued(
 		reg,
 		"asn1_bit_string",
-		Primitive {
-			prim: Prim::BitString,
-			rules,
-		},
+		Primitive { prim: Prim::BitString },
 	);
-	valued(reg, "asn1_enumerated", Enumerated { rules });
-	valued(reg, "asn1_sequence", Sequence { set: false, rules });
-	valued(reg, "asn1_set", Sequence { set: true, rules });
-	valued(reg, "asn1_sequence_of", SequenceOf { set: false, rules });
-	valued(reg, "asn1_set_of", SequenceOf { set: true, rules });
+	valued(reg, "asn1_enumerated", Enumerated);
+	valued(reg, "asn1_sequence", Sequence { set: false });
+	valued(reg, "asn1_set", Sequence { set: true });
+	valued(reg, "asn1_sequence_of", SequenceOf { set: false });
+	valued(reg, "asn1_set_of", SequenceOf { set: true });
 	valued(reg, "asn1_choice", Choice);
 	valued(
 		reg,
 		"asn1_explicit",
-		Tagged {
-			explicit: true,
-			rules,
-		},
+		Tagged { explicit: true },
 	);
 	valued(
 		reg,
 		"asn1_implicit",
-		Tagged {
-			explicit: false,
-			rules,
-		},
+		Tagged { explicit: false },
 	);
 }
 
 const PRELUDE: &str = include_str!("../asn1.pds");
 
 pub fn register(reg: &mut Registry) {
-	for (name, rules) in [("asn1_der", Rules::Der), ("asn1_ber", Rules::Ber)] {
-		let library = reg.library(name);
-		library
-			.set_prelude(PRELUDE)
-			.register_function("oid", primitive::OidFunction);
-		register_rules(library, rules);
-	}
+	let library = reg.library("asn1");
+	library
+		.set_prelude(PRELUDE)
+		.register_function("oid", primitive::OidFunction);
+	register_natives(library);
+	register_codec::<Der>(reg);
+	register_codec::<Ber>(reg);
 }

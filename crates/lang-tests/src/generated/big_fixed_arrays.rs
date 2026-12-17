@@ -8,24 +8,30 @@ pub struct BigFixedArrays {
 	pub le16: Box<[super::U16le; 129]>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8_array_sized_130::serialize(&_0.raw, output)?;
-	super::u16le_array_sized_129::serialize(&_0.le16, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8_array_sized_130::serialize_bytes(&_0.raw, output)?;
+	super::u16le_array_sized_129::serialize_bytes(&_0.le16, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(388)?;
-	let f_raw = super::u8_array_sized_130::deserialize(input)?;
-	let f_le16 = super::u16le_array_sized_129::deserialize(input)?;
+	let f_raw = super::u8_array_sized_130::deserialize_bytes(input)?;
+	let f_le16 = super::u16le_array_sized_129::deserialize_bytes(input)?;
 	Ok(Ty {
 		raw: f_raw,
 		le16: f_le16,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8_array_sized_130::size_of(&_0.raw) + super::u16le_array_sized_129::size_of(&_0.le16)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8_array_sized_130::size_of_bytes(&_0.raw)
+		+ super::u16le_array_sized_129::size_of_bytes(&_0.le16)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = BigFixedArrays;

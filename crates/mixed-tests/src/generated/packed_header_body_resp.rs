@@ -11,14 +11,14 @@ pub struct PackedHeaderBodyResp {
 	pub status: super::PackedHeaderBodyRespStatus,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::packed_header_body_resp_status::serialize(&_0.status, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::packed_header_body_resp_status::serialize_bytes(&_0.status, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_status = super::packed_header_body_resp_status::deserialize(
+	let f_status = super::packed_header_body_resp_status::deserialize_bytes(
 		input,
 		super::packed_header_body_resp_status::Args {
 			f_status: args.f_status,
@@ -27,8 +27,13 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	Ok(Ty { status: f_status })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::packed_header_body_resp_status::size_of(&_0.status)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::packed_header_body_resp_status::size_of_bytes(&_0.status)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PackedHeaderBodyResp;

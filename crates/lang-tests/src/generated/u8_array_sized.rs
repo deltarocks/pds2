@@ -15,21 +15,26 @@ pub fn check_count(_0: &Ty, count: &super::U8) -> Result<()> {
 	Ok(())
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn virtual_size(_0: &Ty) -> super::U8 {
+	_0.len().try_into().unwrap_or_default()
+}
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	let _: super::U8 = _0.len().try_into().map_err(|_| Error::InvalidValue)?;
 	output.write(_0);
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
 	input.read_be_vec(count)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	_0.len()
 }
 
-pub fn virtual_size(_0: &Ty) -> super::U8 {
-	_0.len().try_into().unwrap_or_default()
-}
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

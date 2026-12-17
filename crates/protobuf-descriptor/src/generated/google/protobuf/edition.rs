@@ -67,16 +67,21 @@ pub fn from_number(n: super::super::super::Int32) -> Ty {
 	}
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::super::super::int32::serialize(&number(_0), output)
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::super::super::int32::serialize_bytes(&number(_0), output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	Ok(from_number(super::super::super::int32::deserialize(input)?))
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	Ok(from_number(super::super::super::int32::deserialize_bytes(input)?))
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::super::super::int32::size_of(&number(_0))
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::super::super::int32::size_of_bytes(&number(_0))
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Edition;

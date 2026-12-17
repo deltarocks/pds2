@@ -55,7 +55,7 @@ Deno.test("protobuf messages extend decoded values", () => {
 		0x09, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01, 0x32, 0x02, 0x08, 0x02,
 	]);
 	const merged = pds_Branch.deserialize(new Input(split));
-	pds_Branch.deserialize_extend(new Input(new Uint8Array([0x0a, 0x02, 0x10, 0x08])), merged);
+	pds_Branch.deserialize_extend_bytes(new Input(new Uint8Array([0x0a, 0x02, 0x10, 0x08])), merged);
 	assertEquals([merged.root.id, merged.root.tag], [3, 8]);
 });
 

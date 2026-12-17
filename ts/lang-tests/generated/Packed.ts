@@ -11,19 +11,19 @@ export type Ty = {
 	y: pds$u16be.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
+export function serialize_bytes(_0: Ty, output: Output): void {
 	let acc = 0;
 	acc |= (_0.x & 0xf) << 12;
 	acc |= _0.y & 0xfff;
 	for (let i = 2 - 1; i >= 0; i--) {
-		pds$u8.serialize((acc >>> (i * 8)) & 0xff, output);
+		pds$u8.serialize_bytes((acc >>> (i * 8)) & 0xff, output);
 	}
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	let acc = 0;
 	for (let i = 0; i < 2; i++) {
-		acc = (acc << 8) | pds$u8.deserialize(input);
+		acc = (acc << 8) | pds$u8.deserialize_bytes(input);
 	}
 	return {
 		x: (acc << 16) >> 28,
@@ -31,6 +31,12 @@ export function deserialize(input: Input): Ty {
 	};
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	return 2;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

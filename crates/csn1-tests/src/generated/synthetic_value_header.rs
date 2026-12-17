@@ -6,12 +6,12 @@ use crate::pds::{Error, Result};
 
 pub type Ty = ();
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	write_bits(output, bits!("101"));
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
 	if accept(input, bits!("101"))? {
 		Ok(())
 	} else {
@@ -19,6 +19,11 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	}
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bits(_0: &Ty) -> usize {
 	3
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};

@@ -2,6 +2,22 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.0] 2026-12-17
+
+### Breaking changes
+
+- Repr/codec split
+
+### Added features
+
+- Repr/codec split
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.3.0
+- Updated `pds2-core` to 0.4.0
+- Updated `pds2-specializer-bytes` to 0.3.0
+
 ## [v0.1.5] 2026-12-17
 
 ### Dependencies

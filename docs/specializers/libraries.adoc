@@ -96,7 +96,7 @@ found by that name.
 
 `compile <schema> rust` and `compile <schema> typescript` pick the generator;
 `--to`, `--check` (generate, but write nothing) and `--print-*` go
-before or after it, generator options (`--view`, `--crates`, `--module`, ...)
+before or after it, generator options (`--crates`, `--module`, ...)
 after it. The schema is read with its `include`s expanded. Generated files are
 laid out by pds2 itself, indented with tabs, and tell formatters and linters to
 leave them alone: Rust files start with `#![cfg_attr(rustfmt, rustfmt::skip)]`,
@@ -104,7 +104,7 @@ TypeScript files with `// deno-fmt-ignore-file` and `// deno-lint-ignore-file`.
 
 [source,sh]
 ----
-pds2 compile lang.pds rust --to src/gen --view ''
+pds2 compile lang.pds rust --to src/gen
 pds2 compile lang.pds typescript --to ts/gen
 ----
 

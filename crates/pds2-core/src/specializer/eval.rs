@@ -148,6 +148,7 @@ impl<'a> Elaborator<'a> {
 	}
 
 	pub fn encoder_name(&self, id: TypeId) -> Result<(&'a mir::NativeType, &'a Ident)> {
+		let id = self.resolve(id);
 		let TypeKind::Native(n) = &self.types[id].kind else {
 			bail!("{} is not a native", self.name(id));
 		};
@@ -179,6 +180,7 @@ impl<'a> Elaborator<'a> {
 		c: &'v Construction,
 		args: &'v Args,
 	) -> Result<(Val<'v>, Option<&'v dyn ValueModel>)> {
+		let id = self.resolve(id);
 		let (native, model) = self
 			.native(id)
 			.ok_or_else(|| anyhow!("{} is not a native", self.name(id)))?;

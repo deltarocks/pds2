@@ -14,37 +14,37 @@ pub struct UninterpretedOption {
 	pub aggregate_value: Option<super::super::super::String>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			2 => {
 				expect(wire, 2)?;
-				out.name.push(super::uninterpreted_option_name_part::deserialize(&mut len(input)?)?);
+				out.name.push(super::uninterpreted_option_name_part::deserialize_bytes(&mut len(input)?)?);
 			}
 			3 => {
 				expect(wire, 2)?;
-				out.identifier_value = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.identifier_value = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			4 => {
 				expect(wire, 0)?;
-				out.positive_int_value = Some(super::super::super::uint64::deserialize(input)?);
+				out.positive_int_value = Some(super::super::super::uint64::deserialize_bytes(input)?);
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.negative_int_value = Some(super::super::super::int64::deserialize(input)?);
+				out.negative_int_value = Some(super::super::super::int64::deserialize_bytes(input)?);
 			}
 			6 => {
 				expect(wire, 1)?;
-				out.double_value = Some(super::super::super::double::deserialize(input)?);
+				out.double_value = Some(super::super::super::double::deserialize_bytes(input)?);
 			}
 			7 => {
 				expect(wire, 2)?;
-				out.string_value = Some(super::super::super::bytes::deserialize(&mut len(input)?)?);
+				out.string_value = Some(super::super::super::bytes::deserialize_bytes(&mut len(input)?)?);
 			}
 			8 => {
 				expect(wire, 2)?;
-				out.aggregate_value = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.aggregate_value = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -52,72 +52,80 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	for v in &_0.name {
 		write_key(output, 2, 2);
-		write_len(output, super::uninterpreted_option_name_part::size_of(v));
-		super::uninterpreted_option_name_part::serialize(v, output)?;
+		write_len(
+			output,
+			super::uninterpreted_option_name_part::size_of_bytes(v),
+		);
+		super::uninterpreted_option_name_part::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.identifier_value {
 		write_key(output, 3, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.positive_int_value {
 		write_key(output, 4, 0);
-		super::super::super::uint64::serialize(v, output)?;
+		super::super::super::uint64::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.negative_int_value {
 		write_key(output, 5, 0);
-		super::super::super::int64::serialize(v, output)?;
+		super::super::super::int64::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.double_value {
 		write_key(output, 6, 1);
-		super::super::super::double::serialize(v, output)?;
+		super::super::super::double::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.string_value {
 		write_key(output, 7, 2);
-		write_len(output, super::super::super::bytes::size_of(v));
-		super::super::super::bytes::serialize(v, output)?;
+		write_len(output, super::super::super::bytes::size_of_bytes(v));
+		super::super::super::bytes::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.aggregate_value {
 		write_key(output, 8, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	for v in &_0.name {
-		n += key_size(2) + len_size(super::uninterpreted_option_name_part::size_of(v));
+		n += key_size(2) + len_size(super::uninterpreted_option_name_part::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.identifier_value {
-		n += key_size(3) + len_size(super::super::super::string::size_of(v));
+		n += key_size(3) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.positive_int_value {
-		n += key_size(4) + super::super::super::uint64::size_of(v);
+		n += key_size(4) + super::super::super::uint64::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.negative_int_value {
-		n += key_size(5) + super::super::super::int64::size_of(v);
+		n += key_size(5) + super::super::super::int64::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.double_value {
-		n += key_size(6) + super::super::super::double::size_of(v);
+		n += key_size(6) + super::super::super::double::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.string_value {
-		n += key_size(7) + len_size(super::super::super::bytes::size_of(v));
+		n += key_size(7) + len_size(super::super::super::bytes::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.aggregate_value {
-		n += key_size(8) + len_size(super::super::super::string::size_of(v));
+		n += key_size(8) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = UninterpretedOption;

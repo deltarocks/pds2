@@ -11,41 +11,6 @@ pub struct Blob<'i> {
 	pub rest: super::Bytes<'i>,
 }
 
-pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
-	super::buffer_inline_u8::serialize(&_0.raw, output)?;
-	super::super::u8::serialize(&_0.n, output)?;
-	super::buffer::sized::check_count(&_0.fixed, &_0.n)?;
-	super::buffer::sized::serialize(&_0.fixed, output)?;
-	super::pstring_u16be::serialize(&_0.name, output)?;
-	super::bytes::serialize(&_0.rest, output)?;
-	Ok(())
-}
-
-pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
-	input.expect(4)?;
-	let f_raw = super::buffer_inline_u8::deserialize(input)?;
-	let f_n = super::super::u8::deserialize(input)?;
-	let f_fixed =
-		super::buffer::sized::deserialize(input, super::buffer::sized::Args { count: &f_n })?;
-	let f_name = super::pstring_u16be::deserialize(input)?;
-	let f_rest = super::bytes::deserialize(input)?;
-	Ok(Ty {
-		raw: f_raw,
-		n: f_n,
-		fixed: f_fixed,
-		name: f_name,
-		rest: f_rest,
-	})
-}
-
-pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
-	super::buffer_inline_u8::size_of(&_0.raw)
-		+ super::super::u8::size_of(&_0.n)
-		+ super::buffer::sized::size_of(&_0.fixed)
-		+ super::pstring_u16be::size_of(&_0.name)
-		+ super::bytes::size_of(&_0.rest)
-}
-
 pub fn view<'i>(_0: &'i super::super::Blob) -> Ty<'i> {
 	Ty {
 		raw: super::buffer_inline_u8::view(&_0.raw),
@@ -55,5 +20,45 @@ pub fn view<'i>(_0: &'i super::super::Blob) -> Ty<'i> {
 		rest: super::bytes::view(&_0.rest),
 	}
 }
+
+pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
+	super::buffer_inline_u8::serialize_bytes(&_0.raw, output)?;
+	super::super::u8::serialize_bytes(&_0.n, output)?;
+	super::buffer::sized::check_count(&_0.fixed, &_0.n)?;
+	super::buffer::sized::serialize_bytes(&_0.fixed, output)?;
+	super::pstring_u16be::serialize_bytes(&_0.name, output)?;
+	super::bytes::serialize_bytes(&_0.rest, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
+	input.expect(4)?;
+	let f_raw = super::buffer_inline_u8::deserialize_bytes(input)?;
+	let f_n = super::super::u8::deserialize_bytes(input)?;
+	let f_fixed =
+		super::buffer::sized::deserialize_bytes(input, super::buffer::sized::Args { count: &f_n })?;
+	let f_name = super::pstring_u16be::deserialize_bytes(input)?;
+	let f_rest = super::bytes::deserialize_bytes(input)?;
+	Ok(Ty {
+		raw: f_raw,
+		n: f_n,
+		fixed: f_fixed,
+		name: f_name,
+		rest: f_rest,
+	})
+}
+
+pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
+	super::buffer_inline_u8::size_of_bytes(&_0.raw)
+		+ super::super::u8::size_of_bytes(&_0.n)
+		+ super::buffer::sized::size_of_bytes(&_0.fixed)
+		+ super::pstring_u16be::size_of_bytes(&_0.name)
+		+ super::bytes::size_of_bytes(&_0.rest)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty<'i> = Blob<'i>;

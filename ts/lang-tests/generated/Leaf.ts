@@ -9,27 +9,27 @@ export type Ty = {
 	tag: pds$varint.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
+export function serialize_bytes(_0: Ty, output: Output): void {
 	protobuf.writeKey(output, 1, 0);
-	pds$varint.serialize(_0.id, output);
+	pds$varint.serialize_bytes(_0.id, output);
 	if (_0.tag !== 0) {
 		protobuf.writeKey(output, 2, 0);
-		pds$varint.serialize(_0.tag, output);
+		pds$varint.serialize_bytes(_0.tag, output);
 	}
 }
 
-export function deserialize_extend(input: Input, out: Ty): void {
+export function deserialize_extend_bytes(input: Input, out: Ty): void {
 	while (input.remaining() > 0) {
 		const [number, wire] = protobuf.readKey(input);
 		switch (number) {
 			case 1: {
 				protobuf.expect(wire, 0);
-				out.id = pds$varint.deserialize(input);
+				out.id = pds$varint.deserialize_bytes(input);
 				break;
 			}
 			case 2: {
 				protobuf.expect(wire, 0);
-				out.tag = pds$varint.deserialize(input);
+				out.tag = pds$varint.deserialize_bytes(input);
 				break;
 			}
 			default:
@@ -38,20 +38,26 @@ export function deserialize_extend(input: Input, out: Ty): void {
 	}
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	const out = { tag: 0 } as Ty;
-	deserialize_extend(input, out);
+	deserialize_extend_bytes(input, out);
 	if (out.id === undefined) {
 		throw new PdsError("InvalidValue", "missing required field id");
 	}
 	return out;
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
-	n += protobuf.keySize(1) + pds$varint.size_of(_0.id);
+	n += protobuf.keySize(1) + pds$varint.size_of_bytes(_0.id);
 	if (_0.tag !== 0) {
-		n += protobuf.keySize(2) + pds$varint.size_of(_0.tag);
+		n += protobuf.keySize(2) + pds$varint.size_of_bytes(_0.tag);
 	}
 	return n;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

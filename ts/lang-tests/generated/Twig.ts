@@ -9,29 +9,29 @@ export type Ty = {
 	m?: pds$varint.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
+export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.n !== 0) {
 		protobuf.writeKey(output, 1, 0);
-		pds$varint.serialize(_0.n, output);
+		pds$varint.serialize_bytes(_0.n, output);
 	}
 	if (_0.m !== undefined) {
 		protobuf.writeKey(output, 2, 0);
-		pds$varint.serialize(_0.m, output);
+		pds$varint.serialize_bytes(_0.m, output);
 	}
 }
 
-export function deserialize_extend(input: Input, out: Ty): void {
+export function deserialize_extend_bytes(input: Input, out: Ty): void {
 	while (input.remaining() > 0) {
 		const [number, wire] = protobuf.readKey(input);
 		switch (number) {
 			case 1: {
 				protobuf.expect(wire, 0);
-				out.n = pds$varint.deserialize(input);
+				out.n = pds$varint.deserialize_bytes(input);
 				break;
 			}
 			case 2: {
 				protobuf.expect(wire, 0);
-				out.m = pds$varint.deserialize(input);
+				out.m = pds$varint.deserialize_bytes(input);
 				break;
 			}
 			default:
@@ -40,19 +40,25 @@ export function deserialize_extend(input: Input, out: Ty): void {
 	}
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	const out: Ty = { n: 0 };
-	deserialize_extend(input, out);
+	deserialize_extend_bytes(input, out);
 	return out;
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
 	if (_0.n !== 0) {
-		n += protobuf.keySize(1) + pds$varint.size_of(_0.n);
+		n += protobuf.keySize(1) + pds$varint.size_of_bytes(_0.n);
 	}
 	if (_0.m !== undefined) {
-		n += protobuf.keySize(2) + pds$varint.size_of(_0.m);
+		n += protobuf.keySize(2) + pds$varint.size_of_bytes(_0.m);
 	}
 	return n;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

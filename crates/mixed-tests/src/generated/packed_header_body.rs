@@ -12,51 +12,6 @@ pub enum PackedHeaderBody {
 	Resp(super::PackedHeaderBodyResp),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::Req(__v) => super::packed_header_body_req::serialize(__v, output),
-		Ty::Resp(__v) => super::packed_header_body_resp::serialize(__v, output),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	input.expect(1)?;
-	let __tag = args.flags;
-	#[allow(unreachable_patterns, unused_variables)]
-	match __tag {
-		super::PackedFlagsValue::Req(b_f) => {
-			return Ok(Ty::Req(super::packed_header_body_req::deserialize(
-				input,
-				super::packed_header_body_req::Args {
-					f_target: &b_f.target,
-					f_has_rid: &b_f.has_rid,
-				},
-			)?));
-		}
-		_ => {}
-	}
-	#[allow(unreachable_patterns, unused_variables)]
-	match __tag {
-		super::PackedFlagsValue::Resp(b_f) => {
-			return Ok(Ty::Resp(super::packed_header_body_resp::deserialize(
-				input,
-				super::packed_header_body_resp::Args {
-					f_status: &b_f.status,
-				},
-			)?));
-		}
-		_ => {}
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::Req(__v) => super::packed_header_body_req::size_of(__v),
-		Ty::Resp(__v) => super::packed_header_body_resp::size_of(__v),
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::Req(_) => "req",
@@ -73,5 +28,55 @@ pub fn debug_assert_tag(_0: &Ty, __tag: &super::PackedFlagsValue) {
 		"union variant does not match its external tag",
 	);
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::Req(__v) => super::packed_header_body_req::serialize_bytes(__v, output),
+		Ty::Resp(__v) => super::packed_header_body_resp::serialize_bytes(__v, output),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	input.expect(1)?;
+	let __tag = args.flags;
+	#[allow(unreachable_patterns, unused_variables)]
+	match __tag {
+		super::PackedFlagsValue::Req(b_f) => {
+			return Ok(Ty::Req(super::packed_header_body_req::deserialize_bytes(
+				input,
+				super::packed_header_body_req::Args {
+					f_target: &b_f.target,
+					f_has_rid: &b_f.has_rid,
+				},
+			)?));
+		}
+		_ => {}
+	}
+	#[allow(unreachable_patterns, unused_variables)]
+	match __tag {
+		super::PackedFlagsValue::Resp(b_f) => {
+			return Ok(Ty::Resp(super::packed_header_body_resp::deserialize_bytes(
+				input,
+				super::packed_header_body_resp::Args {
+					f_status: &b_f.status,
+				},
+			)?));
+		}
+		_ => {}
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::Req(__v) => super::packed_header_body_req::size_of_bytes(__v),
+		Ty::Resp(__v) => super::packed_header_body_resp::size_of_bytes(__v),
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PackedHeaderBody;

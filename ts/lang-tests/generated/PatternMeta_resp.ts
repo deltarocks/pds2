@@ -8,15 +8,21 @@ export type Ty = {
 	a: pds$u8.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.a, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.a, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_code = pds$u8.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_code = pds$u8.deserialize_bytes(input);
 	return { a: f_code };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.a);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.a);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

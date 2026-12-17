@@ -15,28 +15,32 @@ pub struct Si3RestOctetsValue {
 	pub si2quater_position: Option<super::super::Bit>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::selection_parameter_lh::serialize(&_0.selection_parameter, output)?;
-	super::si3_rest_octets_value_power_offset_value_lh::serialize(&_0.power_offset, output)?;
-	super::super::lh_flag::serialize(&_0.si2ter_indicator, output)?;
-	super::super::lh_flag::serialize(&_0.early_classmark_sending_control, output)?;
-	super::si3_rest_octets_value_scheduling_where_value_lh::serialize(&_0.scheduling_where, output)?;
-	super::gprs_indicator_lh::serialize(&_0.gprs_indicator, output)?;
-	super::super::lh_flag::serialize(&_0.early_classmark_sending_restriction_3g, output)?;
-	super::super::bit_lh::serialize(&_0.si2quater_position, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::selection_parameter_lh::serialize_bits(&_0.selection_parameter, output)?;
+	super::si3_rest_octets_value_power_offset_value_lh::serialize_bits(&_0.power_offset, output)?;
+	super::super::lh_flag::serialize_bits(&_0.si2ter_indicator, output)?;
+	super::super::lh_flag::serialize_bits(&_0.early_classmark_sending_control, output)?;
+	super::si3_rest_octets_value_scheduling_where_value_lh::serialize_bits(
+		&_0.scheduling_where,
+		output,
+	)?;
+	super::gprs_indicator_lh::serialize_bits(&_0.gprs_indicator, output)?;
+	super::super::lh_flag::serialize_bits(&_0.early_classmark_sending_restriction_3g, output)?;
+	super::super::bit_lh::serialize_bits(&_0.si2quater_position, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_selection_parameter = super::selection_parameter_lh::deserialize(input)?;
-	let f_power_offset = super::si3_rest_octets_value_power_offset_value_lh::deserialize(input)?;
-	let f_si2ter_indicator = super::super::lh_flag::deserialize(input)?;
-	let f_early_classmark_sending_control = super::super::lh_flag::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_selection_parameter = super::selection_parameter_lh::deserialize_bits(input)?;
+	let f_power_offset =
+		super::si3_rest_octets_value_power_offset_value_lh::deserialize_bits(input)?;
+	let f_si2ter_indicator = super::super::lh_flag::deserialize_bits(input)?;
+	let f_early_classmark_sending_control = super::super::lh_flag::deserialize_bits(input)?;
 	let f_scheduling_where =
-		super::si3_rest_octets_value_scheduling_where_value_lh::deserialize(input)?;
-	let f_gprs_indicator = super::gprs_indicator_lh::deserialize(input)?;
-	let f_early_classmark_sending_restriction_3g = super::super::lh_flag::deserialize(input)?;
-	let f_si2quater_position = super::super::bit_lh::deserialize(input)?;
+		super::si3_rest_octets_value_scheduling_where_value_lh::deserialize_bits(input)?;
+	let f_gprs_indicator = super::gprs_indicator_lh::deserialize_bits(input)?;
+	let f_early_classmark_sending_restriction_3g = super::super::lh_flag::deserialize_bits(input)?;
+	let f_si2quater_position = super::super::bit_lh::deserialize_bits(input)?;
 	Ok(Ty {
 		selection_parameter: f_selection_parameter,
 		power_offset: f_power_offset,
@@ -49,15 +53,20 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::selection_parameter_lh::size_of(&_0.selection_parameter)
-		+ super::si3_rest_octets_value_power_offset_value_lh::size_of(&_0.power_offset)
-		+ super::super::lh_flag::size_of(&_0.si2ter_indicator)
-		+ super::super::lh_flag::size_of(&_0.early_classmark_sending_control)
-		+ super::si3_rest_octets_value_scheduling_where_value_lh::size_of(&_0.scheduling_where)
-		+ super::gprs_indicator_lh::size_of(&_0.gprs_indicator)
-		+ super::super::lh_flag::size_of(&_0.early_classmark_sending_restriction_3g)
-		+ super::super::bit_lh::size_of(&_0.si2quater_position)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::selection_parameter_lh::size_of_bits(&_0.selection_parameter)
+		+ super::si3_rest_octets_value_power_offset_value_lh::size_of_bits(&_0.power_offset)
+		+ super::super::lh_flag::size_of_bits(&_0.si2ter_indicator)
+		+ super::super::lh_flag::size_of_bits(&_0.early_classmark_sending_control)
+		+ super::si3_rest_octets_value_scheduling_where_value_lh::size_of_bits(&_0.scheduling_where)
+		+ super::gprs_indicator_lh::size_of_bits(&_0.gprs_indicator)
+		+ super::super::lh_flag::size_of_bits(&_0.early_classmark_sending_restriction_3g)
+		+ super::super::bit_lh::size_of_bits(&_0.si2quater_position)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = Si3RestOctetsValue;

@@ -7,19 +7,24 @@ pub struct PatternMetaResp {
 	pub a: super::U8,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.a, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.a, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_code = super::u8::deserialize(input)?;
+	let f_code = super::u8::deserialize_bytes(input)?;
 	Ok(Ty { a: f_code })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.a)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.a)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PatternMetaResp;

@@ -9,19 +9,19 @@ pub struct UninterpretedOptionNamePart {
 	pub is_extension: super::super::super::Bool,
 }
 
-fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> {
+fn deserialize_into_bytes(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> {
 	let mut seen = [false; 2];
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
-				out.name_part = super::super::super::string::deserialize(&mut len(input)?)?;
+				out.name_part = super::super::super::string::deserialize_bytes(&mut len(input)?)?;
 				seen[0] = true;
 			}
 			2 => {
 				expect(wire, 0)?;
-				out.is_extension = super::super::super::bool::deserialize(input)?;
+				out.is_extension = super::super::super::bool::deserialize_bytes(input)?;
 				seen[1] = true;
 			}
 			_ => skip(input, wire)?,
@@ -33,30 +33,38 @@ fn deserialize_into(input: &mut Input, out: &mut Ty, check: bool) -> Result<()> 
 	Ok(())
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
-	deserialize_into(input, out, false)
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
+	deserialize_into_bytes(input, out, false)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_into(input, &mut out, true)?;
+	deserialize_into_bytes(input, &mut out, true)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	write_key(output, 1, 2);
-	write_len(output, super::super::super::string::size_of(&_0.name_part));
-	super::super::super::string::serialize(&_0.name_part, output)?;
+	write_len(
+		output,
+		super::super::super::string::size_of_bytes(&_0.name_part),
+	);
+	super::super::super::string::serialize_bytes(&_0.name_part, output)?;
 	write_key(output, 2, 0);
-	super::super::super::bool::serialize(&_0.is_extension, output)?;
+	super::super::super::bool::serialize_bytes(&_0.is_extension, output)?;
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
-	n += key_size(1) + len_size(super::super::super::string::size_of(&_0.name_part));
-	n += key_size(2) + super::super::super::bool::size_of(&_0.is_extension);
+	n += key_size(1) + len_size(super::super::super::string::size_of_bytes(&_0.name_part));
+	n += key_size(2) + super::super::super::bool::size_of_bytes(&_0.is_extension);
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = UninterpretedOptionNamePart;

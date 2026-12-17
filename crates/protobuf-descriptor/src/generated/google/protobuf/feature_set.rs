@@ -16,45 +16,45 @@ pub struct FeatureSet {
 	pub enforce_proto_limits: Option<super::FeatureSetProtoLimitsFeatureEnforceProtoLimits>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 0)?;
-				out.field_presence = Some(super::feature_set_field_presence::deserialize(input)?);
+				out.field_presence = Some(super::feature_set_field_presence::deserialize_bytes(input)?);
 			}
 			2 => {
 				expect(wire, 0)?;
-				out.enum_type = Some(super::feature_set_enum_type::deserialize(input)?);
+				out.enum_type = Some(super::feature_set_enum_type::deserialize_bytes(input)?);
 			}
 			3 => {
 				expect(wire, 0)?;
-				out.repeated_field_encoding = Some(super::feature_set_repeated_field_encoding::deserialize(input)?);
+				out.repeated_field_encoding = Some(super::feature_set_repeated_field_encoding::deserialize_bytes(input)?);
 			}
 			4 => {
 				expect(wire, 0)?;
-				out.utf8_validation = Some(super::feature_set_utf8_validation::deserialize(input)?);
+				out.utf8_validation = Some(super::feature_set_utf8_validation::deserialize_bytes(input)?);
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.message_encoding = Some(super::feature_set_message_encoding::deserialize(input)?);
+				out.message_encoding = Some(super::feature_set_message_encoding::deserialize_bytes(input)?);
 			}
 			6 => {
 				expect(wire, 0)?;
-				out.json_format = Some(super::feature_set_json_format::deserialize(input)?);
+				out.json_format = Some(super::feature_set_json_format::deserialize_bytes(input)?);
 			}
 			7 => {
 				expect(wire, 0)?;
-				out.enforce_naming_style = Some(super::feature_set_enforce_naming_style::deserialize(input)?);
+				out.enforce_naming_style = Some(super::feature_set_enforce_naming_style::deserialize_bytes(input)?);
 			}
 			8 => {
 				expect(wire, 0)?;
-				out.default_symbol_visibility = Some(super::feature_set_visibility_feature_default_symbol_visibility::deserialize(input)?);
+				out.default_symbol_visibility = Some(super::feature_set_visibility_feature_default_symbol_visibility::deserialize_bytes(input)?);
 			}
 			9 => {
 				expect(wire, 0)?;
-				out.enforce_proto_limits = Some(super::feature_set_proto_limits_feature_enforce_proto_limits::deserialize(input)?);
+				out.enforce_proto_limits = Some(super::feature_set_proto_limits_feature_enforce_proto_limits::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -62,83 +62,89 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.field_presence {
 		write_key(output, 1, 0);
-		super::feature_set_field_presence::serialize(v, output)?;
+		super::feature_set_field_presence::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.enum_type {
 		write_key(output, 2, 0);
-		super::feature_set_enum_type::serialize(v, output)?;
+		super::feature_set_enum_type::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.repeated_field_encoding {
 		write_key(output, 3, 0);
-		super::feature_set_repeated_field_encoding::serialize(v, output)?;
+		super::feature_set_repeated_field_encoding::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.utf8_validation {
 		write_key(output, 4, 0);
-		super::feature_set_utf8_validation::serialize(v, output)?;
+		super::feature_set_utf8_validation::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.message_encoding {
 		write_key(output, 5, 0);
-		super::feature_set_message_encoding::serialize(v, output)?;
+		super::feature_set_message_encoding::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.json_format {
 		write_key(output, 6, 0);
-		super::feature_set_json_format::serialize(v, output)?;
+		super::feature_set_json_format::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.enforce_naming_style {
 		write_key(output, 7, 0);
-		super::feature_set_enforce_naming_style::serialize(v, output)?;
+		super::feature_set_enforce_naming_style::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.default_symbol_visibility {
 		write_key(output, 8, 0);
-		super::feature_set_visibility_feature_default_symbol_visibility::serialize(v, output)?;
+		super::feature_set_visibility_feature_default_symbol_visibility::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.enforce_proto_limits {
 		write_key(output, 9, 0);
-		super::feature_set_proto_limits_feature_enforce_proto_limits::serialize(v, output)?;
+		super::feature_set_proto_limits_feature_enforce_proto_limits::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.field_presence {
-		n += key_size(1) + super::feature_set_field_presence::size_of(v);
+		n += key_size(1) + super::feature_set_field_presence::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.enum_type {
-		n += key_size(2) + super::feature_set_enum_type::size_of(v);
+		n += key_size(2) + super::feature_set_enum_type::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.repeated_field_encoding {
-		n += key_size(3) + super::feature_set_repeated_field_encoding::size_of(v);
+		n += key_size(3) + super::feature_set_repeated_field_encoding::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.utf8_validation {
-		n += key_size(4) + super::feature_set_utf8_validation::size_of(v);
+		n += key_size(4) + super::feature_set_utf8_validation::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.message_encoding {
-		n += key_size(5) + super::feature_set_message_encoding::size_of(v);
+		n += key_size(5) + super::feature_set_message_encoding::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.json_format {
-		n += key_size(6) + super::feature_set_json_format::size_of(v);
+		n += key_size(6) + super::feature_set_json_format::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.enforce_naming_style {
-		n += key_size(7) + super::feature_set_enforce_naming_style::size_of(v);
+		n += key_size(7) + super::feature_set_enforce_naming_style::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.default_symbol_visibility {
 		n += key_size(8)
-			+ super::feature_set_visibility_feature_default_symbol_visibility::size_of(v);
+			+ super::feature_set_visibility_feature_default_symbol_visibility::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.enforce_proto_limits {
-		n += key_size(9) + super::feature_set_proto_limits_feature_enforce_proto_limits::size_of(v);
+		n += key_size(9)
+			+ super::feature_set_proto_limits_feature_enforce_proto_limits::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = FeatureSet;

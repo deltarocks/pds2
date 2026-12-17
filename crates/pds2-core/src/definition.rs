@@ -19,6 +19,7 @@ pub const BUILTIN_STATEMENTS: &[&str] = &[
 	"def",
 	"def_native",
 	"fn",
+	"output",
 ];
 
 const MAX_DEPTH: usize = 32;

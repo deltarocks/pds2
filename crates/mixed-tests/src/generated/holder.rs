@@ -7,19 +7,24 @@ pub struct Holder {
 	pub foo: super::ns::FooExtra,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::ns::foo_extra::serialize(&_0.foo, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::ns::foo_extra::serialize_bytes(&_0.foo, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(2)?;
-	let f_foo = super::ns::foo_extra::deserialize(input)?;
+	let f_foo = super::ns::foo_extra::deserialize_bytes(input)?;
 	Ok(Ty { foo: f_foo })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::ns::foo_extra::size_of(&_0.foo)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::ns::foo_extra::size_of_bytes(&_0.foo)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Holder;

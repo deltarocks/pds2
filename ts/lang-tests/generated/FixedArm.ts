@@ -7,35 +7,44 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = { kind: "four"; value: Uint8Array };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(virtual_tag(_0), output);
-	switch (_0.kind) {
-		case "four":
-			pds$buffer$sized.check_count(_0.value, 4);
-			pds$buffer$sized.serialize(_0.value, output);
-			return;
-	}
-}
-
-export function deserialize(input: Input): Ty {
-	const __tag = pds$u8.deserialize(input);
-	if (__tag === 0) {
-		return { kind: "four", value: pds$buffer$sized.deserialize(input, 4) };
-	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
-}
-
-export function size_of(_0: Ty): number {
-	switch (_0.kind) {
-		case "four":
-			return pds$u8.size_of(virtual_tag(_0)) +
-				pds$buffer$sized.size_of(_0.value);
-	}
-}
-
 export function virtual_tag(_0: Ty): pds$u8.Ty {
 	switch (_0.kind) {
 		case "four":
 			return 0;
 	}
 }
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(virtual_tag(_0), output);
+	switch (_0.kind) {
+		case "four":
+			pds$buffer$sized.check_count(_0.value, 4);
+			pds$buffer$sized.serialize_bytes(_0.value, output);
+			return;
+	}
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	const __tag = pds$u8.deserialize_bytes(input);
+	if (__tag === 0) {
+		return {
+			kind: "four",
+			value: pds$buffer$sized.deserialize_bytes(input, 4),
+		};
+	}
+	throw new PdsError("InvalidValue", "no union arm matches the tag");
+}
+
+export function size_of_bytes(_0: Ty): number {
+	switch (_0.kind) {
+		case "four":
+			return pds$u8.size_of_bytes(virtual_tag(_0)) +
+				pds$buffer$sized.size_of_bytes(_0.value);
+	}
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

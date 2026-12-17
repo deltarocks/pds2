@@ -7,31 +7,37 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Array<pds$bool.Ty>;
 
-export function serialize(_0: Ty, output: Output): void {
+export function virtual_size(_0: Ty): pds$u8.Ty {
+	return _0.length;
+}
+
+export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.length !== 3) {
 		throw new PdsError("InvalidValue", "length does not match count");
 	}
 	for (const e of _0) {
-		pds$bool.serialize(e, output);
+		pds$bool.serialize_bytes(e, output);
 	}
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	const out: Ty = [];
 	for (let i = 0; i < 3; i++) {
-		out.push(pds$bool.deserialize(input));
+		out.push(pds$bool.deserialize_bytes(input));
 	}
 	return out;
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
 	for (const e of _0) {
-		n += pds$bool.size_of(e);
+		n += pds$bool.size_of_bytes(e);
 	}
 	return n;
 }
 
-export function virtual_size(_0: Ty): pds$u8.Ty {
-	return _0.length;
-}
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

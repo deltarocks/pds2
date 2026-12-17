@@ -4,22 +4,29 @@ use crate::pds::{Error, Input, Output, Result};
 
 pub type Ty = Vec<super::F64le>;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(
 		&_0.len().try_into().map_err(|_| Error::InvalidValue)?,
 		output,
 	)?;
 	for e in _0.iter() {
-		super::f64le::serialize(e, output)?;
+		super::f64le::serialize_bytes(e, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let count: usize = super::u8::deserialize(input)?.try_into().map_err(|_| Error::InvalidValue)?;
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	let count: usize = super::u8::deserialize_bytes(input)?
+		.try_into()
+		.map_err(|_| Error::InvalidValue)?;
 	input.read_le_vec(count)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.len().try_into().unwrap_or_default()) + _0.len() * 8
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.len().try_into().unwrap_or_default()) + _0.len() * 8
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

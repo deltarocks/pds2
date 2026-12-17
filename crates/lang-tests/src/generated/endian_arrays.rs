@@ -18,48 +18,50 @@ pub struct EndianArrays {
 	pub lef64: Vec<super::F64le>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.n, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.n, output)?;
 	super::i8_array_sized::check_count(&_0.bytes_i8, &_0.n)?;
-	super::i8_array_sized::serialize(&_0.bytes_i8, output)?;
+	super::i8_array_sized::serialize_bytes(&_0.bytes_i8, output)?;
 	super::u16be_array_sized::check_count(&_0.be16, &(_0.n as super::U16be))?;
-	super::u16be_array_sized::serialize(&_0.be16, output)?;
+	super::u16be_array_sized::serialize_bytes(&_0.be16, output)?;
 	super::u16le_array_sized::check_count(&_0.le16, &_0.n)?;
-	super::u16le_array_sized::serialize(&_0.le16, output)?;
-	super::i32be_array_inline_u8::serialize(&_0.be32, output)?;
-	super::i32le_array_inline_u8::serialize(&_0.le32, output)?;
-	super::u64be_array_inline_u8::serialize(&_0.be64, output)?;
-	super::u64le_array_inline_u8::serialize(&_0.le64, output)?;
-	super::f32be_array_inline_u8::serialize(&_0.bef32, output)?;
-	super::f32le_array_inline_u8::serialize(&_0.lef32, output)?;
-	super::f64be_array_inline_u8::serialize(&_0.bef64, output)?;
-	super::f64le_array_inline_u8::serialize(&_0.lef64, output)?;
+	super::u16le_array_sized::serialize_bytes(&_0.le16, output)?;
+	super::i32be_array_inline_u8::serialize_bytes(&_0.be32, output)?;
+	super::i32le_array_inline_u8::serialize_bytes(&_0.le32, output)?;
+	super::u64be_array_inline_u8::serialize_bytes(&_0.be64, output)?;
+	super::u64le_array_inline_u8::serialize_bytes(&_0.le64, output)?;
+	super::f32be_array_inline_u8::serialize_bytes(&_0.bef32, output)?;
+	super::f32le_array_inline_u8::serialize_bytes(&_0.lef32, output)?;
+	super::f64be_array_inline_u8::serialize_bytes(&_0.bef64, output)?;
+	super::f64le_array_inline_u8::serialize_bytes(&_0.lef64, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(9)?;
-	let f_n = super::u8::deserialize(input)?;
-	let f_bytes_i8 =
-		super::i8_array_sized::deserialize(input, super::i8_array_sized::Args { count: &f_n })?;
-	let f_be16 = super::u16be_array_sized::deserialize(
+	let f_n = super::u8::deserialize_bytes(input)?;
+	let f_bytes_i8 = super::i8_array_sized::deserialize_bytes(
+		input,
+		super::i8_array_sized::Args { count: &f_n },
+	)?;
+	let f_be16 = super::u16be_array_sized::deserialize_bytes(
 		input,
 		super::u16be_array_sized::Args {
 			count: &(f_n as super::U16be),
 		},
 	)?;
-	let f_le16 = super::u16le_array_sized::deserialize(
+	let f_le16 = super::u16le_array_sized::deserialize_bytes(
 		input,
 		super::u16le_array_sized::Args { count: &f_n },
 	)?;
-	let f_be32 = super::i32be_array_inline_u8::deserialize(input)?;
-	let f_le32 = super::i32le_array_inline_u8::deserialize(input)?;
-	let f_be64 = super::u64be_array_inline_u8::deserialize(input)?;
-	let f_le64 = super::u64le_array_inline_u8::deserialize(input)?;
-	let f_bef32 = super::f32be_array_inline_u8::deserialize(input)?;
-	let f_lef32 = super::f32le_array_inline_u8::deserialize(input)?;
-	let f_bef64 = super::f64be_array_inline_u8::deserialize(input)?;
-	let f_lef64 = super::f64le_array_inline_u8::deserialize(input)?;
+	let f_be32 = super::i32be_array_inline_u8::deserialize_bytes(input)?;
+	let f_le32 = super::i32le_array_inline_u8::deserialize_bytes(input)?;
+	let f_be64 = super::u64be_array_inline_u8::deserialize_bytes(input)?;
+	let f_le64 = super::u64le_array_inline_u8::deserialize_bytes(input)?;
+	let f_bef32 = super::f32be_array_inline_u8::deserialize_bytes(input)?;
+	let f_lef32 = super::f32le_array_inline_u8::deserialize_bytes(input)?;
+	let f_bef64 = super::f64be_array_inline_u8::deserialize_bytes(input)?;
+	let f_lef64 = super::f64le_array_inline_u8::deserialize_bytes(input)?;
 	Ok(Ty {
 		n: f_n,
 		bytes_i8: f_bytes_i8,
@@ -76,19 +78,24 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.n)
-		+ super::i8_array_sized::size_of(&_0.bytes_i8)
-		+ super::u16be_array_sized::size_of(&_0.be16)
-		+ super::u16le_array_sized::size_of(&_0.le16)
-		+ super::i32be_array_inline_u8::size_of(&_0.be32)
-		+ super::i32le_array_inline_u8::size_of(&_0.le32)
-		+ super::u64be_array_inline_u8::size_of(&_0.be64)
-		+ super::u64le_array_inline_u8::size_of(&_0.le64)
-		+ super::f32be_array_inline_u8::size_of(&_0.bef32)
-		+ super::f32le_array_inline_u8::size_of(&_0.lef32)
-		+ super::f64be_array_inline_u8::size_of(&_0.bef64)
-		+ super::f64le_array_inline_u8::size_of(&_0.lef64)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.n)
+		+ super::i8_array_sized::size_of_bytes(&_0.bytes_i8)
+		+ super::u16be_array_sized::size_of_bytes(&_0.be16)
+		+ super::u16le_array_sized::size_of_bytes(&_0.le16)
+		+ super::i32be_array_inline_u8::size_of_bytes(&_0.be32)
+		+ super::i32le_array_inline_u8::size_of_bytes(&_0.le32)
+		+ super::u64be_array_inline_u8::size_of_bytes(&_0.be64)
+		+ super::u64le_array_inline_u8::size_of_bytes(&_0.le64)
+		+ super::f32be_array_inline_u8::size_of_bytes(&_0.bef32)
+		+ super::f32le_array_inline_u8::size_of_bytes(&_0.lef32)
+		+ super::f64be_array_inline_u8::size_of_bytes(&_0.bef64)
+		+ super::f64le_array_inline_u8::size_of_bytes(&_0.lef64)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = EndianArrays;

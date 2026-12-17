@@ -12,8 +12,8 @@ export type Ty = {
 	body: pds$PatternFrame_body.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$PatternMeta.serialize(
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$PatternMeta.serialize_bytes(
 		(() => {
 			const __m = _0.body;
 			if (__m.kind === "req") {
@@ -40,12 +40,12 @@ export function serialize(_0: Ty, output: Output): void {
 		})(),
 		output,
 	);
-	pds$PatternFrame_body.serialize(_0.body, output);
+	pds$PatternFrame_body.serialize_bytes(_0.body, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_meta = pds$PatternMeta.deserialize(input);
-	const f_body = pds$PatternFrame_body.deserialize(input, f_meta);
+export function deserialize_bytes(input: Input): Ty {
+	const f_meta = pds$PatternMeta.deserialize_bytes(input);
+	const f_body = pds$PatternFrame_body.deserialize_bytes(input, f_meta);
 	if (!equal(f_meta, (() => {
 		const __m = f_body;
 		if (__m.kind === "req") {
@@ -78,8 +78,8 @@ export function deserialize(input: Input): Ty {
 	return { body: f_body };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$PatternMeta.size_of((() => {
+export function size_of_bytes(_0: Ty): number {
+	return pds$PatternMeta.size_of_bytes((() => {
 		const __m = _0.body;
 		if (__m.kind === "req") {
 			const b_r = __m.value;
@@ -103,5 +103,11 @@ export function size_of(_0: Ty): number {
 		}
 		throw new PdsError("InvalidValue", "no match arm matched");
 	})()) +
-		pds$PatternFrame_body.size_of(_0.body);
+		pds$PatternFrame_body.size_of_bytes(_0.body);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

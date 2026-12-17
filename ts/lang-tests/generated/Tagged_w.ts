@@ -8,33 +8,6 @@ export type Ty =
 	| { kind: "p"; value: pds$u8.Ty }
 	| { kind: "default"; tag: pds$u8.Ty | null };
 
-export function serialize(_0: Ty, output: Output): void {
-	switch (_0.kind) {
-		case "p":
-			pds$u8.serialize(_0.value, output);
-			return;
-		case "default":
-			return;
-	}
-}
-
-export function deserialize(input: Input, a_o: pds$u8.Ty | null): Ty {
-	const __tag = a_o;
-	if (equal(__tag, 3)) {
-		return { kind: "p", value: pds$u8.deserialize(input) };
-	}
-	return { kind: "default", tag: __tag };
-}
-
-export function size_of(_0: Ty): number {
-	switch (_0.kind) {
-		case "p":
-			return pds$u8.size_of(_0.value);
-		case "default":
-			return 0;
-	}
-}
-
 export function assert_tag(_0: Ty, __tag: pds$u8.Ty | null): void {
 	let ok = true;
 	switch (_0.kind) {
@@ -49,3 +22,36 @@ export function assert_tag(_0: Ty, __tag: pds$u8.Ty | null): void {
 		);
 	}
 }
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	switch (_0.kind) {
+		case "p":
+			pds$u8.serialize_bytes(_0.value, output);
+			return;
+		case "default":
+			return;
+	}
+}
+
+export function deserialize_bytes(input: Input, a_o: pds$u8.Ty | null): Ty {
+	const __tag = a_o;
+	if (equal(__tag, 3)) {
+		return { kind: "p", value: pds$u8.deserialize_bytes(input) };
+	}
+	return { kind: "default", tag: __tag };
+}
+
+export function size_of_bytes(_0: Ty): number {
+	switch (_0.kind) {
+		case "p":
+			return pds$u8.size_of_bytes(_0.value);
+		case "default":
+			return 0;
+	}
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

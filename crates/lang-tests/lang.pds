@@ -4,6 +4,41 @@ import("specializer:protodef", bitfield, bitflags, pstring, map, option, contain
 import("specializer:minecraft_data", minecraft_data_registryEntryHolder, minecraft_data_registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
 import("specializer:generic", terminated);
 
+output() {
+	repr(rust::default) {
+		codec(bytes) {
+			def(Tree);
+			def(sample_flags);
+			def(Blob);
+			def(FixedArrays);
+			def(BigFixedArrays);
+			def(Shared);
+		};
+	};
+	repr(ts::default) {
+		codec(bytes) {
+			def(Tree);
+			def(sample_flags);
+			def(Blob);
+			def(FixedArrays);
+			def(BigFixedArrays);
+			def(Shared);
+		};
+	};
+};
+
+output(view) {
+	repr(rust::view) {
+		codec(bytes) {
+			def(Tree);
+			def(Blob);
+			def(FixedArrays);
+			def(BigFixedArrays);
+			def(Shared);
+		};
+	};
+};
+
 @scalar i32 @encoding bytes::varint64 @protobuf varint
 def_native(varint);
 
@@ -160,9 +195,7 @@ def(Arguments) {
 	field(nested) => Nested(k: ../k);
 };
 
-def(Tree) {
-	export;
-} => container {
+def(Tree) => container {
 	field(n) => u8;
 
 	field(children) => array(count: ../n) => Tree;
@@ -220,9 +253,7 @@ def(Flags) {
 	flag(c);
 } => u8;
 
-def(Blob) {
-	export;
-} => container {
+def(Blob) => container {
 	field(raw) => buffer(Count: u8);
 
 	field(n) => u8;
@@ -401,7 +432,6 @@ def(PartialMatch) {
 		},
 	) => u8;
 };
-
 
 test(counted) {
 	val(sample) => Counted(data: [7, 8]);
@@ -631,9 +661,7 @@ def(EndianArrays) {
 	field(lef64) => array(Count: u8) => f64le;
 };
 
-def(FixedArrays) {
-	export;
-} => container {
+def(FixedArrays) => container {
 	field(raw) => array(count: 4) => u8;
 
 	field(signed) => array(count: 4) => i8;
@@ -647,9 +675,7 @@ def(FixedArrays) {
 	field(nested) => array(count: 2) => array(count: 3) => u16le;
 };
 
-def(BigFixedArrays) {
-	export;
-} => container {
+def(BigFixedArrays) => container {
 	field(raw) => array(count: 130) => u8;
 
 	field(le16) => array(count: 129) => u16le;
@@ -724,4 +750,63 @@ test(fixed_arrays) {
 		b"\x01\x02\x03\x04\xff\x00\x7f\x80\x01\x02\x03\x04\xab\xcd\x02\x01\x04\x03\x06\x05\xcd\xab\x01\x00\x02\x00\x03\x00\x04\x00\x05\x00\x34\x12",
 	);
 	rejects(short, FixedArrays(deserialized(b"\x01\x02\x03")));
+};
+
+def(Switch) {
+	export;
+	derive(Copy, Eq);
+	ts_bool(on);
+} => union(Tag: u8) {
+	variant(off, match: 0);
+
+	variant(on, match: 1);
+};
+
+def(Switched) {
+	export;
+} => container {
+	field(state) => Switch;
+
+	virtual_field(
+		level,
+		value: match(./state) {
+			on => 9;
+			off => 0;
+		},
+	) => u8;
+};
+
+test(switched) {
+	val(sample) => Switched(state: on);
+	equals(encodes, bytes(serialized(sample)), b"\x01\x09");
+	equals(decodes, Switched(deserialized(b"\x00\x00")), Switched(state: off));
+};
+
+def(Handle) {
+	derive(Copy, Eq, Hash);
+	nominal;
+} => u16be;
+
+def(Handled) {
+	export;
+} => container {
+	field(handle) => Handle;
+
+	field(n) => u8;
+
+	field(more) => array(count: ../n) => Handle;
+};
+
+test(handled) {
+	val(sample) => Handled(handle: 258, n: 1, more: [3]);
+	equals(encodes, bytes(serialized(sample)), b"\x01\x02\x01\x00\x03");
+	equals(decodes, Handled(deserialized(b"\x01\x02\x00")), Handled(handle: 258, n: 0, more: []));
+};
+
+def(Shared) => container {
+	field(handled) => Handled;
+
+	field(tagged) => Tagged;
+
+	field(label) => pstring(Count: u8);
 };

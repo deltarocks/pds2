@@ -9,40 +9,40 @@ pub struct Identifiers {
 	pub exported: Option<super::ExportedIdentifier>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	asn1::write_header(output, &[0x30], content_size(_0));
-	serialize_content(_0, output)
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
+	asn1::write_header(output, &[0x30], content_size_der(_0));
+	serialize_content_der(_0, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	let (constructed, mut content) = der::tlv(input, asn1::Tag { class: asn1::Class::Universal, number: 16 })?;
-	let v = deserialize_content(&mut content, constructed)?;
+	let v = deserialize_content_der(&mut content, constructed)?;
 	asn1::done(&content)?;
 	Ok(v)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size(_0))
+pub fn size_of_der(_0: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.plain {
-		super::identifiers_plain::serialize(v, output)?;
+		super::identifiers_plain::serialize_der(v, output)?;
 	}
 	if let Some(v) = &_0.exported {
-		super::identifiers_exported::serialize(v, output)?;
+		super::identifiers_exported::serialize_der(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
+pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> Result<Ty> {
 	asn1::constructed(constructed)?;
 	let f_plain = match asn1::peek_in(input, &[asn1::Tag { class: asn1::Class::Context, number: 1 }])? {
-		true => Some(super::identifiers_plain::deserialize(input)?),
+		true => Some(super::identifiers_plain::deserialize_der(input)?),
 		false => None,
 	};
 	let f_exported = match asn1::peek_in(input, &[asn1::Tag { class: asn1::Class::Context, number: 2 }])? {
-		true => Some(super::identifiers_exported::deserialize(input)?),
+		true => Some(super::identifiers_exported::deserialize_der(input)?),
 		false => None,
 	};
 	Ok(Ty {
@@ -51,15 +51,20 @@ pub fn deserialize_content(input: &mut Input, constructed: bool) -> Result<Ty> {
 	})
 }
 
-pub fn content_size(_0: &Ty) -> usize {
+pub fn content_size_der(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.plain {
-		n += super::identifiers_plain::size_of(v);
+		n += super::identifiers_plain::size_of_der(v);
 	}
 	if let Some(v) = &_0.exported {
-		n += super::identifiers_exported::size_of(v);
+		n += super::identifiers_exported::size_of_der(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_der as deserialize, serialize_der as serialize,
+	size_of_der as size_of,
+};
 
 pub type Ty = Identifiers;

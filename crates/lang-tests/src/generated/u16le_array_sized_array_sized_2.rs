@@ -4,26 +4,31 @@ use crate::pds::{Input, Output, Result, try_array};
 
 pub type Ty = [[super::U16le; 3]; 2];
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn virtual_size(_0: &Ty) -> super::U8 {
+	_0.len().try_into().unwrap_or_default()
+}
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
-		super::u16le_array_sized_3::serialize(e, output)?;
+		super::u16le_array_sized_3::serialize_bytes(e, output)?;
 	}
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(12)?;
-	try_array(|| super::u16le_array_sized_3::deserialize(input))
+	try_array(|| super::u16le_array_sized_3::deserialize_bytes(input))
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	for e in _0.iter() {
-		n += super::u16le_array_sized_3::size_of(e);
+		n += super::u16le_array_sized_3::size_of_bytes(e);
 	}
 	n
 }
 
-pub fn virtual_size(_0: &Ty) -> super::U8 {
-	_0.len().try_into().unwrap_or_default()
-}
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -9,36 +9,43 @@ pub struct Tree {
 	pub children: Vec<super::Tree>,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.n, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.n, output)?;
 	super::tree_array_sized::check_count(&_0.children, &_0.n)?;
-	super::tree_array_sized::serialize(&_0.children, output)?;
+	super::tree_array_sized::serialize_bytes(&_0.children, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
-	let f_n = super::u8::deserialize(input)?;
-	let f_children =
-		super::tree_array_sized::deserialize(input, super::tree_array_sized::Args { count: &f_n })?;
+	let f_n = super::u8::deserialize_bytes(input)?;
+	let f_children = super::tree_array_sized::deserialize_bytes(
+		input,
+		super::tree_array_sized::Args { count: &f_n },
+	)?;
 	Ok(Ty {
 		n: f_n,
 		children: f_children,
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.n) + super::tree_array_sized::size_of(&_0.children)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.n) + super::tree_array_sized::size_of_bytes(&_0.children)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = Tree;
 
-pub fn serialize_guarded(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_guarded_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	stack::check()?;
-	serialize(_0, output)
+	serialize_bytes(_0, output)
 }
 
-pub fn deserialize_guarded(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_guarded_bytes(input: &mut Input) -> Result<Ty> {
 	stack::check()?;
-	deserialize(input)
+	deserialize_bytes(input)
 }

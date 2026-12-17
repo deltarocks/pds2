@@ -470,10 +470,11 @@ impl Elaborator<'_> {
 			);
 			Construction::Record(vec![])
 		} else if let Some(s) = scalar_of(self.types, id) {
-			match value {
+			let literal = match value {
 				Expr::Const(v) if let Some(v) = s.literal(v) => Construction::Literal(v),
 				v => bail!("{} can't be written as {}", self.name(id), describe(v)),
-			}
+			};
+			return Ok(Expr::Construct(self.types.nominal(ty).unwrap_or(id), literal));
 		} else {
 			let (native, model) = self
 				.native(id)

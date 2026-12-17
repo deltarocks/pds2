@@ -7,31 +7,37 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Array<Uint16Array>;
 
-export function serialize(_0: Ty, output: Output): void {
+export function virtual_size(_0: Ty): pds$u8.Ty {
+	return _0.length;
+}
+
+export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.length !== 2) {
 		throw new PdsError("InvalidValue", "length does not match count");
 	}
 	for (const e of _0) {
-		pds$u16le_array_sized_3.serialize(e, output);
+		pds$u16le_array_sized_3.serialize_bytes(e, output);
 	}
 }
 
-export function deserialize(input: Input): Ty {
+export function deserialize_bytes(input: Input): Ty {
 	const out: Ty = [];
 	for (let i = 0; i < 2; i++) {
-		out.push(pds$u16le_array_sized_3.deserialize(input));
+		out.push(pds$u16le_array_sized_3.deserialize_bytes(input));
 	}
 	return out;
 }
 
-export function size_of(_0: Ty): number {
+export function size_of_bytes(_0: Ty): number {
 	let n = 0;
 	for (const e of _0) {
-		n += pds$u16le_array_sized_3.size_of(e);
+		n += pds$u16le_array_sized_3.size_of_bytes(e);
 	}
 	return n;
 }
 
-export function virtual_size(_0: Ty): pds$u8.Ty {
-	return _0.length;
-}
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

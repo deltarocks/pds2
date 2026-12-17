@@ -13,38 +13,40 @@ pub struct MethodDescriptorProto {
 	pub server_streaming: Option<super::super::super::Bool>,
 }
 
-pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> Result<()> {
 	while input.remaining() > 0 {
 		let (number, wire) = read_key(input)?;
 		match number {
 			1 => {
 				expect(wire, 2)?;
-				out.name = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.name = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			2 => {
 				expect(wire, 2)?;
-				out.input_type = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.input_type = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			3 => {
 				expect(wire, 2)?;
-				out.output_type = Some(super::super::super::string::deserialize(&mut len(input)?)?);
+				out.output_type = Some(super::super::super::string::deserialize_bytes(&mut len(input)?)?);
 			}
 			4 => {
 				expect(wire, 2)?;
 				match &mut out.options {
-					Some(v) => super::method_options::deserialize_extend(&mut len(input)?, v)?,
+					Some(v) => {
+						super::method_options::deserialize_extend_bytes(&mut len(input)?, v)?
+					}
 					None => {
-						out.options = Some(super::method_options::deserialize(&mut len(input)?)?)
+						out.options = Some(super::method_options::deserialize_bytes(&mut len(input)?)?)
 					}
 				}
 			}
 			5 => {
 				expect(wire, 0)?;
-				out.client_streaming = Some(super::super::super::bool::deserialize(input)?);
+				out.client_streaming = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			6 => {
 				expect(wire, 0)?;
-				out.server_streaming = Some(super::super::super::bool::deserialize(input)?);
+				out.server_streaming = Some(super::super::super::bool::deserialize_bytes(input)?);
 			}
 			_ => skip(input, wire)?,
 		}
@@ -52,65 +54,70 @@ pub fn deserialize_extend(input: &mut Input, out: &mut Ty) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	let mut out = Ty::default();
-	deserialize_extend(input, &mut out)?;
+	deserialize_extend_bytes(input, &mut out)?;
 	Ok(out)
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
 	if let Some(v) = &_0.name {
 		write_key(output, 1, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.input_type {
 		write_key(output, 2, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.output_type {
 		write_key(output, 3, 2);
-		write_len(output, super::super::super::string::size_of(v));
-		super::super::super::string::serialize(v, output)?;
+		write_len(output, super::super::super::string::size_of_bytes(v));
+		super::super::super::string::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.options {
 		write_key(output, 4, 2);
-		write_len(output, super::method_options::size_of(v));
-		super::method_options::serialize(v, output)?;
+		write_len(output, super::method_options::size_of_bytes(v));
+		super::method_options::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.client_streaming {
 		write_key(output, 5, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	if let Some(v) = &_0.server_streaming {
 		write_key(output, 6, 0);
-		super::super::super::bool::serialize(v, output)?;
+		super::super::super::bool::serialize_bytes(v, output)?;
 	}
 	Ok(())
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_bytes(_0: &Ty) -> usize {
 	let mut n = 0;
 	if let Some(v) = &_0.name {
-		n += key_size(1) + len_size(super::super::super::string::size_of(v));
+		n += key_size(1) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.input_type {
-		n += key_size(2) + len_size(super::super::super::string::size_of(v));
+		n += key_size(2) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.output_type {
-		n += key_size(3) + len_size(super::super::super::string::size_of(v));
+		n += key_size(3) + len_size(super::super::super::string::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.options {
-		n += key_size(4) + len_size(super::method_options::size_of(v));
+		n += key_size(4) + len_size(super::method_options::size_of_bytes(v));
 	}
 	if let Some(v) = &_0.client_streaming {
-		n += key_size(5) + super::super::super::bool::size_of(v);
+		n += key_size(5) + super::super::super::bool::size_of_bytes(v);
 	}
 	if let Some(v) = &_0.server_streaming {
-		n += key_size(6) + super::super::super::bool::size_of(v);
+		n += key_size(6) + super::super::super::bool::size_of_bytes(v);
 	}
 	n
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = MethodDescriptorProto;

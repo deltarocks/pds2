@@ -273,7 +273,6 @@ impl Expander<'_> {
 		let Some(Value::Item(head)) = items.next() else {
 			unreachable!("a const statement starts with `const(...)`");
 		};
-		ensure!(head.block.statements.is_empty(), "const has no block");
 		let name = match head.args.positional() {
 			[name @ Value::Item(i)]
 				if i.name.simple_name().is_some() && head.args.named_values().next().is_none() =>
@@ -298,7 +297,9 @@ impl Expander<'_> {
 				}],
 			});
 		}
-		let def = Item::simple_builder("def").argsb(ItemArgs::builder().arg(name));
+		let def = Item::simple_builder("def")
+			.argsb(ItemArgs::builder().arg(name))
+			.block(head.block);
 		let reference =
 			Item::simple_builder(CONST).argsb(ItemArgs::builder().named("value", value));
 		Ok(ast::Statement {

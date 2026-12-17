@@ -10,17 +10,17 @@ pub struct PackedFlagsValueReq {
 	pub reserved: super::PackedFlagsValueReqReserved,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::packed_flags_value_req_target::serialize(&_0.target, output)?;
-	super::packed_flags_value_req_has_rid::serialize(&_0.has_rid, output)?;
-	super::packed_flags_value_req_reserved::serialize(&_0.reserved, output)?;
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::packed_flags_value_req_target::serialize_bits(&_0.target, output)?;
+	super::packed_flags_value_req_has_rid::serialize_bits(&_0.has_rid, output)?;
+	super::packed_flags_value_req_reserved::serialize_bits(&_0.reserved, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let f_target = super::packed_flags_value_req_target::deserialize(input)?;
-	let f_has_rid = super::packed_flags_value_req_has_rid::deserialize(input)?;
-	let f_reserved = super::packed_flags_value_req_reserved::deserialize(input)?;
+pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+	let f_target = super::packed_flags_value_req_target::deserialize_bits(input)?;
+	let f_has_rid = super::packed_flags_value_req_has_rid::deserialize_bits(input)?;
+	let f_reserved = super::packed_flags_value_req_reserved::deserialize_bits(input)?;
 	Ok(Ty {
 		target: f_target,
 		has_rid: f_has_rid,
@@ -28,10 +28,15 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::packed_flags_value_req_target::size_of(&_0.target)
-		+ super::packed_flags_value_req_has_rid::size_of(&_0.has_rid)
-		+ super::packed_flags_value_req_reserved::size_of(&_0.reserved)
+pub fn size_of_bits(_0: &Ty) -> usize {
+	super::packed_flags_value_req_target::size_of_bits(&_0.target)
+		+ super::packed_flags_value_req_has_rid::size_of_bits(&_0.has_rid)
+		+ super::packed_flags_value_req_reserved::size_of_bits(&_0.reserved)
 }
+
+pub use self::{
+	deserialize_bits as deserialize, serialize_bits as serialize,
+	size_of_bits as size_of,
+};
 
 pub type Ty = PackedFlagsValueReq;

@@ -9,18 +9,18 @@ pub struct PartialRec {
 	pub c: super::U8,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u8::serialize(&_0.a, output)?;
-	super::u8::serialize(&_0.b, output)?;
-	super::u8::serialize(&_0.c, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u8::serialize_bytes(&_0.a, output)?;
+	super::u8::serialize_bytes(&_0.b, output)?;
+	super::u8::serialize_bytes(&_0.c, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
 	input.expect(3)?;
-	let f_a = super::u8::deserialize(input)?;
-	let f_b = super::u8::deserialize(input)?;
-	let f_c = super::u8::deserialize(input)?;
+	let f_a = super::u8::deserialize_bytes(input)?;
+	let f_b = super::u8::deserialize_bytes(input)?;
+	let f_c = super::u8::deserialize_bytes(input)?;
 	Ok(Ty {
 		a: f_a,
 		b: f_b,
@@ -28,8 +28,15 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.a) + super::u8::size_of(&_0.b) + super::u8::size_of(&_0.c)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.a)
+		+ super::u8::size_of_bytes(&_0.b)
+		+ super::u8::size_of_bytes(&_0.c)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PartialRec;

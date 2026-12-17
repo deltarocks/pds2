@@ -20,14 +20,14 @@ fn frame() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
-		super::frame::serialize(&value, &mut output).unwrap();
+		super::frame::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "frame: bytes::serialized");
-		assert_eq!(super::frame::size_of(&value), 10, "frame: bytes::serialized");
+		assert_eq!(super::frame::size_of_bytes(&value), 10, "frame: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 		let mut input = Input::new(&bytes);
-		let value = super::frame::deserialize(&mut input).unwrap();
+		let value = super::frame::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "frame: bytes::deserialized");
 		assert_eq!(value, super::Frame {
 			kind: 7_u8,
@@ -84,9 +84,9 @@ fn frame() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 10] = [0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
-		super::frame::serialize(&value, &mut output).unwrap();
+		super::frame::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
-		assert_eq!(super::frame::size_of(&value), 10, "encodes: bytes::serialized");
+		assert_eq!(super::frame::size_of_bytes(&value), 10, "encodes: bytes::serialized");
 	}
 	assert_eq!(vec![
 		7_u8, 219_u8, 238_u8, 251_u8, 43_u8, 162_u8, 70_u8, 128_u8, 202_u8, 254_u8,
@@ -106,15 +106,15 @@ fn packed_header() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 2] = [0x00, 0x42];
-		super::packed_header::serialize(&value, &mut output).unwrap();
+		super::packed_header::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "req_no_rid_encodes: bytes::serialized");
-		assert_eq!(super::packed_header::size_of(&value), 2, "req_no_rid_encodes: bytes::serialized");
+		assert_eq!(super::packed_header::size_of_bytes(&value), 2, "req_no_rid_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![0_u8, 66_u8], vec![0_u8, 66_u8], "req_no_rid_encodes");
 	{
 		let bytes: [u8; 2] = [0x00, 0x42];
 		let mut input = Input::new(&bytes);
-		let value = super::packed_header::deserialize(&mut input).unwrap();
+		let value = super::packed_header::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "req_no_rid_decodes: bytes::deserialized");
 		assert_eq!(value, super::PackedHeader {
 			body: super::PackedHeaderBody::Req(super::PackedHeaderBodyReq {
@@ -143,15 +143,15 @@ fn packed_header() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 5] = [0x30, 0x12, 0x34, 0x56, 0x78];
-		super::packed_header::serialize(&value, &mut output).unwrap();
+		super::packed_header::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "req_cap_rid_encodes: bytes::serialized");
-		assert_eq!(super::packed_header::size_of(&value), 5, "req_cap_rid_encodes: bytes::serialized");
+		assert_eq!(super::packed_header::size_of_bytes(&value), 5, "req_cap_rid_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![48_u8, 18_u8, 52_u8, 86_u8, 120_u8], vec![48_u8, 18_u8, 52_u8, 86_u8, 120_u8], "req_cap_rid_encodes");
 	{
 		let bytes: [u8; 5] = [0x30, 0x12, 0x34, 0x56, 0x78];
 		let mut input = Input::new(&bytes);
-		let value = super::packed_header::deserialize(&mut input).unwrap();
+		let value = super::packed_header::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "req_cap_rid_decodes: bytes::deserialized");
 		assert_eq!(value, super::PackedHeader {
 			body: super::PackedHeaderBody::Req(super::PackedHeaderBodyReq {
@@ -179,15 +179,15 @@ fn packed_header() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 3] = [0x90, 0xab, 0xcd];
-		super::packed_header::serialize(&value, &mut output).unwrap();
+		super::packed_header::serialize_bytes(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "resp_err_encodes: bytes::serialized");
-		assert_eq!(super::packed_header::size_of(&value), 3, "resp_err_encodes: bytes::serialized");
+		assert_eq!(super::packed_header::size_of_bytes(&value), 3, "resp_err_encodes: bytes::serialized");
 	}
 	assert_eq!(vec![144_u8, 171_u8, 205_u8], vec![144_u8, 171_u8, 205_u8], "resp_err_encodes");
 	{
 		let bytes: [u8; 3] = [0x90, 0xab, 0xcd];
 		let mut input = Input::new(&bytes);
-		let value = super::packed_header::deserialize(&mut input).unwrap();
+		let value = super::packed_header::deserialize_bytes(&mut input).unwrap();
 		assert!(input.remaining() == 0, "resp_err_decodes: bytes::deserialized");
 		assert_eq!(value, super::PackedHeader {
 			body: super::PackedHeaderBody::Resp(super::PackedHeaderBodyResp {

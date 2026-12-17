@@ -10,17 +10,23 @@ export type Ty = {
 	value: pds$u8.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$Choice.serialize(_0.choice, output);
-	pds$u8.serialize(_0.value, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$Choice.serialize_bytes(_0.choice, output);
+	pds$u8.serialize_bytes(_0.value, output);
 }
 
-export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
-	const f_choice = pds$Choice.deserialize(input, a_k);
-	const f_value = pds$u8.deserialize(input);
+export function deserialize_bytes(input: Input, a_k: pds$u8.Ty): Ty {
+	const f_choice = pds$Choice.deserialize_bytes(input, a_k);
+	const f_value = pds$u8.deserialize_bytes(input);
 	return { choice: f_choice, value: f_value };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$Choice.size_of(_0.choice) + pds$u8.size_of(_0.value);
+export function size_of_bytes(_0: Ty): number {
+	return pds$Choice.size_of_bytes(_0.choice) + pds$u8.size_of_bytes(_0.value);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -12,28 +12,6 @@ pub enum TaggedW {
 	Default(Option<super::U8>),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::P(__v) => super::u8::serialize(__v, output),
-		Ty::Default(_) => Ok(()),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	let __tag = args.o;
-	if *__tag == Some(3_u8) {
-		return Ok(Ty::P(super::u8::deserialize(input)?));
-	}
-	Ok(Ty::Default(__tag.clone()))
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::P(__v) => super::u8::size_of(__v),
-		Ty::Default(_) => 0,
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::P(_) => "p",
@@ -50,5 +28,32 @@ pub fn debug_assert_tag(_0: &Ty, __tag: &Option<super::U8>) {
 		"union variant does not match its external tag",
 	);
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::P(__v) => super::u8::serialize_bytes(__v, output),
+		Ty::Default(_) => Ok(()),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	let __tag = args.o;
+	if *__tag == Some(3_u8) {
+		return Ok(Ty::P(super::u8::deserialize_bytes(input)?));
+	}
+	Ok(Ty::Default(__tag.clone()))
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::P(__v) => super::u8::size_of_bytes(__v),
+		Ty::Default(_) => 0,
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = TaggedW;

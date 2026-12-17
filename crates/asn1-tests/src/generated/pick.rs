@@ -10,39 +10,44 @@ pub enum Pick {
 	Nested(Box<super::Pick>),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
-		Ty::Number(v) => super::integer::serialize(v, output),
-		Ty::Text(v) => super::pick_text::serialize(v, output),
-		Ty::Nested(v) => super::pick_nested::serialize(v, output),
+		Ty::Number(v) => super::integer::serialize_der(v, output),
+		Ty::Text(v) => super::pick_text::serialize_der(v, output),
+		Ty::Nested(v) => super::pick_nested::serialize_der(v, output),
 	}
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
 	Ok(match asn1::tag(input)? {
-		asn1::Tag { class: asn1::Class::Universal, number: 2 } => Ty::Number(super::integer::deserialize(input)?),
-		asn1::Tag { class: asn1::Class::Context, number: 0 } => Ty::Text(super::pick_text::deserialize(input)?),
-		asn1::Tag { class: asn1::Class::Context, number: 1 } => Ty::Nested(Box::new(super::pick_nested::deserialize(input)?)),
+		asn1::Tag { class: asn1::Class::Universal, number: 2 } => Ty::Number(super::integer::deserialize_der(input)?),
+		asn1::Tag { class: asn1::Class::Context, number: 0 } => Ty::Text(super::pick_text::deserialize_der(input)?),
+		asn1::Tag { class: asn1::Class::Context, number: 1 } => Ty::Nested(Box::new(super::pick_nested::deserialize_der(input)?)),
 		_ => return Err(Error::InvalidValue),
 	})
 }
 
-pub fn size_of(_0: &Ty) -> usize {
+pub fn size_of_der(_0: &Ty) -> usize {
 	match _0 {
-		Ty::Number(v) => super::integer::size_of(v),
-		Ty::Text(v) => super::pick_text::size_of(v),
-		Ty::Nested(v) => super::pick_nested::size_of(v),
+		Ty::Number(v) => super::integer::size_of_der(v),
+		Ty::Text(v) => super::pick_text::size_of_der(v),
+		Ty::Nested(v) => super::pick_nested::size_of_der(v),
 	}
 }
 
+pub use self::{
+	deserialize_der as deserialize, serialize_der as serialize,
+	size_of_der as size_of,
+};
+
 pub type Ty = Pick;
 
-pub fn serialize_guarded(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_guarded_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	stack::check()?;
-	serialize(_0, output)
+	serialize_der(_0, output)
 }
 
-pub fn deserialize_guarded(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_guarded_der(input: &mut Input) -> Result<Ty> {
 	stack::check()?;
-	deserialize(input)
+	deserialize_der(input)
 }

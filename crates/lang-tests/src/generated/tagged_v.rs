@@ -13,36 +13,6 @@ pub enum TaggedV {
 	Z,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::X => Ok(()),
-		Ty::Y(__v) => super::u8::serialize(__v, output),
-		Ty::Z => Ok(()),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	let __tag = args.k;
-	if *__tag == super::Kind::A {
-		return Ok(Ty::X);
-	}
-	if super::kind::virtual_tag(__tag) == 2_u8 {
-		return Ok(Ty::Y(super::u8::deserialize(input)?));
-	}
-	if *__tag == super::Kind::Default(7_u8) {
-		return Ok(Ty::Z);
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::X => 0,
-		Ty::Y(__v) => super::u8::size_of(__v),
-		Ty::Z => 0,
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::X => "x",
@@ -61,5 +31,40 @@ pub fn debug_assert_tag(_0: &Ty, __tag: &super::Kind) {
 		"union variant does not match its external tag",
 	);
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::X => Ok(()),
+		Ty::Y(__v) => super::u8::serialize_bytes(__v, output),
+		Ty::Z => Ok(()),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	let __tag = args.k;
+	if *__tag == super::Kind::A {
+		return Ok(Ty::X);
+	}
+	if super::kind::virtual_tag(__tag) == 2_u8 {
+		return Ok(Ty::Y(super::u8::deserialize_bytes(input)?));
+	}
+	if *__tag == super::Kind::Default(7_u8) {
+		return Ok(Ty::Z);
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::X => 0,
+		Ty::Y(__v) => super::u8::size_of_bytes(__v),
+		Ty::Z => 0,
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = TaggedV;

@@ -1,6 +1,8 @@
 //! pds runtime: byte-level input/output the generated code is built against.
 
 use std::cell::Cell;
+use std::marker::PhantomData;
+use std::ops::Deref;
 use std::mem::{ManuallyDrop, MaybeUninit, align_of, size_of};
 use std::ptr::{self, copy_nonoverlapping};
 use std::{fmt, result, slice};
@@ -14,26 +16,95 @@ pub mod stack;
 
 pub use bitstring::{BitSlice, BitVec, NibbleVec};
 
-pub struct Input<'i> {
-	data: &'i [u8],
+pub trait Backing<'i>: Sized {
+	type Slice: Deref<Target = [u8]>;
+	fn bytes(&self) -> &[u8];
+	fn slice(&self, start: usize, end: usize) -> Self::Slice;
+	fn of(slice: Self::Slice) -> Self;
+}
+
+impl<'i> Backing<'i> for &'i [u8] {
+	type Slice = &'i [u8];
+	fn bytes(&self) -> &[u8] {
+		self
+	}
+	fn slice(&self, start: usize, end: usize) -> &'i [u8] {
+		let data: &'i [u8] = self;
+		&data[start..end]
+	}
+	fn of(slice: &'i [u8]) -> Self {
+		slice
+	}
+}
+
+#[cfg(feature = "bytes")]
+impl Backing<'static> for bytes::Bytes {
+	type Slice = bytes::Bytes;
+	fn bytes(&self) -> &[u8] {
+		self
+	}
+	fn slice(&self, start: usize, end: usize) -> bytes::Bytes {
+		bytes::Bytes::slice(self, start..end)
+	}
+	fn of(slice: bytes::Bytes) -> Self {
+		slice
+	}
+}
+
+#[cfg(feature = "bytes")]
+pub type BytesInput = Input<'static, bytes::Bytes>;
+
+#[cfg(feature = "bytes")]
+impl BytesInput {
+	pub fn copy_from_slice(data: &[u8]) -> Self {
+		Self::over(bytes::Bytes::copy_from_slice(data))
+	}
+}
+
+pub struct Input<'i, B: Backing<'i> = &'i [u8]> {
+	data: B,
 	offset: Cell<usize>,
 	mask: Cell<Option<(usize, u8)>>,
 	needed: Cell<usize>,
+	backed: PhantomData<&'i [u8]>,
 }
 impl<'i> Input<'i> {
 	pub fn new(data: &'i [u8]) -> Self {
+		Self::over(data)
+	}
+	pub fn i8_slice(&self, n: usize) -> Result<&'i [i8]> {
+		let b = self.u8_slice(n)?;
+		// SAFETY: `i8` has the same size, alignment, and validity invariants as `u8`.
+		Ok(unsafe { slice::from_raw_parts(b.as_ptr().cast(), b.len()) })
+	}
+	pub fn u8_array<const N: usize>(&self) -> Result<&'i [u8; N]> {
+		Ok(self
+			.u8_slice(N)?
+			.try_into()
+			.expect("u8_slice returns N bytes"))
+	}
+	pub fn i8_array<const N: usize>(&self) -> Result<&'i [i8; N]> {
+		Ok(self
+			.i8_slice(N)?
+			.try_into()
+			.expect("i8_slice returns N bytes"))
+	}
+}
+impl<'i, B: Backing<'i>> Input<'i, B> {
+	pub fn over(data: B) -> Self {
 		Self {
 			data,
 			offset: Cell::new(0),
 			mask: Cell::new(None),
 			needed: Cell::new(0),
+			backed: PhantomData,
 		}
 	}
 	pub fn offset(&self) -> usize {
 		self.offset.get()
 	}
 	pub fn remaining(&self) -> usize {
-		self.data.len().saturating_sub(self.offset())
+		self.data.bytes().len().saturating_sub(self.offset())
 	}
 	pub fn needed(&self) -> usize {
 		self.needed.get()
@@ -55,6 +126,7 @@ impl<'i> Input<'i> {
 		let offset = self.offset();
 		let byte = self
 			.data
+			.bytes()
 			.get(offset)
 			.copied()
 			.ok_or_else(|| self.short(1))?;
@@ -76,7 +148,9 @@ impl<'i> Input<'i> {
 	}
 	pub fn exact<const N: usize>(&self) -> Result<[u8; N]> {
 		let start = self.offset();
-		let mut out: [u8; N] = *self.u8_array()?;
+		let mut out: [u8; N] = self.u8_slice(N)?[..]
+			.try_into()
+			.expect("u8_slice returns N bytes");
 		if let Some((at, and)) = self.mask.get()
 			&& let Some(b) = at.checked_sub(start).and_then(|i| out.get_mut(i))
 		{
@@ -84,36 +158,20 @@ impl<'i> Input<'i> {
 		}
 		Ok(out)
 	}
-	pub fn take(&self, n: usize) -> Result<Input<'i>> {
-		Ok(Input::new(self.u8_slice(n)?))
+	pub fn take(&self, n: usize) -> Result<Input<'i, B>> {
+		Ok(Input::over(B::of(self.u8_slice(n)?)))
 	}
-	pub fn u8_slice(&self, n: usize) -> Result<&'i [u8]> {
+	pub fn u8_slice(&self, n: usize) -> Result<B::Slice> {
 		self.expect(n)?;
 		let start = self.offset();
 		self.offset.set(start + n);
-		Ok(&self.data[start..start + n])
+		Ok(self.data.slice(start, start + n))
 	}
-	pub fn i8_slice(&self, n: usize) -> Result<&'i [i8]> {
-		let b = self.u8_slice(n)?;
-		// SAFETY: `i8` has the same size, alignment, and validity invariants as `u8`.
-		Ok(unsafe { slice::from_raw_parts(b.as_ptr().cast(), b.len()) })
-	}
-	pub fn u8_array<const N: usize>(&self) -> Result<&'i [u8; N]> {
-		Ok(self
-			.u8_slice(N)?
-			.try_into()
-			.expect("u8_slice returns N bytes"))
-	}
-	pub fn i8_array<const N: usize>(&self) -> Result<&'i [i8; N]> {
-		Ok(self
-			.i8_slice(N)?
-			.try_into()
-			.expect("i8_slice returns N bytes"))
-	}
-	pub fn rest(&self) -> &'i [u8] {
-		let start = self.offset().min(self.data.len());
-		self.offset.set(self.data.len());
-		&self.data[start..]
+	pub fn rest(&self) -> B::Slice {
+		let end = self.data.bytes().len();
+		let start = self.offset().min(end);
+		self.offset.set(end);
+		self.data.slice(start, end)
 	}
 	#[inline]
 	unsafe fn copy_and_swap<T: FixedScalar, const SWAP: bool>(
@@ -159,7 +217,7 @@ impl<'i> Input<'i> {
 		// `src.len() == count * size_of::<T>()`. `copy_and_swap` initializes all
 		// `count` elements before `set_len(count)`.
 		unsafe {
-			self.copy_and_swap::<T, SWAP>(src, start, out.as_mut_ptr(), count);
+			self.copy_and_swap::<T, SWAP>(&src, start, out.as_mut_ptr(), count);
 			out.set_len(count);
 		}
 		Ok(out)
@@ -176,7 +234,7 @@ impl<'i> Input<'i> {
 		// with `src`) and `src.len() == N * size_of::<T>()`. `copy_and_swap`
 		// initializes all `N` elements before `assume_init`.
 		unsafe {
-			self.copy_and_swap::<T, SWAP>(src, start, out.as_mut_ptr().cast::<T>(), N);
+			self.copy_and_swap::<T, SWAP>(&src, start, out.as_mut_ptr().cast::<T>(), N);
 			Ok(out.assume_init())
 		}
 	}

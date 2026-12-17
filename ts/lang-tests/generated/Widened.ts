@@ -10,18 +10,28 @@ export type Ty = {
 	items: Uint16Array;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.n, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.n, output);
 	pds$u16be_array_sized.check_count(_0.items, ((_0.n & 0xffff) * 2) & 0xffff);
-	pds$u16be_array_sized.serialize(_0.items, output);
+	pds$u16be_array_sized.serialize_bytes(_0.items, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_n = pds$u8.deserialize(input);
-	const f_items = pds$u16be_array_sized.deserialize(input, ((f_n & 0xffff) * 2) & 0xffff);
+export function deserialize_bytes(input: Input): Ty {
+	const f_n = pds$u8.deserialize_bytes(input);
+	const f_items = pds$u16be_array_sized.deserialize_bytes(
+		input,
+		((f_n & 0xffff) * 2) & 0xffff,
+	);
 	return { n: f_n, items: f_items };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.n) + pds$u16be_array_sized.size_of(_0.items);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.n) +
+		pds$u16be_array_sized.size_of_bytes(_0.items);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

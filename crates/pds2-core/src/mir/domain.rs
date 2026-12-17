@@ -4,22 +4,18 @@ use crate::ast::Ident;
 use crate::generator::boxing::visit_type;
 use crate::hir::TypeId;
 use crate::mir::{NativeType, TypeKind, TypeMap};
-use crate::specializer::{Domain, Embed, Registry, SlotVisitor, VALUE, Wire, specialization_use};
+use crate::specializer::{Embed, Registry, SlotVisitor, VALUE, Wire, specialization_use};
 
-fn show(w: Wire) -> &'static str {
-	match w {
-		Wire::Bytes => "bytes",
-		Wire::Bits => "bits",
-	}
+fn encoding<'n>(n: &'n NativeType) -> Option<&'n Ident> {
+	n.attr("encoding")
+		.and_then(|a| a.first())
+		.or(n.specializer.as_ref().map(|(s, _)| s))
 }
 
-fn native_domain(reg: &Registry, n: &NativeType) -> Domain {
-	let name = n
-		.attr("encoding")
-		.and_then(|a| a.first())
-		.or(n.specializer.as_ref().map(|(s, _)| s));
-	name.and_then(|name| reg.domain_of(n, name.as_str()))
-		.unwrap_or(Domain::On(Wire::Bytes))
+fn own(reg: &Registry, n: &NativeType) -> Wire {
+	encoding(n)
+		.and_then(|name| reg.encoder_codecs_of(n, name.as_str()).first().copied())
+		.map_or(Wire::Bytes, |codec| reg.codec_wire(codec))
 }
 
 pub fn wire(types: &TypeMap, reg: &Registry, mut id: TypeId) -> Option<Wire> {
@@ -27,10 +23,13 @@ pub fn wire(types: &TypeMap, reg: &Registry, mut id: TypeId) -> Option<Wire> {
 		match &types[id].kind {
 			TypeKind::Alias(t) => id = t.target,
 			TypeKind::Native(n) if n.is_void => return None,
-			TypeKind::Native(n) => match native_domain(reg, n) {
-				Domain::On(w) | Domain::Cross { outer: w, .. } => return Some(w),
-				Domain::Inherit => id = specialization_use(n, VALUE)?.target,
-			},
+			TypeKind::Native(n) => {
+				if encoding(n).is_some_and(|name| reg.is_transparent_of(n, name.as_str())) {
+					id = specialization_use(n, VALUE)?.target;
+				} else {
+					return Some(own(reg, n));
+				}
+			}
 		}
 	}
 	None
@@ -38,11 +37,16 @@ pub fn wire(types: &TypeMap, reg: &Registry, mut id: TypeId) -> Option<Wire> {
 
 fn inner(types: &TypeMap, reg: &Registry, id: TypeId) -> Option<Option<Wire>> {
 	match &types[id].kind {
-		TypeKind::Native(n) => match native_domain(reg, n) {
-			Domain::Cross { inner, .. } => Some(Some(inner)),
-			Domain::Inherit => Some(None),
-			Domain::On(_) => None,
-		},
+		TypeKind::Native(n) => {
+			let name = encoding(n)?;
+			if let Some(inner) = reg.crossing_of(n, name.as_str()) {
+				Some(Some(inner))
+			} else if reg.is_transparent_of(n, name.as_str()) {
+				Some(None)
+			} else {
+				None
+			}
+		}
 		TypeKind::Alias(_) => Some(None),
 	}
 }
@@ -77,16 +81,16 @@ pub fn check(types: &TypeMap, reg: &Registry) -> Result<()> {
 				continue;
 			};
 			if got != expected {
-				let crossing = match expected {
-					Wire::Bytes => "bits",
-					Wire::Bits => "octets",
+				let hint = match reg.crossing_between(expected, got) {
+					Some(crossing) => format!(": put `{crossing} =>` before it"),
+					None => String::new(),
 				};
 				bail!(
-					"{} is a {} type, but {} holds {} types: put `{crossing} =>` before it",
+					"{} is a {} type, but {} holds {} types{hint}",
 					types[child].name.readable_name(),
-					show(got),
+					got.name(),
 					def.name.readable_name(),
-					show(expected)
+					expected.name()
 				);
 			}
 		}

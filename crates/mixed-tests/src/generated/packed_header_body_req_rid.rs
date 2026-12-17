@@ -12,31 +12,6 @@ pub enum PackedHeaderBodyReqRid {
 	Some(super::U16be),
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	match _0 {
-		Ty::None => Ok(()),
-		Ty::Some(__v) => super::u16be::serialize(__v, output),
-	}
-}
-
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
-	let __tag = args.f_has_rid;
-	if *__tag == false {
-		return Ok(Ty::None);
-	}
-	if *__tag == true {
-		return Ok(Ty::Some(super::u16be::deserialize(input)?));
-	}
-	Err(Error::InvalidValue)
-}
-
-pub fn size_of(_0: &Ty) -> usize {
-	match _0 {
-		Ty::None => 0,
-		Ty::Some(__v) => super::u16be::size_of(__v),
-	}
-}
-
 pub fn name(_0: &Ty) -> &'static str {
 	match _0 {
 		Ty::None => "none",
@@ -60,5 +35,35 @@ pub fn virtual_tag(_0: &Ty) -> super::PackedFlagsValueReqHasRid {
 		Ty::Some(_) => true,
 	}
 }
+
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	match _0 {
+		Ty::None => Ok(()),
+		Ty::Some(__v) => super::u16be::serialize_bytes(__v, output),
+	}
+}
+
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+	let __tag = args.f_has_rid;
+	if *__tag == false {
+		return Ok(Ty::None);
+	}
+	if *__tag == true {
+		return Ok(Ty::Some(super::u16be::deserialize_bytes(input)?));
+	}
+	Err(Error::InvalidValue)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	match _0 {
+		Ty::None => 0,
+		Ty::Some(__v) => super::u16be::size_of_bytes(__v),
+	}
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = PackedHeaderBodyReqRid;

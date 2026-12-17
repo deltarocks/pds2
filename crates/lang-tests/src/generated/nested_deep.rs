@@ -11,20 +11,27 @@ pub struct NestedDeep {
 	pub inner: super::NestedDeepInner,
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::nested_deep_inner::serialize(&_0.inner, output)?;
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::nested_deep_inner::serialize_bytes(&_0.inner, output)?;
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
+pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	input.expect(1)?;
-	let f_inner =
-		super::nested_deep_inner::deserialize(input, super::nested_deep_inner::Args { k: args.k })?;
+	let f_inner = super::nested_deep_inner::deserialize_bytes(
+		input,
+		super::nested_deep_inner::Args { k: args.k },
+	)?;
 	Ok(Ty { inner: f_inner })
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::nested_deep_inner::size_of(&_0.inner)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::nested_deep_inner::size_of_bytes(&_0.inner)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
 
 pub type Ty = NestedDeep;

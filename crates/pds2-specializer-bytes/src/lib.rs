@@ -10,7 +10,9 @@ mod functions;
 mod input;
 pub mod reflect;
 
-pub use encoding::{Encoder, Encoding, register_encoder, write_varint};
+pub use encoding::{
+	Bytes, CodecRoots, Encoder, Encoding, register_codec, register_encoder, write_varint,
+};
 pub use functions::{Deserialized, Serialized};
 pub use input::Input;
 
@@ -30,6 +32,9 @@ pub struct FixedNumeric {
 /// If `id` resolves to a fixed-width big- or little-endian numeric scalar in `bytes`
 /// (`u8`..`u64`, `i8`..`i64`, `f32`, `f64`), returns its scalar, byte width, and endianness.
 pub fn fixed_numeric(types: &mir::TypeMap, mut id: TypeId) -> Option<FixedNumeric> {
+	if types.nominal(id).is_some() {
+		return None;
+	}
 	while let mir::TypeKind::Alias(t) = &types[id].kind {
 		id = t.target;
 	}
@@ -259,8 +264,13 @@ pub fn register(reg: &mut Registry) {
 	let library = reg.library("bytes");
 	library
 		.set_prelude(include_str!("../prelude.pds"))
-		.set_codec(pds2_core::specializer::Wire::Bytes)
+		.set_wire(pds2_core::specializer::Wire::Bytes)
 		.register_function("serialized", Serialized)
 		.register_function("deserialized", Deserialized);
 	register_facets(library);
+	register_codec::<Bytes>(reg);
+	reg.register_rust_wire_codec::<Bytes, pds2_core::specializer::RustDefault>();
+	reg.register_rust_wire_codec::<Bytes, pds2_core::specializer::RustShared>();
+	reg.register_rust_wire_codec::<Bytes, pds2_core::specializer::RustView>();
+	reg.register_ts_wire_codec::<Bytes>();
 }

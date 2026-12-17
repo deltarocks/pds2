@@ -22,32 +22,38 @@ export type Ty = {
 	h: pds$f64le.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u16le.serialize(_0.a, output);
-	pds$i16le.serialize(_0.b, output);
-	pds$u32le.serialize(_0.c, output);
-	pds$i32le.serialize(_0.d, output);
-	pds$u64le.serialize(_0.e, output);
-	pds$i64le.serialize(_0.f, output);
-	pds$f32le.serialize(_0.g, output);
-	pds$f64le.serialize(_0.h, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u16le.serialize_bytes(_0.a, output);
+	pds$i16le.serialize_bytes(_0.b, output);
+	pds$u32le.serialize_bytes(_0.c, output);
+	pds$i32le.serialize_bytes(_0.d, output);
+	pds$u64le.serialize_bytes(_0.e, output);
+	pds$i64le.serialize_bytes(_0.f, output);
+	pds$f32le.serialize_bytes(_0.g, output);
+	pds$f64le.serialize_bytes(_0.h, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_a = pds$u16le.deserialize(input);
-	const f_b = pds$i16le.deserialize(input);
-	const f_c = pds$u32le.deserialize(input);
-	const f_d = pds$i32le.deserialize(input);
-	const f_e = pds$u64le.deserialize(input);
-	const f_f = pds$i64le.deserialize(input);
-	const f_g = pds$f32le.deserialize(input);
-	const f_h = pds$f64le.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_a = pds$u16le.deserialize_bytes(input);
+	const f_b = pds$i16le.deserialize_bytes(input);
+	const f_c = pds$u32le.deserialize_bytes(input);
+	const f_d = pds$i32le.deserialize_bytes(input);
+	const f_e = pds$u64le.deserialize_bytes(input);
+	const f_f = pds$i64le.deserialize_bytes(input);
+	const f_g = pds$f32le.deserialize_bytes(input);
+	const f_h = pds$f64le.deserialize_bytes(input);
 	return { a: f_a, b: f_b, c: f_c, d: f_d, e: f_e, f: f_f, g: f_g, h: f_h };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u16le.size_of(_0.a) + pds$i16le.size_of(_0.b) +
-		pds$u32le.size_of(_0.c) + pds$i32le.size_of(_0.d) +
-		pds$u64le.size_of(_0.e) + pds$i64le.size_of(_0.f) +
-		pds$f32le.size_of(_0.g) + pds$f64le.size_of(_0.h);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u16le.size_of_bytes(_0.a) + pds$i16le.size_of_bytes(_0.b) +
+		pds$u32le.size_of_bytes(_0.c) + pds$i32le.size_of_bytes(_0.d) +
+		pds$u64le.size_of_bytes(_0.e) + pds$i64le.size_of_bytes(_0.f) +
+		pds$f32le.size_of_bytes(_0.g) + pds$f64le.size_of_bytes(_0.h);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

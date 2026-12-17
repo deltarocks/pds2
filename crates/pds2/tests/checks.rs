@@ -96,11 +96,11 @@ fn checks_generate_tests_through_the_runtime() {
 	let tests = &rust[&PathBuf::from("tests.rs")];
 	assert!(tests.contains("#[test]\nfn pairs()"), "{tests}");
 	assert!(
-		tests.contains("super::pair::serialize(&value, &mut output)"),
+		tests.contains("super::pair::serialize_bytes(&value, &mut output)"),
 		"{tests}"
 	);
 	assert!(
-		tests.contains("super::pair::deserialize(&mut input)"),
+		tests.contains("super::pair::deserialize_bytes(&mut input)"),
 		"{tests}"
 	);
 	assert!(rust[&PathBuf::from("mod.rs")].contains("#[cfg(test)]\nmod tests;"));
@@ -142,7 +142,7 @@ fn rejects_needs_a_failing_codec_call() {
 		generate(&compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01"))); };"#).unwrap());
 	let tests = &rust[&PathBuf::from("tests.rs")];
 	assert!(
-		tests.contains("deserialize(&mut input).is_ok() && input.remaining() == 0"),
+		tests.contains("deserialize_bytes(&mut input).is_ok() && input.remaining() == 0"),
 		"{tests}"
 	);
 	let tests = &ts[&PathBuf::from("tests.test.ts")];

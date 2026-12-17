@@ -7,7 +7,7 @@ fn si3_rest_octets() {
 	{
 		let bytes: [u8; 4] = [0x2b, 0x2b, 0x2b, 0x2b];
 		let mut input = Input::new(&bytes);
-		let value = super::rr::si3_rest_octets::deserialize(&mut input).unwrap();
+		let value = super::rr::si3_rest_octets::deserialize_bits(&mut input).unwrap();
 		assert!((input.remaining() == 0
 			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
 		, "padding_decodes: bits::deserialized");
@@ -54,16 +54,16 @@ fn si3_rest_octets() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x2b, 0x2b, 0x2b, 0x2b];
-		super::rr::si3_rest_octets::serialize(&value, &mut output).unwrap();
+		super::rr::si3_rest_octets::serialize_bits(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "padding_encodes: bits::serialized");
-		assert_eq!(super::rr::si3_rest_octets::size_of(&value).div_ceil(8), 4, "padding_encodes: bits::serialized");
+		assert_eq!(super::rr::si3_rest_octets::size_of_bits(&value).div_ceil(8), 4, "padding_encodes: bits::serialized");
 	}
 	assert_eq!(Vec::<u8>::from([0x2b, 0x2b, 0x2b, 0x2b]), Vec::<u8>::from([0x2b, 0x2b, 0x2b, 0x2b]), "padding_encodes");
 	assert_eq!(Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), "present_layout");
 	{
 		let bytes: [u8; 4] = [0x8a, 0x5f, 0x63, 0xab];
 		let mut input = Input::new(&bytes);
-		let value = super::rr::si3_rest_octets::deserialize(&mut input).unwrap();
+		let value = super::rr::si3_rest_octets::deserialize_bits(&mut input).unwrap();
 		assert!((input.remaining() == 0
 			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
 		, "present_decodes: bits::deserialized");
@@ -142,9 +142,9 @@ fn si3_rest_octets() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 4] = [0x8a, 0x5f, 0x63, 0xab];
-		super::rr::si3_rest_octets::serialize(&value, &mut output).unwrap();
+		super::rr::si3_rest_octets::serialize_bits(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "present_encodes: bits::serialized");
-		assert_eq!(super::rr::si3_rest_octets::size_of(&value).div_ceil(8), 4, "present_encodes: bits::serialized");
+		assert_eq!(super::rr::si3_rest_octets::size_of_bits(&value).div_ceil(8), 4, "present_encodes: bits::serialized");
 	}
 	assert_eq!(Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), Vec::<u8>::from([0x8a, 0x5f, 0x63, 0xab]), "present_encodes");
 }
@@ -163,14 +163,14 @@ fn synthetic() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
-		super::synthetic::serialize(&value, &mut output).unwrap();
+		super::synthetic::serialize_bits(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "value: bits::serialized");
-		assert_eq!(super::synthetic::size_of(&value).div_ceil(8), 7, "value: bits::serialized");
+		assert_eq!(super::synthetic::size_of_bits(&value).div_ceil(8), 7, "value: bits::serialized");
 	}
 	{
 		let bytes: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
 		let mut input = Input::new(&bytes);
-		let value = super::synthetic::deserialize(&mut input).unwrap();
+		let value = super::synthetic::deserialize_bits(&mut input).unwrap();
 		assert!((input.remaining() == 0
 			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
 		, "value: bits::deserialized");
@@ -213,15 +213,15 @@ fn synthetic() {
 		};
 		let mut output = Output::new();
 		let expected: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
-		super::synthetic::serialize(&value, &mut output).unwrap();
+		super::synthetic::serialize_bits(&value, &mut output).unwrap();
 		assert_eq!(output.into_inner(), expected, "encodes: bits::serialized");
-		assert_eq!(super::synthetic::size_of(&value).div_ceil(8), 7, "encodes: bits::serialized");
+		assert_eq!(super::synthetic::size_of_bits(&value).div_ceil(8), 7, "encodes: bits::serialized");
 	}
 	assert_eq!(Vec::<u8>::from([0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab]), Vec::<u8>::from([0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab]), "encodes");
 	{
 		let bytes: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
 		let mut input = Input::new(&bytes);
-		let value = super::synthetic::deserialize(&mut input).unwrap();
+		let value = super::synthetic::deserialize_bits(&mut input).unwrap();
 		assert!((input.remaining() == 0
 			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
 		, "decodes: bits::deserialized");
@@ -255,7 +255,7 @@ fn synthetic() {
 	{
 		let bytes: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::synthetic::deserialize(&mut input).is_ok() && (input.remaining() == 0
+		let accepted = super::synthetic::deserialize_bits(&mut input).is_ok() && (input.remaining() == 0
 			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
 		;
 		assert!(!accepted, "leftover: bits::deserialized");

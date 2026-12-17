@@ -6,19 +6,25 @@ import { type Input, type Output, PdsError } from "../pds.ts";
 
 export type Ty = Uint8Array;
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u8.serialize(_0.length, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.length, output);
 	output.write(_0);
 }
 
-export function deserialize(input: Input): Ty {
-	const count = Number(pds$u8.deserialize(input));
+export function deserialize_bytes(input: Input): Ty {
+	const count = Number(pds$u8.deserialize_bytes(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
 		throw new PdsError("InvalidValue", "invalid length");
 	}
 	return input.read_bytes(count);
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u8.size_of(_0.length) + _0.length;
+export function size_of_bytes(_0: Ty): number {
+	return pds$u8.size_of_bytes(_0.length) + _0.length;
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

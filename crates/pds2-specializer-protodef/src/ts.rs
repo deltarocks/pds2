@@ -7,11 +7,11 @@ use pds2_core::generator::layout;
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::ts::{
-	Ctx, Tokens, array_ty, collect, construct_array, int_as, pds, pds_type, read_count,
+	Ctx, Tokens, array_ty, collect, construct_array, int_as, pds, read_count,
 	typed_array, value_of, wide,
 };
 use pds2_core::specializer::{
-	LowerCx, Names, NativeCodegen, Scalar, VALUE, Wire, specialization_use,
+	CodecCx, FunctionCodegen, LowerCx, Names, StructCodegen, Scalar, VALUE, specialization_use, TsCodecCx, TsDefault, TsWireCodec,
 };
 use pds2_specializer_bytes::{Endian, fixed_numeric};
 
@@ -21,7 +21,7 @@ use crate::natives::{
 };
 
 fn check_count_js(ctx: &Ctx) -> Tokens {
-	let perror = &pds(ctx.names, "PdsError");
+	let perror = &pds(ctx.core.names, "PdsError");
 	quote! {
 		export function check_count(_0: Ty, count: number | bigint): void {
 			if (Number(count) !== _0.length) {
@@ -31,7 +31,7 @@ fn check_count_js(ctx: &Ctx) -> Tokens {
 	}
 }
 
-impl NativeCodegen<JavaScript> for MapP {
+impl StructCodegen<JavaScript, TsDefault> for MapP {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -55,34 +55,49 @@ impl NativeCodegen<JavaScript> for MapP {
 			.collect::<Result<Vec<_>>>()?;
 		Ok(quote!(new Map($(layout::array("[", pairs)))))
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
-		let key_use = ctx.specialization_use(KEY).context("map key type")?;
-		let value_use = ctx.specialization_use(VALUE).context("map value type")?;
-		let (key, value) = (key_use.target, value_use.target);
-		let count = ctx.specialization("Count").context("map count type")?;
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for MapP {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl MapP {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		ctx.core.specialization_use(KEY).context("map key type")?;
+		ctx.core.specialization_use(VALUE).context("map value type")?;
+		ctx.core.specialization("Count").context("map count type")?;
 		let ty = self
-			.inline_ty(ctx.id, ctx.native, ctx.names)
+			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
 			.context("map type")?;
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
-		let perror = &pds(ctx.names, "PdsError");
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = $ty;
-
-			export function serialize(_0: Ty, output: $poutput): void {
-				$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.size)), quote!(output)]));
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
+		let key_use = ctx.core.specialization_use(KEY).context("map key type")?;
+		let value_use = ctx.core.specialization_use(VALUE).context("map value type")?;
+		let (key, value) = (key_use.target, value_use.target);
+		let count = ctx.core.specialization("Count").context("map count type")?;
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		let perror = &pds(ctx.core.names, "PdsError");
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+				$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(_0.size)), quote!(output)]));
 				for (const [k, v] of _0) {
-					$(ctx.names.serialize(key))(k, output);
-					$(ctx.names.serialize(value))(v, output);
+					$(ctx.core.names.serialize(key))(k, output);
+					$(ctx.core.names.serialize(value))(v, output);
 				}
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-				$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+				$(read_count(ctx, quote!($(ctx.core.names.deserialize(count))(input))))
 				const out: Ty = new Map();
 				for (let i = 0; i < count; i++) {
 					const k = $(ctx.deserialize_call(key_use));
@@ -94,10 +109,10 @@ impl NativeCodegen<JavaScript> for MapP {
 				return out;
 			}
 
-			export function size_of(_0: Ty): number {
-				let n = $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.size))));
+			export function $(ctx.func("size_of"))(_0: Ty): number {
+				let n = $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.size))));
 				for (const [k, v] of _0) {
-					n += $(ctx.names.size_of(key))(k) + $(ctx.names.size_of(value))(v);
+					n += $(ctx.core.names.size_of(key))(k) + $(ctx.core.names.size_of(value))(v);
 				}
 				return n;
 			}
@@ -105,7 +120,7 @@ impl NativeCodegen<JavaScript> for MapP {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Array {
+impl StructCodegen<JavaScript, TsDefault> for Array {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -123,22 +138,70 @@ impl NativeCodegen<JavaScript> for Array {
 	) -> Result<Tokens> {
 		construct_array(cx, native, c)
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Array {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Array {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		ctx.core.specialization_use(VALUE).context("array element type")?;
+		let ty = self
+			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
+			.context("array type")?;
+		let count_const = const_count(ctx.core.native);
+		let checks = match ctx.core.variant.as_str() {
+			"inline" => {
+				ctx.core.specialization("Count").context("array count type")?;
+				quote!()
+			}
+			"sized" => {
+				if count_const.is_none() && ctx.core.params.is_empty() {
+					bail!("array::sized needs a `count` argument");
+				}
+				if count_const.is_some() {
+					quote!()
+				} else {
+					check_count_js(ctx)
+				}
+			}
+			v => bail!("unknown array overload: {v:?}"),
+		};
+		let virtual_size = match ctx.core.virtual_field("size") {
+			Some(virt) => quote! {
+				export function virtual_size(_0: Ty): $(ctx.core.names.ty(virt)) {
+					return $(int_as(ctx.core.names, virt, quote!(_0.length)));
+				}
+			},
+			None => quote!(),
+		};
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $ty;
+
+			$checks
+
+			$virtual_size
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let value_use = ctx
+			.core
 			.specialization_use(VALUE)
 			.context("array element type")?;
 		let value = value_use.target;
-		let ty = self
-			.inline_ty(ctx.id, ctx.native, ctx.names)
-			.context("array type")?;
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
-		let count_const = const_count(ctx.native);
-		let fixed = match ctx.wire {
-			Wire::Bytes => fixed_numeric(ctx.types, value),
-			Wire::Bits => None,
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		let count_const = const_count(ctx.core.native);
+		let fixed = match ctx.wire.bit_sized() {
+			false => fixed_numeric(ctx.core.types, value),
+			true => None,
 		};
 		let count_expr = match count_const {
 			Some(n) => quote!($(n.to_string())),
@@ -150,7 +213,7 @@ impl NativeCodegen<JavaScript> for Array {
 				quote!(return new Int8Array(input.copy_bytes($(&count_expr)).buffer);)
 			}
 			Some(f) => {
-				let ta = typed_array(ctx.names, value).context("fixed numeric typed array")?;
+				let ta = typed_array(ctx.core.names, value).context("fixed numeric typed array")?;
 				let byte_len = match count_const {
 					Some(n) => quote!($(n.saturating_mul(f.bytes).to_string())),
 					None => quote!(count * $(f.bytes.to_string())),
@@ -159,9 +222,9 @@ impl NativeCodegen<JavaScript> for Array {
 					Endian::Le => quote!(return new $ta(input.copy_bytes($byte_len).buffer);),
 					Endian::Be => {
 						let swap = match f.bytes {
-							2 => pds(ctx.names, "swap16"),
-							4 => pds(ctx.names, "swap32"),
-							8 => pds(ctx.names, "swap64"),
+							2 => pds(ctx.core.names, "swap16"),
+							4 => pds(ctx.core.names, "swap32"),
+							8 => pds(ctx.core.names, "swap64"),
 							n => bail!("unsupported fixed numeric width: {n}"),
 						};
 						quote! {
@@ -179,46 +242,46 @@ impl NativeCodegen<JavaScript> for Array {
 		} else {
 			quote! {
 				for (const e of _0) {
-					$(ctx.names.serialize(value))(e, output);
+					$(ctx.core.names.serialize(value))(e, output);
 				}
 			}
 		};
-		let main = match ctx.variant.as_str() {
+		Ok(match ctx.core.variant.as_str() {
 			"inline" => {
-				let count = ctx.specialization("Count").context("array count type")?;
+				let count = ctx.core.specialization("Count").context("array count type")?;
 				let size_body = match fixed {
 					Some(f) if f.bytes == 1 => quote! {
-						return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length)))) + _0.length;
+						return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length)))) + _0.length;
 					},
 					Some(f) => quote! {
-						return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length)))) + _0.length * $(f.bytes.to_string());
+						return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length)))) + _0.length * $(f.bytes.to_string());
 					},
 					None => quote! {
-						let n = $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length))));
+						let n = $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length))));
 						for (const e of _0) {
-							n += $(ctx.names.size_of(value))(e);
+							n += $(ctx.core.names.size_of(value))(e);
 						}
 						return n;
 					},
 				};
 				quote! {
-					export function serialize(_0: Ty, output: $poutput): void {
-						$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.length)), quote!(output)]));
+					export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+						$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(_0.length)), quote!(output)]));
 						$write_items
 					}
 
-					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-						$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
+					export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+						$(read_count(ctx, quote!($(ctx.core.names.deserialize(count))(input))))
 						$read_items
 					}
 
-					export function size_of(_0: Ty): number {
+					export function $(ctx.func("size_of"))(_0: Ty): number {
 						$size_body
 					}
 				}
 			}
 			"sized" => {
-				if count_const.is_none() && ctx.params.is_empty() {
+				if count_const.is_none() && ctx.core.params.is_empty() {
 					bail!("array::sized needs a `count` argument");
 				}
 				let size_body = match (fixed, count_const) {
@@ -228,19 +291,14 @@ impl NativeCodegen<JavaScript> for Array {
 					(None, _) => quote! {
 						let n = 0;
 						for (const e of _0) {
-							n += $(ctx.names.size_of(value))(e);
+							n += $(ctx.core.names.size_of(value))(e);
 						}
 						return n;
 					},
 				};
-				let check_count = if count_const.is_some() {
-					quote!()
-				} else {
-					check_count_js(ctx)
-				};
 				let ser_check = match count_const {
 					Some(n) => {
-						let perror = &pds(ctx.names, "PdsError");
+						let perror = &pds(ctx.core.names, "PdsError");
 						quote! {
 							if (_0.length !== $(n.to_string())) {
 								throw $(layout::call(quote!(new $perror), vec![quote!("InvalidValue"), quote!("length does not match count")]));
@@ -252,49 +310,30 @@ impl NativeCodegen<JavaScript> for Array {
 				let de_count = if count_const.is_some() {
 					quote!()
 				} else {
-					read_count(ctx, quote!($(ctx.arg("count"))))
+					read_count(ctx, quote!($(ctx.core.arg("count"))))
 				};
 				quote! {
-					$check_count
-
-					export function serialize(_0: Ty, output: $poutput): void {
+					export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 						$ser_check
 						$write_items
 					}
 
-					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+					export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 						$de_count
 						$read_items
 					}
 
-					export function size_of(_0: Ty): number {
+					export function $(ctx.func("size_of"))(_0: Ty): number {
 						$size_body
 					}
 				}
 			}
 			v => bail!("unknown array overload: {v:?}"),
-		};
-		let virtual_size = match ctx.virtual_field("size") {
-			Some(virt) => quote! {
-				export function virtual_size(_0: Ty): $(ctx.names.ty(virt)) {
-					return $(int_as(ctx.names, virt, quote!(_0.length)));
-				}
-			},
-			None => quote!(),
-		};
-		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $ty;
-
-			$main
-
-			$virtual_size
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for OptionP {
+impl StructCodegen<JavaScript, TsDefault> for OptionP {
 	fn nullable(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
@@ -310,49 +349,6 @@ impl NativeCodegen<JavaScript> for OptionP {
 		let value = value_of(native)?;
 		Some(quote!($(names.slot_ty(id, &Ident::new(VALUE), value)) | null))
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
-		let value_use = ctx.specialization_use(VALUE).context("option value type")?;
-		let value = value_use.target;
-		let ty = self
-			.inline_ty(ctx.id, ctx.native, ctx.names)
-			.context("option type")?;
-		let slot = Ident::new(VALUE);
-		let inner = if ctx.boxed(&slot) {
-			quote!(_0.value)
-		} else {
-			quote!(_0)
-		};
-		let read = ctx.slot_new(&slot, ctx.deserialize_call(value_use));
-		let boolean = ctx.helper("Present", pds2_core::specializer::Scalar::Bool)?;
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
-		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $ty;
-
-			export function serialize(_0: Ty, output: $poutput): void {
-				$(ctx.names.serialize(boolean))(_0 !== null, output);
-				if (_0 !== null) {
-					$(ctx.names.serialize(value))($(&inner), output);
-				}
-			}
-
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-				return $(layout::ternary(quote!($(ctx.names.deserialize(boolean))(input)), read, quote!(null), layout::TS_TAB + "return ".len(), quote!(;)))
-			}
-
-			export function size_of(_0: Ty): number {
-				let n = $(ctx.names.size_of(boolean))(_0 !== null);
-				if (_0 !== null) {
-					n += $(ctx.names.size_of(value))($(&inner));
-				}
-				return n;
-			}
-		})
-	}
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
@@ -367,9 +363,66 @@ impl NativeCodegen<JavaScript> for OptionP {
 			.names
 			.slot_new(id, &Ident::new(VALUE), (cx.lower)(inner)?))
 	}
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
 }
 
-impl NativeCodegen<JavaScript> for Buffer {
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for OptionP {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl OptionP {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		ctx.core.specialization_use(VALUE).context("option value type")?;
+		let ty = self
+			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
+			.context("option type")?;
+		ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $ty;
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
+		let value_use = ctx.core.specialization_use(VALUE).context("option value type")?;
+		let value = value_use.target;
+		let slot = Ident::new(VALUE);
+		let inner = if ctx.core.boxed(&slot) {
+			quote!(_0.value)
+		} else {
+			quote!(_0)
+		};
+		let read = ctx.core.slot_new(&slot, ctx.deserialize_call(value_use));
+		let boolean = ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+				$(ctx.core.names.serialize(boolean))(_0 !== null, output);
+				if (_0 !== null) {
+					$(ctx.core.names.serialize(value))($(&inner), output);
+				}
+			}
+
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+				return $(layout::ternary(quote!($(ctx.core.names.deserialize(boolean))(input)), read, quote!(null), layout::TS_TAB + "return ".len(), quote!(;)))
+			}
+
+			export function $(ctx.func("size_of"))(_0: Ty): number {
+				let n = $(ctx.core.names.size_of(boolean))(_0 !== null);
+				if (_0 !== null) {
+					n += $(ctx.core.names.size_of(value))($(&inner));
+				}
+				return n;
+			}
+		})
+	}
+}
+
+impl StructCodegen<JavaScript, TsDefault> for Buffer {
 	fn construct(
 		&self,
 		_cx: &LowerCx<JavaScript>,
@@ -387,69 +440,86 @@ impl NativeCodegen<JavaScript> for Buffer {
 	) -> Option<Tokens> {
 		Some(quote!(Uint8Array))
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
-		let main = match ctx.variant.as_str() {
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Buffer {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Buffer {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		let checks = match ctx.core.variant.as_str() {
 			"inline" => {
-				let count = ctx.specialization("Count").context("buffer count type")?;
-				quote! {
-					export function serialize(_0: Ty, output: $poutput): void {
-						$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.length)), quote!(output)]));
-						output.write(_0);
-					}
-
-					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-						$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
-						return input.read_bytes(count);
-					}
-
-					export function size_of(_0: Ty): number {
-						return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length)))) + _0.length;
-					}
-				}
+				ctx.core.specialization("Count").context("buffer count type")?;
+				quote!()
 			}
-			"sized" => quote! {
-				$(check_count_js(ctx))
-
-				export function serialize(_0: Ty, output: $poutput): void {
-					output.write(_0);
-				}
-
-				export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-					$(read_count(ctx, quote!($(ctx.arg("count")))))
-					return input.read_bytes(count);
-				}
-
-				export function size_of(_0: Ty): number {
-					return _0.length;
-				}
-			},
+			"sized" => check_count_js(ctx),
 			v => bail!("unknown buffer overload: {v:?}"),
 		};
-		let virtual_size = match ctx.virtual_field("size") {
+		let virtual_size = match ctx.core.virtual_field("size") {
 			Some(virt) => quote! {
-				export function virtual_size(_0: Ty): $(ctx.names.ty(virt)) {
-					return $(int_as(ctx.names, virt, quote!(_0.length)));
+				export function virtual_size(_0: Ty): $(ctx.core.names.ty(virt)) {
+					return $(int_as(ctx.core.names, virt, quote!(_0.length)));
 				}
 			},
 			None => quote!(),
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = Uint8Array;
 
-			$main
+			$checks
 
 			$virtual_size
 		})
 	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		Ok(match ctx.core.variant.as_str() {
+			"inline" => {
+				let count = ctx.core.specialization("Count").context("buffer count type")?;
+				quote! {
+					export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+						$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(_0.length)), quote!(output)]));
+						output.write(_0);
+					}
+
+					export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+						$(read_count(ctx, quote!($(ctx.core.names.deserialize(count))(input))))
+						return input.read_bytes(count);
+					}
+
+					export function $(ctx.func("size_of"))(_0: Ty): number {
+						return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length)))) + _0.length;
+					}
+				}
+			}
+			"sized" => quote! {
+				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+					output.write(_0);
+				}
+
+				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+					$(read_count(ctx, quote!($(ctx.core.arg("count")))))
+					return input.read_bytes(count);
+				}
+
+				export function $(ctx.func("size_of"))(_0: Ty): number {
+					return _0.length;
+				}
+			},
+			v => bail!("unknown buffer overload: {v:?}"),
+		})
+	}
 }
 
-impl NativeCodegen<JavaScript> for PString {
+impl StructCodegen<JavaScript, TsDefault> for PString {
 	fn construct(
 		&self,
 		_cx: &LowerCx<JavaScript>,
@@ -467,41 +537,54 @@ impl NativeCodegen<JavaScript> for PString {
 	) -> Option<Tokens> {
 		Some(quote!(string))
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
-		let count = ctx.specialization("Count").context("pstring count type")?;
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
-		let (encode, decode) = (
-			&pds(ctx.names, "utf8_encode"),
-			&pds(ctx.names, "utf8_decode"),
-		);
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for PString {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl PString {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		ctx.core.specialization("Count").context("pstring count type")?;
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = string;
-
-			export function serialize(_0: Ty, output: $poutput): void {
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
+		let count = ctx.core.specialization("Count").context("pstring count type")?;
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		let (encode, decode) = (
+			&pds(ctx.core.names, "utf8_encode"),
+			&pds(ctx.core.names, "utf8_decode"),
+		);
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				const bytes = $encode(_0);
-				$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(bytes.length)), quote!(output)]));
+				$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(bytes.length)), quote!(output)]));
 				output.write(bytes);
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-				$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+				$(read_count(ctx, quote!($(ctx.core.names.deserialize(count))(input))))
 				return $decode(input.read_bytes(count));
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				const len = $encode(_0).length;
-				return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(len)))) + len;
+				return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(len)))) + len;
 			}
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for Bitfield {
+impl StructCodegen<JavaScript, TsDefault> for Bitfield {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
@@ -511,19 +594,45 @@ impl NativeCodegen<JavaScript> for Bitfield {
 	) -> Result<Tokens> {
 		pds2_core::specializer::reflect::construct_object(cx, id, c)
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
-		let entries = bitfield_entries(&ctx.native.body)?;
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Bitfield {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Bitfield {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		let entries = bitfield_entries(&ctx.core.native.body)?;
+		let total: u32 = entries.iter().map(|e| e.size).sum();
+		if !total.is_multiple_of(8) {
+			bail!("bitfield does not pack into whole bytes: {total} bits");
+		}
+		ctx.core.helper("U8", pds2_core::specializer::Scalar::U8)?;
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = {
+				$(for (e, (_, ty)) in entries.iter().zip(ctx.core.native.fields.iter()) join($['\r']) =>
+					$(ctx.core.field(e.name.as_str())): $(ctx.core.names.ty(ty.target));
+				)
+			};
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
+		let entries = bitfield_entries(&ctx.core.native.body)?;
 		let total: u32 = entries.iter().map(|e| e.size).sum();
 		if !total.is_multiple_of(8) {
 			bail!("bitfield does not pack into whole bytes: {total} bits");
 		}
 		let byte_count = total / 8;
 		let bytes = byte_count.to_string();
-		let u8id = ctx.helper("U8", pds2_core::specializer::Scalar::U8)?;
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
+		let u8id = ctx.core.helper("U8", pds2_core::specializer::Scalar::U8)?;
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
 		let mut pack = Vec::new();
 		let mut unpack = Vec::new();
 		let mut offset = 0;
@@ -531,7 +640,7 @@ impl NativeCodegen<JavaScript> for Bitfield {
 			for e in &entries {
 				let shift = total - offset - e.size;
 				let mask = format!("{:#x}", (1u64 << e.size) - 1);
-				let name = ctx.field(e.name.as_str());
+				let name = ctx.core.field(e.name.as_str());
 				if shift == 0 {
 					pack.push(quote!(acc |= _0.$(&name) & $(&mask);));
 				} else {
@@ -558,47 +667,39 @@ impl NativeCodegen<JavaScript> for Bitfield {
 				offset += e.size;
 			}
 			let write_bytes = if byte_count == 1 {
-				quote!($(ctx.names.serialize(u8id))(acc & 0xff, output);)
+				quote!($(ctx.core.names.serialize(u8id))(acc & 0xff, output);)
 			} else {
 				quote! {
 					for (let i = $(&bytes) - 1; i >= 0; i--) {
-						$(ctx.names.serialize(u8id))((acc >>> (i * 8)) & 0xff, output);
+						$(ctx.core.names.serialize(u8id))((acc >>> (i * 8)) & 0xff, output);
 					}
 				}
 			};
 			let read_bytes = if byte_count == 1 {
-				quote!(const acc = $(ctx.names.deserialize(u8id))(input);)
+				quote!(const acc = $(ctx.core.names.deserialize(u8id))(input);)
 			} else {
 				quote! {
 					let acc = 0;
 					for (let i = 0; i < $(&bytes); i++) {
-						acc = (acc << 8) | $(ctx.names.deserialize(u8id))(input);
+						acc = (acc << 8) | $(ctx.core.names.deserialize(u8id))(input);
 					}
 				}
 			};
 			return Ok(quote! {
-				$((ctx.args_struct)())
-
-				export type Ty = {
-					$(for (e, (_, ty)) in entries.iter().zip(ctx.native.fields.iter()) join($['\r']) =>
-						$(ctx.field(e.name.as_str())): $(ctx.names.ty(ty.target));
-					)
-				};
-
-				export function serialize(_0: Ty, output: $poutput): void {
+				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 					let acc = 0;
 					$(for p in &pack join($['\r']) => $p)
 					$write_bytes
 				}
 
-				export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 					$read_bytes
 					return {
 						$(for u in &unpack join($['\r']) => $u)
 					};
 				}
 
-				export function size_of(_0: Ty): number {
+				export function $(ctx.func("size_of"))(_0: Ty): number {
 					return $(&bytes);
 				}
 			});
@@ -606,7 +707,7 @@ impl NativeCodegen<JavaScript> for Bitfield {
 		for e in &entries {
 			let shift = total - offset - e.size;
 			let mask = format!("{:#x}n", (1u128 << e.size) - 1);
-			let name = ctx.field(e.name.as_str());
+			let name = ctx.core.field(e.name.as_str());
 			pack.push(
 				quote!(acc = (acc << $(format!("{}n", e.size))) | (BigInt(_0.$(&name)) & $(&mask));),
 			);
@@ -625,40 +726,32 @@ impl NativeCodegen<JavaScript> for Bitfield {
 			offset += e.size;
 		}
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = {
-				$(for (e, (_, ty)) in entries.iter().zip(ctx.native.fields.iter()) join($['\r']) =>
-					$(ctx.field(e.name.as_str())): $(ctx.names.ty(ty.target));
-				)
-			};
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				let acc = 0n;
 				$(for p in &pack join($['\r']) => $p)
 				for (let i = $(&bytes) - 1; i >= 0; i--) {
-					$(ctx.names.serialize(u8id))(Number((acc >> BigInt(i * 8)) & 0xffn), output);
+					$(ctx.core.names.serialize(u8id))(Number((acc >> BigInt(i * 8)) & 0xffn), output);
 				}
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				let acc = 0n;
 				for (let i = 0; i < $(&bytes); i++) {
-					acc = (acc << 8n) | BigInt($(ctx.names.deserialize(u8id))(input));
+					acc = (acc << 8n) | BigInt($(ctx.core.names.deserialize(u8id))(input));
 				}
 				return {
 					$(for u in &unpack join($['\r']) => $u)
 				};
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $(&bytes);
 			}
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for Bitflags {
+impl StructCodegen<JavaScript, TsDefault> for Bitflags {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
@@ -668,52 +761,66 @@ impl NativeCodegen<JavaScript> for Bitflags {
 	) -> Result<Tokens> {
 		pds2_core::specializer::reflect::construct_object(cx, id, c)
 	}
-	fn generate(&self, ctx: &Ctx) -> Result<Tokens> {
-		let value = ctx.specialization(VALUE)?;
+	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Bitflags {
+	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Bitflags {
+	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
+		ctx.core.specialization(VALUE)?;
 		let bit = |i: usize| format!("{:#x}n", 1u64 << i);
-		let (pinput, poutput) = (
-			&pds_type(ctx.names, "Input"),
-			&pds_type(ctx.names, "Output"),
-		);
-		let packed = if wide(ctx.names, value) {
-			quote!(pack(_0))
-		} else {
-			quote!(Number(pack(_0)))
-		};
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = {
-				$(for (name, ty) in ctx.native.fields.iter() join($['\r']) =>
-					$(name.as_str()): $(ctx.names.ty(ty.target));
+				$(for (name, ty) in ctx.core.native.fields.iter() join($['\r']) =>
+					$(name.as_str()): $(ctx.core.names.ty(ty.target));
 				)
 			};
 
 			function pack(_0: Ty): bigint {
 				let acc = 0n;
-				$(for (i, (name, _)) in ctx.native.fields.iter().enumerate() join($['\r']) =>
+				$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
 					if (_0.$(name.as_str())) {
 						acc |= $(bit(i));
 					}
 				)
 				return acc;
 			}
-
-			export function serialize(_0: Ty, output: $poutput): void {
-				$(ctx.names.serialize(value))($(&packed), output);
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
+		let value = ctx.core.specialization(VALUE)?;
+		let bit = |i: usize| format!("{:#x}n", 1u64 << i);
+		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		let packed = if wide(ctx.core.names, value) {
+			quote!(pack(_0))
+		} else {
+			quote!(Number(pack(_0)))
+		};
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+				$(ctx.core.names.serialize(value))($(&packed), output);
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-				const acc = BigInt($(ctx.names.deserialize(value))(input));
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+				const acc = BigInt($(ctx.core.names.deserialize(value))(input));
 				return {
-					$(for (i, (name, _)) in ctx.native.fields.iter().enumerate() join($['\r']) =>
+					$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
 						$(name.as_str()): (acc & $(bit(i))) !== 0n,
 					)
 				};
 			}
 
-			export function size_of(_0: Ty): number {
-				return $(ctx.names.size_of(value))($(&packed));
+			export function $(ctx.func("size_of"))(_0: Ty): number {
+				return $(ctx.core.names.size_of(value))($(&packed));
 			}
 		})
 	}

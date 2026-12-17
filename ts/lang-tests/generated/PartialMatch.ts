@@ -9,9 +9,9 @@ export type Ty = {
 	rec: pds$PartialRec.Ty;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$PartialRec.serialize(_0.rec, output);
-	pds$u8.serialize(
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$PartialRec.serialize_bytes(_0.rec, output);
+	pds$u8.serialize_bytes(
 		(() => {
 			const __m = _0.rec;
 			if (__m.a === 1) {
@@ -31,9 +31,9 @@ export function serialize(_0: Ty, output: Output): void {
 	);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_rec = pds$PartialRec.deserialize(input);
-	const f_derived = pds$u8.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_rec = pds$PartialRec.deserialize_bytes(input);
+	const f_derived = pds$u8.deserialize_bytes(input);
 	if (!equal(f_derived, (() => {
 		const __m = f_rec;
 		if (__m.a === 1) {
@@ -57,9 +57,9 @@ export function deserialize(input: Input): Ty {
 	return { rec: f_rec };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$PartialRec.size_of(_0.rec) +
-		pds$u8.size_of((() => {
+export function size_of_bytes(_0: Ty): number {
+	return pds$PartialRec.size_of_bytes(_0.rec) +
+		pds$u8.size_of_bytes((() => {
 			const __m = _0.rec;
 			if (__m.a === 1) {
 				const b_w = __m;
@@ -75,3 +75,9 @@ export function size_of(_0: Ty): number {
 			throw new PdsError("InvalidValue", "no match arm matched");
 		})());
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

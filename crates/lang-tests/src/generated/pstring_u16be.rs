@@ -4,8 +4,8 @@ use crate::pds::{Error, Input, Output, Result};
 
 pub type Ty = String;
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::u16be::serialize(
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::u16be::serialize_bytes(
 		&_0.len().try_into().map_err(|_| Error::InvalidValue)?,
 		output,
 	)?;
@@ -13,13 +13,18 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	let count: usize = super::u16be::deserialize(input)?
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	let count: usize = super::u16be::deserialize_bytes(input)?
 		.try_into()
 		.map_err(|_| Error::InvalidValue)?;
 	String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| Error::InvalidValue)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::u16be::size_of(&_0.len().try_into().unwrap_or_default()) + _0.len()
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u16be::size_of_bytes(&_0.len().try_into().unwrap_or_default()) + _0.len()
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -61,9 +61,10 @@ def_native(enum) {
 
 namespace(google) {
 	namespace(protobuf) {
-		def(FileDescriptorSet) {
-			export;
-		} => message {
+		@implied yes
+		output() { repr(rust::default) { codec(bytes) { def(FileDescriptorSet); }; }; repr(ts::default) { codec(bytes) { def(FileDescriptorSet); }; }; };
+
+		def(FileDescriptorSet) => message {
 			repeated(file, number: 1) => FileDescriptorProto;
 		};
 

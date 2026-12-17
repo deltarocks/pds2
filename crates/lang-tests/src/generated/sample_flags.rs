@@ -8,14 +8,19 @@ pub fn value() -> Ty {
 	[true, false, true]
 }
 
-pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::bool_array_sized_3::serialize(_0, output)
+pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> Result<()> {
+	super::bool_array_sized_3::serialize_bytes(_0, output)
 }
 
-pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	super::bool_array_sized_3::deserialize(input)
+pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {
+	super::bool_array_sized_3::deserialize_bytes(input)
 }
 
-pub fn size_of(_0: &Ty) -> usize {
-	super::bool_array_sized_3::size_of(_0)
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::bool_array_sized_3::size_of_bytes(_0)
 }
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

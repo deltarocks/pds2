@@ -9,15 +9,21 @@ export type Ty = {
 	entries: Map<string, pds$u16be.Ty>;
 };
 
-export function serialize(_0: Ty, output: Output): void {
-	pds$u16be_map_varint_pstring_u8.serialize(_0.entries, output);
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u16be_map_varint_pstring_u8.serialize_bytes(_0.entries, output);
 }
 
-export function deserialize(input: Input): Ty {
-	const f_entries = pds$u16be_map_varint_pstring_u8.deserialize(input);
+export function deserialize_bytes(input: Input): Ty {
+	const f_entries = pds$u16be_map_varint_pstring_u8.deserialize_bytes(input);
 	return { entries: f_entries };
 }
 
-export function size_of(_0: Ty): number {
-	return pds$u16be_map_varint_pstring_u8.size_of(_0.entries);
+export function size_of_bytes(_0: Ty): number {
+	return pds$u16be_map_varint_pstring_u8.size_of_bytes(_0.entries);
 }
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
