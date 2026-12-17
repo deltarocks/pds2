@@ -163,4 +163,43 @@ mod tests {
 		t::deserialize_extend(&mut Input::new(&[0x0a, 0x02, 0x10, 0x08]), &mut merged).unwrap();
 		assert_eq!((merged.root.id, merged.root.tag), (3, 8));
 	}
+
+	#[test]
+	fn fixed_size_arrays_lower_to_arrays_and_boxed_arrays() {
+		use generated::{BigFixedArrays, FixedArrays, big_fixed_arrays, fixed_arrays, view};
+		let sample = FixedArrays {
+			raw: [1, 2, 3, 4],
+			signed: [-1, 0, 127, -128],
+			be16: [0x0102, 0x0304, 0xabcd],
+			le16: [0x0102, 0x0304, 0x0506, 0xabcd],
+			empty: [],
+			nested: [[1, 2, 3], [4, 5, 0x1234]],
+		};
+		let mut out = Output::new();
+		fixed_arrays::serialize(&sample, &mut out).unwrap();
+		let wire = out.into_inner();
+		assert_eq!(fixed_arrays::size_of(&sample), wire.len());
+		let v = view::fixed_arrays::deserialize(&mut Input::new(&wire)).unwrap();
+		let _: &[u8; 4] = v.raw;
+		let _: &[i8; 4] = v.signed;
+		let _: [u16; 3] = v.be16;
+		let _: [[u16; 3]; 2] = v.nested;
+		assert_eq!(v, view::fixed_arrays::view(&sample));
+
+		let big = BigFixedArrays {
+			raw: Box::new(std::array::from_fn(|i| i as u8)),
+			le16: Box::new(std::array::from_fn(|i| (i as u16) * 0x0101)),
+		};
+		let mut out = Output::new();
+		big_fixed_arrays::serialize(&big, &mut out).unwrap();
+		let wire = out.into_inner();
+		assert_eq!(wire.len(), 130 + 129 * 2);
+		assert_eq!(big_fixed_arrays::size_of(&big), wire.len());
+		let decoded = big_fixed_arrays::deserialize(&mut Input::new(&wire)).unwrap();
+		assert_eq!(decoded, big);
+		let big_view = view::big_fixed_arrays::deserialize(&mut Input::new(&wire)).unwrap();
+		let _: &[u8; 130] = big_view.raw;
+		let _: &Box<[u16; 129]> = &big_view.le16;
+		assert_eq!(big_view, view::big_fixed_arrays::view(&big));
+	}
 }

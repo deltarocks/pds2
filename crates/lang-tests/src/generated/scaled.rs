@@ -5,23 +5,23 @@ use crate::pds::{Input, Output, Result};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scaled {
 	pub n: super::U8,
-	pub items: Vec<super::U16>,
+	pub items: Vec<super::U16be>,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&_0.n, output)?;
-	super::u16_array_sized::check_count(&_0.items, &(_0.n as super::U16).wrapping_mul(2_u16))?;
-	super::u16_array_sized::serialize(&_0.items, output)?;
+	super::u16be_array_sized::check_count(&_0.items, &(_0.n as super::U16be).wrapping_mul(2_u16))?;
+	super::u16be_array_sized::serialize(&_0.items, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(1)?;
 	let f_n = super::u8::deserialize(input)?;
-	let f_items = super::u16_array_sized::deserialize(
+	let f_items = super::u16be_array_sized::deserialize(
 		input,
-		super::u16_array_sized::Args {
-			count: &(f_n as super::U16).wrapping_mul(2_u16),
+		super::u16be_array_sized::Args {
+			count: &(f_n as super::U16be).wrapping_mul(2_u16),
 		},
 	)?;
 	Ok(Ty {
@@ -31,7 +31,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.n) + super::u16_array_sized::size_of(&_0.items)
+	super::u8::size_of(&_0.n) + super::u16be_array_sized::size_of(&_0.items)
 }
 
 pub type Ty = Scaled;

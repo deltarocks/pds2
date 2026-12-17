@@ -287,6 +287,7 @@ pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut deferred = BTreeMap::new();
 	from_hir_internal(hir, &mut Vec::new(), 0, &mut out, &mut deferred)?;
 	let mut out = TypeMap(out.into_iter().collect(), deferred);
+	super::pass::specialize_arrays(&mut out, reg);
 	super::pass::resolve_types(&mut out, reg)?;
 	super::pass::elaborate(&mut out, reg)?;
 	super::domain::check(&out, reg)?;

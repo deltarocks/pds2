@@ -1,6 +1,9 @@
 //! pds runtime: byte-level input/output the generated code is built against.
 
 use std::cell::Cell;
+use std::mem::{ManuallyDrop, MaybeUninit, align_of, size_of};
+use std::ptr::{self, copy_nonoverlapping};
+use std::{fmt, result, slice};
 
 pub mod asn1;
 pub mod bitstring;
@@ -8,7 +11,6 @@ pub mod convert;
 pub mod natives;
 pub mod protobuf;
 pub mod stack;
-pub mod view;
 
 pub use bitstring::{BitSlice, BitVec, NibbleVec};
 
@@ -74,7 +76,7 @@ impl<'i> Input<'i> {
 	}
 	pub fn exact<const N: usize>(&self) -> Result<[u8; N]> {
 		let start = self.offset();
-		let mut out: [u8; N] = self.bytes(N)?.try_into().expect("bytes returns N bytes");
+		let mut out: [u8; N] = *self.u8_array()?;
 		if let Some((at, and)) = self.mask.get()
 			&& let Some(b) = at.checked_sub(start).and_then(|i| out.get_mut(i))
 		{
@@ -83,20 +85,198 @@ impl<'i> Input<'i> {
 		Ok(out)
 	}
 	pub fn take(&self, n: usize) -> Result<Input<'i>> {
-		Ok(Input::new(self.bytes(n)?))
+		Ok(Input::new(self.u8_slice(n)?))
 	}
-	pub fn bytes(&self, n: usize) -> Result<&'i [u8]> {
+	pub fn u8_slice(&self, n: usize) -> Result<&'i [u8]> {
 		self.expect(n)?;
 		let start = self.offset();
 		self.offset.set(start + n);
 		Ok(&self.data[start..start + n])
+	}
+	pub fn i8_slice(&self, n: usize) -> Result<&'i [i8]> {
+		let b = self.u8_slice(n)?;
+		// SAFETY: `i8` has the same size, alignment, and validity invariants as `u8`.
+		Ok(unsafe { slice::from_raw_parts(b.as_ptr().cast(), b.len()) })
+	}
+	pub fn u8_array<const N: usize>(&self) -> Result<&'i [u8; N]> {
+		Ok(self
+			.u8_slice(N)?
+			.try_into()
+			.expect("u8_slice returns N bytes"))
+	}
+	pub fn i8_array<const N: usize>(&self) -> Result<&'i [i8; N]> {
+		Ok(self
+			.i8_slice(N)?
+			.try_into()
+			.expect("i8_slice returns N bytes"))
 	}
 	pub fn rest(&self) -> &'i [u8] {
 		let start = self.offset().min(self.data.len());
 		self.offset.set(self.data.len());
 		&self.data[start..]
 	}
+	#[inline]
+	unsafe fn copy_and_swap<T: FixedScalar, const SWAP: bool>(
+		&self,
+		src: &[u8],
+		start: usize,
+		dst: *mut T,
+		count: usize,
+	) {
+		if src.is_empty() {
+			return;
+		}
+		// SAFETY: caller guarantees `dst` is valid for writes of `count` elements
+		// of `T`, non-overlapping with `src`, and `src.len() == count * size_of::<T>()`.
+		// `T` is a `FixedScalar` (POD with matching `T::Bits` layout).
+		unsafe {
+			let dst_bytes = dst.cast::<u8>();
+			copy_nonoverlapping(src.as_ptr(), dst_bytes, src.len());
+			if let Some((at, and)) = self.mask.get()
+				&& let Some(i) = at.checked_sub(start)
+				&& i < src.len()
+			{
+				*dst_bytes.add(i) &= and;
+			}
+			if T::SWAPS && SWAP {
+				const {
+					assert!(size_of::<T>() == size_of::<T::Bits>());
+					assert!(align_of::<T>() == align_of::<T::Bits>());
+				}
+				let bits = slice::from_raw_parts_mut(dst.cast::<T::Bits>(), count);
+				for elem in bits {
+					*elem = T::swap_bits(*elem);
+				}
+			}
+		}
+	}
+	fn read_vec_raw<T: FixedScalar, const SWAP: bool>(&self, count: usize) -> Result<Vec<T>> {
+		let byte_len = count.saturating_mul(size_of::<T>());
+		let start = self.offset();
+		let src = self.u8_slice(byte_len)?;
+		let mut out = Vec::<T>::with_capacity(count);
+		// SAFETY: `out` has capacity `count` (fresh non-overlapping buffer) and
+		// `src.len() == count * size_of::<T>()`. `copy_and_swap` initializes all
+		// `count` elements before `set_len(count)`.
+		unsafe {
+			self.copy_and_swap::<T, SWAP>(src, start, out.as_mut_ptr(), count);
+			out.set_len(count);
+		}
+		Ok(out)
+	}
+	fn read_array_raw<T: FixedScalar, const N: usize, const SWAP: bool>(&self) -> Result<[T; N]> {
+		let byte_len = const {
+			N.checked_mul(size_of::<T>())
+				.expect("array byte length overflows usize")
+		};
+		let start = self.offset();
+		let src = self.u8_slice(byte_len)?;
+		let mut out = MaybeUninit::<[T; N]>::uninit();
+		// SAFETY: `out` is stack-allocated for `N` elements of `T` (non-overlapping
+		// with `src`) and `src.len() == N * size_of::<T>()`. `copy_and_swap`
+		// initializes all `N` elements before `assume_init`.
+		unsafe {
+			self.copy_and_swap::<T, SWAP>(src, start, out.as_mut_ptr().cast::<T>(), N);
+			Ok(out.assume_init())
+		}
+	}
+	pub fn read_be_vec<T: FixedScalar>(&self, count: usize) -> Result<Vec<T>> {
+		self.read_vec_raw::<T, { cfg!(target_endian = "little") }>(count)
+	}
+	pub fn read_le_vec<T: FixedScalar>(&self, count: usize) -> Result<Vec<T>> {
+		self.read_vec_raw::<T, { cfg!(target_endian = "big") }>(count)
+	}
+	pub fn read_be_array<T: FixedScalar, const N: usize>(&self) -> Result<[T; N]> {
+		self.read_array_raw::<T, N, { cfg!(target_endian = "little") }>()
+	}
+	pub fn read_le_array<T: FixedScalar, const N: usize>(&self) -> Result<[T; N]> {
+		self.read_array_raw::<T, N, { cfg!(target_endian = "big") }>()
+	}
+	pub fn read_be_boxed_array<T: FixedScalar, const N: usize>(&self) -> Result<Box<[T; N]>> {
+		Ok(self
+			.read_be_vec(N)?
+			.into_boxed_slice()
+			.try_into()
+			.ok()
+			.expect("read_be_vec returns N elements"))
+	}
+	pub fn read_le_boxed_array<T: FixedScalar, const N: usize>(&self) -> Result<Box<[T; N]>> {
+		Ok(self
+			.read_le_vec(N)?
+			.into_boxed_slice()
+			.try_into()
+			.ok()
+			.expect("read_le_vec returns N elements"))
+	}
 }
+
+pub fn try_array<T, E, const N: usize>(
+	mut f: impl FnMut() -> result::Result<T, E>,
+) -> result::Result<[T; N], E> {
+	struct Guard<T, const N: usize> {
+		buf: [MaybeUninit<T>; N],
+		init: usize,
+	}
+	impl<T, const N: usize> Drop for Guard<T, N> {
+		fn drop(&mut self) {
+			for elem in &mut self.buf[..self.init] {
+				// SAFETY: elements `0..self.init` were initialized.
+				unsafe { elem.assume_init_drop() };
+			}
+		}
+	}
+	let mut guard = Guard {
+		buf: [const { MaybeUninit::uninit() }; N],
+		init: 0,
+	};
+	while guard.init < N {
+		guard.buf[guard.init].write(f()?);
+		guard.init += 1;
+	}
+	let guard = ManuallyDrop::new(guard);
+	// SAFETY: all `N` elements are initialized, and `ManuallyDrop` prevents
+	// `Guard::drop` from double-dropping them.
+	Ok(unsafe { ptr::read(guard.buf.as_ptr().cast::<[T; N]>()) })
+}
+
+/// Fixed-width numeric primitives that can be bulk-copied from wire bytes.
+///
+/// # Safety
+///
+/// Implementors must guarantee that:
+/// - `Self` and `Self::Bits` have no uninitialized padding bytes and every bit
+///   pattern is valid for both types.
+/// - `Self` and `Self::Bits` have identical size and alignment.
+pub unsafe trait FixedScalar: Copy {
+	type Bits: Copy;
+	const SWAPS: bool = size_of::<Self>() > 1;
+	fn swap_bits(bits: Self::Bits) -> Self::Bits;
+}
+
+macro_rules! impl_fixed_scalar {
+	($ty:ty, $bits:ty, $swap:expr) => {
+		// SAFETY: `$ty` and `$bits` are fixed-width numeric primitives with no
+		// padding, all bit patterns valid, and identical size and alignment.
+		unsafe impl FixedScalar for $ty {
+			type Bits = $bits;
+			#[inline(always)]
+			fn swap_bits(bits: Self::Bits) -> Self::Bits {
+				$swap(bits)
+			}
+		}
+	};
+}
+
+impl_fixed_scalar!(u8, u8, |b| b);
+impl_fixed_scalar!(i8, u8, |b| b);
+impl_fixed_scalar!(u16, u16, u16::swap_bytes);
+impl_fixed_scalar!(i16, u16, u16::swap_bytes);
+impl_fixed_scalar!(u32, u32, u32::swap_bytes);
+impl_fixed_scalar!(i32, u32, u32::swap_bytes);
+impl_fixed_scalar!(u64, u64, u64::swap_bytes);
+impl_fixed_scalar!(i64, u64, u64::swap_bytes);
+impl_fixed_scalar!(f32, u32, u32::swap_bytes);
+impl_fixed_scalar!(f64, u64, u64::swap_bytes);
 
 #[derive(Default)]
 pub struct Output {
@@ -144,8 +324,8 @@ pub enum Error {
 	InvalidValue,
 	TooDeep,
 }
-impl std::fmt::Display for Error {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Error {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str(match self {
 			Error::NotEnoughData => "not enough data",
 			Error::TooLargeInteger => "integer too large",
@@ -160,7 +340,7 @@ impl From<stack::TooDeep> for Error {
 		Error::TooDeep
 	}
 }
-pub type Result<T, E = Error> = std::result::Result<T, E>;
+pub type Result<T, E = Error> = result::Result<T, E>;
 
 #[cfg(test)]
 mod tests {
@@ -170,9 +350,9 @@ mod tests {
 	fn shortfalls_record_how_many_bytes_the_input_needs() {
 		let input = Input::new(&[1, 2, 3]);
 		input.read().unwrap();
-		assert!(matches!(input.bytes(10), Err(Error::NotEnoughData)));
+		assert!(matches!(input.u8_slice(10), Err(Error::NotEnoughData)));
 		assert_eq!(input.needed(), 11);
-		input.bytes(2).unwrap();
+		input.u8_slice(2).unwrap();
 		assert!(matches!(input.peek(), Err(Error::NotEnoughData)));
 		assert_eq!(input.needed(), 4);
 		let input = Input::new(&[0; 8]);
@@ -206,5 +386,218 @@ mod tests {
 		protobuf::write_varint(&mut out, 300);
 		assert_eq!(out.as_slice(), &[0xac, 0x02]);
 		assert_eq!(out.into_inner(), vec![0xac, 0x02]);
+	}
+
+	#[test]
+	fn read_arrays_be_and_le_across_types_and_unaligned_offsets() {
+		let mut data = vec![0xaa]; // odd offset so wire bytes are unaligned
+		let u16s = [0x0102u16, 0xabcd, 0xffff, 0x0000];
+		for v in u16s {
+			data.extend_from_slice(&v.to_be_bytes());
+		}
+		for v in u16s {
+			data.extend_from_slice(&v.to_le_bytes());
+		}
+		let i32s = [-1i32, 0x12345678, i32::MIN, i32::MAX];
+		for v in i32s {
+			data.extend_from_slice(&v.to_be_bytes());
+		}
+		for v in i32s {
+			data.extend_from_slice(&v.to_le_bytes());
+		}
+		let u64s = [0x0102_0304_0506_0708u64, u64::MAX, 0];
+		for v in u64s {
+			data.extend_from_slice(&v.to_be_bytes());
+		}
+		for v in u64s {
+			data.extend_from_slice(&v.to_le_bytes());
+		}
+		let f32s = [1.5f32, -0.0, f32::from_bits(0x7fc1_2345)];
+		for v in f32s {
+			data.extend_from_slice(&v.to_be_bytes());
+		}
+		for v in f32s {
+			data.extend_from_slice(&v.to_le_bytes());
+		}
+		let f64s = [-3.25f64, -0.0, f64::from_bits(0x7ff8_1234_5678_9abc)];
+		for v in f64s {
+			data.extend_from_slice(&v.to_be_bytes());
+		}
+		for v in f64s {
+			data.extend_from_slice(&v.to_le_bytes());
+		}
+
+		let input = Input::new(&data);
+		assert_eq!(input.read().unwrap(), 0xaa);
+		assert_eq!(input.read_be_vec::<u16>(0).unwrap(), vec![]);
+		assert_eq!(input.read_le_vec::<u16>(0).unwrap(), vec![]);
+		assert_eq!(input.read_be_vec::<u16>(u16s.len()).unwrap(), u16s);
+		assert_eq!(input.read_le_vec::<u16>(u16s.len()).unwrap(), u16s);
+		assert_eq!(input.read_be_vec::<i32>(i32s.len()).unwrap(), i32s);
+		assert_eq!(input.read_le_vec::<i32>(i32s.len()).unwrap(), i32s);
+		assert_eq!(input.read_be_vec::<u64>(u64s.len()).unwrap(), u64s);
+		assert_eq!(input.read_le_vec::<u64>(u64s.len()).unwrap(), u64s);
+
+		let got_f32_be = input.read_be_vec::<f32>(f32s.len()).unwrap();
+		let got_f32_le = input.read_le_vec::<f32>(f32s.len()).unwrap();
+		for ((a, b), expected) in got_f32_be.into_iter().zip(got_f32_le).zip(f32s) {
+			assert_eq!(a.to_bits(), expected.to_bits());
+			assert_eq!(b.to_bits(), expected.to_bits());
+		}
+
+		let got_f64_be = input.read_be_vec::<f64>(f64s.len()).unwrap();
+		let got_f64_le = input.read_le_vec::<f64>(f64s.len()).unwrap();
+		for ((a, b), expected) in got_f64_be.into_iter().zip(got_f64_le).zip(f64s) {
+			assert_eq!(a.to_bits(), expected.to_bits());
+			assert_eq!(b.to_bits(), expected.to_bits());
+		}
+		assert_eq!(input.remaining(), 0);
+
+		let input = Input::new(&data);
+		assert_eq!(input.read().unwrap(), 0xaa);
+		assert_eq!(input.read_be_array::<u16, 0>().unwrap(), []);
+		assert_eq!(input.read_le_array::<u16, 0>().unwrap(), []);
+		assert_eq!(input.read_be_array::<u16, 4>().unwrap(), u16s);
+		assert_eq!(input.read_le_array::<u16, 4>().unwrap(), u16s);
+		assert_eq!(input.read_be_array::<i32, 4>().unwrap(), i32s);
+		assert_eq!(input.read_le_array::<i32, 4>().unwrap(), i32s);
+		assert_eq!(input.read_be_array::<u64, 3>().unwrap(), u64s);
+		assert_eq!(input.read_le_array::<u64, 3>().unwrap(), u64s);
+		let got_f32_be: [f32; 3] = input.read_be_array().unwrap();
+		let got_f32_le: [f32; 3] = input.read_le_array().unwrap();
+		for ((a, b), expected) in got_f32_be.into_iter().zip(got_f32_le).zip(f32s) {
+			assert_eq!(a.to_bits(), expected.to_bits());
+			assert_eq!(b.to_bits(), expected.to_bits());
+		}
+		let got_f64_be: [f64; 3] = input.read_be_array().unwrap();
+		let got_f64_le: [f64; 3] = input.read_le_array().unwrap();
+		for ((a, b), expected) in got_f64_be.into_iter().zip(got_f64_le).zip(f64s) {
+			assert_eq!(a.to_bits(), expected.to_bits());
+			assert_eq!(b.to_bits(), expected.to_bits());
+		}
+		assert_eq!(input.remaining(), 0);
+	}
+
+	#[test]
+	fn read_vec_and_array_check_bounds_overflow_and_mask() {
+		let input = Input::new(&[0x81, 0x02, 0x03, 0x04]);
+		input.mask_next(0x7f);
+		assert_eq!(input.read_be_vec::<u16>(2).unwrap(), vec![0x0102, 0x0304]);
+
+		let input = Input::new(&[0x81, 0x02, 0x03, 0x04]);
+		input.mask_next(0x7f);
+		assert_eq!(input.read_le_vec::<u16>(2).unwrap(), vec![0x0201, 0x0403]);
+
+		let input = Input::new(&[0x81, 0x02, 0x03, 0x04]);
+		input.mask_next(0x7f);
+		assert_eq!(input.read_be_array::<u16, 2>().unwrap(), [0x0102, 0x0304]);
+
+		let input = Input::new(&[0x81, 0x02, 0x03, 0x04]);
+		input.mask_next(0x7f);
+		assert_eq!(input.read_le_array::<u16, 2>().unwrap(), [0x0201, 0x0403]);
+
+		let input = Input::new(&[1, 2, 3]);
+		assert!(matches!(
+			input.read_be_vec::<u16>(2),
+			Err(Error::NotEnoughData)
+		));
+		assert_eq!(input.needed(), 4);
+		assert_eq!(input.offset(), 0);
+
+		assert!(matches!(
+			input.read_be_array::<u16, 2>(),
+			Err(Error::NotEnoughData)
+		));
+		assert_eq!(input.needed(), 4);
+		assert_eq!(input.offset(), 0);
+
+		assert!(matches!(
+			input.read_le_vec::<u64>(usize::MAX),
+			Err(Error::NotEnoughData)
+		));
+		assert_eq!(input.needed(), usize::MAX);
+	}
+
+	#[test]
+	fn le_natives_roundtrip() {
+		let mut out = Output::new();
+		natives::pds_u16le::serialize(&0x1234, &mut out).unwrap();
+		natives::pds_i16le::serialize(&-1234, &mut out).unwrap();
+		natives::pds_u32le::serialize(&0x1234_5678, &mut out).unwrap();
+		natives::pds_i32le::serialize(&-0x1234_5678, &mut out).unwrap();
+		natives::pds_u64le::serialize(&0x0102_0304_0506_0708, &mut out).unwrap();
+		natives::pds_i64le::serialize(&-0x0102_0304_0506_0708, &mut out).unwrap();
+		natives::pds_f32le::serialize(&1.5, &mut out).unwrap();
+		natives::pds_f64le::serialize(&-3.25, &mut out).unwrap();
+		assert_eq!(&out.as_slice()[..2], &[0x34, 0x12]);
+
+		let mut input = Input::new(out.as_slice());
+		assert_eq!(natives::pds_u16le::deserialize(&mut input).unwrap(), 0x1234);
+		assert_eq!(natives::pds_i16le::deserialize(&mut input).unwrap(), -1234);
+		assert_eq!(
+			natives::pds_u32le::deserialize(&mut input).unwrap(),
+			0x1234_5678
+		);
+		assert_eq!(
+			natives::pds_i32le::deserialize(&mut input).unwrap(),
+			-0x1234_5678
+		);
+		assert_eq!(
+			natives::pds_u64le::deserialize(&mut input).unwrap(),
+			0x0102_0304_0506_0708
+		);
+		assert_eq!(
+			natives::pds_i64le::deserialize(&mut input).unwrap(),
+			-0x0102_0304_0506_0708
+		);
+		assert_eq!(natives::pds_f32le::deserialize(&mut input).unwrap(), 1.5);
+		assert_eq!(natives::pds_f64le::deserialize(&mut input).unwrap(), -3.25);
+		assert_eq!(input.remaining(), 0);
+	}
+
+	#[test]
+	fn borrowed_byte_helpers_and_boxed_arrays() {
+		let data = [0xffu8, 0x01, 0x02, 0x80, 0x00, 0x01, 0x02, 0x00];
+		let input = Input::new(&data);
+		assert_eq!(input.i8_slice(2).unwrap(), &[-1i8, 1]);
+		assert_eq!(input.i8_array::<2>().unwrap(), &[2i8, -128]);
+		assert_eq!(input.u8_array::<2>().unwrap(), &[0u8, 1]);
+		let boxed: Box<[u16; 1]> = input.read_le_boxed_array().unwrap();
+		assert_eq!(*boxed, [0x0002]);
+		assert_eq!(input.remaining(), 0);
+	}
+
+	#[test]
+	fn try_array_drops_initialized_elements_on_error() {
+		use std::cell::Cell;
+		let drops = Cell::new(0usize);
+		struct Track<'a>(&'a Cell<usize>);
+		impl Drop for Track<'_> {
+			fn drop(&mut self) {
+				self.0.set(self.0.get() + 1);
+			}
+		}
+		let mut i = 0;
+		let err = try_array::<Track<'_>, Error, 4>(|| {
+			i += 1;
+			if i == 3 {
+				Err(Error::NotEnoughData)
+			} else {
+				Ok(Track(&drops))
+			}
+		});
+		assert!(matches!(err, Err(Error::NotEnoughData)));
+		assert_eq!(drops.get(), 2);
+
+		let ok = try_array::<usize, Error, 3>({
+			let mut n = 0;
+			move || {
+				n += 1;
+				Ok(n)
+			}
+		})
+		.unwrap();
+		assert_eq!(ok, [1, 2, 3]);
+		assert_eq!(try_array::<usize, Error, 0>(|| unreachable!()).unwrap(), []);
 	}
 }

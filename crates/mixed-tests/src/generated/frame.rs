@@ -7,14 +7,14 @@ pub struct Frame {
 	pub kind: super::U8,
 	pub rest: super::RestOctetsValue,
 	pub packed: super::FramePackedValue,
-	pub trailer: super::U16,
+	pub trailer: super::U16be,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&_0.kind, output)?;
 	super::frame_rest::serialize(&_0.rest, output)?;
 	super::frame_packed::serialize(&_0.packed, output)?;
-	super::u16::serialize(&_0.trailer, output)?;
+	super::u16be::serialize(&_0.trailer, output)?;
 	Ok(())
 }
 
@@ -23,7 +23,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let f_kind = super::u8::deserialize(input)?;
 	let f_rest = super::frame_rest::deserialize(input)?;
 	let f_packed = super::frame_packed::deserialize(input)?;
-	let f_trailer = super::u16::deserialize(input)?;
+	let f_trailer = super::u16be::deserialize(input)?;
 	Ok(Ty {
 		kind: f_kind,
 		rest: f_rest,
@@ -36,7 +36,7 @@ pub fn size_of(_0: &Ty) -> usize {
 	super::u8::size_of(&_0.kind)
 		+ super::frame_rest::size_of(&_0.rest)
 		+ super::frame_packed::size_of(&_0.packed)
-		+ super::u16::size_of(&_0.trailer)
+		+ super::u16be::size_of(&_0.trailer)
 }
 
 pub type Ty = Frame;

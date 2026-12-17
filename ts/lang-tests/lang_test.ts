@@ -1,6 +1,9 @@
-import { assert, assertEquals } from "@std/assert";
-import { equal, Input, Output } from "./pds.ts";
+import { assert, assertEquals, assertThrows } from "@std/assert";
+import { equal, Input, Output, PdsError, swap16, swap32, swap64 } from "./pds.ts";
+import * as pds_BigFixedArrays from "./generated/BigFixedArrays.ts";
 import * as pds_Branch from "./generated/Branch.ts";
+import * as pds_EndianArrays from "./generated/EndianArrays.ts";
+import * as pds_FixedArrays from "./generated/FixedArrays.ts";
 import * as pds_Widened from "./generated/Widened.ts";
 import * as sample_flags from "./generated/sample_flags.ts";
 
@@ -54,4 +57,89 @@ Deno.test("protobuf messages extend decoded values", () => {
 	const merged = pds_Branch.deserialize(new Input(split));
 	pds_Branch.deserialize_extend(new Input(new Uint8Array([0x0a, 0x02, 0x10, 0x08])), merged);
 	assertEquals([merged.root.id, merged.root.tag], [3, 8]);
+});
+
+Deno.test("swap helpers reverse multi-byte lanes", () => {
+	const b16 = new Uint8Array([0x01, 0x02, 0xab, 0xcd]);
+	swap16(b16.buffer);
+	assertEquals([...b16], [0x02, 0x01, 0xcd, 0xab]);
+
+	const b32 = new Uint8Array([0x01, 0x02, 0x03, 0x04, 0xde, 0xad, 0xbe, 0xef]);
+	swap32(b32.buffer);
+	assertEquals([...b32], [0x04, 0x03, 0x02, 0x01, 0xef, 0xbe, 0xad, 0xde]);
+
+	const b64 = new Uint8Array([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+	swap64(b64.buffer);
+	assertEquals([...b64], [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+});
+
+Deno.test("endian arrays copy independently, preserve -0, and track shortfalls", () => {
+	const value: pds_EndianArrays.Ty = {
+		n: 2,
+		bytes_i8: new Int8Array([-128, 127]),
+		be16: new Uint16Array([0x0102, 0xfedc]),
+		le16: new Uint16Array([0x0102, 0xfedc]),
+		be32: new Int32Array([-1, 0x12345678]),
+		le32: new Int32Array([-1, 0x12345678]),
+		be64: new BigUint64Array([0x0102030405060708n, 0xfedcba9876543210n]),
+		le64: new BigUint64Array([0x0102030405060708n, 0xfedcba9876543210n]),
+		bef32: new Float32Array([1.5, -0]),
+		lef32: new Float32Array([1.5, -0]),
+		bef64: new Float64Array([-3.25, -0]),
+		lef64: new Float64Array([-3.25, -0]),
+	};
+	const out = new Output();
+	pds_EndianArrays.serialize(value, out);
+	const wire = out.into_inner();
+	assertEquals(pds_EndianArrays.size_of(value), wire.length);
+
+	const input = new Input(wire);
+	const decoded = pds_EndianArrays.deserialize(input);
+	assertEquals(input.remaining(), 0);
+	assertEquals(decoded, value);
+	assert(Object.is(decoded.bef32[1], -0));
+	assert(Object.is(decoded.lef32[1], -0));
+	assert(Object.is(decoded.bef64[1], -0));
+	assert(Object.is(decoded.lef64[1], -0));
+
+	// Mutating the source wire buffer does not affect decoded arrays.
+	wire.fill(0);
+	assertEquals(decoded.be16[0], 0x0102);
+	assertEquals(decoded.le16[0], 0x0102);
+
+	// Short input sets `needed` accurately.
+	const short = new Input(new Uint8Array([2, 1, 2, 3]));
+	assertThrows(() => pds_EndianArrays.deserialize(short), PdsError);
+	assertEquals(short.needed, 1 + 2 + 4);
+});
+
+Deno.test("fixed-size arrays roundtrip and validate length on serialize", () => {
+	const big: pds_BigFixedArrays.Ty = {
+		raw: Uint8Array.from({ length: 130 }, (_, i) => i & 0xff),
+		le16: Uint16Array.from({ length: 129 }, (_, i) => (i * 0x0101) & 0xffff),
+	};
+	const out = new Output();
+	pds_BigFixedArrays.serialize(big, out);
+	const wire = out.into_inner();
+	assertEquals(wire.length, 130 + 129 * 2);
+	assertEquals(pds_BigFixedArrays.size_of(big), wire.length);
+	const input = new Input(wire);
+	assertEquals(pds_BigFixedArrays.deserialize(input), big);
+	assertEquals(input.remaining(), 0);
+
+	assertThrows(
+		() =>
+			pds_FixedArrays.serialize(
+				{
+					raw: new Uint8Array([1, 2, 3]), // wrong length (needs 4)
+					signed: new Int8Array(4),
+					be16: new Uint16Array(3),
+					le16: new Uint16Array(4),
+					empty: new Uint32Array(0),
+					nested: [new Uint16Array(3), new Uint16Array(3)],
+				},
+				new Output(),
+			),
+		PdsError,
+	);
 });

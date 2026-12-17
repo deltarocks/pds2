@@ -6,7 +6,7 @@ use crate::pds::bits::{Input, Output};
 #[derive(Debug, Clone, PartialEq)]
 pub struct RestOctetsValue {
 	pub present: Option<super::RestOctetsValuePresentValue>,
-	pub word: super::U16,
+	pub word: super::U16be,
 	pub tail: super::RestOctetsValueTail,
 }
 

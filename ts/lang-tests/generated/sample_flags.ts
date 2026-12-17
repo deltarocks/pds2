@@ -2,7 +2,7 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import type * as pds$bool from "./bool.ts";
-import * as pds$bool_array_sized from "./bool_array_sized.ts";
+import * as pds$bool_array_sized_3 from "./bool_array_sized_3.ts";
 import type { Input, Output } from "../pds.ts";
 
 export type Ty = Array<pds$bool.Ty>;
@@ -12,13 +12,13 @@ export function value(): Ty {
 }
 
 export function serialize(_0: Ty, output: Output): void {
-	pds$bool_array_sized.serialize(_0, output);
+	pds$bool_array_sized_3.serialize(_0, output);
 }
 
 export function deserialize(input: Input): Ty {
-	return pds$bool_array_sized.deserialize(input, 3);
+	return pds$bool_array_sized_3.deserialize(input);
 }
 
 export function size_of(_0: Ty): number {
-	return pds$bool_array_sized.size_of(_0);
+	return pds$bool_array_sized_3.size_of(_0);
 }

@@ -15,7 +15,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let count: usize = super::u8::deserialize(input)?.try_into().map_err(|_| Error::InvalidValue)?;
-	String::from_utf8(input.bytes(count)?.to_vec()).map_err(|_| Error::InvalidValue)
+	String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| Error::InvalidValue)
 }
 
 pub fn size_of(_0: &Ty) -> usize {

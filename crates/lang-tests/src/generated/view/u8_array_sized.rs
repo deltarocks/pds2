@@ -17,13 +17,13 @@ pub fn check_count<'i>(_0: &Ty<'i>, count: &super::super::U8) -> Result<()> {
 
 pub fn serialize<'i>(_0: &Ty<'i>, output: &mut Output) -> Result<()> {
 	let _: super::super::U8 = _0.len().try_into().map_err(|_| Error::InvalidValue)?;
-	output.write(_0);
+	output.write(*_0);
 	Ok(())
 }
 
 pub fn deserialize<'i>(input: &mut Input<'i>, args: Args<'_>) -> Result<Ty<'i>> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
-	input.bytes(count)
+	input.u8_slice(count)
 }
 
 pub fn size_of<'i>(_0: &Ty<'i>) -> usize {

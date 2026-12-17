@@ -2,31 +2,31 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::{Input, Output, Result};
 
-pub type Ty = Vec<super::U16>;
+pub type Ty = Vec<super::U16be>;
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	for e in _0.iter() {
-		super::u16::serialize(e, output)?;
+		super::u16be::serialize(e, output)?;
 	}
-	super::u16::serialize(&65535_u16, output)
+	super::u16be::serialize(&65535_u16, output)
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let mut out = Vec::new();
 	loop {
 		let at = input.offset();
-		if super::u16::deserialize(input)? == 65535_u16 {
+		if super::u16be::deserialize(input)? == 65535_u16 {
 			return Ok(out);
 		}
 		input.rewind(at);
-		out.push(super::u16::deserialize(input)?);
+		out.push(super::u16be::deserialize(input)?);
 	}
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	let mut n = super::u16::size_of(&65535_u16);
+	let mut n = super::u16be::size_of(&65535_u16);
 	for e in _0.iter() {
-		n += super::u16::size_of(e);
+		n += super::u16be::size_of(e);
 	}
 	n
 }

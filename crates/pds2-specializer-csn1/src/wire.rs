@@ -134,6 +134,13 @@ impl Encoder for Array {
 			let n = t
 				.args
 				.get(&Ident::new("count"))
+				.or_else(|| {
+					t.native
+						.ref_args
+						.iter()
+						.find(|(n, _)| n.as_str() == "count")
+						.map(|(_, e)| e)
+				})
 				.ok_or_else(|| anyhow!("{} has no count argument", cx.name(t.id)))?;
 			cx.count(n).context("count")?
 		};

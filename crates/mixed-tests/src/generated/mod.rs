@@ -37,7 +37,7 @@ pub mod rest_octets_value_tail;
 pub mod rest_octets_value_word;
 #[cfg(test)]
 mod tests;
-pub mod u16;
+pub mod u16be;
 pub mod u8;
 pub mod void;
 
@@ -76,5 +76,5 @@ pub use self::rest_octets_value_present_value::Ty as RestOctetsValuePresentValue
 pub use self::rest_octets_value_tail::Ty as RestOctetsValueTail;
 pub use self::rest_octets_value_word::Ty as RestOctetsValueWord;
 pub use self::u8::Ty as U8;
-pub use self::u16::Ty as U16;
+pub use self::u16be::Ty as U16be;
 pub use self::void::Ty as Void;

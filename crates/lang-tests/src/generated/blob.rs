@@ -16,7 +16,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&_0.n, output)?;
 	super::buffer::sized::check_count(&_0.fixed, &_0.n)?;
 	super::buffer::sized::serialize(&_0.fixed, output)?;
-	super::pstring_u16::serialize(&_0.name, output)?;
+	super::pstring_u16be::serialize(&_0.name, output)?;
 	super::bytes::serialize(&_0.rest, output)?;
 	Ok(())
 }
@@ -27,7 +27,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let f_n = super::u8::deserialize(input)?;
 	let f_fixed =
 		super::buffer::sized::deserialize(input, super::buffer::sized::Args { count: &f_n })?;
-	let f_name = super::pstring_u16::deserialize(input)?;
+	let f_name = super::pstring_u16be::deserialize(input)?;
 	let f_rest = super::bytes::deserialize(input)?;
 	Ok(Ty {
 		raw: f_raw,
@@ -42,7 +42,7 @@ pub fn size_of(_0: &Ty) -> usize {
 	super::buffer_inline_u8::size_of(&_0.raw)
 		+ super::u8::size_of(&_0.n)
 		+ super::buffer::sized::size_of(&_0.fixed)
-		+ super::pstring_u16::size_of(&_0.name)
+		+ super::pstring_u16be::size_of(&_0.name)
 		+ super::bytes::size_of(&_0.rest)
 }
 

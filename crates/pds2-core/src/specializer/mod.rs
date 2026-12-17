@@ -434,10 +434,10 @@ pub trait NativeCodegen<L: Lang> {
 	fn view_borrows(&self, _types: &mir::TypeMap, _native: &mir::NativeType) -> bool {
 		false
 	}
-	fn view_take(&self) -> bool {
+	fn view_take(&self, _native: &mir::NativeType) -> bool {
 		false
 	}
-	fn view_heap(&self) -> bool {
+	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		false
 	}
 	fn view_moves(&self) -> bool {

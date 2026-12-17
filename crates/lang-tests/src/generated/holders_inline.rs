@@ -5,7 +5,7 @@ use crate::pds::{Input, Output, Result};
 #[derive(Debug, Clone, PartialEq)]
 pub enum HoldersInline {
 	Id(super::Varint),
-	Inline(super::U16),
+	Inline(super::U16be),
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
@@ -13,7 +13,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 		Ty::Id(id) => super::varint::serialize(&(id + 1), output),
 		Ty::Inline(v) => {
 			super::varint::serialize(&0, output)?;
-			super::u16::serialize(v, output)
+			super::u16be::serialize(v, output)
 		}
 	}
 }
@@ -21,7 +21,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	let n = super::varint::deserialize(input)?;
 	Ok(if n == 0 {
-		Ty::Inline(super::u16::deserialize(input)?)
+		Ty::Inline(super::u16be::deserialize(input)?)
 	} else {
 		Ty::Id(n - 1)
 	})
@@ -30,7 +30,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 pub fn size_of(_0: &Ty) -> usize {
 	match _0 {
 		Ty::Id(id) => super::varint::size_of(&(id + 1)),
-		Ty::Inline(v) => super::varint::size_of(&0) + super::u16::size_of(v),
+		Ty::Inline(v) => super::varint::size_of(&0) + super::u16be::size_of(v),
 	}
 }
 

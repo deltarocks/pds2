@@ -17,7 +17,7 @@ pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 	let count: usize = super::super::u8::deserialize(input)?
 		.try_into()
 		.map_err(|_| Error::InvalidValue)?;
-	input.bytes(count)
+	input.u8_slice(count)
 }
 
 pub fn size_of<'i>(_0: &Ty<'i>) -> usize {

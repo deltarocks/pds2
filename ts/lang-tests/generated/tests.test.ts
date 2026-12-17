@@ -7,9 +7,12 @@ import * as pds$BoundWords from "./BoundWords.ts";
 import * as pds$Branch from "./Branch.ts";
 import * as pds$Choices from "./Choices.ts";
 import * as pds$Counted from "./Counted.ts";
+import * as pds$EndianArrays from "./EndianArrays.ts";
 import * as pds$FixedArm from "./FixedArm.ts";
+import * as pds$FixedArrays from "./FixedArrays.ts";
 import * as pds$Flags from "./Flags.ts";
 import * as pds$Holders from "./Holders.ts";
+import * as pds$LeScalars from "./LeScalars.ts";
 import * as pds$Loop from "./Loop.ts";
 import * as pds$Mapped from "./Mapped.ts";
 import * as pds$Packed from "./Packed.ts";
@@ -967,4 +970,270 @@ Deno.test("partial_match", () => {
 		assertEquals(input.remaining(), 0, "m3_decodes: bytes::deserialized");
 	}
 	assertEquals({ rec: { a: 9, b: 4, c: 5 } }, { rec: { a: 9, b: 4, c: 5 } }, "m3_decodes");
+});
+
+Deno.test("le_scalars", () => {
+	{
+		const value: pds$LeScalars.Ty = {
+			a: 4660,
+			b: -2,
+			c: 16909060,
+			d: -100000,
+			e: 72623859790382856n,
+			f: -1000000000000n,
+			g: 1.5,
+			h: -3.25,
+		};
+		const output = new Output();
+		pds$LeScalars.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x34, 0x12, 0xfe, 0xff, 0x04, 0x03, 0x02, 0x01, 0x60, 0x79, 0xfe, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00, 0xf0, 0x5a, 0x2b, 0x17, 0xff, 0xff, 0xff, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0]), "sample: bytes::serialized");
+		assertEquals(pds$LeScalars.size_of(value), 40, "sample: bytes::serialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x34, 0x12, 0xfe, 0xff, 0x04, 0x03, 0x02, 0x01, 0x60, 0x79, 0xfe, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00, 0xf0, 0x5a, 0x2b, 0x17, 0xff, 0xff, 0xff, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0]));
+		assertEquals(pds$LeScalars.deserialize(input), {
+			a: 4660,
+			b: -2,
+			c: 16909060,
+			d: -100000,
+			e: 72623859790382856n,
+			f: -1000000000000n,
+			g: 1.5,
+			h: -3.25,
+		}, "sample: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "sample: bytes::deserialized");
+	}
+	assertEquals({
+		a: 4660,
+		b: -2,
+		c: 16909060,
+		d: -100000,
+		e: 72623859790382856n,
+		f: -1000000000000n,
+		g: 1.5,
+		h: -3.25,
+	}, {
+		a: 4660,
+		b: -2,
+		c: 16909060,
+		d: -100000,
+		e: 72623859790382856n,
+		f: -1000000000000n,
+		g: 1.5,
+		h: -3.25,
+	}, "sample");
+	{
+		const value: pds$LeScalars.Ty = { a: 258, b: 772, c: 84281096, d: 1, e: 1n, f: -1n, g: 0.0, h: 0.0 };
+		const output = new Output();
+		pds$LeScalars.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0x01, 0x04, 0x03, 0x08, 0x07, 0x06, 0x05, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), "wire_order: bytes::serialized");
+		assertEquals(pds$LeScalars.size_of(value), 40, "wire_order: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([2, 1, 4, 3, 8, 7, 6, 5, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), new Uint8Array([2, 1, 4, 3, 8, 7, 6, 5, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "wire_order");
+});
+
+Deno.test("endian_arrays", () => {
+	{
+		const value: pds$EndianArrays.Ty = {
+			n: 2,
+			bytes_i8: new Int8Array([-1, 127]),
+			be16: new Uint16Array([258, 43981]),
+			le16: new Uint16Array([258, 43981]),
+			be32: new Int32Array([-1, 305419896]),
+			le32: new Int32Array([-1, 305419896]),
+			be64: new BigUint64Array([72623859790382856n]),
+			le64: new BigUint64Array([72623859790382856n]),
+			bef32: new Float32Array([1.5, -2.5]),
+			lef32: new Float32Array([1.5, -2.5]),
+			bef64: new Float64Array([1.5, -3.25]),
+			lef64: new Float64Array([1.5, -3.25]),
+		};
+		const output = new Output();
+		pds$EndianArrays.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0xff, 0x7f, 0x01, 0x02, 0xab, 0xcd, 0x02, 0x01, 0xcd, 0xab, 0x02, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x02, 0xff, 0xff, 0xff, 0xff, 0x78, 0x56, 0x34, 0x12, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x02, 0x3f, 0xc0, 0x00, 0x00, 0xc0, 0x20, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x02, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0]), "sample: bytes::serialized");
+		assertEquals(pds$EndianArrays.size_of(value), 99, "sample: bytes::serialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x02, 0xff, 0x7f, 0x01, 0x02, 0xab, 0xcd, 0x02, 0x01, 0xcd, 0xab, 0x02, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x02, 0xff, 0xff, 0xff, 0xff, 0x78, 0x56, 0x34, 0x12, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x02, 0x3f, 0xc0, 0x00, 0x00, 0xc0, 0x20, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x02, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0]));
+		assertEquals(pds$EndianArrays.deserialize(input), {
+			n: 2,
+			bytes_i8: new Int8Array([-1, 127]),
+			be16: new Uint16Array([258, 43981]),
+			le16: new Uint16Array([258, 43981]),
+			be32: new Int32Array([-1, 305419896]),
+			le32: new Int32Array([-1, 305419896]),
+			be64: new BigUint64Array([72623859790382856n]),
+			le64: new BigUint64Array([72623859790382856n]),
+			bef32: new Float32Array([1.5, -2.5]),
+			lef32: new Float32Array([1.5, -2.5]),
+			bef64: new Float64Array([1.5, -3.25]),
+			lef64: new Float64Array([1.5, -3.25]),
+		}, "sample: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "sample: bytes::deserialized");
+	}
+	assertEquals({
+		n: 2,
+		bytes_i8: new Int8Array([-1, 127]),
+		be16: new Uint16Array([258, 43981]),
+		le16: new Uint16Array([258, 43981]),
+		be32: new Int32Array([-1, 305419896]),
+		le32: new Int32Array([-1, 305419896]),
+		be64: new BigUint64Array([72623859790382856n]),
+		le64: new BigUint64Array([72623859790382856n]),
+		bef32: new Float32Array([1.5, -2.5]),
+		lef32: new Float32Array([1.5, -2.5]),
+		bef64: new Float64Array([1.5, -3.25]),
+		lef64: new Float64Array([1.5, -3.25]),
+	}, {
+		n: 2,
+		bytes_i8: new Int8Array([-1, 127]),
+		be16: new Uint16Array([258, 43981]),
+		le16: new Uint16Array([258, 43981]),
+		be32: new Int32Array([-1, 305419896]),
+		le32: new Int32Array([-1, 305419896]),
+		be64: new BigUint64Array([72623859790382856n]),
+		le64: new BigUint64Array([72623859790382856n]),
+		bef32: new Float32Array([1.5, -2.5]),
+		lef32: new Float32Array([1.5, -2.5]),
+		bef64: new Float64Array([1.5, -3.25]),
+		lef64: new Float64Array([1.5, -3.25]),
+	}, "sample");
+	{
+		const value: pds$EndianArrays.Ty = {
+			n: 0,
+			bytes_i8: new Int8Array([]),
+			be16: new Uint16Array([]),
+			le16: new Uint16Array([]),
+			be32: new Int32Array([]),
+			le32: new Int32Array([]),
+			be64: new BigUint64Array([]),
+			le64: new BigUint64Array([]),
+			bef32: new Float32Array([]),
+			lef32: new Float32Array([]),
+			bef64: new Float64Array([]),
+			lef64: new Float64Array([]),
+		};
+		const output = new Output();
+		pds$EndianArrays.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), "empty: bytes::serialized");
+		assertEquals(pds$EndianArrays.size_of(value), 9, "empty: bytes::serialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]));
+		assertEquals(pds$EndianArrays.deserialize(input), {
+			n: 0,
+			bytes_i8: new Int8Array([]),
+			be16: new Uint16Array([]),
+			le16: new Uint16Array([]),
+			be32: new Int32Array([]),
+			le32: new Int32Array([]),
+			be64: new BigUint64Array([]),
+			le64: new BigUint64Array([]),
+			bef32: new Float32Array([]),
+			lef32: new Float32Array([]),
+			bef64: new Float64Array([]),
+			lef64: new Float64Array([]),
+		}, "empty: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "empty: bytes::deserialized");
+	}
+	assertEquals({
+		n: 0,
+		bytes_i8: new Int8Array([]),
+		be16: new Uint16Array([]),
+		le16: new Uint16Array([]),
+		be32: new Int32Array([]),
+		le32: new Int32Array([]),
+		be64: new BigUint64Array([]),
+		le64: new BigUint64Array([]),
+		bef32: new Float32Array([]),
+		lef32: new Float32Array([]),
+		bef64: new Float64Array([]),
+		lef64: new Float64Array([]),
+	}, {
+		n: 0,
+		bytes_i8: new Int8Array([]),
+		be16: new Uint16Array([]),
+		le16: new Uint16Array([]),
+		be32: new Int32Array([]),
+		le32: new Int32Array([]),
+		be64: new BigUint64Array([]),
+		le64: new BigUint64Array([]),
+		bef32: new Float32Array([]),
+		lef32: new Float32Array([]),
+		bef64: new Float64Array([]),
+		lef64: new Float64Array([]),
+	}, "empty");
+	{
+		const input = new Input(new Uint8Array([0x02, 0xff, 0x7f, 0x01, 0x02, 0xab]));
+		assertThrows(() => {
+			pds$EndianArrays.deserialize(input);
+			if (input.remaining() !== 0) throw new Error("input is left over");
+		}, "short_be16: bytes::deserialized");
+	}
+});
+
+Deno.test("fixed_arrays", () => {
+	{
+		const value: pds$FixedArrays.Ty = {
+			raw: new Uint8Array([1, 2, 3, 4]),
+			signed: new Int8Array([-1, 0, 127, -128]),
+			be16: new Uint16Array([258, 772, 43981]),
+			le16: new Uint16Array([258, 772, 1286, 43981]),
+			empty: new Uint32Array([]),
+			nested: [new Uint16Array([1, 2, 3]), new Uint16Array([4, 5, 4660])],
+		};
+		const output = new Output();
+		pds$FixedArrays.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12]), "sample: bytes::serialized");
+		assertEquals(pds$FixedArrays.size_of(value), 34, "sample: bytes::serialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12]));
+		assertEquals(pds$FixedArrays.deserialize(input), {
+			raw: new Uint8Array([1, 2, 3, 4]),
+			signed: new Int8Array([-1, 0, 127, -128]),
+			be16: new Uint16Array([258, 772, 43981]),
+			le16: new Uint16Array([258, 772, 1286, 43981]),
+			empty: new Uint32Array([]),
+			nested: [new Uint16Array([1, 2, 3]), new Uint16Array([4, 5, 4660])],
+		}, "sample: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "sample: bytes::deserialized");
+	}
+	assertEquals({
+		raw: new Uint8Array([1, 2, 3, 4]),
+		signed: new Int8Array([-1, 0, 127, -128]),
+		be16: new Uint16Array([258, 772, 43981]),
+		le16: new Uint16Array([258, 772, 1286, 43981]),
+		empty: new Uint32Array([]),
+		nested: [new Uint16Array([1, 2, 3]), new Uint16Array([4, 5, 4660])],
+	}, {
+		raw: new Uint8Array([1, 2, 3, 4]),
+		signed: new Int8Array([-1, 0, 127, -128]),
+		be16: new Uint16Array([258, 772, 43981]),
+		le16: new Uint16Array([258, 772, 1286, 43981]),
+		empty: new Uint32Array([]),
+		nested: [new Uint16Array([1, 2, 3]), new Uint16Array([4, 5, 4660])],
+	}, "sample");
+	{
+		const value: pds$FixedArrays.Ty = {
+			raw: new Uint8Array([1, 2, 3, 4]),
+			signed: new Int8Array([-1, 0, 127, -128]),
+			be16: new Uint16Array([258, 772, 43981]),
+			le16: new Uint16Array([258, 772, 1286, 43981]),
+			empty: new Uint32Array([]),
+			nested: [new Uint16Array([1, 2, 3]), new Uint16Array([4, 5, 4660])],
+		};
+		const output = new Output();
+		pds$FixedArrays.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12]), "wire: bytes::serialized");
+		assertEquals(pds$FixedArrays.size_of(value), 34, "wire: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([1, 2, 3, 4, 255, 0, 127, 128, 1, 2, 3, 4, 171, 205, 2, 1, 4, 3, 6, 5, 205, 171, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 52, 18]), new Uint8Array([1, 2, 3, 4, 255, 0, 127, 128, 1, 2, 3, 4, 171, 205, 2, 1, 4, 3, 6, 5, 205, 171, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 52, 18]), "wire");
+	{
+		const input = new Input(new Uint8Array([0x01, 0x02, 0x03]));
+		assertThrows(() => {
+			pds$FixedArrays.deserialize(input);
+			if (input.remaining() !== 0) throw new Error("input is left over");
+		}, "short: bytes::deserialized");
+	}
 });

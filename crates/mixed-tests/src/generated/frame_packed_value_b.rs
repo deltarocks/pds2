@@ -4,16 +4,16 @@ use crate::pds::Result;
 use crate::pds::bits::cross::{octets_deserialize, octets_serialize};
 use crate::pds::bits::{Input, Output};
 
-pub type Ty = super::U16;
+pub type Ty = super::U16be;
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	octets_serialize(_0, output, |v, o| super::u16::serialize(v, o))
+	octets_serialize(_0, output, |v, o| super::u16be::serialize(v, o))
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	octets_deserialize(input, |i| super::u16::deserialize(i))
+	octets_deserialize(input, |i| super::u16be::deserialize(i))
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u16::size_of(_0) * 8
+	super::u16be::size_of(_0) * 8
 }

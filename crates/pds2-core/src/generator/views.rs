@@ -222,7 +222,7 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 		.filter(|id| match &types[*id].kind {
 			TypeKind::Alias(_) => false,
 			TypeKind::Native(n) => match codegen(*id) {
-				Some(c) => c.view_heap() || boxed_owners.contains(id),
+				Some(c) => c.view_heap(n) || boxed_owners.contains(id),
 				None => n.specializer.is_some() || !copied(types, *id),
 			},
 		})
@@ -246,7 +246,7 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 				Kind::Same if !heap.contains(id) => Into::Copy,
 				Kind::Same => match (&types[*id].kind, codegen(*id)) {
 					(TypeKind::Alias(t), _) => Into::Alias(t.target),
-					(_, Some(c)) if c.view_take() => Into::Take,
+					(TypeKind::Native(n), Some(c)) if c.view_take(n) => Into::Take,
 					(_, Some(c)) if c.view_policy() == ViewPolicy::Composite => Into::Module,
 					_ => Into::Copy,
 				},

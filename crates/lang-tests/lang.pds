@@ -1,4 +1,4 @@
-import("specializer:bytes", u8, i8, u16, bool, void, serialized, deserialized);
+import("specializer:bytes", u8, i8, u16be, u16le, i16le, i32be, u32le, i32le, u64be, u64le, i64le, f32be, f32le, f64be, f64le, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes, double, message, enum);
 import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union);
 import("specializer:minecraft_data", minecraft_data_registryEntryHolder, minecraft_data_registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
@@ -35,6 +35,10 @@ def(buffer) {
 def_native(array) {
 	type(Value);
 
+	variant(inline) {
+		type(Count);
+	};
+
 	variant(sized) {
 		argument(count);
 
@@ -55,33 +59,33 @@ def(Widened) {
 } => container {
 	field(n) => u8;
 
-	field(items) => array(count: u16(../n) * 2) => u16;
+	field(items) => array(count: u16be(../n) * 2) => u16be;
 };
 
-fn(scaled, n: u16, by) => n * by;
+fn(scaled, n: u16be, by) => n * by;
 
 def(Scaled) {
 	export;
 } => container {
 	field(n) => u8;
 
-	field(items) => array(count: scaled(u16(../n), 2)) => u16;
+	field(items) => array(count: scaled(u16be(../n), 2)) => u16be;
 };
 
 def(Words) {
 	export;
-} => terminated(end: u16(0xff00 + 0xff)) => u16;
+} => terminated(end: u16be(0xff00 + 0xff)) => u16be;
 
 def(BoundWords) {
 	export;
-} => terminated(End: u16, end: 0xffff) => u16;
+} => terminated(End: u16be, end: 0xffff) => u16be;
 
 def(Choice) {
 	argument(k) => u8;
 } => union(tag: ./$k) {
 	variant(one, match: 1) => u8;
 
-	variant(two, match: 2) => u16;
+	variant(two, match: 2) => u16be;
 };
 
 def(Choices) {
@@ -116,20 +120,20 @@ def(Nested) {
 	field(field) => union(tag: ../$k) {
 		variant(one, match: 1) => u8;
 
-		variant(two, match: 2) => u16;
+		variant(two, match: 2) => u16be;
 	};
 
 	field(elements) => array(count: 2) => union(tag: ../../$k) {
 		variant(one, match: 1) => u8;
 
-		variant(two, match: 2) => u16;
+		variant(two, match: 2) => u16be;
 	};
 
 	field(arm) => union(Tag: u8) {
 		variant(tagged, match: 0) => union(tag: ../../$k) {
 			variant(one, match: 1) => u8;
 
-			variant(two, match: 2) => u16;
+			variant(two, match: 2) => u16be;
 		};
 
 		default;
@@ -225,7 +229,7 @@ def(Blob) {
 
 	field(fixed) => buffer(count: ../n);
 
-	field(name) => pstring(Count: u16);
+	field(name) => pstring(Count: u16be);
 
 	field(rest) => bytes;
 };
@@ -239,18 +243,18 @@ def(FixedArm) {
 def(Mapped) {
 	export;
 } => container {
-	field(entries) => map(Count: varint, Key: pstring(Count: u8)) => u16;
+	field(entries) => map(Count: varint, Key: pstring(Count: u8)) => u16be;
 };
 
 def(Holders) {
 	export;
 } => container {
 	field(by_id) => registryEntryHolder(baseName: "aId") {
-		field(data) => u16;
+		field(data) => u16be;
 	};
 
 	field(inline) => registryEntryHolder(baseName: "aId") {
-		field(data) => u16;
+		field(data) => u16be;
 	};
 
 	field(ids) => registryEntryHolderSet(baseName: "sId") {
@@ -271,7 +275,7 @@ def(TopBits) {
 } => topBitSetTerminatedArray => container {
 	field(slot) => u8;
 
-	field(v) => u16;
+	field(v) => u16be;
 };
 
 const(sample_blob) => Blob(raw: b"\x01\xff", n: 3, fixed: "abc", name: "pds", rest: b"!");
@@ -353,7 +357,7 @@ def(PatternFrame) {
 			field(payload) => union(tag: ../../$f/sub) {
 				variant(a, match: 0) => u8;
 
-				variant(b, match: 1) => u16;
+				variant(b, match: 1) => u16be;
 			};
 
 			field(extra) => union(tag: ../../$f/has_extra) {
@@ -367,7 +371,7 @@ def(PatternFrame) {
 			field(status) => union(tag: ../../$c) {
 				variant(ok, match: 0) => u8;
 
-				variant(err, match: 1) => u16;
+				variant(err, match: 1) => u16be;
 			};
 		};
 
@@ -577,4 +581,147 @@ test(partial_match) {
 	val(m3) => PartialMatch(rec: (a: 9, b: 4, c: 5));
 	equals(m3_encodes, bytes(serialized(m3)), b"\x09\x04\x05\x00");
 	equals(m3_decodes, PartialMatch(deserialized(b"\x09\x04\x05\x00")), m3);
+};
+
+def(LeScalars) {
+	export;
+} => container {
+	field(a) => u16le;
+
+	field(b) => i16le;
+
+	field(c) => u32le;
+
+	field(d) => i32le;
+
+	field(e) => u64le;
+
+	field(f) => i64le;
+
+	field(g) => f32le;
+
+	field(h) => f64le;
+};
+
+def(EndianArrays) {
+	export;
+} => container {
+	field(n) => u8;
+
+	field(bytes_i8) => array(count: ../n) => i8;
+
+	field(be16) => array(count: u16be(../n)) => u16be;
+
+	field(le16) => array(count: ../n) => u16le;
+
+	field(be32) => array(Count: u8) => i32be;
+
+	field(le32) => array(Count: u8) => i32le;
+
+	field(be64) => array(Count: u8) => u64be;
+
+	field(le64) => array(Count: u8) => u64le;
+
+	field(bef32) => array(Count: u8) => f32be;
+
+	field(lef32) => array(Count: u8) => f32le;
+
+	field(bef64) => array(Count: u8) => f64be;
+
+	field(lef64) => array(Count: u8) => f64le;
+};
+
+def(FixedArrays) {
+	export;
+} => container {
+	field(raw) => array(count: 4) => u8;
+
+	field(signed) => array(count: 4) => i8;
+
+	field(be16) => array(count: 3) => u16be;
+
+	field(le16) => array(count: 4) => u16le;
+
+	field(empty) => array(count: 0) => u32le;
+
+	field(nested) => array(count: 2) => array(count: 3) => u16le;
+};
+
+def(BigFixedArrays) {
+	export;
+} => container {
+	field(raw) => array(count: 130) => u8;
+
+	field(le16) => array(count: 129) => u16le;
+};
+
+test(le_scalars) {
+	val(sample) => LeScalars(
+		a: 0x1234,
+		b: -2,
+		c: 0x01020304,
+		d: -100000,
+		e: 0x0102030405060708,
+		f: -1000000000000,
+		g: 1.5,
+		h: -3.25,
+	);
+	roundtrips(sample, sample);
+	equals(
+		wire_order,
+		bytes(serialized(LeScalars(a: 0x0102, b: 0x0304, c: 0x05060708, d: 1, e: 1, f: -1, g: 0.0, h: 0.0))),
+		b"\x02\x01\x04\x03\x08\x07\x06\x05\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+	);
+};
+
+test(endian_arrays) {
+	val(sample) => EndianArrays(
+		n: 2,
+		bytes_i8: [-1, 127],
+		be16: [0x0102, 0xabcd],
+		le16: [0x0102, 0xabcd],
+		be32: [-1, 0x12345678],
+		le32: [-1, 0x12345678],
+		be64: [0x0102030405060708],
+		le64: [0x0102030405060708],
+		bef32: [1.5, -2.5],
+		lef32: [1.5, -2.5],
+		bef64: [1.5, -3.25],
+		lef64: [1.5, -3.25],
+	);
+	roundtrips(sample, sample);
+	val(empty) => EndianArrays(
+		n: 0,
+		bytes_i8: [],
+		be16: [],
+		le16: [],
+		be32: [],
+		le32: [],
+		be64: [],
+		le64: [],
+		bef32: [],
+		lef32: [],
+		bef64: [],
+		lef64: [],
+	);
+	roundtrips(empty, empty);
+	rejects(short_be16, EndianArrays(deserialized(b"\x02\xff\x7f\x01\x02\xab")));
+};
+
+test(fixed_arrays) {
+	val(sample) => FixedArrays(
+		raw: [1, 2, 3, 4],
+		signed: [-1, 0, 127, -128],
+		be16: [0x0102, 0x0304, 0xabcd],
+		le16: [0x0102, 0x0304, 0x0506, 0xabcd],
+		empty: [],
+		nested: [[1, 2, 3], [4, 5, 0x1234]],
+	);
+	roundtrips(sample, sample);
+	equals(
+		wire,
+		bytes(serialized(sample)),
+		b"\x01\x02\x03\x04\xff\x00\x7f\x80\x01\x02\x03\x04\xab\xcd\x02\x01\x04\x03\x06\x05\xcd\xab\x01\x00\x02\x00\x03\x00\x04\x00\x05\x00\x34\x12",
+	);
+	rejects(short, FixedArrays(deserialized(b"\x01\x02\x03")));
 };

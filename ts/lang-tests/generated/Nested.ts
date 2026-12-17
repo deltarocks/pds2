@@ -2,12 +2,12 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import type * as pds$Choice from "./Choice.ts";
-import * as pds$Choice_array_sized from "./Choice_array_sized.ts";
+import * as pds$Choice_array_sized_2 from "./Choice_array_sized_2.ts";
 import * as pds$Forward from "./Forward.ts";
 import * as pds$Nested_arm from "./Nested_arm.ts";
 import * as pds$Nested_deep from "./Nested_deep.ts";
 import type * as pds$Nested_elements_Value from "./Nested_elements_Value.ts";
-import * as pds$Nested_elements_Value_array_sized from "./Nested_elements_Value_array_sized.ts";
+import * as pds$Nested_elements_Value_array_sized_2 from "./Nested_elements_Value_array_sized_2.ts";
 import * as pds$Nested_field from "./Nested_field.ts";
 import type * as pds$u8 from "./u8.ts";
 import * as pds$u8_Wrapped from "./u8_Wrapped.ts";
@@ -25,23 +25,21 @@ export type Ty = {
 
 export function serialize(_0: Ty, output: Output): void {
 	pds$Nested_field.serialize(_0.field, output);
-	pds$Nested_elements_Value_array_sized.check_count(_0.elements, 2);
-	pds$Nested_elements_Value_array_sized.serialize(_0.elements, output);
+	pds$Nested_elements_Value_array_sized_2.serialize(_0.elements, output);
 	pds$Nested_arm.serialize(_0.arm, output);
 	pds$Nested_deep.serialize(_0.deep, output);
 	pds$Forward.serialize(_0.forwarded, output);
-	pds$Choice_array_sized.check_count(_0.choices, 2);
-	pds$Choice_array_sized.serialize(_0.choices, output);
+	pds$Choice_array_sized_2.serialize(_0.choices, output);
 	pds$u8_Wrapped.serialize(_0.wrapped, output);
 }
 
 export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
 	const f_field = pds$Nested_field.deserialize(input, a_k);
-	const f_elements = pds$Nested_elements_Value_array_sized.deserialize(input, 2, a_k);
+	const f_elements = pds$Nested_elements_Value_array_sized_2.deserialize(input, a_k);
 	const f_arm = pds$Nested_arm.deserialize(input, a_k);
 	const f_deep = pds$Nested_deep.deserialize(input, a_k);
 	const f_forwarded = pds$Forward.deserialize(input, a_k);
-	const f_choices = pds$Choice_array_sized.deserialize(input, 2, a_k);
+	const f_choices = pds$Choice_array_sized_2.deserialize(input, a_k);
 	const f_wrapped = pds$u8_Wrapped.deserialize(input, a_k);
 	return {
 		field: f_field,
@@ -56,9 +54,9 @@ export function deserialize(input: Input, a_k: pds$u8.Ty): Ty {
 
 export function size_of(_0: Ty): number {
 	return pds$Nested_field.size_of(_0.field) +
-		pds$Nested_elements_Value_array_sized.size_of(_0.elements) +
+		pds$Nested_elements_Value_array_sized_2.size_of(_0.elements) +
 		pds$Nested_arm.size_of(_0.arm) + pds$Nested_deep.size_of(_0.deep) +
 		pds$Forward.size_of(_0.forwarded) +
-		pds$Choice_array_sized.size_of(_0.choices) +
+		pds$Choice_array_sized_2.size_of(_0.choices) +
 		pds$u8_Wrapped.size_of(_0.wrapped);
 }

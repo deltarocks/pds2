@@ -16,7 +16,7 @@ pub mod pds {
 	pub use pds_bytes_runtime::*;
 }
 pub mod pds_native {
-	pub use pds_bytes_runtime::natives::{pds_bool, pds_u8, pds_u16, pds_void};
+	pub use pds_bytes_runtime::natives::{pds_bool, pds_u8, pds_u16be, pds_void};
 	pub use pds_bytes_runtime::protobuf::natives::pds_bytes;
 }
 

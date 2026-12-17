@@ -2,20 +2,20 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::{Input, Output, Result};
 
-pub type Ty = Vec<super::Bool>;
+pub type Ty = [super::Bool; 3];
 
 pub fn value() -> Ty {
-	vec![true, false, true]
+	[true, false, true]
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-	super::bool_array_sized::serialize(_0, output)
+	super::bool_array_sized_3::serialize(_0, output)
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	super::bool_array_sized::deserialize(input, super::bool_array_sized::Args { count: &3 })
+	super::bool_array_sized_3::deserialize(input)
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::bool_array_sized::size_of(_0)
+	super::bool_array_sized_3::size_of(_0)
 }

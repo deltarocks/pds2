@@ -40,7 +40,7 @@ pub fn bits_deserialize<'i, T>(
 	input.rewind(start);
 	match read {
 		Ok(v) => {
-			input.bytes(bits.offset().div_ceil(8))?;
+			input.u8_slice(bits.offset().div_ceil(8))?;
 			Ok(v)
 		}
 		Err(Error::NotEnoughData) => Err(input.short(bits.needed().div_ceil(8))),
@@ -53,7 +53,7 @@ pub fn bits_deserialize_to<'i, T>(
 	octets: usize,
 	de: impl FnOnce(&mut Input<'i>) -> Result<T>,
 ) -> Result<T> {
-	let mut bits = Input::new(input.bytes(octets)?);
+	let mut bits = Input::new(input.u8_slice(octets)?);
 	de(&mut bits).map_err(|e| match e {
 		Error::NotEnoughData => Error::InvalidValue,
 		e => e,

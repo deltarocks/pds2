@@ -37,7 +37,14 @@ pub fn variant_of(c: &Construction) -> Result<(&Ident, &[Expr])> {
 }
 
 pub fn count_arg(v: &Val, len: usize) -> Result<()> {
-	if let Some(count) = v.args.get(&Ident::new("count")) {
+	let count = v.args.get(&Ident::new("count")).or_else(|| {
+		v.native
+			.ref_args
+			.iter()
+			.find(|(n, _)| n.as_str() == "count")
+			.map(|(_, e)| e)
+	});
+	if let Some(count) = count {
 		let n =
 			int_of(count).ok_or_else(|| anyhow!("count {} is not a number", describe(count)))?;
 		ensure!(

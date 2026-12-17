@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use pds2_core::mir::{self, TypeKind, TypeMap};
 
-const PRELUDE: &str = r#"import("specializer:bytes", u8, u16);
+const PRELUDE: &str = r#"import("specializer:bytes", u8, u16be);
 import("specializer:protodef", container, buffer, array, union);
 "#;
 
@@ -34,7 +34,7 @@ fn fields(types: &TypeMap, name: &str) -> Vec<String> {
 fn bodies_go_through_aliases() {
 	let types = compile(
 		"def(cont) => container;
-		def(Msg) => cont { field(a) => u8; field(b) => u16; };",
+		def(Msg) => cont { field(a) => u8; field(b) => u16be; };",
 	)
 	.unwrap();
 	assert_eq!(fields(&types, "Msg"), ["a", "b"]);
@@ -56,7 +56,7 @@ fn arguments_and_types_pick_overloads_through_aliases() {
 	.unwrap();
 	compile(
 		"def(list) { type(Value); } => array => Value;
-		def(Msg) => container { field(n) => u8; field(items) => list(count: ../n) => u16; };",
+		def(Msg) => container { field(n) => u8; field(items) => list(count: ../n) => u16be; };",
 	)
 	.unwrap();
 	let e = err("def(three) => array(count: 3) => u8;
@@ -71,7 +71,7 @@ fn aliases_with_arguments_of_their_own_forward_the_rest() {
 	compile(
 		"def(Choice) { argument(k) => u8; } => union(tag: ./$k) {
 			variant(one, match: 1) => u8;
-			variant(two, match: 2) => u16;
+			variant(two, match: 2) => u16be;
 		};
 		def(Msg) => container { field(k) => u8; field(picked) => Choice(k: ../k); };",
 	)
@@ -89,19 +89,19 @@ fn library_helpers_are_bound_by_aliases() {
 	generate(
 		r#"import("specializer:protodef", option, protodef_option);
 		import("specializer:bytes", bool);
-		def(Msg) => container { field(a) => option => u8; field(b) => protodef_option(Present: bool) => u16; };"#,
+		def(Msg) => container { field(a) => option => u8; field(b) => protodef_option(Present: bool) => u16be; };"#,
 	)
 	.unwrap();
 	let e = format!(
 		"{:#}",
 		generate(
 			r#"import("specializer:protodef", protodef_option);
-			def(Msg) => container { field(a) => protodef_option(Present: u16) => u8; };"#,
+			def(Msg) => container { field(a) => protodef_option(Present: u16be) => u8; };"#,
 		)
 		.unwrap_err()
 	);
 	assert!(
-		e.contains("`Present` is u16, it has to be a `@scalar bool`"),
+		e.contains("`Present` is u16be, it has to be a `@scalar bool`"),
 		"{e}"
 	);
 	let e = err(r#"import("specializer:protodef", protodef_option);

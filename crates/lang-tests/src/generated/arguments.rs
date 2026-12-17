@@ -15,7 +15,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
-	input.expect(7)?;
+	input.expect(11)?;
 	let f_k = super::u8::deserialize(input)?;
 	let f_nested = super::nested::deserialize(input, super::nested::Args { k: &f_k })?;
 	Ok(Ty {

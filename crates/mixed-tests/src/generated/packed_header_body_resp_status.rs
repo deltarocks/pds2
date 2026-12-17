@@ -9,13 +9,13 @@ pub struct Args<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PackedHeaderBodyRespStatus {
 	Ok(super::U8),
-	Err(super::U16),
+	Err(super::U16be),
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::Ok(__v) => super::u8::serialize(__v, output),
-		Ty::Err(__v) => super::u16::serialize(__v, output),
+		Ty::Err(__v) => super::u16be::serialize(__v, output),
 	}
 }
 
@@ -26,7 +26,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 		return Ok(Ty::Ok(super::u8::deserialize(input)?));
 	}
 	if *__tag == 1_u8 {
-		return Ok(Ty::Err(super::u16::deserialize(input)?));
+		return Ok(Ty::Err(super::u16be::deserialize(input)?));
 	}
 	Err(Error::InvalidValue)
 }
@@ -34,7 +34,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 pub fn size_of(_0: &Ty) -> usize {
 	match _0 {
 		Ty::Ok(__v) => super::u8::size_of(__v),
-		Ty::Err(__v) => super::u16::size_of(__v),
+		Ty::Err(__v) => super::u16be::size_of(__v),
 	}
 }
 

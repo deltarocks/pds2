@@ -1,11 +1,11 @@
-import("specializer:bytes", u8, u16, bool, void, serialized, deserialized);
+import("specializer:bytes", u8, u16be, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes);
 import("specializer:protodef", container, union);
 import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
 def(RestOctets) => padded_to(octets: 4) => bits_container {
 	field(present) => optional(present: 'b1, absent: 'b0) => uint8(size: 3);
-	field(word) => octets => u16;
+	field(word) => octets => u16be;
 	field(tail) => flag(size: 1);
 };
 
@@ -14,9 +14,9 @@ def(Frame) => container {
 	field(rest) => bits_to(octets: 4) => RestOctets;
 	field(packed) => bits => bits_container {
 		field(a) => uint8(size: 3);
-		field(b) => octets => u16;
+		field(b) => octets => u16be;
 	};
-	field(trailer) => u16;
+	field(trailer) => u16be;
 };
 
 fn(frame, kind) => Frame((
@@ -75,17 +75,17 @@ def(PackedHeader) => container {
 		variant(req, match: (req: $f)) => container {
 			field(target) => union(tag: ../../$f/target) {
 				variant(service, match: 0) => u8;
-				variant(cap, match: 1) => u16;
+				variant(cap, match: 1) => u16be;
 			};
 			field(rid) => union(tag: ../../$f/has_rid) {
 				variant(none, match: false) => void;
-				variant(some, match: true) => u16;
+				variant(some, match: true) => u16be;
 			};
 		};
 		variant(resp, match: (resp: $f)) => container {
 			field(status) => union(tag: ../../$f/status) {
 				variant(ok, match: 0) => u8;
-				variant(err, match: 1) => u16;
+				variant(err, match: 1) => u16be;
 			};
 		};
 	};

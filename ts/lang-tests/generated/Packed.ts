@@ -2,13 +2,13 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import type * as pds$i8 from "./i8.ts";
-import type * as pds$u16 from "./u16.ts";
+import type * as pds$u16be from "./u16be.ts";
 import * as pds$u8 from "./u8.ts";
 import type { Input, Output } from "../pds.ts";
 
 export type Ty = {
 	x: pds$i8.Ty;
-	y: pds$u16.Ty;
+	y: pds$u16be.Ty;
 };
 
 export function serialize(_0: Ty, output: Output): void {

@@ -9,13 +9,13 @@ pub struct Args<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PackedHeaderBodyReqRid {
 	None,
-	Some(super::U16),
+	Some(super::U16be),
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	match _0 {
 		Ty::None => Ok(()),
-		Ty::Some(__v) => super::u16::serialize(__v, output),
+		Ty::Some(__v) => super::u16be::serialize(__v, output),
 	}
 }
 
@@ -25,7 +25,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 		return Ok(Ty::None);
 	}
 	if *__tag == true {
-		return Ok(Ty::Some(super::u16::deserialize(input)?));
+		return Ok(Ty::Some(super::u16be::deserialize(input)?));
 	}
 	Err(Error::InvalidValue)
 }
@@ -33,7 +33,7 @@ pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 pub fn size_of(_0: &Ty) -> usize {
 	match _0 {
 		Ty::None => 0,
-		Ty::Some(__v) => super::u16::size_of(__v),
+		Ty::Some(__v) => super::u16be::size_of(__v),
 	}
 }
 

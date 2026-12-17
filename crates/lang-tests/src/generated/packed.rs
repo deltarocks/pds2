@@ -5,7 +5,7 @@ use crate::pds::{Input, Output, Result};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Packed {
 	pub x: super::I8,
-	pub y: super::U16,
+	pub y: super::U16be,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {

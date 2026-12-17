@@ -1,4 +1,4 @@
-@!doc "Scalars of byte encodings: big endian integers, floats and bool, LEB128 varints"
+@!doc "Scalars of byte encodings: big and little endian integers, floats and bool, LEB128 varints"
 
 def_native(void) {
 	is_void;
@@ -10,15 +10,15 @@ def_native(u8);
 
 @encoding be
 @scalar u16
-def_native(u16);
+def_native(u16be);
 
 @encoding be
 @scalar u32
-def_native(u32);
+def_native(u32be);
 
 @encoding be
 @scalar u64
-def_native(u64);
+def_native(u64be);
 
 @encoding be
 @scalar i8
@@ -26,23 +26,55 @@ def_native(i8);
 
 @encoding be
 @scalar i16
-def_native(i16);
+def_native(i16be);
 
 @encoding be
 @scalar i32
-def_native(i32);
+def_native(i32be);
 
 @encoding be
 @scalar i64
-def_native(i64);
+def_native(i64be);
 
 @encoding be
 @scalar f32
-def_native(f32);
+def_native(f32be);
 
 @encoding be
 @scalar f64
-def_native(f64);
+def_native(f64be);
+
+@encoding le
+@scalar u16
+def_native(u16le);
+
+@encoding le
+@scalar u32
+def_native(u32le);
+
+@encoding le
+@scalar u64
+def_native(u64le);
+
+@encoding le
+@scalar i16
+def_native(i16le);
+
+@encoding le
+@scalar i32
+def_native(i32le);
+
+@encoding le
+@scalar i64
+def_native(i64le);
+
+@encoding le
+@scalar f32
+def_native(f32le);
+
+@encoding le
+@scalar f64
+def_native(f64le);
 
 @encoding be
 @scalar bool

@@ -6,7 +6,7 @@ use crate::pds::bits::{Input, Output};
 #[derive(Debug, Clone, PartialEq)]
 pub struct FramePackedValue {
 	pub a: super::FramePackedValueA,
-	pub b: super::U16,
+	pub b: super::U16be,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {

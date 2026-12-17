@@ -5,19 +5,19 @@ use crate::pds::{Input, Output, Result};
 #[derive(Debug, Clone, PartialEq)]
 pub struct TopBitsValue {
 	pub slot: super::U8,
-	pub v: super::U16,
+	pub v: super::U16be,
 }
 
 pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 	super::u8::serialize(&_0.slot, output)?;
-	super::u16::serialize(&_0.v, output)?;
+	super::u16be::serialize(&_0.v, output)?;
 	Ok(())
 }
 
 pub fn deserialize(input: &mut Input) -> Result<Ty> {
 	input.expect(3)?;
 	let f_slot = super::u8::deserialize(input)?;
-	let f_v = super::u16::deserialize(input)?;
+	let f_v = super::u16be::deserialize(input)?;
 	Ok(Ty {
 		slot: f_slot,
 		v: f_v,
@@ -25,7 +25,7 @@ pub fn deserialize(input: &mut Input) -> Result<Ty> {
 }
 
 pub fn size_of(_0: &Ty) -> usize {
-	super::u8::size_of(&_0.slot) + super::u16::size_of(&_0.v)
+	super::u8::size_of(&_0.slot) + super::u16be::size_of(&_0.v)
 }
 
 pub type Ty = TopBitsValue;

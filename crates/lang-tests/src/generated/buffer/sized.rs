@@ -22,7 +22,7 @@ pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
 
 pub fn deserialize(input: &mut Input, args: Args<'_>) -> Result<Ty> {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::InvalidValue)?;
-	Ok(input.bytes(count)?.to_vec())
+	Ok(input.u8_slice(count)?.to_vec())
 }
 
 pub fn size_of(_0: &Ty) -> usize {

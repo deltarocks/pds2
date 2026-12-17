@@ -242,7 +242,7 @@ fn arguments() {
 			k: 1_u8,
 			nested: super::Nested {
 				field: super::NestedField::One(5_u8),
-				elements: vec![
+				elements: [
 					super::NestedElementsValue::One(6_u8),
 					super::NestedElementsValue::One(7_u8),
 				],
@@ -255,7 +255,7 @@ fn arguments() {
 				forwarded: super::Forward {
 					choice: super::Choice::One(10_u8),
 				},
-				choices: vec![super::Choice::One(11_u8), super::Choice::One(12_u8)],
+				choices: [super::Choice::One(11_u8), super::Choice::One(12_u8)],
 				wrapped: super::U8Wrapped {
 					choice: super::Choice::One(13_u8),
 					value: 14_u8,
@@ -267,7 +267,7 @@ fn arguments() {
 		k: 1_u8,
 		nested: super::Nested {
 			field: super::NestedField::One(5_u8),
-			elements: vec![
+			elements: [
 				super::NestedElementsValue::One(6_u8),
 				super::NestedElementsValue::One(7_u8),
 			],
@@ -280,7 +280,7 @@ fn arguments() {
 			forwarded: super::Forward {
 				choice: super::Choice::One(10_u8),
 			},
-			choices: vec![super::Choice::One(11_u8), super::Choice::One(12_u8)],
+			choices: [super::Choice::One(11_u8), super::Choice::One(12_u8)],
 			wrapped: super::U8Wrapped {
 				choice: super::Choice::One(13_u8),
 				value: 14_u8,
@@ -290,7 +290,7 @@ fn arguments() {
 		k: 1_u8,
 		nested: super::Nested {
 			field: super::NestedField::One(5_u8),
-			elements: vec![
+			elements: [
 				super::NestedElementsValue::One(6_u8),
 				super::NestedElementsValue::One(7_u8),
 			],
@@ -303,7 +303,7 @@ fn arguments() {
 			forwarded: super::Forward {
 				choice: super::Choice::One(10_u8),
 			},
-			choices: vec![super::Choice::One(11_u8), super::Choice::One(12_u8)],
+			choices: [super::Choice::One(11_u8), super::Choice::One(12_u8)],
 			wrapped: super::U8Wrapped {
 				choice: super::Choice::One(13_u8),
 				value: 14_u8,
@@ -315,7 +315,7 @@ fn arguments() {
 			k: 1_u8,
 			nested: super::Nested {
 				field: super::NestedField::One(5_u8),
-				elements: vec![
+				elements: [
 					super::NestedElementsValue::One(6_u8),
 					super::NestedElementsValue::One(7_u8),
 				],
@@ -328,7 +328,7 @@ fn arguments() {
 				forwarded: super::Forward {
 					choice: super::Choice::One(10_u8),
 				},
-				choices: vec![super::Choice::One(11_u8), super::Choice::One(12_u8)],
+				choices: [super::Choice::One(11_u8), super::Choice::One(12_u8)],
 				wrapped: super::U8Wrapped {
 					choice: super::Choice::One(13_u8),
 					value: 14_u8,
@@ -355,7 +355,7 @@ fn arguments() {
 			k: 2_u8,
 			nested: super::Nested {
 				field: super::NestedField::Two(5_u16),
-				elements: vec![
+				elements: [
 					super::NestedElementsValue::Two(6_u16),
 					super::NestedElementsValue::Two(7_u16),
 				],
@@ -368,7 +368,7 @@ fn arguments() {
 				forwarded: super::Forward {
 					choice: super::Choice::Two(10_u16),
 				},
-				choices: vec![super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
+				choices: [super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
 				wrapped: super::U8Wrapped {
 					choice: super::Choice::Two(13_u16),
 					value: 14_u8,
@@ -380,7 +380,7 @@ fn arguments() {
 		k: 2_u8,
 		nested: super::Nested {
 			field: super::NestedField::Two(5_u16),
-			elements: vec![
+			elements: [
 				super::NestedElementsValue::Two(6_u16),
 				super::NestedElementsValue::Two(7_u16),
 			],
@@ -393,7 +393,7 @@ fn arguments() {
 			forwarded: super::Forward {
 				choice: super::Choice::Two(10_u16),
 			},
-			choices: vec![super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
+			choices: [super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
 			wrapped: super::U8Wrapped {
 				choice: super::Choice::Two(13_u16),
 				value: 14_u8,
@@ -403,7 +403,7 @@ fn arguments() {
 		k: 2_u8,
 		nested: super::Nested {
 			field: super::NestedField::Two(5_u16),
-			elements: vec![
+			elements: [
 				super::NestedElementsValue::Two(6_u16),
 				super::NestedElementsValue::Two(7_u16),
 			],
@@ -416,7 +416,7 @@ fn arguments() {
 			forwarded: super::Forward {
 				choice: super::Choice::Two(10_u16),
 			},
-			choices: vec![super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
+			choices: [super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
 			wrapped: super::U8Wrapped {
 				choice: super::Choice::Two(13_u16),
 				value: 14_u8,
@@ -428,7 +428,7 @@ fn arguments() {
 			k: 2_u8,
 			nested: super::Nested {
 				field: super::NestedField::Two(5_u16),
-				elements: vec![
+				elements: [
 					super::NestedElementsValue::Two(6_u16),
 					super::NestedElementsValue::Two(7_u16),
 				],
@@ -441,7 +441,7 @@ fn arguments() {
 				forwarded: super::Forward {
 					choice: super::Choice::Two(10_u16),
 				},
-				choices: vec![super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
+				choices: [super::Choice::Two(11_u16), super::Choice::Two(12_u16)],
 				wrapped: super::U8Wrapped {
 					choice: super::Choice::Two(13_u16),
 					value: 14_u8,
@@ -470,7 +470,7 @@ fn arguments() {
 			k: 1_u8,
 			nested: super::Nested {
 				field: super::NestedField::One(5_u8),
-				elements: vec![
+				elements: [
 					super::NestedElementsValue::One(6_u8),
 					super::NestedElementsValue::One(7_u8),
 				],
@@ -483,7 +483,7 @@ fn arguments() {
 				forwarded: super::Forward {
 					choice: super::Choice::One(10_u8),
 				},
-				choices: vec![super::Choice::One(11_u8), super::Choice::One(12_u8)],
+				choices: [super::Choice::One(11_u8), super::Choice::One(12_u8)],
 				wrapped: super::U8Wrapped {
 					choice: super::Choice::One(13_u8),
 					value: 14_u8,
@@ -496,7 +496,7 @@ fn arguments() {
 			k: 1_u8,
 			nested: super::Nested {
 				field: super::NestedField::One(5_u8),
-				elements: vec![
+				elements: [
 					super::NestedElementsValue::One(6_u8),
 					super::NestedElementsValue::One(7_u8),
 				],
@@ -509,7 +509,7 @@ fn arguments() {
 				forwarded: super::Forward {
 					choice: super::Choice::One(10_u8),
 				},
-				choices: vec![super::Choice::One(11_u8), super::Choice::One(12_u8)],
+				choices: [super::Choice::One(11_u8), super::Choice::One(12_u8)],
 				wrapped: super::U8Wrapped {
 					choice: super::Choice::One(13_u8),
 					value: 14_u8,
@@ -1536,4 +1536,310 @@ fn partial_match() {
 			c: 5_u8,
 		},
 	}, "m3_decodes");
+}
+
+#[test]
+fn le_scalars() {
+	{
+		let value = super::LeScalars {
+			a: 4660_u16,
+			b: -2_i16,
+			c: 16909060_u32,
+			d: -100000_i32,
+			e: 72623859790382856_u64,
+			f: -1000000000000_i64,
+			g: 1.5_f32,
+			h: -3.25_f64,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 40] = [0x34, 0x12, 0xfe, 0xff, 0x04, 0x03, 0x02, 0x01, 0x60, 0x79, 0xfe, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00, 0xf0, 0x5a, 0x2b, 0x17, 0xff, 0xff, 0xff, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
+		super::le_scalars::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
+		assert_eq!(super::le_scalars::size_of(&value), 40, "sample: bytes::serialized");
+	}
+	{
+		let bytes: [u8; 40] = [0x34, 0x12, 0xfe, 0xff, 0x04, 0x03, 0x02, 0x01, 0x60, 0x79, 0xfe, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00, 0xf0, 0x5a, 0x2b, 0x17, 0xff, 0xff, 0xff, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
+		let mut input = Input::new(&bytes);
+		let value = super::le_scalars::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "sample: bytes::deserialized");
+		assert_eq!(value, super::LeScalars {
+			a: 4660_u16,
+			b: -2_i16,
+			c: 16909060_u32,
+			d: -100000_i32,
+			e: 72623859790382856_u64,
+			f: -1000000000000_i64,
+			g: 1.5_f32,
+			h: -3.25_f64,
+		}, "sample: bytes::deserialized");
+	}
+	assert_eq!(super::LeScalars {
+		a: 4660_u16,
+		b: -2_i16,
+		c: 16909060_u32,
+		d: -100000_i32,
+		e: 72623859790382856_u64,
+		f: -1000000000000_i64,
+		g: 1.5_f32,
+		h: -3.25_f64,
+	}, super::LeScalars {
+		a: 4660_u16,
+		b: -2_i16,
+		c: 16909060_u32,
+		d: -100000_i32,
+		e: 72623859790382856_u64,
+		f: -1000000000000_i64,
+		g: 1.5_f32,
+		h: -3.25_f64,
+	}, "sample");
+	{
+		let value = super::LeScalars {
+			a: 258_u16,
+			b: 772_i16,
+			c: 84281096_u32,
+			d: 1_i32,
+			e: 1_u64,
+			f: -1_i64,
+			g: 0.0_f32,
+			h: 0.0_f64,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 40] = [0x02, 0x01, 0x04, 0x03, 0x08, 0x07, 0x06, 0x05, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		super::le_scalars::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "wire_order: bytes::serialized");
+		assert_eq!(super::le_scalars::size_of(&value), 40, "wire_order: bytes::serialized");
+	}
+	assert_eq!(vec![
+		2_u8, 1_u8, 4_u8, 3_u8, 8_u8, 7_u8, 6_u8, 5_u8, 1_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
+		0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 255_u8, 255_u8, 255_u8, 255_u8, 255_u8, 255_u8, 255_u8,
+		255_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+	], vec![
+		2_u8, 1_u8, 4_u8, 3_u8, 8_u8, 7_u8, 6_u8, 5_u8, 1_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
+		0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 255_u8, 255_u8, 255_u8, 255_u8, 255_u8, 255_u8, 255_u8,
+		255_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+	], "wire_order");
+}
+
+#[test]
+fn endian_arrays() {
+	{
+		let value = super::EndianArrays {
+			n: 2_u8,
+			bytes_i8: vec![-1_i8, 127_i8],
+			be16: vec![258_u16, 43981_u16],
+			le16: vec![258_u16, 43981_u16],
+			be32: vec![-1_i32, 305419896_i32],
+			le32: vec![-1_i32, 305419896_i32],
+			be64: vec![72623859790382856_u64],
+			le64: vec![72623859790382856_u64],
+			bef32: vec![1.5_f32, -2.5_f32],
+			lef32: vec![1.5_f32, -2.5_f32],
+			bef64: vec![1.5_f64, -3.25_f64],
+			lef64: vec![1.5_f64, -3.25_f64],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 99] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab, 0xcd, 0x02, 0x01, 0xcd, 0xab, 0x02, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x02, 0xff, 0xff, 0xff, 0xff, 0x78, 0x56, 0x34, 0x12, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x02, 0x3f, 0xc0, 0x00, 0x00, 0xc0, 0x20, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x02, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
+		super::endian_arrays::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
+		assert_eq!(super::endian_arrays::size_of(&value), 99, "sample: bytes::serialized");
+	}
+	{
+		let bytes: [u8; 99] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab, 0xcd, 0x02, 0x01, 0xcd, 0xab, 0x02, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78, 0x02, 0xff, 0xff, 0xff, 0xff, 0x78, 0x56, 0x34, 0x12, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x01, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x02, 0x3f, 0xc0, 0x00, 0x00, 0xc0, 0x20, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x02, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xc0];
+		let mut input = Input::new(&bytes);
+		let value = super::endian_arrays::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "sample: bytes::deserialized");
+		assert_eq!(value, super::EndianArrays {
+			n: 2_u8,
+			bytes_i8: vec![-1_i8, 127_i8],
+			be16: vec![258_u16, 43981_u16],
+			le16: vec![258_u16, 43981_u16],
+			be32: vec![-1_i32, 305419896_i32],
+			le32: vec![-1_i32, 305419896_i32],
+			be64: vec![72623859790382856_u64],
+			le64: vec![72623859790382856_u64],
+			bef32: vec![1.5_f32, -2.5_f32],
+			lef32: vec![1.5_f32, -2.5_f32],
+			bef64: vec![1.5_f64, -3.25_f64],
+			lef64: vec![1.5_f64, -3.25_f64],
+		}, "sample: bytes::deserialized");
+	}
+	assert_eq!(super::EndianArrays {
+		n: 2_u8,
+		bytes_i8: vec![-1_i8, 127_i8],
+		be16: vec![258_u16, 43981_u16],
+		le16: vec![258_u16, 43981_u16],
+		be32: vec![-1_i32, 305419896_i32],
+		le32: vec![-1_i32, 305419896_i32],
+		be64: vec![72623859790382856_u64],
+		le64: vec![72623859790382856_u64],
+		bef32: vec![1.5_f32, -2.5_f32],
+		lef32: vec![1.5_f32, -2.5_f32],
+		bef64: vec![1.5_f64, -3.25_f64],
+		lef64: vec![1.5_f64, -3.25_f64],
+	}, super::EndianArrays {
+		n: 2_u8,
+		bytes_i8: vec![-1_i8, 127_i8],
+		be16: vec![258_u16, 43981_u16],
+		le16: vec![258_u16, 43981_u16],
+		be32: vec![-1_i32, 305419896_i32],
+		le32: vec![-1_i32, 305419896_i32],
+		be64: vec![72623859790382856_u64],
+		le64: vec![72623859790382856_u64],
+		bef32: vec![1.5_f32, -2.5_f32],
+		lef32: vec![1.5_f32, -2.5_f32],
+		bef64: vec![1.5_f64, -3.25_f64],
+		lef64: vec![1.5_f64, -3.25_f64],
+	}, "sample");
+	{
+		let value = super::EndianArrays {
+			n: 0_u8,
+			bytes_i8: vec![],
+			be16: vec![],
+			le16: vec![],
+			be32: vec![],
+			le32: vec![],
+			be64: vec![],
+			le64: vec![],
+			bef32: vec![],
+			lef32: vec![],
+			bef64: vec![],
+			lef64: vec![],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		super::endian_arrays::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "empty: bytes::serialized");
+		assert_eq!(super::endian_arrays::size_of(&value), 9, "empty: bytes::serialized");
+	}
+	{
+		let bytes: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::endian_arrays::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "empty: bytes::deserialized");
+		assert_eq!(value, super::EndianArrays {
+			n: 0_u8,
+			bytes_i8: vec![],
+			be16: vec![],
+			le16: vec![],
+			be32: vec![],
+			le32: vec![],
+			be64: vec![],
+			le64: vec![],
+			bef32: vec![],
+			lef32: vec![],
+			bef64: vec![],
+			lef64: vec![],
+		}, "empty: bytes::deserialized");
+	}
+	assert_eq!(super::EndianArrays {
+		n: 0_u8,
+		bytes_i8: vec![],
+		be16: vec![],
+		le16: vec![],
+		be32: vec![],
+		le32: vec![],
+		be64: vec![],
+		le64: vec![],
+		bef32: vec![],
+		lef32: vec![],
+		bef64: vec![],
+		lef64: vec![],
+	}, super::EndianArrays {
+		n: 0_u8,
+		bytes_i8: vec![],
+		be16: vec![],
+		le16: vec![],
+		be32: vec![],
+		le32: vec![],
+		be64: vec![],
+		le64: vec![],
+		bef32: vec![],
+		lef32: vec![],
+		bef64: vec![],
+		lef64: vec![],
+	}, "empty");
+	{
+		let bytes: [u8; 6] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab];
+		let mut input = Input::new(&bytes);
+		let accepted = super::endian_arrays::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		assert!(!accepted, "short_be16: bytes::deserialized");
+	}
+}
+
+#[test]
+fn fixed_arrays() {
+	{
+		let value = super::FixedArrays {
+			raw: [1_u8, 2_u8, 3_u8, 4_u8],
+			signed: [-1_i8, 0_i8, 127_i8, -128_i8],
+			be16: [258_u16, 772_u16, 43981_u16],
+			le16: [258_u16, 772_u16, 1286_u16, 43981_u16],
+			empty: [],
+			nested: [[1_u16, 2_u16, 3_u16], [4_u16, 5_u16, 4660_u16]],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 34] = [0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12];
+		super::fixed_arrays::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
+		assert_eq!(super::fixed_arrays::size_of(&value), 34, "sample: bytes::serialized");
+	}
+	{
+		let bytes: [u8; 34] = [0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12];
+		let mut input = Input::new(&bytes);
+		let value = super::fixed_arrays::deserialize(&mut input).unwrap();
+		assert!(input.remaining() == 0, "sample: bytes::deserialized");
+		assert_eq!(value, super::FixedArrays {
+			raw: [1_u8, 2_u8, 3_u8, 4_u8],
+			signed: [-1_i8, 0_i8, 127_i8, -128_i8],
+			be16: [258_u16, 772_u16, 43981_u16],
+			le16: [258_u16, 772_u16, 1286_u16, 43981_u16],
+			empty: [],
+			nested: [[1_u16, 2_u16, 3_u16], [4_u16, 5_u16, 4660_u16]],
+		}, "sample: bytes::deserialized");
+	}
+	assert_eq!(super::FixedArrays {
+		raw: [1_u8, 2_u8, 3_u8, 4_u8],
+		signed: [-1_i8, 0_i8, 127_i8, -128_i8],
+		be16: [258_u16, 772_u16, 43981_u16],
+		le16: [258_u16, 772_u16, 1286_u16, 43981_u16],
+		empty: [],
+		nested: [[1_u16, 2_u16, 3_u16], [4_u16, 5_u16, 4660_u16]],
+	}, super::FixedArrays {
+		raw: [1_u8, 2_u8, 3_u8, 4_u8],
+		signed: [-1_i8, 0_i8, 127_i8, -128_i8],
+		be16: [258_u16, 772_u16, 43981_u16],
+		le16: [258_u16, 772_u16, 1286_u16, 43981_u16],
+		empty: [],
+		nested: [[1_u16, 2_u16, 3_u16], [4_u16, 5_u16, 4660_u16]],
+	}, "sample");
+	{
+		let value = super::FixedArrays {
+			raw: [1_u8, 2_u8, 3_u8, 4_u8],
+			signed: [-1_i8, 0_i8, 127_i8, -128_i8],
+			be16: [258_u16, 772_u16, 43981_u16],
+			le16: [258_u16, 772_u16, 1286_u16, 43981_u16],
+			empty: [],
+			nested: [[1_u16, 2_u16, 3_u16], [4_u16, 5_u16, 4660_u16]],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 34] = [0x01, 0x02, 0x03, 0x04, 0xff, 0x00, 0x7f, 0x80, 0x01, 0x02, 0x03, 0x04, 0xab, 0xcd, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0xcd, 0xab, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x34, 0x12];
+		super::fixed_arrays::serialize(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "wire: bytes::serialized");
+		assert_eq!(super::fixed_arrays::size_of(&value), 34, "wire: bytes::serialized");
+	}
+	assert_eq!(vec![
+		1_u8, 2_u8, 3_u8, 4_u8, 255_u8, 0_u8, 127_u8, 128_u8, 1_u8, 2_u8, 3_u8, 4_u8, 171_u8,
+		205_u8, 2_u8, 1_u8, 4_u8, 3_u8, 6_u8, 5_u8, 205_u8, 171_u8, 1_u8, 0_u8, 2_u8, 0_u8, 3_u8,
+		0_u8, 4_u8, 0_u8, 5_u8, 0_u8, 52_u8, 18_u8,
+	], vec![
+		1_u8, 2_u8, 3_u8, 4_u8, 255_u8, 0_u8, 127_u8, 128_u8, 1_u8, 2_u8, 3_u8, 4_u8, 171_u8,
+		205_u8, 2_u8, 1_u8, 4_u8, 3_u8, 6_u8, 5_u8, 205_u8, 171_u8, 1_u8, 0_u8, 2_u8, 0_u8, 3_u8,
+		0_u8, 4_u8, 0_u8, 5_u8, 0_u8, 52_u8, 18_u8,
+	], "wire");
+	{
+		let bytes: [u8; 3] = [0x01, 0x02, 0x03];
+		let mut input = Input::new(&bytes);
+		let accepted = super::fixed_arrays::deserialize(&mut input).is_ok() && input.remaining() == 0;
+		assert!(!accepted, "short: bytes::deserialized");
+	}
 }

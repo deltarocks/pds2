@@ -15,14 +15,14 @@ use pds2_core::specializer::reflect::{
 };
 use pds2_core::specializer::{
 	AstHir, BoxCost, Embed, LowerCx, Members, Names, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	Projection, SlotVisitor, VALUE, ViewPolicy, Wire, byte_scalar, construct_vec, into_view_vec,
-	list_value, param_ty, pds_io, specialization_use, vec_of_value, view_vec, visit_fields,
-	visit_specialization,
+	Projection, Scalar, SlotVisitor, VALUE, ViewPolicy, Wire, byte_scalar, construct_vec,
+	into_view_vec, list_items, list_value, param_ty, pds_io, specialization_use, vec_of_value,
+	view_vec, visit_fields, visit_specialization,
 };
 use pds2_specializer_bytes::reflect::{
 	decode_bytes, decode_count, decode_items, encode_bytes, encode_items,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_specializer_bytes::{Encoder, Encoding, Endian, Input, fixed_numeric};
 
 fn field_members(native: &mir::NativeType) -> Members {
 	Members {
@@ -507,11 +507,22 @@ impl Upgrade for Bitflags {
 	}
 }
 
+pub const MAX_STACK_ARRAY: usize = 128;
+
+pub fn const_count(native: &mir::NativeType) -> Option<usize> {
+	let (_, e) = native.ref_args.iter().find(|(n, _)| n.as_str() == "count")?;
+	usize::try_from(int_of(e)?).ok()
+}
+
 pub struct Array;
 
 impl NativeLayout for Array {
 	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_specialization(native, VALUE, Embed::Indirect, v);
+		let embed = match const_count(native) {
+			Some(n) if (1..=MAX_STACK_ARRAY).contains(&n) => Embed::Fixed,
+			_ => Embed::Indirect,
+		};
+		visit_specialization(native, VALUE, embed, v);
 	}
 }
 
@@ -523,7 +534,16 @@ impl ValueModel for Array {
 		native: &mir::NativeType,
 		value: &mir::Expr,
 	) -> Result<mir::Construction> {
-		list_value(cx, id, native, value)
+		let c = list_value(cx, id, native, value)?;
+		if let Some(n) = const_count(native) {
+			let len = list_of(&c)?.len();
+			ensure!(
+				len == n,
+				"{} needs {n} items, got {len}",
+				cx.name(id)
+			);
+		}
+		Ok(c)
 	}
 	fn virtual_field(&self, cx: &Elaborator, v: &Val, name: &Ident) -> Result<Expr> {
 		let (_, ty) = v
@@ -547,16 +567,32 @@ impl NativeCodegen<Rust> for Array {
 		native: &mir::NativeType,
 		names: &dyn Names<Rust>,
 	) -> Option<rust::Tokens> {
-		vec_of_value(native, names)
+		let value = specialization_use(native, VALUE)?.target;
+		let elem = names.ty(value);
+		Some(match const_count(native) {
+			Some(n) if n > MAX_STACK_ARRAY => quote!(Box<[$elem; $(n.to_string())]>),
+			Some(n) => quote!([$elem; $(n.to_string())]),
+			None => quote!(Vec<$elem>),
+		})
 	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
 		_id: TypeId,
-		_native: &mir::NativeType,
+		native: &mir::NativeType,
 		c: &mir::Construction,
 	) -> Result<rust::Tokens> {
-		construct_vec(cx, c)
+		match const_count(native) {
+			Some(n) => {
+				let arr = layout::array("[", list_items(cx, c)?);
+				if n > MAX_STACK_ARRAY {
+					Ok(quote!(Box::new($arr)))
+				} else {
+					Ok(arr)
+				}
+			}
+			None => construct_vec(cx, c),
+		}
 	}
 	fn view_policy(&self) -> ViewPolicy {
 		ViewPolicy::Composite
@@ -564,17 +600,31 @@ impl NativeCodegen<Rust> for Array {
 	fn view_borrows(&self, types: &mir::TypeMap, native: &mir::NativeType) -> bool {
 		specialization_use(native, VALUE).is_some_and(|v| byte_scalar(types, v.target).is_some())
 	}
-	fn view_take(&self) -> bool {
-		true
+	fn view_take(&self, native: &mir::NativeType) -> bool {
+		const_count(native).is_none()
 	}
-	fn view_heap(&self) -> bool {
-		true
+	fn view_heap(&self, native: &mir::NativeType) -> bool {
+		const_count(native).is_none()
 	}
 	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
 		let value = ctx.specialization("Value").context("array element type")?;
-		Ok(Some(match byte_scalar(ctx.types, value) {
-			Some(_) => ctx.into_view_fn(quote!(_0.as_slice())),
-			None => into_view_vec(ctx, value),
+		let n = const_count(ctx.native);
+		Ok(Some(match (byte_scalar(ctx.types, value), n) {
+			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => ctx.into_view_fn(quote!(_0.as_ref())),
+			(Some(_), Some(_)) => ctx.into_view_fn(quote!(&*_0)),
+			(Some(_), None) => ctx.into_view_fn(quote!(_0.as_slice())),
+			(None, Some(0)) => ctx.into_view_fn(quote!([])),
+			(None, Some(n)) if n > MAX_STACK_ARRAY => ctx.into_view_fn(quote! {
+				let mut out = Vec::with_capacity($(n.to_string()));
+				for e in _0.iter_mut() {
+					out.push($(ctx.names.into_view_fn(value))(e));
+				}
+				out.into_boxed_slice().try_into().ok().expect("exact length")
+			}),
+			(None, Some(_)) => ctx.into_view_fn(quote! {
+				_0.each_mut().map(|e| $(ctx.names.into_view_fn(value))(e))
+			}),
+			(None, None) => into_view_vec(ctx, value),
 		}))
 	}
 	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
@@ -582,41 +632,97 @@ impl NativeCodegen<Rust> for Array {
 			.specialization_use("Value")
 			.context("array element type")?;
 		let value = value_use.target;
+		let count_const = const_count(ctx.native);
 		let bytes = byte_scalar(ctx.types, value).filter(|_| ctx.view);
-		let ty = match bytes {
-			Some(b) => quote!(&'i [$b]),
-			None => vec_of_value(ctx.native, ctx.names).context("array type")?,
+		let ty = match (bytes, count_const) {
+			(Some(b), Some(n)) => quote!(&'i [$b; $(n.to_string())]),
+			(Some(b), None) => quote!(&'i [$b]),
+			(None, Some(n)) if n > MAX_STACK_ARRAY => {
+				quote!(Box<[$(ctx.names.ty(value)); $(n.to_string())]>)
+			}
+			(None, Some(n)) => quote!([$(ctx.names.ty(value)); $(n.to_string())]),
+			(None, None) => vec_of_value(ctx.native, ctx.names).context("array type")?,
 		};
 		let lt = &ctx.lt();
 		let this = &ctx.this();
+		let fixed = match ctx.wire {
+			Wire::Bytes => fixed_numeric(ctx.types, value),
+			Wire::Bits => None,
+		};
 		let min = match ctx.wire {
 			Wire::Bytes => Encoding::new(ctx.elab).min_size(value),
 			Wire::Bits => 0,
 		};
-		let expect = match min {
-			0 => None,
-			1 => Some(quote!(input.expect(count)?;)),
-			n => Some(quote!(input.expect(count.saturating_mul($(n.to_string())))?;)),
-		};
-		let raw_u8 =
-			ctx.wire == Wire::Bytes && byte_scalar(ctx.types, value) == Some("u8") && min == 1;
-		let read_items = &match bytes {
-			Some("i8") => {
-				quote!(input.bytes(count).map($(rust::import("crate::pds::view", "as_i8"))))
-			}
-			Some(_) => quote!(input.bytes(count)),
-			None if raw_u8 => quote!(Ok(input.bytes(count)?.to_vec())),
-			None => quote! {
-				$expect
-				let mut out = Vec::with_capacity(count.min(input.remaining()));
-				for _ in 0..count {
-					out.push($(ctx.deserialize_at(value_use, 2 * layout::TAB + "out.push(?);".len()))?);
+		let raw_u8 = fixed.is_some_and(|f| f.scalar == Scalar::U8);
+		let read_items = &match count_const {
+			Some(n) => match (bytes, fixed) {
+				(Some("i8"), _) => quote!(input.i8_array()),
+				(Some(_), _) => quote!(input.u8_array()),
+				(None, Some(f)) if n > MAX_STACK_ARRAY => match f.endian {
+					Endian::Be => quote!(input.read_be_boxed_array()),
+					Endian::Le => quote!(input.read_le_boxed_array()),
+				},
+				(None, Some(f)) => match f.endian {
+					Endian::Be => quote!(input.read_be_array()),
+					Endian::Le => quote!(input.read_le_array()),
+				},
+				(None, None) if n == 0 => quote!(Ok([])),
+				(None, None) if n > MAX_STACK_ARRAY => {
+					let expect = (min > 0).then(|| {
+						quote!(input.expect($(n.saturating_mul(min).to_string()))?;)
+					});
+					quote! {
+						$expect
+						let mut out = Vec::with_capacity($(n.to_string()));
+						for _ in 0..$(n.to_string()) {
+							out.push($(ctx.deserialize_at(value_use, 2 * layout::TAB + "out.push(?);".len()))?);
+						}
+						Ok(out.into_boxed_slice().try_into().ok().expect("exact length"))
+					}
 				}
-				Ok(out)
+				(None, None) => {
+					let expect = (min > 0).then(|| {
+						quote!(input.expect($(n.saturating_mul(min).to_string()))?;)
+					});
+					let try_array = rust::import("crate::pds", "try_array");
+					quote! {
+						$expect
+						$try_array(|| $(ctx.deserialize_call(value_use)))
+					}
+				}
 			},
+			None => {
+				let expect = match min {
+					0 => None,
+					1 => Some(quote!(input.expect(count)?;)),
+					m => Some(quote!(input.expect(count.saturating_mul($(m.to_string())))?;)),
+				};
+				match (bytes, fixed) {
+					(Some("i8"), _) => quote!(input.i8_slice(count)),
+					(Some(_), _) => quote!(input.u8_slice(count)),
+					(None, Some(f)) => match f.endian {
+						Endian::Be => quote!(input.read_be_vec(count)),
+						Endian::Le => quote!(input.read_le_vec(count)),
+					},
+					(None, None) => quote! {
+						$expect
+						let mut out = Vec::with_capacity(count.min(input.remaining()));
+						for _ in 0..count {
+							out.push($(ctx.deserialize_at(value_use, 2 * layout::TAB + "out.push(?);".len()))?);
+						}
+						Ok(out)
+					},
+				}
+			}
 		};
 		let write_items = &if raw_u8 {
-			quote!(output.write(_0);)
+			if bytes.is_some() {
+				quote!(output.write(*_0);)
+			} else if count_const.is_some_and(|n| n > MAX_STACK_ARRAY) {
+				quote!(output.write(_0.as_slice());)
+			} else {
+				quote!(output.write(_0);)
+			}
 		} else {
 			quote! {
 				for e in _0.iter() {
@@ -624,13 +730,42 @@ impl NativeCodegen<Rust> for Array {
 				}
 			}
 		};
-		let adapter = match bytes {
-			Some(_) => quote! {
+		let adapter = match (bytes, count_const) {
+			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0.as_ref()
+				}
+			},
+			(Some(_), Some(_)) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0
+				}
+			},
+			(Some(_), None) => quote! {
 				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
 					_0.as_slice()
 				}
 			},
-			None => view_vec(ctx, value),
+			(None, Some(0)) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					[]
+				}
+			},
+			(None, Some(n)) if n > MAX_STACK_ARRAY => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					let mut out = Vec::with_capacity($(n.to_string()));
+					for e in _0.iter() {
+						out.push($(ctx.names.view_fn(value))(e));
+					}
+					out.into_boxed_slice().try_into().ok().expect("exact length")
+				}
+			},
+			(None, Some(_)) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					::core::array::from_fn(|i| $(ctx.names.view_fn(value))(&_0[i]))
+				}
+			},
+			(None, None) => view_vec(ctx, value),
 		};
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
@@ -641,16 +776,18 @@ impl NativeCodegen<Rust> for Array {
 		let main = match ctx.variant.as_str() {
 			"inline" => {
 				let count = ctx.specialization("Count").context("array count type")?;
-				let size_body = if raw_u8 {
-					quote!($(count_size(ctx, count)) + _0.len())
-				} else {
-					quote! {
+				let size_body = match fixed {
+					Some(f) if f.bytes == 1 => quote!($(count_size(ctx, count)) + _0.len()),
+					Some(f) => {
+						quote!($(count_size(ctx, count)) + _0.len() * $(f.bytes.to_string()))
+					}
+					None => quote! {
 						$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
 						for e in _0.iter() {
 							n += $(ctx.names.size_of(value))(e);
 						}
 						n
-					}
+					},
 				};
 				quote! {
 					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
@@ -671,23 +808,36 @@ impl NativeCodegen<Rust> for Array {
 				}
 			}
 			"sized" => {
-				ensure!(
-					!ctx.params.is_empty(),
-					"array::sized needs a `count` argument"
-				);
-				let size_body = if raw_u8 {
-					quote!(_0.len())
-				} else {
-					quote! {
+				if count_const.is_none() {
+					ensure!(
+						!ctx.params.is_empty(),
+						"array::sized needs a `count` argument"
+					);
+				}
+				let size_body = match (fixed, count_const) {
+					(Some(f), Some(n)) => quote!($(n.saturating_mul(f.bytes).to_string())),
+					(Some(f), None) if f.bytes == 1 => quote!(_0.len()),
+					(Some(f), None) => quote!(_0.len() * $(f.bytes.to_string())),
+					(None, _) => quote! {
 						let mut n = 0;
 						for e in _0.iter() {
 							n += $(ctx.names.size_of(value))(e);
 						}
 						n
-					}
+					},
+				};
+				let check_count = if count_const.is_some() {
+					quote!()
+				} else {
+					check_count_rust(ctx)
+				};
+				let read_count = if count_const.is_some() {
+					quote!()
+				} else {
+					arg_count()
 				};
 				quote! {
-					$(check_count_rust(ctx))
+					$check_count
 
 					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$check_size
@@ -696,7 +846,7 @@ impl NativeCodegen<Rust> for Array {
 					}
 
 					pub fn deserialize$lt$de_params -> $presult<$this> {
-						$(arg_count())
+						$read_count
 						$read_items
 					}
 
@@ -894,10 +1044,10 @@ impl NativeCodegen<Rust> for MapP {
 			vec![layout::array("[", pairs)],
 		))
 	}
-	fn view_take(&self) -> bool {
+	fn view_take(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn view_heap(&self) -> bool {
+	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
 	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
@@ -1104,10 +1254,10 @@ impl NativeCodegen<Rust> for Buffer {
 	fn view_borrows(&self, _types: &mir::TypeMap, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn view_take(&self) -> bool {
+	fn view_take(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn view_heap(&self) -> bool {
+	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
 	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
@@ -1128,9 +1278,9 @@ impl NativeCodegen<Rust> for Buffer {
 		let check_size = check_size(ctx);
 		let de_params = &ctx.de_params(quote!(input: &mut $(ctx.input())));
 		let read_bytes = if ctx.view {
-			quote!(input.bytes(count))
+			quote!(input.u8_slice(count))
 		} else {
-			quote!(Ok(input.bytes(count)?.to_vec()))
+			quote!(Ok(input.u8_slice(count)?.to_vec()))
 		};
 		let write_bytes = quote! {
 			$check_size
@@ -1244,7 +1394,7 @@ impl NativeCodegen<Rust> for OptionP {
 	fn view_policy(&self) -> ViewPolicy {
 		ViewPolicy::Composite
 	}
-	fn view_take(&self) -> bool {
+	fn view_take(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
 	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
@@ -1386,10 +1536,10 @@ impl NativeCodegen<Rust> for PString {
 	fn view_borrows(&self, _types: &mir::TypeMap, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn view_take(&self) -> bool {
+	fn view_take(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn view_heap(&self) -> bool {
+	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
 	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
@@ -1406,7 +1556,7 @@ impl NativeCodegen<Rust> for PString {
 		let perror = &rust::import("crate::pds", "Error");
 		if ctx.view {
 			let utf8 = layout::chain(
-				quote!(std::str::from_utf8(input.bytes(count)?)),
+				quote!(std::str::from_utf8(input.u8_slice(count)?)),
 				vec![quote!(.map_err(|_| $perror::InvalidValue))],
 				quote!(),
 			);
@@ -1448,7 +1598,7 @@ impl NativeCodegen<Rust> for PString {
 
 			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				$(read_count(ctx, count))
-				String::from_utf8(input.bytes(count)?.to_vec()).map_err(|_| $perror::InvalidValue)
+				String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| $perror::InvalidValue)
 			}
 
 			pub fn size_of(_0: &Ty) -> usize {
@@ -1514,6 +1664,10 @@ impl Encoder for OptionP {
 
 impl Encoder for Array {
 	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+		if let Some(n) = const_count(native) {
+			return specialization_use(native, VALUE)
+				.map_or(0, |v| n.saturating_mul(cx.min_size(v.target)));
+		}
 		counted_min_size(cx, native)
 	}
 	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
