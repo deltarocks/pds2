@@ -11,12 +11,15 @@ use super::GeneratorOutput;
 use super::common::{self, sanitize, scalar_of};
 use super::layout;
 use super::naming::{self, Modules};
+use super::requirements::{self, Bounds, Requirements};
+use super::layout::Layout as _;
+use crate::specializer::{IoRequirements, ts_narrowed, ts_size_context};
 use crate::ast::{BinOp, FieldRefSegment, Ident};
 use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, TypeMap, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	CheckCx, LowerCx, Names, StructCodegen, CodeCx, NativeCx, TsCx, Registry, Scalar, TsDefault, Wire, repr_name,
+	CheckCx, Direction, LowerCx, Names, StructCodegen, CodeCx, NativeCx, TsCx, Registry, Scalar, TsDefault, Wire, repr_name,
 	specialization_use,
 };
 
@@ -33,6 +36,7 @@ struct TsMeta<'a> {
 	inlining: RefCell<BTreeSet<TypeId>>,
 	wire: Wire,
 	codecs: Rc<common::Codecs>,
+	requirements: Rc<Requirements<'a, JavaScript>>,
 	codec: Option<Rc<str>>,
 }
 
@@ -75,6 +79,8 @@ impl<'a> TsMeta<'a> {
 				}
 			}
 		}
+		let codecs = common::codecs::<TsDefault>(types, reg)?;
+		let requirements = requirements::analyze::<TsDefault>(types, reg, &codecs)?;
 		Ok(Self {
 			raw_names: Rc::new(
 				types
@@ -91,7 +97,8 @@ impl<'a> TsMeta<'a> {
 			reg,
 			inlining: RefCell::default(),
 			wire: Wire::Bytes,
-			codecs: Rc::new(common::codecs::<TsDefault>(types, reg)?),
+			codecs: Rc::new(codecs),
+			requirements: Rc::new(requirements),
 			codec: None,
 		})
 	}
@@ -111,8 +118,27 @@ impl<'a> TsMeta<'a> {
 			inlining: RefCell::default(),
 			wire: crate::mir::domain::wire(self.types, self.reg, id).unwrap_or(Wire::Bytes),
 			codecs: self.codecs.clone(),
+			requirements: self.requirements.clone(),
 			codec: self.codec.clone(),
 		}
+	}
+	fn requirements(&self, id: TypeId) -> Bounds<JavaScript> {
+		self.requirements_in(id, self.codec.as_deref())
+	}
+	fn required_codec(&self, id: TypeId, codec: Option<&str>) -> Option<&Ident> {
+		self.codecs.get(&id).and_then(|set| {
+			codec
+				.and_then(|c| set.iter().find(|s| s.as_str() == c))
+				.or(set.first())
+		})
+	}
+	fn requirements_in(&self, id: TypeId, codec: Option<&str>) -> Bounds<JavaScript> {
+		let codec = self.required_codec(id, codec);
+		let declared = |bound: &str| -> Tokens {
+			quote!($(js::import(format!("{}pds_native.ts", self.up()), bound).into_type()))
+		};
+		self.requirements
+			.of(id, codec.map(Ident::as_str), self, &declared)
 	}
 	fn io_type(&self, item: &str) -> Tokens {
 		match self.reg.ts_io(self.wire).and_then(|io| io.namespace) {
@@ -266,6 +292,11 @@ impl Names<JavaScript> for TsMeta<'_> {
 	}
 	fn size_of(&self, id: TypeId) -> Tokens {
 		self.codec_fn(id, "size_of", None)
+	}
+	fn sized_in_context(&self, id: TypeId) -> bool {
+		let codec = self.required_codec(id, self.codec.as_deref());
+		self.requirements
+			.has(id, codec.map(Ident::as_str), Direction::Size)
 	}
 	fn codec_fn(&self, id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
 		let name = self.codec_name(id, name, codec.or(self.codec.as_deref()));
@@ -730,8 +761,6 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 
 	for (id, ty) in &input.0 {
 		let meta = root.at(*id);
-		let pinput = &meta.io_type("Input");
-		let poutput = &meta.io_type("Output");
 		let has_args = !ty.params.is_empty();
 		let param_ty = |par: TypeId| -> Tokens {
 			if par.is_valid() {
@@ -763,6 +792,9 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 					export type Ty = $(Names::ty(&meta, target.target))$(for b in &brand => $[' ']& { readonly __brand: $(quoted(b.as_str())) });
 				};
 				let functions = |meta: &TsMeta, suffix: &str| -> Tokens {
+					let bounds = meta.requirements(*id);
+					let pinput = &ts_narrowed(meta.io_type("Input"), &bounds.input);
+					let poutput = &ts_narrowed(meta.io_type("Output"), &bounds.output);
 					quote! {
 						export function serialize$suffix(_0: Ty, output: $poutput): void {
 							$(Names::serialize(meta, target.target))(_0, output);
@@ -772,8 +804,8 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 							return $(layout::call(Names::deserialize(meta, target.target), de_args.clone()))$(if ty.nominal => $[' ']as Ty);
 						}
 
-						export function size_of$suffix(_0: Ty): number {
-							return $(Names::size_of(meta, target.target))(_0);
+						export function size_of$suffix(_0: Ty$(ts_size_context(&bounds.size))): number {
+							return $(Names::sized(meta, target.target, quote!(_0)));
 						}
 					}
 				};
@@ -818,7 +850,13 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 					let with = |meta: &TsMeta,
 					            run: &dyn Fn(&TsCx) -> Result<Tokens>|
 					 -> Result<Tokens> {
+						let bounds = &meta.requirements(*id);
 						run(&TsCx {
+							requirements: IoRequirements {
+								input: &bounds.input,
+								output: &bounds.output,
+								size: &bounds.size,
+							},
 							core: NativeCx {
 								id: *id,
 								variant,
@@ -960,6 +998,15 @@ pub(crate) fn test_file(
 	let root = &TsMeta::new(input, reg)?;
 	let elab = Elaborator::new(input, reg);
 	let lower_value = |e: &Expr| lower(root, e, false);
+	let requirement = |id: TypeId, codec: Option<&str>, direction| {
+		let bounds = root.requirements_in(id, codec);
+		let list = match direction {
+			crate::specializer::Direction::Input => bounds.input,
+			crate::specializer::Direction::Output => bounds.output,
+			crate::specializer::Direction::Size => bounds.size,
+		};
+		list.first().map(JavaScript::text)
+	};
 	let assert_equals = &quote!($(js::import("@std/assert", "assertEquals")));
 	let mut fns = Vec::new();
 	let mut names = BTreeSet::new();
@@ -975,6 +1022,7 @@ pub(crate) fn test_file(
 		for outcome in mir::test::evaluate(input, reg, test)? {
 			let label = outcome.label.as_str();
 			let cx = CheckCx {
+				requirement: &requirement,
 				repr: &repr_name::<TsDefault>(),
 				elab: &elab,
 				names: root,

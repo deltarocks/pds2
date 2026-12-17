@@ -20,7 +20,7 @@ pub trait Backing<'i>: Sized {
 	type Slice: Deref<Target = [u8]>;
 	fn bytes(&self) -> &[u8];
 	fn slice(&self, start: usize, end: usize) -> Self::Slice;
-	fn of(slice: Self::Slice) -> Self;
+	fn of(&self, slice: Self::Slice) -> Self;
 }
 
 impl<'i> Backing<'i> for &'i [u8] {
@@ -32,7 +32,7 @@ impl<'i> Backing<'i> for &'i [u8] {
 		let data: &'i [u8] = self;
 		&data[start..end]
 	}
-	fn of(slice: &'i [u8]) -> Self {
+	fn of(&self, slice: &'i [u8]) -> Self {
 		slice
 	}
 }
@@ -46,7 +46,7 @@ impl Backing<'static> for bytes::Bytes {
 	fn slice(&self, start: usize, end: usize) -> bytes::Bytes {
 		bytes::Bytes::slice(self, start..end)
 	}
-	fn of(slice: bytes::Bytes) -> Self {
+	fn of(&self, slice: bytes::Bytes) -> Self {
 		slice
 	}
 }
@@ -99,6 +99,9 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 			needed: Cell::new(0),
 			backed: PhantomData,
 		}
+	}
+	pub fn backing(&self) -> &B {
+		&self.data
 	}
 	pub fn offset(&self) -> usize {
 		self.offset.get()
@@ -159,7 +162,7 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 		Ok(out)
 	}
 	pub fn take(&self, n: usize) -> Result<Input<'i, B>> {
-		Ok(Input::over(B::of(self.u8_slice(n)?)))
+		Ok(Input::over(self.data.of(self.u8_slice(n)?)))
 	}
 	pub fn u8_slice(&self, n: usize) -> Result<B::Slice> {
 		self.expect(n)?;
@@ -337,20 +340,33 @@ impl_fixed_scalar!(f32, u32, u32::swap_bytes);
 impl_fixed_scalar!(f64, u64, u64::swap_bytes);
 
 #[derive(Default)]
-pub struct Output {
+pub struct Output<S = ()> {
 	out: Vec<u8>,
+	sink: S,
 }
 impl Output {
 	pub fn new() -> Self {
 		Self::default()
 	}
 	pub fn with_capacity(capacity: usize) -> Self {
-		Self {
-			out: Vec::with_capacity(capacity),
-		}
+		Self::from_vec(Vec::with_capacity(capacity))
 	}
 	pub fn from_vec(out: Vec<u8>) -> Self {
-		Self { out }
+		Self { out, sink: () }
+	}
+}
+impl<S> Output<S> {
+	pub fn with_sink(sink: S) -> Self {
+		Self {
+			out: Vec::new(),
+			sink,
+		}
+	}
+	pub fn sink(&self) -> &S {
+		&self.sink
+	}
+	pub fn sink_mut(&mut self) -> &mut S {
+		&mut self.sink
 	}
 	pub fn reserve(&mut self, additional: usize) {
 		self.out.reserve(additional);

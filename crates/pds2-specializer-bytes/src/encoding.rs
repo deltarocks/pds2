@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr};
 use pds2_core::specializer::{
-	Codec, Facets, Registry, RustDefault, RustIo, RustShared, RustView, RustWireCodec, TsDefault,
+	Codec, Facets, Registry, RustDefault, RustBacking, RustIo, RustShared, RustView, RustWireCodec, TsDefault,
 	TsIo, TsWireCodec, Wire, WireCodec,
 };
 use pds2_core::specializer::eval::{Args, Scope, Target, Val};
@@ -26,11 +26,15 @@ const BORROWED: RustIo = RustIo {
 	input: ("crate::pds", "Input"),
 	output: ("crate::pds", "Output"),
 	from_slice: "new",
+	backing: None,
 };
 
 const SHARED: RustIo = RustIo {
-	input: ("crate::pds", "BytesInput"),
 	from_slice: "copy_from_slice",
+	backing: Some(RustBacking {
+		bound: ("crate::pds", "Backing"),
+		over_slice: ("crate::pds", "BytesInput"),
+	}),
 	..BORROWED
 };
 

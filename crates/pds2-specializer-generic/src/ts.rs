@@ -97,10 +97,10 @@ impl Terminated {
 				return $(from_list(ctx, value));
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				let n = $(ctx.core.names.size_of(end_ty))($(&end));
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				let n = $(ctx.core.names.sized(end_ty, quote!($(&end))));
 				for (const e of _0) {
-					n += $(ctx.core.names.size_of(value))(e);
+					n += $(ctx.core.names.sized(value, quote!(e)));
 				}
 				return n;
 			}

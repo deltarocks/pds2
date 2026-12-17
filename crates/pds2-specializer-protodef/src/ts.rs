@@ -109,10 +109,10 @@ impl MapP {
 				return out;
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				let n = $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.size))));
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				let n = $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(_0.size))))));
 				for (const [k, v] of _0) {
-					n += $(ctx.core.names.size_of(key))(k) + $(ctx.core.names.size_of(value))(v);
+					n += $(ctx.core.names.sized(key, quote!(k))) + $(ctx.core.names.sized(value, quote!(v)));
 				}
 				return n;
 			}
@@ -251,15 +251,15 @@ impl Array {
 				let count = ctx.core.specialization("Count").context("array count type")?;
 				let size_body = match fixed {
 					Some(f) if f.bytes == 1 => quote! {
-						return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length)))) + _0.length;
+						return $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(_0.length)))))) + _0.length;
 					},
 					Some(f) => quote! {
-						return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length)))) + _0.length * $(f.bytes.to_string());
+						return $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(_0.length)))))) + _0.length * $(f.bytes.to_string());
 					},
 					None => quote! {
-						let n = $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length))));
+						let n = $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(_0.length))))));
 						for (const e of _0) {
-							n += $(ctx.core.names.size_of(value))(e);
+							n += $(ctx.core.names.sized(value, quote!(e)));
 						}
 						return n;
 					},
@@ -275,7 +275,7 @@ impl Array {
 						$read_items
 					}
 
-					export function $(ctx.func("size_of"))(_0: Ty): number {
+					export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 						$size_body
 					}
 				}
@@ -291,7 +291,7 @@ impl Array {
 					(None, _) => quote! {
 						let n = 0;
 						for (const e of _0) {
-							n += $(ctx.core.names.size_of(value))(e);
+							n += $(ctx.core.names.sized(value, quote!(e)));
 						}
 						return n;
 					},
@@ -323,7 +323,7 @@ impl Array {
 						$read_items
 					}
 
-					export function $(ctx.func("size_of"))(_0: Ty): number {
+					export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 						$size_body
 					}
 				}
@@ -411,10 +411,10 @@ impl OptionP {
 				return $(layout::ternary(quote!($(ctx.core.names.deserialize(boolean))(input)), read, quote!(null), layout::TS_TAB + "return ".len(), quote!(;)))
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				let n = $(ctx.core.names.size_of(boolean))(_0 !== null);
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				let n = $(ctx.core.names.sized(boolean, quote!(_0 !== null)));
 				if (_0 !== null) {
-					n += $(ctx.core.names.size_of(value))($(&inner));
+					n += $(ctx.core.names.sized(value, quote!($(&inner))));
 				}
 				return n;
 			}
@@ -495,8 +495,8 @@ impl Buffer {
 						return input.read_bytes(count);
 					}
 
-					export function $(ctx.func("size_of"))(_0: Ty): number {
-						return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(_0.length)))) + _0.length;
+					export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+						return $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(_0.length)))))) + _0.length;
 					}
 				}
 			}
@@ -510,7 +510,7 @@ impl Buffer {
 					return input.read_bytes(count);
 				}
 
-				export function $(ctx.func("size_of"))(_0: Ty): number {
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 					return _0.length;
 				}
 			},
@@ -576,9 +576,9 @@ impl PString {
 				return $decode(input.read_bytes(count));
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				const len = $encode(_0).length;
-				return $(ctx.core.names.size_of(count))($(int_as(ctx.core.names, count, quote!(len)))) + len;
+				return $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(len)))))) + len;
 			}
 		})
 	}
@@ -699,7 +699,7 @@ impl Bitfield {
 					};
 				}
 
-				export function $(ctx.func("size_of"))(_0: Ty): number {
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 					return $(&bytes);
 				}
 			});
@@ -744,7 +744,7 @@ impl Bitfield {
 				};
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				return $(&bytes);
 			}
 		})
@@ -819,8 +819,8 @@ impl Bitflags {
 				};
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				return $(ctx.core.names.size_of(value))($(&packed));
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				return $(ctx.core.names.sized(value, quote!($(&packed))));
 			}
 		})
 	}

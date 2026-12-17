@@ -232,7 +232,7 @@ impl Choice {
 				size.push(layout::arm(
 					quote!(Ty::$v(v)),
 					vec![],
-					quote!($len + $(names.size_of(target))(v)),
+					quote!($len + $(names.sized(target, quote!(v)))),
 					2,
 				));
 			}
@@ -241,21 +241,21 @@ impl Choice {
 			quote!(&$(layout::array("[", arms.iter().map(|a| a.bits.literal()).collect())));
 		let choose = layout::call(arms[0].bits.chooser(), vec![quote!(input), patterns]);
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				match _0 {
 					$(for s in ser join($['\r']) => $s)
 				}
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				Ok(match $choose? {
 					$(for d in de join($['\r']) => $d)
 					_ => return Err($(invalid())),
 				})
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				match _0 {
 					$(for s in size join($['\r']) => $s)
 				}
@@ -365,7 +365,7 @@ impl Choice {
 				});
 				size.push(quote! {
 					case $(&kind):
-						return $len + $(names.size_of(target))($v_ref);
+						return $len + $(names.sized(target, quote!($v_ref)));
 				});
 			}
 		}
@@ -384,7 +384,7 @@ impl Choice {
 				}
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				switch (_0.kind) $(layout::block(size))
 			}
 		})

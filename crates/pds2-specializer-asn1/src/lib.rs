@@ -43,6 +43,7 @@ const IO: RustIo = RustIo {
 	input: ("crate::pds", "Input"),
 	output: ("crate::pds", "Output"),
 	from_slice: "new",
+	backing: None,
 };
 
 pub struct Der;

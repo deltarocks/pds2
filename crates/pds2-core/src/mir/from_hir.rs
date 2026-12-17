@@ -106,6 +106,7 @@ impl TypeKind {
 				is_void: native.is_void,
 				scalar: native.scalar.clone(),
 				attrs: native.attrs.clone(),
+				requirements: native.requirements.clone(),
 				specialization: native
 					.specialization
 					.iter()

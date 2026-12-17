@@ -5,7 +5,7 @@ macro_rules! int_native {
 		pub mod $name {
 			use super::*;
 			pub type Ty = $ty;
-			pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+			pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 				output.write(&_0.$to());
 				Ok(())
 			}
@@ -42,7 +42,7 @@ int_native!(pds_f64le, f64, to_le_bytes, from_le_bytes);
 pub mod pds_bool {
 	use super::*;
 	pub type Ty = bool;
-	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+	pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 		output.write(&[*_0 as u8]);
 		Ok(())
 	}
@@ -73,7 +73,7 @@ pub mod pds_varu32 {
 	use crate::Error;
 	use crate::protobuf::{read_varint, varint_size, write_varint};
 	pub type Ty = u32;
-	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+	pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 		write_varint(output, u64::from(*_0));
 		Ok(())
 	}
@@ -89,7 +89,7 @@ pub mod pds_varu64 {
 	use super::*;
 	use crate::protobuf::{read_varint, varint_size, write_varint};
 	pub type Ty = u64;
-	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+	pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 		write_varint(output, *_0);
 		Ok(())
 	}
@@ -109,7 +109,7 @@ pub mod pds_vari32 {
 	fn encode(v: i32) -> u64 {
 		u64::from(((v << 1) ^ (v >> 31)) as u32)
 	}
-	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+	pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 		write_varint(output, encode(*_0));
 		Ok(())
 	}
@@ -129,7 +129,7 @@ pub mod pds_vari64 {
 	fn encode(v: i64) -> u64 {
 		((v << 1) ^ (v >> 63)) as u64
 	}
-	pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+	pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 		write_varint(output, encode(*_0));
 		Ok(())
 	}

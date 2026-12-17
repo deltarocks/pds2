@@ -239,7 +239,7 @@ pub fn any_with(input: &Input, der: bool) -> Result<Vec<u8>> {
 	Ok(raw.to_vec())
 }
 
-pub fn write_any_with(output: &mut Output, v: &[u8], der: bool) -> Result<()> {
+pub fn write_any_with<S>(output: &mut Output<S>, v: &[u8], der: bool) -> Result<()> {
 	let input = Input::new(v);
 	raw_with(&input, der)?;
 	done(&input)?;
@@ -259,7 +259,7 @@ pub fn tlv_size(identifier: usize, len: usize) -> usize {
 	identifier + len_size(len) + len
 }
 
-pub fn write_header(output: &mut Output, identifier: &[u8], len: usize) {
+pub fn write_header<S>(output: &mut Output<S>, identifier: &[u8], len: usize) {
 	output.write(identifier);
 	if len < 0x80 {
 		output.write(&[len as u8]);
@@ -287,7 +287,7 @@ pub fn boolean_with(input: &Input, constructed: bool, der: bool) -> Result<bool>
 	Ok(b != 0)
 }
 
-pub fn write_boolean(output: &mut Output, v: bool) {
+pub fn write_boolean<S>(output: &mut Output<S>, v: bool) {
 	output.write(&[if v { 0xff } else { 0 }]);
 }
 
@@ -318,7 +318,7 @@ pub fn integer_size(v: i128) -> usize {
 	(128 - sign.leading_zeros() as usize) / 8 + 1
 }
 
-pub fn write_integer(output: &mut Output, v: i128) {
+pub fn write_integer<S>(output: &mut Output<S>, v: i128) {
 	let bytes = v.to_be_bytes();
 	output.write(&bytes[16 - integer_size(v)..]);
 }
@@ -330,7 +330,7 @@ pub fn big_integer(input: &Input, constructed: bool) -> Result<Vec<u8>> {
 	Ok(bytes.to_vec())
 }
 
-pub fn write_big_integer(output: &mut Output, v: &[u8]) -> Result<()> {
+pub fn write_big_integer<S>(output: &mut Output<S>, v: &[u8]) -> Result<()> {
 	minimal(v)?;
 	output.write(v);
 	Ok(())
@@ -416,7 +416,7 @@ pub fn bit_string_size(v: &BitVec) -> usize {
 	1 + v.bytes.len()
 }
 
-pub fn write_bit_string(output: &mut Output, v: &BitVec) {
+pub fn write_bit_string<S>(output: &mut Output<S>, v: &BitVec) {
 	output.write(&[v.unused]);
 	output.write(&v.bytes);
 }
@@ -571,7 +571,7 @@ fn subidentifier_size(n: u128) -> usize {
 	(128 - (n | 1).leading_zeros() as usize).div_ceil(7)
 }
 
-fn write_subidentifiers(output: &mut Output, ids: &[u128]) {
+fn write_subidentifiers<S>(output: &mut Output<S>, ids: &[u128]) {
 	for &n in ids {
 		let size = subidentifier_size(n);
 		for i in (0..size).rev() {
@@ -585,7 +585,7 @@ pub fn oid_size(v: &Oid) -> usize {
 	v.subidentifiers().into_iter().map(subidentifier_size).sum()
 }
 
-pub fn write_oid(output: &mut Output, v: &Oid) {
+pub fn write_oid<S>(output: &mut Output<S>, v: &Oid) {
 	write_subidentifiers(output, &v.subidentifiers());
 }
 
@@ -593,7 +593,7 @@ pub fn relative_oid_size(v: &RelativeOid) -> usize {
 	v.0.iter().copied().map(subidentifier_size).sum()
 }
 
-pub fn write_relative_oid(output: &mut Output, v: &RelativeOid) {
+pub fn write_relative_oid<S>(output: &mut Output<S>, v: &RelativeOid) {
 	write_subidentifiers(output, &v.0);
 }
 
@@ -922,7 +922,7 @@ fn time_text(input: &Input, constructed: bool, der: bool) -> Result<String> {
 	String::from_utf8(octets_with(input, constructed, der)?).map_err(|_| Error::InvalidValue)
 }
 
-fn write_time(output: &mut Output, s: &str, valid: bool) -> Result<()> {
+fn write_time<S>(output: &mut Output<S>, s: &str, valid: bool) -> Result<()> {
 	if !valid {
 		return Err(Error::InvalidValue);
 	}
@@ -938,7 +938,7 @@ pub fn utc_time_size(v: &UtcTime) -> usize {
 	v.to_string().len()
 }
 
-pub fn write_utc_time_with(output: &mut Output, v: &UtcTime, der: bool) -> Result<()> {
+pub fn write_utc_time_with<S>(output: &mut Output<S>, v: &UtcTime, der: bool) -> Result<()> {
 	let s = v.to_string();
 	write_time(output, &s, is_utc_time(&s, der))
 }
@@ -955,8 +955,8 @@ pub fn generalized_time_size(v: &GeneralizedTime) -> usize {
 	v.to_string().len()
 }
 
-pub fn write_generalized_time_with(
-	output: &mut Output,
+pub fn write_generalized_time_with<S>(
+	output: &mut Output<S>,
 	v: &GeneralizedTime,
 	der: bool,
 ) -> Result<()> {
@@ -1007,7 +1007,7 @@ pub fn string_size(v: &str, kind: Kind) -> usize {
 	}
 }
 
-pub fn write_string(output: &mut Output, v: &str, kind: Kind) -> Result<()> {
+pub fn write_string<S>(output: &mut Output<S>, v: &str, kind: Kind) -> Result<()> {
 	if !valid(v, kind) {
 		return Err(Error::InvalidValue);
 	}
@@ -1023,14 +1023,14 @@ pub fn write_string(output: &mut Output, v: &str, kind: Kind) -> Result<()> {
 	Ok(())
 }
 
-pub fn write_set_of_with(output: &mut Output, mut parts: Vec<Vec<u8>>, der: bool) {
+pub fn write_set_of_with<S>(output: &mut Output<S>, mut parts: Vec<Vec<u8>>, der: bool) {
 	if der {
 		parts.sort();
 	}
 	parts.iter().for_each(|p| output.write(p));
 }
 
-pub fn write_set_with(output: &mut Output, mut parts: Vec<Vec<u8>>, der: bool) {
+pub fn write_set_with<S>(output: &mut Output<S>, mut parts: Vec<Vec<u8>>, der: bool) {
 	if der {
 		parts.sort_by_key(|p| read_identifier(&Input::new(p)).ok().map(|(t, _)| t));
 	}
@@ -1077,7 +1077,7 @@ macro_rules! rules {
 			pub fn any(input: &Input) -> Result<Vec<u8>> {
 				super::any_with(input, $der)
 			}
-			pub fn write_any(output: &mut Output, v: &[u8]) -> Result<()> {
+			pub fn write_any<S>(output: &mut Output<S>, v: &[u8]) -> Result<()> {
 				super::write_any_with(output, v, $der)
 			}
 			pub fn boolean(input: &Input, constructed: bool) -> Result<bool> {
@@ -1095,19 +1095,19 @@ macro_rules! rules {
 			pub fn utc_time(input: &Input, constructed: bool) -> Result<UtcTime> {
 				super::utc_time_with(input, constructed, $der)
 			}
-			pub fn write_utc_time(output: &mut Output, v: &UtcTime) -> Result<()> {
+			pub fn write_utc_time<S>(output: &mut Output<S>, v: &UtcTime) -> Result<()> {
 				super::write_utc_time_with(output, v, $der)
 			}
 			pub fn generalized_time(input: &Input, constructed: bool) -> Result<GeneralizedTime> {
 				super::generalized_time_with(input, constructed, $der)
 			}
-			pub fn write_generalized_time(output: &mut Output, v: &GeneralizedTime) -> Result<()> {
+			pub fn write_generalized_time<S>(output: &mut Output<S>, v: &GeneralizedTime) -> Result<()> {
 				super::write_generalized_time_with(output, v, $der)
 			}
-			pub fn write_set(output: &mut Output, parts: Vec<Vec<u8>>) {
+			pub fn write_set<S>(output: &mut Output<S>, parts: Vec<Vec<u8>>) {
 				super::write_set_with(output, parts, $der)
 			}
-			pub fn write_set_of(output: &mut Output, parts: Vec<Vec<u8>>) {
+			pub fn write_set_of<S>(output: &mut Output<S>, parts: Vec<Vec<u8>>) {
 				super::write_set_of_with(output, parts, $der)
 			}
 			pub fn set_order(last: &mut Option<Tag>, tag: Tag) -> Result<()> {

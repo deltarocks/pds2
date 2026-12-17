@@ -17,7 +17,7 @@ pub fn read_varint<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<u64> {
 	Err(Error::TooLargeInteger)
 }
 
-pub fn write_varint(output: &mut Output, mut v: u64) {
+pub fn write_varint<S>(output: &mut Output<S>, mut v: u64) {
 	let mut buf = [0u8; 10];
 	let mut i = 0;
 	while v >= 0x80 {
@@ -39,7 +39,7 @@ pub fn read_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<(u32, u8)> {
 	Ok((number, (key & 7) as u8))
 }
 
-pub fn write_key(output: &mut Output, number: u32, wire: u8) {
+pub fn write_key<S>(output: &mut Output<S>, number: u32, wire: u8) {
 	write_varint(output, (u64::from(number) << 3) | u64::from(wire))
 }
 
@@ -60,7 +60,7 @@ pub fn len<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Input<'i, B>> {
 	input.take(n)
 }
 
-pub fn write_len(output: &mut Output, n: usize) {
+pub fn write_len<S>(output: &mut Output<S>, n: usize) {
 	write_varint(output, n as u64)
 }
 
@@ -103,7 +103,7 @@ pub mod natives {
 					let encode: fn(Ty) -> u64 = $encode;
 					encode(v)
 				}
-				pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+				pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 					write_varint(output, encode(*_0));
 					Ok(())
 				}
@@ -140,7 +140,7 @@ pub mod natives {
 				pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 					Ok(<$ty>::from_le_bytes(input.exact()?))
 				}
-				pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+				pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 					output.write(&_0.to_le_bytes());
 					Ok(())
 				}
@@ -168,7 +168,7 @@ pub mod natives {
 		pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 			String::from_utf8(rest(input)?).map_err(|_| Error::InvalidValue)
 		}
-		pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+		pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 			output.write(_0.as_bytes());
 			Ok(())
 		}
@@ -183,7 +183,7 @@ pub mod natives {
 		pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 			rest(input)
 		}
-		pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+		pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 			output.write(_0);
 			Ok(())
 		}
@@ -199,7 +199,7 @@ pub mod natives {
 			pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 				std::str::from_utf8(input.rest()).map_err(|_| Error::InvalidValue)
 			}
-			pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+			pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 				output.write(_0.as_bytes());
 				Ok(())
 			}
@@ -217,7 +217,7 @@ pub mod natives {
 			pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
 				Ok(input.rest())
 			}
-			pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
+			pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 				output.write(_0);
 				Ok(())
 			}

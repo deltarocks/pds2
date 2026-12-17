@@ -910,7 +910,7 @@ impl Union {
 		};
 		let tag_own_size = match u.tag {
 			TagView::External(_) => None,
-			TagView::Inline(t) => Some(quote!($(names.size_of(t.target))(&virtual_tag(_0)))),
+			TagView::Inline(t) => Some(quote!($(names.sized(t.target, quote!(&virtual_tag(_0)))))),
 		};
 		let tag_ty = u.tag_type;
 		let tag_copy = names
@@ -972,7 +972,7 @@ impl Union {
 				));
 				size_arms.push(size_arm(
 					quote!(Ty::$(&v)(__v)),
-					quote!($(names.size_of(vty.target))(__v)),
+					quote!($(names.sized(vty.target, quote!(__v)))),
 				));
 				let read_ret = quote!(return Ok($(variant_read(&v, de_value(vty, boxed, 2 * layout::TAB + "return Ok(Ty::());".len() + v.len()), de_value(vty, boxed, 0)))););
 				match matcher {
@@ -1020,7 +1020,7 @@ impl Union {
 				));
 				size_arms.push(size_arm(
 					quote!(Ty::$(&d)(_, __v)),
-					quote!($(names.size_of(dty.target))(__v)),
+					quote!($(names.sized(dty.target, quote!(__v)))),
 				));
 				quote!(Ok($(layout::call(quote!(Ty::$(&d)), vec![tag_owned, dpay]))))
 			}
@@ -1043,7 +1043,7 @@ impl Union {
 			None => quote!($match_head $(layout::block(size_arms))),
 		};
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(if is_empty => match *_0 {})
 				$(if !is_empty {
 					$write_tag
@@ -1051,14 +1051,14 @@ impl Union {
 				})
 			}
 
-			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 				$expect
 				$read_tag
 				$(for b in &de_branches join($['\r']) => $b)
 				$de_default
 			}
 
-			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+			pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(if is_empty => match *_0 {})
 				$(if !is_empty => $size)
 			}
@@ -1304,7 +1304,7 @@ impl Union {
 		};
 		let tag_own_size = match u.tag {
 			TagView::External(_) => None,
-			TagView::Inline(t) => Some(quote!($(names.size_of(t.target))(virtual_tag(_0)))),
+			TagView::Inline(t) => Some(quote!($(names.sized(t.target, quote!(virtual_tag(_0)))))),
 		};
 		let size_value = |value: Option<js::Tokens>| match (&tag_own_size, value) {
 			(Some(tag), Some(value)) => layout::fill(
@@ -1383,7 +1383,7 @@ impl Union {
 				size.push(case(
 					&kind,
 					vec![
-						quote!(return $(size_value(Some(quote!($(names.size_of(vty.target))(_0.value)))))),
+						quote!(return $(size_value(Some(quote!($(names.sized(vty.target, quote!(_0.value)))))))),
 					],
 				));
 				let built = layout::record_within(
@@ -1425,7 +1425,7 @@ impl Union {
 				size.push(case(
 					&kind,
 					vec![
-						quote!(return $(size_value(Some(quote!($(names.size_of(dty.target))(_0.value)))))),
+						quote!(return $(size_value(Some(quote!($(names.sized(dty.target, quote!(_0.value)))))))),
 					],
 				));
 				let built = layout::record_within(
@@ -1455,7 +1455,7 @@ impl Union {
 					throw $(error("empty union"));
 				}
 
-				export function $(ctx.func("size_of"))(_0: Ty): number {
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 					throw $(error("empty union"));
 				}
 			}
@@ -1472,7 +1472,7 @@ impl Union {
 					$de_default
 				}
 
-				export function $(ctx.func("size_of"))(_0: Ty): number {
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 					switch ($(&subject)) $(layout::block(size))
 				}
 			}

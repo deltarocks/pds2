@@ -458,11 +458,13 @@ fn shared_representation_reads_shared_buffers() {
 		.unwrap();
 	let named = &out[&PathBuf::from("named.rs")];
 	assert!(
-		named.contains("pub fn deserialize_bytes(input: &mut BytesInput) -> Result<Ty>"),
+		named.contains(
+			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> Result<Ty> where B: Backing<'static> {"
+		),
 		"{named}"
 	);
 	let pstring = &out[&PathBuf::from("pstring_u8.rs")];
-	assert!(pstring.contains("input: &mut BytesInput"), "{pstring}");
+	assert!(pstring.contains("input: &mut Input<'static, B>"), "{pstring}");
 }
 
 #[test]
@@ -525,7 +527,7 @@ fn output_blocks_name_the_roots() {
 		let text = out
 			.get(&PathBuf::from(file))
 			.unwrap_or_else(|| panic!("{file} in {:?}", out.keys()));
-		assert!(text.contains("input: &mut BytesInput"), "{text}");
+		assert!(text.contains("input: &mut Input<'static, B>"), "{text}");
 	}
 	assert!(
 		out.get(&PathBuf::from("unused.rs"))
@@ -574,7 +576,7 @@ fn tests_follow_the_owned_representation() {
 	let tests = &out[&PathBuf::from("tests.rs")];
 	assert!(tests.contains("BytesInput::copy_from_slice(&bytes)"), "{tests}");
 	let foo = &out[&PathBuf::from("foo.rs")];
-	assert!(foo.contains("input: &mut BytesInput"), "{foo}");
+	assert!(foo.contains("input: &mut Input<'static, B>"), "{foo}");
 }
 
 #[test]
@@ -620,6 +622,6 @@ fn outputs_nest_in_namespaces() {
 		.unwrap();
 	for file in ["inner/a.rs", "outer.rs"] {
 		let text = &out[&PathBuf::from(file)];
-		assert!(text.contains("input: &mut BytesInput"), "{text}");
+		assert!(text.contains("input: &mut Input<'static, B>"), "{text}");
 	}
 }

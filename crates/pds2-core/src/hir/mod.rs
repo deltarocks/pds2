@@ -194,6 +194,13 @@ impl Traverse for Value {
 	}
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Requirements {
+	pub input: Vec<String>,
+	pub output: Vec<String>,
+	pub size: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NativeType {
 	pub specializer: Option<Ident>,
@@ -227,6 +234,7 @@ pub struct NativeType {
 	pub is_void: bool,
 	pub scalar: Option<Ident>,
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
+	pub requirements: BTreeMap<(Ident, Ident), Requirements>,
 }
 impl NativeType {
 	/// A body-accepting native is compile-time only: every use-site is inlined by its

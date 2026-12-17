@@ -98,6 +98,18 @@ pub trait Names<L: Lang> {
 	fn serialize(&self, id: TypeId) -> Tokens<L>;
 	fn deserialize(&self, id: TypeId) -> Tokens<L>;
 	fn size_of(&self, id: TypeId) -> Tokens<L>;
+	fn sized_in_context(&self, id: TypeId) -> bool;
+	fn sized(&self, id: TypeId, value: Tokens<L>) -> Tokens<L> {
+		self.sized_from(id, value, quote!(context))
+	}
+	fn sized_from(&self, id: TypeId, value: Tokens<L>, context: Tokens<L>) -> Tokens<L> {
+		let size_of = self.size_of(id);
+		if self.sized_in_context(id) {
+			quote!($size_of($value, $context))
+		} else {
+			quote!($size_of($value))
+		}
+	}
 	fn boxed(&self, owner: TypeId, slot: &Ident) -> bool;
 	fn slot_ty(&self, owner: TypeId, slot: &Ident, target: TypeId) -> Tokens<L>;
 	fn slot_new(&self, owner: TypeId, slot: &Ident, value: Tokens<L>) -> Tokens<L>;
@@ -213,9 +225,67 @@ pub struct CodeCx<'a, L: Lang> {
 	pub read: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Direction {
+	Input,
+	Output,
+	Size,
+}
+
+impl Direction {
+	pub const ALL: [Self; 3] = [Self::Input, Self::Output, Self::Size];
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Input => "input",
+			Self::Output => "output",
+			Self::Size => "size",
+		}
+	}
+	pub const fn subject(self) -> &'static str {
+		match self {
+			Self::Input => "input",
+			Self::Output => "output",
+			Self::Size => "size context",
+		}
+	}
+}
+
+pub type Requirement<L> = Box<dyn Fn(&dyn Names<L>) -> Tokens<L>>;
+
+pub struct IoRequirements<'a, L: Lang> {
+	pub input: &'a [Tokens<L>],
+	pub output: &'a [Tokens<L>],
+	pub size: &'a [Tokens<L>],
+}
+
+impl<L: Lang> Clone for IoRequirements<'_, L> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<L: Lang> Copy for IoRequirements<'_, L> {}
+
+impl<L: Lang> IoRequirements<'_, L> {
+	pub fn own_io(&self, direction: Direction, types: &mir::TypeMap, id: TypeId) -> Result<()> {
+		let (list, way) = match direction {
+			Direction::Input => (self.input, "read from an input"),
+			Direction::Output => (self.output, "written through an output"),
+			Direction::Size => (self.size, "sized in a context"),
+		};
+		ensure!(
+			list.is_empty(),
+			"{} is {way} of its own, which has nothing its values require",
+			types[id].name.readable_name()
+		);
+		Ok(())
+	}
+}
+
 pub struct RustCx<'a> {
 	pub core: NativeCx<'a, Rust>,
 	pub code: CodeCx<'a, Rust>,
+	pub requirements: IoRequirements<'a, Rust>,
 	pub operand: &'a dyn Fn(&mir::Expr, bool) -> rust::Tokens,
 	pub view: bool,
 	pub take: bool,
@@ -227,6 +297,7 @@ pub struct RustCx<'a> {
 pub struct TsCx<'a> {
 	pub core: NativeCx<'a, JavaScript>,
 	pub code: CodeCx<'a, JavaScript>,
+	pub requirements: IoRequirements<'a, JavaScript>,
 }
 
 impl<'a> AsRef<NativeCx<'a, Rust>> for RustCx<'a> {
@@ -309,11 +380,46 @@ impl<'a> CodecCx<'a, Rust> for RustCodecCx<'_, 'a> {
 }
 
 impl RustCodecCx<'_, '_> {
-	pub fn io(&self) -> (rust::Import, rust::Import, rust::Import) {
-		self.io.imports()
+	pub fn signature(&self) -> RustSignature {
+		self.io.signature(self.cx.requirements)
+	}
+	pub fn io(&self) -> (rust::Tokens, rust::Tokens, rust::Import) {
+		let signature = self.signature();
+		(signature.input, signature.output, signature.result)
 	}
 	pub fn input(&self) -> rust::Tokens {
-		quote!($(self.io.input())$(self.cx.lt()))
+		quote!($(self.signature().input)$(self.cx.lt()))
+	}
+	pub fn scratch_output(&self) -> Result<rust::Tokens> {
+		let core = &self.cx.core;
+		self.cx
+			.requirements
+			.own_io(Direction::Output, core.types, core.id)?;
+		Ok(quote!($(self.io.output())::new()))
+	}
+	pub fn de_generics(&self) -> rust::Tokens {
+		self.signature().de_generics
+	}
+	pub fn de_where(&self) -> rust::Tokens {
+		self.signature().de_where
+	}
+	pub fn ser_generics(&self) -> rust::Tokens {
+		self.signature().ser_generics
+	}
+	pub fn ser_where(&self) -> rust::Tokens {
+		self.signature().ser_where
+	}
+	pub fn size_generics(&self) -> rust::Tokens {
+		self.signature().size_generics
+	}
+	pub fn size_context(&self) -> rust::Tokens {
+		self.signature().size_context
+	}
+	pub fn size_where(&self) -> rust::Tokens {
+		self.signature().size_where
+	}
+	pub fn sink(&self) -> rust::Tokens {
+		quote!(output.sink_mut())
 	}
 }
 
@@ -351,11 +457,21 @@ impl TsCodecCx<'_, '_> {
 			Some(namespace) => quote!($(names.runtime_type(namespace)).$item),
 		}
 	}
+	pub fn own_io(&self, direction: Direction) -> Result<()> {
+		let core = &self.cx.core;
+		self.cx.requirements.own_io(direction, core.types, core.id)
+	}
 	pub fn input(&self) -> Tokens<JavaScript> {
-		self.io_type("Input")
+		ts_narrowed(self.io_type("Input"), self.cx.requirements.input)
 	}
 	pub fn output(&self) -> Tokens<JavaScript> {
-		self.io_type("Output")
+		ts_narrowed(self.io_type("Output"), self.cx.requirements.output)
+	}
+	pub fn size_context(&self) -> Tokens<JavaScript> {
+		ts_size_context(self.cx.requirements.size)
+	}
+	pub fn sink(&self) -> Tokens<JavaScript> {
+		quote!(output)
 	}
 }
 
@@ -528,10 +644,51 @@ pub trait WireCodec: 'static {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct RustBacking {
+	pub bound: (&'static str, &'static str),
+	pub over_slice: (&'static str, &'static str),
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct RustIo {
 	pub input: (&'static str, &'static str),
 	pub output: (&'static str, &'static str),
 	pub from_slice: &'static str,
+	pub backing: Option<RustBacking>,
+}
+
+pub struct RustSignature {
+	pub input: rust::Tokens,
+	pub output: rust::Tokens,
+	pub result: rust::Import,
+	pub de_generics: rust::Tokens,
+	pub de_where: rust::Tokens,
+	pub ser_generics: rust::Tokens,
+	pub ser_where: rust::Tokens,
+	pub size_generics: rust::Tokens,
+	pub size_context: rust::Tokens,
+	pub size_where: rust::Tokens,
+}
+
+fn rust_where(param: &str, bounds: Vec<rust::Tokens>) -> rust::Tokens {
+	if bounds.is_empty() {
+		return quote!();
+	}
+	quote!($[' ']where $param: $(for b in bounds join ( + ) => $b))
+}
+
+pub fn ts_narrowed(
+	base: Tokens<JavaScript>,
+	requirements: &[Tokens<JavaScript>],
+) -> Tokens<JavaScript> {
+	quote!($base$(for r in requirements => $[' ']& $r))
+}
+
+pub fn ts_size_context(requirements: &[Tokens<JavaScript>]) -> Tokens<JavaScript> {
+	if requirements.is_empty() {
+		return quote!();
+	}
+	quote!(, context: $(for r in requirements join ( & ) => $r))
 }
 
 impl RustIo {
@@ -541,12 +698,45 @@ impl RustIo {
 	pub fn output(&self) -> rust::Import {
 		rust::import(self.output.0, self.output.1)
 	}
-	pub fn imports(&self) -> (rust::Import, rust::Import, rust::Import) {
-		(
-			self.input(),
-			self.output(),
-			rust::import("crate::pds", "Result"),
-		)
+	pub fn over_slice(&self) -> rust::Import {
+		let (module, name) = self.backing.map_or(self.input, |b| b.over_slice);
+		rust::import(module, name)
+	}
+	pub fn signature(&self, requirements: IoRequirements<Rust>) -> RustSignature {
+		let result = rust::import("crate::pds", "Result");
+		let Some(backing) = self.backing else {
+			return RustSignature {
+				input: quote!($(self.input())),
+				output: quote!($(self.output())),
+				result,
+				de_generics: quote!(),
+				de_where: quote!(),
+				ser_generics: quote!(),
+				ser_where: quote!(),
+				size_generics: quote!(),
+				size_context: quote!(),
+				size_where: quote!(),
+			};
+		};
+		let sized = !requirements.size.is_empty();
+		let backing = rust::import(backing.bound.0, backing.bound.1);
+		RustSignature {
+			input: quote!($(self.input())<'static, B>),
+			output: quote!($(self.output())<S>),
+			result,
+			de_generics: quote!(<B>),
+			de_where: rust_where(
+				"B",
+				std::iter::once(quote!($backing<'static>))
+					.chain(requirements.input.iter().cloned())
+					.collect(),
+			),
+			ser_generics: quote!(<S>),
+			ser_where: rust_where("S", requirements.output.to_vec()),
+			size_generics: if sized { quote!(<S>) } else { quote!() },
+			size_context: if sized { quote!(, context: &mut S) } else { quote!() },
+			size_where: rust_where("S", requirements.size.to_vec()),
+		}
 	}
 }
 
@@ -815,6 +1005,7 @@ pub fn into_view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 }
 
 pub struct CheckCx<'a, L: Lang> {
+	pub requirement: &'a dyn Fn(TypeId, Option<&str>, Direction) -> Option<String>,
 	pub label: &'a str,
 	pub elab: &'a Elaborator<'a>,
 	pub names: &'a dyn Names<L>,
@@ -855,6 +1046,7 @@ pub struct Facets {
 	layout: HashMap<String, Box<dyn NativeLayout>>,
 	codegens: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
 	functions: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
+	requirements: HashMap<(std::any::TypeId, String, Direction, String), Box<dyn Any>>,
 	value: HashMap<String, Box<dyn ValueModel>>,
 	encoders: HashMap<String, Vec<(&'static str, Box<dyn Any>)>>,
 }
@@ -973,6 +1165,40 @@ impl Facets {
 			C::NAME,
 			Box::new(OfCodec(functions, std::marker::PhantomData::<(C, R)>)),
 		));
+	}
+	pub fn register_requirement<C: Codec<R>, R: Repr>(
+		&mut self,
+		name: &str,
+		direction: Direction,
+		bound: impl Fn(&dyn Names<R::Lang>) -> Tokens<R::Lang> + 'static,
+	) {
+		self.requirements
+			.entry((
+				std::any::TypeId::of::<R>(),
+				C::NAME.to_owned(),
+				direction,
+				name.to_owned(),
+			))
+			.or_insert_with(|| Box::new(Vec::<Requirement<R::Lang>>::new()))
+			.downcast_mut::<Vec<Requirement<R::Lang>>>()
+			.expect("the list is keyed by its repr")
+			.push(Box::new(bound));
+	}
+	pub fn requirements<R: Repr>(
+		&self,
+		name: &str,
+		codec: &str,
+		direction: Direction,
+	) -> &[Requirement<R::Lang>] {
+		self.requirements
+			.get(&(
+				std::any::TypeId::of::<R>(),
+				codec.to_owned(),
+				direction,
+				name.to_owned(),
+			))
+			.and_then(|list| list.downcast_ref::<Vec<Requirement<R::Lang>>>())
+			.map_or(&[], Vec::as_slice)
 	}
 	pub fn functions<R: Repr>(&self, name: &str) -> &[(&'static str, Box<dyn CodecFunctions<R>>)] {
 		self.functions
@@ -1217,6 +1443,18 @@ impl Registry {
 		};
 		self.facets(library(native))
 			.map_or(&[], |f| f.functions::<R>(name.as_str()))
+	}
+	pub fn requirements_as<R: Repr>(
+		&self,
+		native: &mir::NativeType,
+		codec: &str,
+		direction: Direction,
+	) -> &[Requirement<R::Lang>] {
+		let Some((name, _)) = native.specializer.as_ref() else {
+			return &[];
+		};
+		self.facets(library(native))
+			.map_or(&[], |f| f.requirements::<R>(name.as_str(), codec, direction))
 	}
 	pub fn value_model_of(&self, native: &mir::NativeType) -> Option<&dyn ValueModel> {
 		let (name, _) = native.specializer.as_ref()?;

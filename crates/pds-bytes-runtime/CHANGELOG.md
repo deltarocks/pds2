@@ -2,6 +2,12 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.1] 2026-12-17
+
+### Added features
+
+- Backed IO
+
 ## [v0.3.0] 2026-12-17
 
 ### Breaking changes

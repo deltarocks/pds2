@@ -2,9 +2,9 @@ use pds_bytes_runtime as bytes;
 
 use crate::{Error, Input, Output, Result};
 
-pub fn bits_serialize<T: ?Sized>(
+pub fn bits_serialize<T: ?Sized, S>(
 	v: &T,
-	output: &mut bytes::Output,
+	output: &mut bytes::Output<S>,
 	ser: impl FnOnce(&T, &mut Output) -> Result<()>,
 ) -> Result<()> {
 	let mut bits = Output::new();
@@ -13,9 +13,9 @@ pub fn bits_serialize<T: ?Sized>(
 	Ok(())
 }
 
-pub fn bits_serialize_to<T: ?Sized>(
+pub fn bits_serialize_to<T: ?Sized, S>(
 	v: &T,
-	output: &mut bytes::Output,
+	output: &mut bytes::Output<S>,
 	octets: usize,
 	ser: impl FnOnce(&T, &mut Output) -> Result<()>,
 ) -> Result<()> {

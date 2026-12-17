@@ -57,10 +57,11 @@ fn arg_count() -> rust::Tokens {
 }
 
 fn count_size(ctx: &RustCx, count: TypeId) -> rust::Tokens {
-	layout::call(
-		ctx.core.names.size_of(count),
-		vec![quote!(&_0.len().try_into().unwrap_or_default())],
-	)
+	let mut args = vec![quote!(&_0.len().try_into().unwrap_or_default())];
+	if ctx.core.names.sized_in_context(count) {
+		args.push(quote!(context));
+	}
+	layout::call(ctx.core.names.size_of(count), args)
 }
 
 fn check_size(ctx: &RustCx) -> rust::Tokens {
@@ -311,20 +312,20 @@ impl Bitfield {
 			}
 		};
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				let mut acc: $acc_ty = 0;
 				$(for p in &pack join($['\r']) => $p)
 				$write_bytes
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
 				$read_bytes
 				$(for t in extract join($['\r']) => $t)
 				Ok($built)
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(bytes.to_string())
 			}
 		})
@@ -481,20 +482,20 @@ impl Bitflags {
 				.collect(),
 		);
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(layout::call(
 					ctx.core.names.serialize(value),
 					vec![quote!(&(pack(_0) as $(ctx.core.names.ty(value)))), quote!(output)],
 				))
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
 				let acc = $(ctx.core.names.deserialize(value))(input)? as u64;
 				Ok($built)
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
-				$(ctx.core.names.size_of(value))(&(pack(_0) as $(ctx.core.names.ty(value))))
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				$(ctx.core.names.sized(value, quote!(&(pack(_0) as $(ctx.core.names.ty(value))))))
 			}
 		})
 	}
@@ -898,25 +899,25 @@ impl Array {
 					None => quote! {
 						$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
 						for e in _0.iter() {
-							n += $(ctx.core.names.size_of(value))(e);
+							n += $(ctx.core.names.sized(value, quote!(e)));
 						}
 						n
 					},
 				};
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
 						$(write_count(ctx, count))
 						$write_items
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$(read_count(ctx, count))
 						$read_items
 					}
 
-					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						$size_body
 					}
 				}
@@ -935,7 +936,7 @@ impl Array {
 					(None, _) => quote! {
 						let mut n = 0;
 						for e in _0.iter() {
-							n += $(ctx.core.names.size_of(value))(e);
+							n += $(ctx.core.names.sized(value, quote!(e)));
 						}
 						n
 					},
@@ -946,18 +947,18 @@ impl Array {
 					arg_count()
 				};
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
 						$write_items
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$read_count
 						$read_items
 					}
 
-					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						$size_body
 					}
 				}
@@ -1177,7 +1178,7 @@ impl MapP {
 		let (poutput, presult) = (&poutput, &presult);
 		let perror = &rust::import("crate::pds", "Error");
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(write_count(ctx, count))
 				for (k, v) in _0.iter() {
 					$(ctx.core.names.serialize(key))(k, output)?;
@@ -1186,7 +1187,7 @@ impl MapP {
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 				$(read_count(ctx, count))
 				$expect
 				let mut out = $(rust::import("std::collections", "BTreeMap"))::new();
@@ -1200,11 +1201,11 @@ impl MapP {
 				Ok(out)
 			}
 
-			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+			pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
 				for (k, v) in _0.iter() {
-					n += $(ctx.core.names.size_of(key))(k);
-					n += $(ctx.core.names.size_of(value))(v);
+					n += $(ctx.core.names.sized(key, quote!(k)));
+					n += $(ctx.core.names.sized(value, quote!(v)));
 				}
 				n
 			}
@@ -1433,35 +1434,35 @@ impl Buffer {
 			"inline" => {
 				let count = ctx.core.specialization("Count").context("buffer count type")?;
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$(write_count(ctx, count))
 						$write_bytes
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$(read_count(ctx, count))
 						$read_bytes
 					}
 
-					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						$(count_size(ctx, count)) + _0.len()
 					}
 				}
 			}
 			"sized" => {
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$write_bytes
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$(arg_count())
 						$read_bytes
 					}
 
-					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						_0.len()
 					}
 				}
@@ -1595,7 +1596,7 @@ impl OptionP {
 		let lt = &ctx.lt();
 		let this = &ctx.this();
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(ctx.core.names.serialize(boolean))(&_0.is_some(), output)?;
 				if let Some(v) = _0 {
 					$(ctx.core.names.serialize(value))(v, output)?;
@@ -1603,7 +1604,7 @@ impl OptionP {
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 				Ok(if $(ctx.core.names.deserialize(boolean))(input)? {
 					Some($read_value)
 				} else {
@@ -1611,10 +1612,10 @@ impl OptionP {
 				})
 			}
 
-			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
-				let mut n = $(ctx.core.names.size_of(boolean))(&_0.is_some());
+			pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				let mut n = $(ctx.core.names.sized(boolean, quote!(&_0.is_some())));
 				if let Some(v) = _0 {
-					n += $(ctx.core.names.size_of(value))(v);
+					n += $(ctx.core.names.sized(value, quote!(v)));
 				}
 				n
 			}
@@ -1742,13 +1743,13 @@ impl PString {
 				quote!(),
 			);
 			return Ok(quote! {
-				pub fn $(ctx.func("serialize"))<'i>(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()> {
+				pub fn $(ctx.func("serialize"))<'i>$(ctx.ser_generics())(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					$(write_count(ctx, count))
 					output.write(_0.as_bytes());
 					Ok(())
 				}
 
-				pub fn $(ctx.func("deserialize"))<'i>$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>> {
+				pub fn $(ctx.func("deserialize"))<'i>$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>>$(ctx.de_where()) {
 					$(read_count(ctx, count))
 					$utf8
 				}
@@ -1759,18 +1760,18 @@ impl PString {
 			});
 		}
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(write_count(ctx, count))
 				output.write(_0.as_bytes());
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
 				$(read_count(ctx, count))
 				String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| $perror::InvalidValue)
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(count_size(ctx, count)) + _0.len()
 			}
 		})
