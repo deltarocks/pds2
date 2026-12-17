@@ -2,6 +2,16 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.5] 2026-12-17
+
+### Added features
+
+- Le scalars, fixed arrays
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.2.3
+
 ## [v0.3.4] 2026-12-16
 
 ### Added features

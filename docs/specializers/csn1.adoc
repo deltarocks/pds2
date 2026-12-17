@@ -76,7 +76,7 @@ cross the same way at compile time.
 
 [source,pds]
 ----
-import("specializer:bytes", u8, u16);
+import("specializer:bytes", u8, u16be);
 import("specializer:protodef", container);
 import("specializer:csn1", container as bits_container, uint8, bits, octets);
 

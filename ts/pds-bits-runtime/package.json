@@ -1,6 +1,6 @@
 {
 	"name": "@deltarocks/pds-bits-runtime",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"description": "Bit-oriented runtime for pds2 generated TypeScript codecs",
 	"type": "module",
 	"exports": {

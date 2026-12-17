@@ -7,10 +7,10 @@ use pds2_core::generator::GeneratorOutput;
 use pds2_core::mir::{self, TypeMap};
 use pds2_core::module::{ModuleSpec, parse_program};
 
-const SCHEMA: &str = r#"import("specializer:bytes", u8, u16, serialized, deserialized);
+const SCHEMA: &str = r#"import("specializer:bytes", u8, u16be, serialized, deserialized);
 import("specializer:protobuf", bytes);
 import("specializer:protodef", container);
-def(Pair) => container { field(a) => u8; field(b) => u16; };
+def(Pair) => container { field(a) => u8; field(b) => u16be; };
 "#;
 
 fn compile(text: &str) -> Result<(TypeMap, Vec<DefinitionUse>)> {
@@ -69,8 +69,8 @@ fn checks_run_at_compile_time() {
 		e.contains("roundtrips(r)") && e.contains("needs a type"),
 		"{e}"
 	);
-	let e = err("test(t) { equals(a, u8(1), u16(1)); };");
-	assert!(e.contains("is a u8") && e.contains("is a u16"), "{e}");
+	let e = err("test(t) { equals(a, u8(1), u16be(1)); };");
+	assert!(e.contains("is a u8") && e.contains("is a u16be"), "{e}");
 	let e = err("test(t) { expect(a, u8(1)); };");
 	assert!(e.contains("unknown test statement \"expect\""), "{e}");
 	let e = err("test(t) { equals(a, u8(1), u8(1)); equals(a, u8(2), u8(2)); };");

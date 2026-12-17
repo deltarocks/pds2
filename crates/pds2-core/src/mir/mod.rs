@@ -13,13 +13,13 @@ use crate::{
 	hir::TypeId,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Type {
 	pub target: TypeId,
 	pub args: Vec<(Ident, Expr)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Definition {
 	pub name: Path,
 	pub namespaced: usize,
@@ -30,7 +30,7 @@ pub struct Definition {
 	pub mangle: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct NativeType {
 	// Which user defined function should be called to generate parser for this type,
 	// and which def_native overload variant it should dispatch on ("default" unless
@@ -85,7 +85,7 @@ impl BodyItem {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum TypeKind {
 	Native(NativeType),

@@ -6,7 +6,7 @@ use pds2_core::mir::{self, TypeMap};
 use pds2_core::module::{ModuleSpec, parse_program};
 
 const IMPORTS: &str = r#"
-	import("specializer:bytes", u8, u16);
+	import("specializer:bytes", u8, u16be);
 	import("specializer:protodef", container);
 	import("specializer:csn1", container as bits_container, uint8, bits, octets);
 "#;
@@ -26,10 +26,10 @@ fn err(body: &str) -> String {
 fn crossing_wires_needs_a_crossing_native() {
 	let e = err("def(Bad) => container { field(a) => uint8(size: 3); };");
 	assert!(e.contains("put `bits =>` before it"), "{e}");
-	let e = err("def(Bad) => bits_container { field(a) => u16; };");
+	let e = err("def(Bad) => bits_container { field(a) => u16be; };");
 	assert!(e.contains("put `octets =>` before it"), "{e}");
 	compile(
-		"def(Fine) => container { field(a) => bits => bits_container { field(b) => octets => u16; }; };",
+		"def(Fine) => container { field(a) => bits => bits_container { field(b) => octets => u16be; }; };",
 	)
 	.unwrap();
 }

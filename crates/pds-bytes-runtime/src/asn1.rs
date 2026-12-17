@@ -137,7 +137,7 @@ fn indefinite_len(input: &Input) -> Result<usize> {
 		}
 		match len {
 			Some(n) => {
-				input.bytes(n)?;
+				input.u8_slice(n)?;
 			}
 			None if constructed => {
 				depth += 1;
@@ -156,7 +156,7 @@ fn content<'i>(input: &Input<'i>, constructed: bool, der: bool) -> Result<Input<
 		None if constructed => {
 			let n = indefinite_len(input)?;
 			let content = input.take(n)?;
-			input.bytes(2)?;
+			input.u8_slice(2)?;
 			Ok(content)
 		}
 		None => Err(Error::InvalidValue),
@@ -216,7 +216,7 @@ pub fn raw_with<'i>(input: &Input<'i>, der: bool) -> Result<&'i [u8]> {
 	content(input, constructed, der)?;
 	let end = input.offset();
 	input.rewind(start);
-	input.bytes(end - start)
+	input.u8_slice(end - start)
 }
 
 fn validate(input: &Input, der: bool, depth: usize) -> Result<()> {

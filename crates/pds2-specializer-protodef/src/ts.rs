@@ -7,13 +7,17 @@ use pds2_core::generator::layout;
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::ts::{
-	Ctx, Tokens, array_ty, collect, construct_array, int_as, pds, pds_type, read_count, value_of,
-	wide,
+	Ctx, Tokens, array_ty, collect, construct_array, int_as, pds, pds_type, read_count,
+	typed_array, value_of, wide,
 };
-use pds2_core::specializer::{LowerCx, Names, NativeCodegen, VALUE, specialization_use};
+use pds2_core::specializer::{
+	LowerCx, Names, NativeCodegen, Scalar, VALUE, Wire, specialization_use,
+};
+use pds2_specializer_bytes::{Endian, fixed_numeric};
 
 use crate::natives::{
-	Array, Bitfield, Bitflags, Buffer, KEY, MapP, OptionP, PString, bitfield_entries, map_pairs,
+	Array, Bitfield, Bitflags, Buffer, KEY, MapP, OptionP, PString, bitfield_entries, const_count,
+	map_pairs,
 };
 
 fn check_count_js(ctx: &Ctx) -> Tokens {
@@ -131,56 +135,140 @@ impl NativeCodegen<JavaScript> for Array {
 			&pds_type(ctx.names, "Input"),
 			&pds_type(ctx.names, "Output"),
 		);
-		let read = ctx.deserialize_call(value_use);
+		let count_const = const_count(ctx.native);
+		let fixed = match ctx.wire {
+			Wire::Bytes => fixed_numeric(ctx.types, value),
+			Wire::Bits => None,
+		};
+		let count_expr = match count_const {
+			Some(n) => quote!($(n.to_string())),
+			None => quote!(count),
+		};
+		let read_items = match fixed {
+			Some(f) if f.scalar == Scalar::U8 => quote!(return input.copy_bytes($(&count_expr));),
+			Some(f) if f.scalar == Scalar::I8 => {
+				quote!(return new Int8Array(input.copy_bytes($(&count_expr)).buffer);)
+			}
+			Some(f) => {
+				let ta = typed_array(ctx.names, value).context("fixed numeric typed array")?;
+				let byte_len = match count_const {
+					Some(n) => quote!($(n.saturating_mul(f.bytes).to_string())),
+					None => quote!(count * $(f.bytes.to_string())),
+				};
+				match f.endian {
+					Endian::Le => quote!(return new $ta(input.copy_bytes($byte_len).buffer);),
+					Endian::Be => {
+						let swap = match f.bytes {
+							2 => pds(ctx.names, "swap16"),
+							4 => pds(ctx.names, "swap32"),
+							8 => pds(ctx.names, "swap64"),
+							n => bail!("unsupported fixed numeric width: {n}"),
+						};
+						quote! {
+							const bytes = input.copy_bytes($byte_len);
+							$swap(bytes.buffer);
+							return new $ta(bytes.buffer);
+						}
+					}
+				}
+			}
+			None => collect(ctx, value, count_expr.clone(), ctx.deserialize_call(value_use)),
+		};
+		let write_items = if fixed.is_some_and(|f| f.scalar == Scalar::U8) {
+			quote!(output.write(_0);)
+		} else {
+			quote! {
+				for (const e of _0) {
+					$(ctx.names.serialize(value))(e, output);
+				}
+			}
+		};
 		let main = match ctx.variant.as_str() {
 			"inline" => {
 				let count = ctx.specialization("Count").context("array count type")?;
-				quote! {
-					export function serialize(_0: Ty, output: $poutput): void {
-						$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.length)), quote!(output)]));
-						for (const e of _0) {
-							$(ctx.names.serialize(value))(e, output);
-						}
-					}
-
-					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-						$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
-						$(collect(ctx, value, quote!(count), read))
-					}
-
-					export function size_of(_0: Ty): number {
+				let size_body = match fixed {
+					Some(f) if f.bytes == 1 => quote! {
+						return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length)))) + _0.length;
+					},
+					Some(f) => quote! {
+						return $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length)))) + _0.length * $(f.bytes.to_string());
+					},
+					None => quote! {
 						let n = $(ctx.names.size_of(count))($(int_as(ctx.names, count, quote!(_0.length))));
 						for (const e of _0) {
 							n += $(ctx.names.size_of(value))(e);
 						}
 						return n;
+					},
+				};
+				quote! {
+					export function serialize(_0: Ty, output: $poutput): void {
+						$(layout::call(ctx.names.serialize(count), vec![int_as(ctx.names, count, quote!(_0.length)), quote!(output)]));
+						$write_items
+					}
+
+					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+						$(read_count(ctx, quote!($(ctx.names.deserialize(count))(input))))
+						$read_items
+					}
+
+					export function size_of(_0: Ty): number {
+						$size_body
 					}
 				}
 			}
 			"sized" => {
-				if ctx.params.is_empty() {
+				if count_const.is_none() && ctx.params.is_empty() {
 					bail!("array::sized needs a `count` argument");
 				}
-				quote! {
-					$(check_count_js(ctx))
-
-					export function serialize(_0: Ty, output: $poutput): void {
-						for (const e of _0) {
-							$(ctx.names.serialize(value))(e, output);
-						}
-					}
-
-					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
-						$(read_count(ctx, quote!($(ctx.arg("count")))))
-						$(collect(ctx, value, quote!(count), read))
-					}
-
-					export function size_of(_0: Ty): number {
+				let size_body = match (fixed, count_const) {
+					(Some(f), Some(n)) => quote!(return $(n.saturating_mul(f.bytes).to_string());),
+					(Some(f), None) if f.bytes == 1 => quote!(return _0.length;),
+					(Some(f), None) => quote!(return _0.length * $(f.bytes.to_string());),
+					(None, _) => quote! {
 						let n = 0;
 						for (const e of _0) {
 							n += $(ctx.names.size_of(value))(e);
 						}
 						return n;
+					},
+				};
+				let check_count = if count_const.is_some() {
+					quote!()
+				} else {
+					check_count_js(ctx)
+				};
+				let ser_check = match count_const {
+					Some(n) => {
+						let perror = &pds(ctx.names, "PdsError");
+						quote! {
+							if (_0.length !== $(n.to_string())) {
+								throw $(layout::call(quote!(new $perror), vec![quote!("InvalidValue"), quote!("length does not match count")]));
+							}
+						}
+					}
+					None => quote!(),
+				};
+				let de_count = if count_const.is_some() {
+					quote!()
+				} else {
+					read_count(ctx, quote!($(ctx.arg("count"))))
+				};
+				quote! {
+					$check_count
+
+					export function serialize(_0: Ty, output: $poutput): void {
+						$ser_check
+						$write_items
+					}
+
+					export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+						$de_count
+						$read_items
+					}
+
+					export function size_of(_0: Ty): number {
+						$size_body
 					}
 				}
 			}

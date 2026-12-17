@@ -59,7 +59,7 @@ of a prelude that the schema doesn't reach are left out.
 |===
 | Module | Natives and functions
 
-| `specializer:bytes` | `void`; big endian `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`; `varint` (`i32`) and `varlong` (`i64`) as LEB128; the functions `serialized`, `deserialized`
+| `specializer:bytes` | `void`; `u8`, `i8`, `bool`; big endian `u16be` to `u64be`, `i16be` to `i64be`, `f32be`, `f64be`; little endian `u16le` to `u64le`, `i16le` to `i64le`, `f32le`, `f64le`; `varint` (`i32`), `varlong` (`i64`), `varu32`, `varu64`, `vari32`, `vari64` as LEB128; the functions `serialized`, `deserialized`
 | `specializer:bits` | the functions `serialized`, `deserialized` for bits
 | `specializer:generic` | `terminated`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`

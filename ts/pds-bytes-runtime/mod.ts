@@ -1,3 +1,7 @@
+if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) {
+	throw new Error('pds-bytes-runtime requires a little-endian platform');
+}
+
 export type ErrorKind = 'NotEnoughData' | 'TooLargeInteger' | 'InvalidValue';
 
 export class PdsError extends Error {
@@ -69,12 +73,23 @@ export class Input {
 		this.expect(n);
 		const start = this.#offset;
 		this.#offset = start + n;
-		if (n > 0 && start === this.#maskAt) {
+		if (this.#maskAt >= start && this.#maskAt < start + n) {
 			const out = this.#data.slice(start, start + n);
-			out[0] &= this.#mask;
+			out[this.#maskAt - start] &= this.#mask;
 			return out;
 		}
 		return this.#data.subarray(start, start + n) as Uint8Array<ArrayBuffer>;
+	}
+
+	copy_bytes(n: number): Uint8Array<ArrayBuffer> {
+		this.expect(n);
+		const start = this.#offset;
+		this.#offset = start + n;
+		const out = this.#data.slice(start, start + n);
+		if (this.#maskAt >= start && this.#maskAt < start + n) {
+			out[this.#maskAt - start] &= this.#mask;
+		}
+		return out;
 	}
 
 	read_rest(): Uint8Array<ArrayBuffer> {
@@ -256,46 +271,125 @@ export const pds_i8: Native<number> = {
 		return 1;
 	},
 };
-export const pds_u16 = fixed<number>(
+export const pds_u16be = fixed<number>(
 	2,
 	(d) => d.getUint16(0),
 	(d, v) => d.setUint16(0, v),
 );
-export const pds_i16 = fixed<number>(
+export const pds_i16be = fixed<number>(
 	2,
 	(d) => d.getInt16(0),
 	(d, v) => d.setInt16(0, v),
 );
-export const pds_u32 = fixed<number>(
+export const pds_u32be = fixed<number>(
 	4,
 	(d) => d.getUint32(0),
 	(d, v) => d.setUint32(0, v),
 );
-export const pds_i32 = fixed<number>(
+export const pds_i32be = fixed<number>(
 	4,
 	(d) => d.getInt32(0),
 	(d, v) => d.setInt32(0, v),
 );
-export const pds_u64 = fixed<bigint>(
+export const pds_u64be = fixed<bigint>(
 	8,
 	(d) => d.getBigUint64(0),
 	(d, v) => d.setBigUint64(0, v),
 );
-export const pds_i64 = fixed<bigint>(
+export const pds_i64be = fixed<bigint>(
 	8,
 	(d) => d.getBigInt64(0),
 	(d, v) => d.setBigInt64(0, v),
 );
-export const pds_f32 = fixed<number>(
+export const pds_f32be = fixed<number>(
 	4,
 	(d) => d.getFloat32(0),
 	(d, v) => d.setFloat32(0, v),
 );
-export const pds_f64 = fixed<number>(
+export const pds_f64be = fixed<number>(
 	8,
 	(d) => d.getFloat64(0),
 	(d, v) => d.setFloat64(0, v),
 );
+
+export const pds_u16le = fixed<number>(
+	2,
+	(d) => d.getUint16(0, true),
+	(d, v) => d.setUint16(0, v, true),
+);
+export const pds_i16le = fixed<number>(
+	2,
+	(d) => d.getInt16(0, true),
+	(d, v) => d.setInt16(0, v, true),
+);
+export const pds_u32le = fixed<number>(
+	4,
+	(d) => d.getUint32(0, true),
+	(d, v) => d.setUint32(0, v, true),
+);
+export const pds_i32le = fixed<number>(
+	4,
+	(d) => d.getInt32(0, true),
+	(d, v) => d.setInt32(0, v, true),
+);
+export const pds_u64le = fixed<bigint>(
+	8,
+	(d) => d.getBigUint64(0, true),
+	(d, v) => d.setBigUint64(0, v, true),
+);
+export const pds_i64le = fixed<bigint>(
+	8,
+	(d) => d.getBigInt64(0, true),
+	(d, v) => d.setBigInt64(0, v, true),
+);
+export const pds_f32le = fixed<number>(
+	4,
+	(d) => d.getFloat32(0, true),
+	(d, v) => d.setFloat32(0, v, true),
+);
+export const pds_f64le = fixed<number>(
+	8,
+	(d) => d.getFloat64(0, true),
+	(d, v) => d.setFloat64(0, v, true),
+);
+
+export function swap16(buf: ArrayBuffer): void {
+	const view = new Uint16Array(buf);
+	for (let i = 0; i < view.length; i++) {
+		const v = view[i];
+		view[i] = (v >> 8) | (v << 8);
+	}
+}
+
+export function swap32(buf: ArrayBuffer): void {
+	const view = new Uint32Array(buf);
+	for (let i = 0; i < view.length; i++) {
+		const v = view[i];
+		view[i] =
+			((v & 0xff) << 24) |
+			((v & 0xff00) << 8) |
+			((v >>> 8) & 0xff00) |
+			(v >>> 24);
+	}
+}
+
+export function swap64(buf: ArrayBuffer): void {
+	const view = new Uint32Array(buf);
+	for (let i = 0; i < view.length; i += 2) {
+		const lo = view[i];
+		const hi = view[i + 1];
+		view[i] =
+			((hi & 0xff) << 24) |
+			((hi & 0xff00) << 8) |
+			((hi >>> 8) & 0xff00) |
+			(hi >>> 24);
+		view[i + 1] =
+			((lo & 0xff) << 24) |
+			((lo & 0xff00) << 8) |
+			((lo >>> 8) & 0xff00) |
+			(lo >>> 24);
+	}
+}
 
 export const pds_bool: Native<boolean> = {
 	serialize(v: boolean, output: Output): void {

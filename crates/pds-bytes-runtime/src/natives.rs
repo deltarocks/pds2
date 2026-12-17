@@ -1,16 +1,16 @@
 use crate::{Input, Output, Result};
 
 macro_rules! int_native {
-	($name:ident, $ty:ty) => {
+	($name:ident, $ty:ty, $to:ident, $from:ident) => {
 		pub mod $name {
 			use super::*;
 			pub type Ty = $ty;
 			pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
-				output.write(&_0.to_be_bytes());
+				output.write(&_0.$to());
 				Ok(())
 			}
 			pub fn deserialize(input: &mut Input) -> Result<Ty> {
-				Ok(<$ty>::from_be_bytes(input.exact()?))
+				Ok(<$ty>::$from(input.exact()?))
 			}
 			pub fn size_of(_0: &Ty) -> usize {
 				std::mem::size_of::<$ty>()
@@ -19,16 +19,25 @@ macro_rules! int_native {
 	};
 }
 
-int_native!(pds_u8, u8);
-int_native!(pds_u16, u16);
-int_native!(pds_u32, u32);
-int_native!(pds_u64, u64);
-int_native!(pds_i8, i8);
-int_native!(pds_i16, i16);
-int_native!(pds_i32, i32);
-int_native!(pds_i64, i64);
-int_native!(pds_f32, f32);
-int_native!(pds_f64, f64);
+int_native!(pds_u8, u8, to_be_bytes, from_be_bytes);
+int_native!(pds_u16be, u16, to_be_bytes, from_be_bytes);
+int_native!(pds_u32be, u32, to_be_bytes, from_be_bytes);
+int_native!(pds_u64be, u64, to_be_bytes, from_be_bytes);
+int_native!(pds_i8, i8, to_be_bytes, from_be_bytes);
+int_native!(pds_i16be, i16, to_be_bytes, from_be_bytes);
+int_native!(pds_i32be, i32, to_be_bytes, from_be_bytes);
+int_native!(pds_i64be, i64, to_be_bytes, from_be_bytes);
+int_native!(pds_f32be, f32, to_be_bytes, from_be_bytes);
+int_native!(pds_f64be, f64, to_be_bytes, from_be_bytes);
+
+int_native!(pds_u16le, u16, to_le_bytes, from_le_bytes);
+int_native!(pds_u32le, u32, to_le_bytes, from_le_bytes);
+int_native!(pds_u64le, u64, to_le_bytes, from_le_bytes);
+int_native!(pds_i16le, i16, to_le_bytes, from_le_bytes);
+int_native!(pds_i32le, i32, to_le_bytes, from_le_bytes);
+int_native!(pds_i64le, i64, to_le_bytes, from_le_bytes);
+int_native!(pds_f32le, f32, to_le_bytes, from_le_bytes);
+int_native!(pds_f64le, f64, to_le_bytes, from_le_bytes);
 
 pub mod pds_bool {
 	use super::*;

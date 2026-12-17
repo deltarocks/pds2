@@ -66,6 +66,9 @@ impl TypeId {
 	pub fn is_valid(&self) -> bool {
 		self.0 != 0
 	}
+	pub(crate) fn next(self) -> Self {
+		Self(self.0 + 1)
+	}
 }
 impl Default for TypeId {
 	fn default() -> Self {

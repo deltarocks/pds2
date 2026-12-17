@@ -1,9 +1,9 @@
-import("specializer:bytes", u16);
+import("specializer:bytes", u16be);
 import("specializer:protodef", container);
 
 namespace(ns) {
 	def(Foo) => container {
-		field(b) => u16;
+		field(b) => u16be;
 	};
 };
 
