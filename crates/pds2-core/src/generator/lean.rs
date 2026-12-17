@@ -33,6 +33,9 @@ impl Names<Lean> for LeanNames<'_> {
 	fn size_of(&self, _id: TypeId) -> Tokens {
 		Tokens::new()
 	}
+	fn sized_in_context(&self, _id: TypeId) -> bool {
+		false
+	}
 	fn boxed(&self, _owner: TypeId, _slot: &Ident) -> bool {
 		false
 	}

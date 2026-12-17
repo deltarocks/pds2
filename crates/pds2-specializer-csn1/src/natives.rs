@@ -168,17 +168,17 @@ impl Uint {
 			),
 		};
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$check
 				$write
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				$read
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$n
 			}
 		})
@@ -285,7 +285,7 @@ impl Uint {
 				$read
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				return $n;
 			}
 		})
@@ -428,7 +428,7 @@ impl Optional {
 		let (p, a) = (&present.literal(), &absent.literal());
 		let write = &present.writer();
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				match _0 {
 					Some(v) => {
 						$write(output, $p);
@@ -441,16 +441,16 @@ impl Optional {
 				}
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				Ok(match $(present.chooser())(input, &[$p, $a])? {
 					0 => Some($read_value),
 					_ => None,
 				})
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				match _0 {
-					Some(v) => $(present.len().to_string()) + $(ctx.core.names.size_of(value))(v),
+					Some(v) => $(present.len().to_string()) + $(ctx.core.names.sized(value, quote!(v))),
 					None => $(absent.len().to_string()),
 				}
 			}
@@ -539,8 +539,8 @@ impl Optional {
 				return $choose(input, [$p, $a]) === 0 ? $read_value : null;
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				return _0 !== null ? $(present.len().to_string()) + $(ctx.core.names.size_of(value))($v_ref) : $(absent.len().to_string());
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				return _0 !== null ? $(present.len().to_string()) + $(ctx.core.names.sized(value, quote!($v_ref))) : $(absent.len().to_string());
 			}
 		})
 	}
@@ -664,7 +664,7 @@ impl Repeated {
 		let (m, e) = (&more.literal(), &end.literal());
 		let write = &more.writer();
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				for v in _0.iter() {
 					$write(output, $m);
 					$(ctx.core.names.serialize(value))(v, output)?;
@@ -673,7 +673,7 @@ impl Repeated {
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				let mut out = Vec::new();
 				while $(more.chooser())(input, &[$m, $e])? == 0 {
 					out.push($(ctx.deserialize_call(value_use))?);
@@ -681,10 +681,10 @@ impl Repeated {
 				Ok(out)
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				let mut n = $(end.len().to_string());
 				for v in _0.iter() {
-					n += $(more.len().to_string()) + $(ctx.core.names.size_of(value))(v);
+					n += $(more.len().to_string()) + $(ctx.core.names.sized(value, quote!(v)));
 				}
 				n
 			}
@@ -769,10 +769,10 @@ impl Repeated {
 				return out;
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				let n = $(end.len().to_string());
 				for (const v of _0) {
-					n += $(more.len().to_string()) + $(ctx.core.names.size_of(value))(v);
+					n += $(more.len().to_string()) + $(ctx.core.names.sized(value, quote!(v)));
 				}
 				return n;
 			}
@@ -867,12 +867,12 @@ impl Fixed {
 		let (poutput, presult) = (&poutput, &presult);
 		let p = &bits.literal();
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(bits.writer())(output, $p);
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				if $(bits.acceptor())(input, $p)? {
 					Ok(())
 				} else {
@@ -880,7 +880,7 @@ impl Fixed {
 				}
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(bits.len().to_string())
 			}
 		})
@@ -935,7 +935,7 @@ impl Fixed {
 				throw new $perror("InvalidValue");
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				return $(bits.len().to_string());
 			}
 		})
@@ -1013,16 +1013,16 @@ impl Spare {
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(runtime("write_zeros"))(output, $size);
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				input.skip($size)
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$size
 			}
 		})
@@ -1074,7 +1074,7 @@ impl Spare {
 				return null;
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				return $size;
 			}
 		})
@@ -1203,7 +1203,7 @@ impl Padded {
 					$(runtime("skip_padding"))(input);
 					Ok(v)
 				},
-				quote!($(ctx.core.names.size_of(value))(_0).next_multiple_of(8)),
+				quote!($(ctx.core.names.sized(value, quote!(_0))).next_multiple_of(8)),
 			),
 			Some(octets) => {
 				let bits = &(octets * 8).to_string();
@@ -1226,15 +1226,15 @@ impl Padded {
 			}
 		};
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$serialize
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				$deserialize
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$size_of
 			}
 		})
@@ -1286,6 +1286,9 @@ impl Padded {
 	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		let octets = padded_octets(ctx.core.native)?;
+		if octets.is_some() {
+			ctx.own_io(pds2_core::specializer::Direction::Input)?;
+		}
 		let value_use = ctx.core.specialization_use(VALUE).context("padded value type")?;
 		let value = value_use.target;
 		let pinput = &ctx.input();
@@ -1304,7 +1307,7 @@ impl Padded {
 					$bits_mod.csn1.skip_padding(input);
 					return v;
 				},
-				quote!(Math.ceil($(ctx.core.names.size_of(value))(_0) / 8) * 8),
+				quote!(Math.ceil($(ctx.core.names.sized(value, quote!(_0))) / 8) * 8),
 			),
 			Some(octets) => {
 				let bits = &(octets * 8).to_string();
@@ -1334,7 +1337,7 @@ impl Padded {
 				$deserialize
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				return $size_of;
 			}
 		})

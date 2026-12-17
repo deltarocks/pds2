@@ -1,6 +1,6 @@
 {
 	"name": "@deltarocks/pds-bytes-runtime",
-	"version": "0.2.2",
+	"version": "0.2.3",
 	"description": "Byte-oriented runtime for pds2 generated TypeScript codecs",
 	"type": "module",
 	"exports": {

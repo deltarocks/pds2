@@ -126,7 +126,7 @@ export function expect(wire: number, expected: number): void {
 	}
 }
 
-export function len(input: Input): Input {
+export function len<I extends Input>(input: I): I {
 	return input.take(readVarint32(input));
 }
 

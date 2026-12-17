@@ -96,8 +96,12 @@ export class Input {
 		return this.read_bytes(this.remaining());
 	}
 
-	take(n: number): Input {
-		return new Input(this.read_bytes(n));
+	take(n: number): this {
+		return this.sub(this.read_bytes(n));
+	}
+
+	protected sub(data: Uint8Array): this {
+		return new Input(data) as this;
 	}
 }
 

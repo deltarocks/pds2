@@ -113,16 +113,16 @@ impl Const {
 		let (pinput, poutput, presult) = ctx.io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(names.serialize(ty))(_0, output)
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
 				$(ctx.deserialize_call(value_use))
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
-				$(names.size_of(ty))(_0)
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				$(names.sized(ty, quote!(_0)))
 			}
 		})
 	}
@@ -185,8 +185,8 @@ impl Const {
 				return $(ctx.deserialize_call(value_use));
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				return $(names.size_of(ty))(_0);
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				return $(names.sized(ty, quote!(_0)));
 			}
 		})
 	}

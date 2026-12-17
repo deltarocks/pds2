@@ -165,6 +165,7 @@ impl Visitor for Apply<'_> {
 			is_void: false,
 			scalar: scalar.clone(),
 			attrs: attrs.clone(),
+			requirements: BTreeMap::new(),
 		});
 		Ok(())
 	}

@@ -125,6 +125,7 @@ impl TypeKind {
 				is_void: _,
 				scalar: _,
 				attrs: _,
+				requirements: _,
 			}) => {
 				if let Some(decl) = accepts_body {
 					for t in decl.default_types_mut() {

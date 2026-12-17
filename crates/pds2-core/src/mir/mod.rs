@@ -55,6 +55,7 @@ pub struct NativeType {
 	pub is_void: bool,
 	pub scalar: Option<Ident>,
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
+	pub requirements: BTreeMap<(Ident, Ident), crate::hir::Requirements>,
 }
 impl NativeType {
 	pub fn attr(&self, name: &str) -> Option<&[Ident]> {

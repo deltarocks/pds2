@@ -11,6 +11,7 @@ pub mod layout;
 pub mod lean;
 pub mod naming;
 pub mod recursion;
+pub(crate) mod requirements;
 pub mod rust;
 pub mod split;
 pub mod typescript;

@@ -458,7 +458,13 @@ impl Container {
 		);
 		let sizes: Vec<rust::Tokens> = fields
 			.iter()
-			.map(|field| layout::call(names.size_of(field.ty.target), vec![value_of(field)]))
+			.map(|field| {
+				let mut args = vec![value_of(field)];
+				if names.sized_in_context(field.ty.target) {
+					args.push(quote!(context));
+				}
+				layout::call(names.size_of(field.ty.target), args)
+			})
 			.collect();
 		let size = if sizes.is_empty() {
 			quote!(0)
@@ -466,19 +472,19 @@ impl Container {
 			layout::binary(sizes, "+", 100 - layout::TAB, quote!())
 		};
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(for s in serialize join($['\r']) => $s)
 				Ok(())
 			}
 
-			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 				$expect
 				$(for d in deserialize join($['\r']) => $d)
 				$(for c in checks join($['\r']) => $c)
 				Ok($built)
 			}
 
-			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+			pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$size
 			}
 		})
@@ -594,7 +600,13 @@ impl Container {
 		);
 		let sizes: Vec<js::Tokens> = fields
 			.iter()
-			.map(|f| layout::call(names.size_of(f.ty.target), vec![value_of(f)]))
+			.map(|f| {
+				let mut args = vec![value_of(f)];
+				if names.sized_in_context(f.ty.target) {
+					args.push(quote!(context));
+				}
+				layout::call(names.size_of(f.ty.target), args)
+			})
 			.collect();
 		let size = if sizes.is_empty() {
 			quote!(0;)
@@ -614,7 +626,7 @@ impl Container {
 				return $built;
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				return $size
 			}
 		})

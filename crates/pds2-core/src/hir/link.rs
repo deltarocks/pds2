@@ -653,6 +653,19 @@ fn check_libraries(ns: &Namespace, reg: &Registry, at: &str) -> Result<()> {
 			}) => n,
 			NamespaceItem::Type(_) => continue,
 		};
+		for (repr, codec) in native.requirements.keys() {
+			if native.specializer.is_some() {
+				bail!("{path}: a native with a specializer gets its requirements from the library");
+			}
+			let known = reg.repr_codecs(repr.as_str());
+			if !known.contains(&codec.as_str()) {
+				bail!(
+					"repr {:?} has no codec {:?}, it has {known:?}",
+					repr,
+					codec.as_str()
+				);
+			}
+		}
 		let encoding = native
 			.attrs
 			.get(&Ident::new("encoding"))

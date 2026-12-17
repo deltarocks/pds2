@@ -1012,19 +1012,22 @@ impl Message {
 			}
 		};
 
-		let size = |i: usize, v: rust::Tokens| -> rust::Tokens {
-			let size = names.size_of(fields[i].ty.target);
+		let size = |i: usize, v: rust::Tokens, context: rust::Tokens| -> rust::Tokens {
+			let size = names.sized_from(fields[i].ty.target, v, context);
 			if wires[i] == Wire::Len {
-				quote!($(pb("len_size"))($size($v)))
+				quote!($(pb("len_size"))($size))
 			} else {
-				quote!($size($v))
+				size
 			}
 		};
 		let write = |i: usize, v: rust::Tokens| -> Vec<rust::Tokens> {
 			let f = &fields[i];
 			let ser = names.serialize(f.ty.target);
 			let mut out = Vec::new();
-			if wires[i] == Wire::Len {
+			if wires[i] == Wire::Len && names.sized_in_context(f.ty.target) {
+				out.push(quote!(let size = $(names.sized_from(f.ty.target, v.clone(), ctx.sink()));));
+				out.push(quote!($(pb("write_len"))(output, size);));
+			} else if wires[i] == Wire::Len {
 				let len = layout::call(
 					quote!($(pb("write_len"))),
 					vec![quote!(output), quote!($(names.size_of(f.ty.target))($(&v)))],
@@ -1036,7 +1039,7 @@ impl Message {
 		};
 		let add = |i: usize, key_size: &rust::Tokens, v: rust::Tokens, indent: usize| {
 			let sum = layout::binary(
-				vec![key_size.clone(), size(i, v)],
+				vec![key_size.clone(), size(i, v, quote!(context))],
 				"+",
 				100 - indent * layout::TAB - 5,
 				quote!(;),
@@ -1108,12 +1111,12 @@ impl Message {
 					));
 				}
 				Label::Repeated => {
-					let total = || {
+					let total = |context: rust::Tokens| {
 						let sum = layout::chain(
 							place.clone(),
 							vec![
 								quote!(.iter()),
-								quote!(.map(|v| $(size(i, quote!(v))))),
+								quote!(.map(|v| $(size(i, quote!(v), context)))),
 								quote!(.sum::<usize>()),
 							],
 							quote!(;),
@@ -1125,7 +1128,7 @@ impl Message {
 						quote!(if !$(&place).is_empty()),
 						vec![
 							quote!($(pb("write_key"))(output, $(&n), 2);),
-							total(),
+							total(ctx.sink()),
 							quote!($(pb("write_len"))(output, size);),
 							packed,
 						],
@@ -1133,7 +1136,7 @@ impl Message {
 					sizes.push(within(
 						quote!(if !$(&place).is_empty()),
 						vec![
-							total(),
+							total(quote!(context)),
 							quote!(n += $(&key_size) + $(pb("len_size"))(size);),
 						],
 					));
@@ -1154,11 +1157,11 @@ impl Message {
 		Ok(quote! {
 			$deserialize
 
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$serialize_body
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$size_body
 			}
 		})
@@ -1264,6 +1267,7 @@ impl Message {
 		})
 	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		ctx.own_io(pds2_core::specializer::Direction::Input)?;
 		let Plan {
 			fields,
 			wires,
@@ -1467,12 +1471,12 @@ impl Message {
 			.map(|f| (f.name.as_str(), ctx.core.field(f.name.as_str())))
 			.collect();
 
-		let size = |i: usize, v: js::Tokens| -> js::Tokens {
-			let size = names.size_of(fields[i].ty.target);
+		let size = |i: usize, v: js::Tokens, context: js::Tokens| -> js::Tokens {
+			let size = names.sized_from(fields[i].ty.target, v, context);
 			if wires[i] == Wire::Len {
-				quote!($pb.lenSize($size($v)))
+				quote!($pb.lenSize($size))
 			} else {
-				quote!($size($v))
+				size
 			}
 		};
 		let write = |i: usize, v: js::Tokens| -> Vec<js::Tokens> {
@@ -1480,7 +1484,7 @@ impl Message {
 			let ser = names.serialize(f.ty.target);
 			let mut out = Vec::new();
 			if wires[i] == Wire::Len {
-				out.push(quote!($pb.writeLen(output, $(names.size_of(f.ty.target))($(&v)));));
+				out.push(quote!($pb.writeLen(output, $(names.sized_from(f.ty.target, v.clone(), ctx.sink())));));
 			}
 			out.push(quote!($ser($v, output);));
 			out
@@ -1518,7 +1522,7 @@ impl Message {
 			let place = quote!(_0.$name);
 			let add = |v: js::Tokens, depth: usize| {
 				let sum = layout::fill(
-					vec![key_size.clone(), size(i, v)],
+					vec![key_size.clone(), size(i, v, quote!(context))],
 					"+",
 					depth * layout::TS_TAB + 5,
 					depth,
@@ -1563,20 +1567,21 @@ impl Message {
 					sizes.push(within(each, vec![add(quote!(v), 2)]));
 				}
 				Label::Repeated => {
-					let total =
-						quote!($(&place).reduce((t: number, v) => t + $(size(i, quote!(v))), 0));
+					let total = |context: js::Tokens| {
+						quote!($(&place).reduce((t: number, v) => t + $(size(i, quote!(v), context)), 0))
+					};
 					let test = quote!(if ($(&place) !== undefined && $(&place).length > 0));
 					ser.push(within(
 						test.clone(),
 						vec![
 							quote!($pb.writeKey(output, $(&n), 2);),
-							quote!($pb.writeLen(output, $(&total));),
+							quote!($pb.writeLen(output, $(total(ctx.sink())));),
 							within(quote!(for (const v of $(&place))), write(i, quote!(v))),
 						],
 					));
 					sizes.push(within(
 						test,
-						vec![quote!(n += $(&key_size) + $pb.lenSize($(&total));)],
+						vec![quote!(n += $(&key_size) + $pb.lenSize($(total(quote!(context))));)],
 					));
 				}
 			}
@@ -1653,7 +1658,7 @@ impl Message {
 				return out;
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 				$size_body
 			}
 		})

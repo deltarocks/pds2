@@ -8,7 +8,7 @@ use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::reflect::use_of;
 use pds2_core::specializer::{
-	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, Names, StructCodegen, TsCx, NativeLayout,
+	AstHir, CodecCx, Direction, Embed, FunctionCodegen, LowerCx, Names, StructCodegen, TsCx, NativeLayout,
 	SlotVisitor, VALUE, specialization_use, visit_specialization, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx,
 	TsDefault, TsWireCodec,
 };
@@ -107,15 +107,15 @@ fn codec_functions(
 	ensure!(!ctx.view, "crossings between bits and bytes have no views");
 	let (pinput, poutput, presult) = ctx.io();
 	Ok(quote! {
-		pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
+		pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $(&presult)<()>$(ctx.ser_where()) {
 			$serialize
 		}
 
-		pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $(&presult)<Ty> {
+		pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $(&presult)<Ty>$(ctx.de_where()) {
 			$deserialize
 		}
 
-		pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+		pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
 			$size
 		}
 	})
@@ -168,7 +168,7 @@ impl Bits {
 		let value = value_use.target;
 		let ser = quote!(|v, o| $(ctx.core.names.serialize(value))(v, o));
 		let de = quote!(|i| $(ctx.deserialize_from(value_use, quote!(i))));
-		let inner_size = quote!($(ctx.core.names.size_of(value))(_0));
+		let inner_size = quote!($(ctx.core.names.sized(value, quote!(_0))));
 		match octets_arg(ctx.core.native)? {
 			None => codec_functions(
 				ctx,
@@ -236,7 +236,7 @@ impl Octets {
 			ctx,
 			quote!($(cross("octets_serialize"))(_0, output, |v, o| $(ctx.core.names.serialize(value))(v, o))),
 			quote!($(cross("octets_deserialize"))(input, |i| $(ctx.deserialize_from(value_use, quote!(i))))),
-			quote!($(ctx.core.names.size_of(value))(_0) * 8),
+			quote!($(ctx.core.names.sized(value, quote!(_0))) * 8),
 		)
 	}
 }
@@ -256,6 +256,8 @@ fn ts_codec_functions(
 	deserialize: js::Tokens,
 	size: js::Tokens,
 ) -> Result<js::Tokens> {
+	ctx.own_io(Direction::Input)?;
+	ctx.own_io(Direction::Output)?;
 	let pinput = &ctx.input();
 	let poutput = &ctx.output();
 	Ok(quote! {
@@ -267,7 +269,7 @@ fn ts_codec_functions(
 			$deserialize
 		}
 
-		export function $(ctx.func("size_of"))(_0: Ty): number {
+		export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
 			return $size;
 		}
 	})
@@ -314,7 +316,7 @@ impl Bits {
 		let bits_mod = &ctx.core.runtime("bits");
 		let ser = quote!((v, o) => $(ctx.core.names.serialize(value))(v, o));
 		let de = quote!((i) => $(ctx.deserialize_from(value_use, quote!(i))));
-		let inner_size = quote!($(ctx.core.names.size_of(value))(_0));
+		let inner_size = quote!($(ctx.core.names.sized(value, quote!(_0))));
 		match octets_arg(ctx.core.native)? {
 			None => ts_codec_functions(
 				ctx,
@@ -383,7 +385,7 @@ impl Octets {
 			ctx,
 			quote!($bits_mod.cross.octets_serialize(_0, output, (v, o) => $(ctx.core.names.serialize(value))(v, o));),
 			quote!(return $bits_mod.cross.octets_deserialize(input, (i) => $(ctx.deserialize_from(value_use, quote!(i))));),
-			quote!($(ctx.core.names.size_of(value))(_0) * 8),
+			quote!($(ctx.core.names.sized(value, quote!(_0))) * 8),
 		)
 	}
 }

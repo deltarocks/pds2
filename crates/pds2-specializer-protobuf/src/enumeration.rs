@@ -270,16 +270,16 @@ impl Enum {
 		let (pinput, poutput, presult) = ctx.io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(names.serialize(tag))(&number(_0), output)
 			}
 
-			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
 				Ok(from_number($(ctx.deserialize_call(e.tag))?))
 			}
 
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
-				$(names.size_of(tag))(&number(_0))
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				$(names.sized(tag, quote!(&number(_0))))
 			}
 		})
 	}
@@ -391,8 +391,8 @@ impl Enum {
 				return from_number($(ctx.deserialize_call(e.tag)));
 			}
 
-			export function $(ctx.func("size_of"))(_0: Ty): number {
-				return $(names.size_of(tag))(number(_0));
+			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+				return $(names.sized(tag, quote!(number(_0))));
 			}
 		})
 	}

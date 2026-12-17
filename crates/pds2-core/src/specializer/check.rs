@@ -8,8 +8,26 @@ use crate::mir::{Construction, Expr, Value};
 
 use super::expr::Traced;
 use super::{
-	CheckCx, RustDefault, RustIo, RustShared, RustView, RustWireCodec, TsWireCodec, repr_name,
+	CheckCx, Direction, RustDefault, RustIo, RustShared, RustView, RustWireCodec, TsWireCodec,
+	repr_name,
 };
+
+fn provided<L: Lang>(
+	cx: &CheckCx<L>,
+	ty: TypeId,
+	codec: Option<&str>,
+	direction: Direction,
+) -> Result<()> {
+	if let Some(bound) = (cx.requirement)(ty, codec, direction) {
+		bail!(
+			"{} requires `{bound}` of its {}, a test has no such {} to check it with",
+			cx.elab.name(ty),
+			direction.subject(),
+			direction.subject()
+		);
+	}
+	Ok(())
+}
 
 fn bytes_of(e: &Expr) -> Option<Vec<u8>> {
 	match e {
@@ -136,6 +154,8 @@ pub fn rust_serialized<C: RustCheckCodec>(
 	else {
 		return Ok(None);
 	};
+	provided(cx, ty, codec.as_deref(), Direction::Size)?;
+	provided(cx, ty, codec.as_deref(), Direction::Output)?;
 	let (serialize, size_of) = match codec.as_deref() {
 		Some(codec) => (
 			cx.names.codec_fn(ty, "serialize", Some(codec)),
@@ -189,12 +209,13 @@ pub fn rust_deserialized<C: RustCheckCodec>(
 	let Some((ty, bytes, codec)) = deserialized(cx, call)? else {
 		return Ok(None);
 	};
+	provided(cx, ty, codec.as_deref(), Direction::Input)?;
 	let deserialize = &match codec.as_deref() {
 		Some(codec) => cx.names.codec_fn(ty, "deserialize", Some(codec)),
 		None => cx.names.deserialize(ty),
 	};
 	let io = rust_io::<C>(cx)?;
-	let over = quote!($(io.input())::$(io.from_slice)(&bytes));
+	let over = quote!($(io.over_slice())::$(io.from_slice)(&bytes));
 	let n = bytes.len();
 	let message = format!("{}: {}", cx.label, call.callee);
 	let consumed = rust_consumed(C::WIRE.bit_sized());
@@ -229,6 +250,8 @@ pub fn ts_serialized<C: TsWireCodec>(
 	let Some(Encoded { value, ty, bytes, codec: None }) = serialized(cx, call)? else {
 		return Ok(None);
 	};
+	provided(cx, ty, None, Direction::Size)?;
+	provided(cx, ty, None, Direction::Output)?;
 	let message = format!("{}: {}", cx.label, call.callee);
 	let output_ctor = match C::IO.namespace {
 		None => cx.names.runtime("Output"),
@@ -266,6 +289,7 @@ pub fn ts_deserialized<C: TsWireCodec>(
 	let Some((ty, bytes, None)) = deserialized(cx, call)? else {
 		return Ok(None);
 	};
+	provided(cx, ty, None, Direction::Input)?;
 	let message = format!("{}: {}", cx.label, call.callee);
 	let bit_sized = C::WIRE.bit_sized();
 	let input_ctor = match C::IO.namespace {

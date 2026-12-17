@@ -887,6 +887,7 @@ impl Namespace {
 						Type(Ident, Option<TypeKind>),
 						Body(BodyDecl),
 						IsVoid,
+						Requirements(Ident, Vec<(Ident, super::Requirements)>),
 
 						Variant(Ident, Vec<NativeStmt>),
 					}
@@ -926,6 +927,48 @@ impl Namespace {
 									ensure!(items.is_empty(), "is_void has no items");
 									item.args.verify_unused()?;
 									Self::IsVoid
+								}
+								"repr" => {
+									ensure!(items.is_empty(), "repr has no items");
+									let repr = repr_name(&item)?;
+									let mut codecs = Vec::new();
+									for stmt in item.block.statements {
+										let (_attrs, entry, entry_items) = stmt.pop_item()?;
+										ensure!(
+											entry.name.simple_name().is_some_and(|n| n.as_str() == "codec")
+												&& entry_items.is_empty()
+												&& entry.args.positional_count() == 1,
+											"a repr block lists codecs, one each: `codec(name) {{ .. }};`"
+										);
+										let codec: Ident = entry.args.arg(0, "codec name")?;
+										entry.args.verify_unused()?;
+										let mut requirements = super::Requirements::default();
+										for stmt in entry.block.statements {
+											let (_attrs, bound, bound_items) = stmt.pop_item()?;
+											let direction = bound.name.simple_name();
+											let list = match direction.as_ref().map(|n| n.as_str()) {
+												Some("input") => &mut requirements.input,
+												Some("output") => &mut requirements.output,
+												Some("size") => &mut requirements.size,
+												_ => bail!(
+													"a codec of a native lists what it requires: `input(\"..\");`, `output(\"..\");` or `size(\"..\");`"
+												),
+											};
+											match bound.args.positional() {
+												[Value::String { string, .. }]
+													if bound_items.is_empty()
+														&& bound.block.statements.is_empty() =>
+												{
+													list.push(string.clone())
+												}
+												_ => bail!(
+													"a requirement is one string: `input(\"..\");`"
+												),
+											}
+										}
+										codecs.push((codec, requirements));
+									}
+									Self::Requirements(repr, codecs)
 								}
 								"virtual_field" => {
 									ensure!(
@@ -986,6 +1029,7 @@ impl Namespace {
 						types: BTreeMap<Ident, Option<TypeKind>>,
 						accepts_body: Option<BodyDecl>,
 						is_void: bool,
+						requirements: BTreeMap<(Ident, Ident), super::Requirements>,
 					}
 					impl NativeParts {
 						fn extend(&mut self, from: &Self) -> Result<()> {
@@ -1006,6 +1050,12 @@ impl Namespace {
 								self.accepts_body = Some(decl.clone());
 							}
 							self.is_void |= from.is_void;
+							for (key, requirements) in &from.requirements {
+								let own = self.requirements.entry(key.clone()).or_default();
+								own.input.extend(requirements.input.iter().cloned());
+								own.output.extend(requirements.output.iter().cloned());
+								own.size.extend(requirements.size.iter().cloned());
+							}
 							Ok(())
 						}
 						/// A native's generics/params live on the surrounding [`Type`] like
@@ -1053,6 +1103,7 @@ impl Namespace {
 									is_void: self.is_void,
 									scalar,
 									attrs,
+									requirements: self.requirements,
 								}),
 								types: self.types,
 								params: self.params,
@@ -1095,6 +1146,17 @@ impl Namespace {
 									parts.accepts_body = Some(decl);
 								}
 								NativeStmt::IsVoid => parts.is_void = true,
+								NativeStmt::Requirements(repr, codecs) => {
+									for (codec, requirements) in codecs {
+										let own = parts
+											.requirements
+											.entry((repr.clone(), codec))
+											.or_default();
+										own.input.extend(requirements.input);
+										own.output.extend(requirements.output);
+										own.size.extend(requirements.size);
+									}
+								}
 								NativeStmt::Variant(name, v) => {
 									let (var, vars) = native_type_statements(v)?;
 									assert!(vars.is_empty(), "checked in stmt parsing");

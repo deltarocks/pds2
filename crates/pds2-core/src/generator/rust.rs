@@ -17,11 +17,12 @@ use super::common::{self, scalar_of};
 use super::layout::{self, Layout as _, use_as};
 use super::naming::{self, Case, Modules, Scope};
 use super::recursion;
+use super::requirements::{self, Bounds, Requirements};
 use super::split::{Layout, Split};
 use super::views;
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	CheckCx, CodeCx, LowerCx, Names, NativeCx, Registry, RustCx, RustDefault, RustRepr, RustShared, RustView, Scalar, StructCodegen, ViewPolicy, Wire, repr_name,
+	CheckCx, CodeCx, Direction, IoRequirements, LowerCx, Names, NativeCx, Registry, RustCx, RustDefault, RustRepr, RustShared, RustSignature, RustView, Scalar, StructCodegen, ViewPolicy, Wire, repr_name,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::Rust;
@@ -129,7 +130,13 @@ struct RustMeta<'a> {
 	owned: Owned,
 	codecs: Rc<common::Codecs>,
 	view_codecs: Rc<common::Codecs>,
+	requirements: Rc<Requirements<'a, Rust>>,
+	view_requirements: Rc<Requirements<'a, Rust>>,
 	codec: Option<Rc<str>>,
+}
+
+fn declared_bound(bound: &str) -> Tokens {
+	quote!($bound)
 }
 
 fn move_only(types: &TypeMap, reg: &Registry, owned: Owned) -> Result<BTreeSet<TypeId>> {
@@ -202,7 +209,17 @@ impl<'a> RustMeta<'a> {
 				}
 			}
 		};
-		Ok(Self {
+		let codecs = match owned {
+			Owned::Default => common::codecs::<RustDefault>(source, reg)?,
+			Owned::Shared => common::codecs::<RustShared>(source, reg)?,
+		};
+		let view_codecs = common::codecs::<RustView>(source, reg)?;
+		let requirements = match owned {
+			Owned::Default => requirements::analyze::<RustDefault>(source, reg, &codecs)?,
+			Owned::Shared => requirements::analyze::<RustShared>(source, reg, &codecs)?,
+		};
+		let view_requirements = requirements::analyze::<RustView>(source, reg, &view_codecs)?;
+		let meta = Self {
 			raw_names: Rc::new(raw_names),
 			members: Rc::new(member_names(source, reg, &modules)?),
 			modules: Rc::new(modules),
@@ -217,13 +234,36 @@ impl<'a> RustMeta<'a> {
 			inlining: Rc::default(),
 			mode: Mode::Owned,
 			owned,
-			codecs: Rc::new(match owned {
-				Owned::Default => common::codecs::<RustDefault>(source, reg)?,
-				Owned::Shared => common::codecs::<RustShared>(source, reg)?,
-			}),
-			view_codecs: Rc::new(common::codecs::<RustView>(source, reg)?),
+			codecs: Rc::new(codecs),
+			view_codecs: Rc::new(view_codecs),
+			requirements: Rc::new(requirements),
+			view_requirements: Rc::new(view_requirements),
 			codec: None,
-		})
+		};
+		meta.carried(&meta.requirements, &owned.name())?;
+		meta.carried(&meta.view_requirements, &repr_name::<RustView>())?;
+		Ok(meta)
+	}
+	fn carried(&self, requirements: &Requirements<Rust>, repr: &str) -> Result<()> {
+		let mut required: Vec<_> = requirements.required().collect();
+		required.sort_by_key(|(_, _, direction)| *direction != Direction::Size);
+		for (id, codec, direction) in required {
+			let carries = self
+				.reg
+				.rust_io(repr, self.reg.codec_wire(codec))
+				.is_some_and(|io| io.backing.is_some());
+			if carries {
+				continue;
+			}
+			let bounds = requirements.list(id, Some(codec), direction, self, &declared_bound);
+			bail!(
+				"{} requires `{}` of its {}, the {codec} functions of {repr} can't require it",
+				self.types[id].name.readable_name(),
+				bounds.iter().map(Rust::text).collect::<Vec<_>>().join(" + "),
+				direction.subject()
+			);
+		}
+		Ok(())
 	}
 	fn with_mode(&self, mode: Mode) -> Self {
 		Self {
@@ -343,13 +383,36 @@ impl<'a> RustMeta<'a> {
 	fn wire(&self, type_id: TypeId) -> Wire {
 		crate::mir::domain::wire(self.types, self.reg, type_id).unwrap_or(Wire::Bytes)
 	}
-	fn io(&self, type_id: TypeId) -> Result<(rust::Import, rust::Import, rust::Import)> {
+	fn requirements(&self, type_id: TypeId) -> Bounds<Rust> {
+		self.requirements_in(type_id, self.codec.as_deref())
+	}
+	fn requirements_in(&self, type_id: TypeId, codec: Option<&str>) -> Bounds<Rust> {
+		if self.view().is_some() {
+			return Bounds::default();
+		}
+		let codec = self.required_codec(type_id, codec);
+		self.requirements
+			.of(type_id, codec.map(Ident::as_str), self, &declared_bound)
+	}
+	fn required_codec(&self, type_id: TypeId, codec: Option<&str>) -> Option<&Ident> {
+		self.codecs.get(&type_id).and_then(|set| {
+			codec
+				.and_then(|c| set.iter().find(|s| s.as_str() == c))
+				.or(set.first())
+		})
+	}
+	fn io(&self, type_id: TypeId) -> Result<RustSignature> {
 		let (repr, wire) = (self.repr(), self.wire(type_id));
 		let io = self
 			.reg
 			.rust_io(&repr, wire)
 			.ok_or_else(|| anyhow!("{repr} has no {} wire", wire.name()))?;
-		Ok(io.imports())
+		let bounds = self.requirements(type_id);
+		Ok(io.signature(IoRequirements {
+			input: &bounds.input,
+			output: &bounds.output,
+			size: &bounds.size,
+		}))
 	}
 	fn name_str(&self, type_id: TypeId) -> String {
 		assert!(type_id.is_valid());
@@ -639,6 +702,13 @@ impl Names<Rust> for RustMeta<'_> {
 	}
 	fn size_of(&self, id: TypeId) -> Tokens {
 		RustMeta::size_of(self, id)
+	}
+	fn sized_in_context(&self, id: TypeId) -> bool {
+		let codec = self.required_codec(id, self.codec.as_deref());
+		self.view().is_none()
+			&& self
+				.requirements
+				.has(id, codec.map(Ident::as_str), Direction::Size)
 	}
 	fn codec_fn(&self, id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
 		RustMeta::codec_fn(self, id, name, codec.or(self.codec.as_deref()))
@@ -1851,19 +1921,19 @@ fn emit(
 					let set = codec_set(meta, *id);
 					for codec in &set {
 						let meta = &meta.with_codec(*codec);
-						let (pinput, poutput, presult) = meta.io(*id)?;
-						let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+						let io = &meta.io(*id)?;
+						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(_0: &Ty, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 								$(meta.serialize(target.target))(&_0.0, output)
 							}
 
-							pub fn $(codec_suffixed("deserialize", *codec))(input: &mut $pinput$lt) -> $presult<Ty> {
+							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput$lt) -> $presult<Ty>$(&io.de_where) {
 								Ok($name($(meta.deserialize(target.target))(input)?))
 							}
 
-							pub fn $(codec_suffixed("size_of", *codec))(_0: &Ty) -> usize {
-								$(meta.size_of(target.target))(&_0.0)
+							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(_0: &Ty$(&io.size_context)) -> usize$(&io.size_where) {
+								$(meta.sized(target.target, quote!(&_0.0)))
 							}
 						});
 					}
@@ -1882,19 +1952,19 @@ fn emit(
 					let set = codec_set(meta, *id);
 					for codec in &set {
 						let meta = &meta.with_codec(*codec);
-						let (pinput, poutput, presult) = meta.io(*id)?;
-						let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+						let io = &meta.io(*id)?;
+						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
+							pub fn $(codec_suffixed("serialize", *codec))$lt$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 								$(meta.serialize(target.target))(_0, output)
 							}
 
-							pub fn $(codec_suffixed("deserialize", *codec))$lt(input: &mut $pinput$lt) -> $presult<Ty$lt> {
+							pub fn $(codec_suffixed("deserialize", *codec))$lt$(&io.de_generics)(input: &mut $pinput$lt) -> $presult<Ty$lt>$(&io.de_where) {
 								$(layout::call(meta.deserialize(target.target), de_args.clone()))
 							}
 
-							pub fn $(codec_suffixed("size_of", *codec))$lt(_0: &Ty$lt) -> usize {
-								$(meta.size_of(target.target))(_0)
+							pub fn $(codec_suffixed("size_of", *codec))$lt$(&io.size_generics)(_0: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
+								$(meta.sized(target.target, quote!(_0)))
 							}
 						});
 					}
@@ -1941,6 +2011,7 @@ fn emit(
 						let pass_args = |u: &Type| args_of(u.target, u);
 						let virtual_used =
 							|name: &str| virtuals_used.contains(&(*id, Ident::new(name)));
+						let bounds = &meta.requirements(*id);
 						let read = |v: &Expr, from_locals| read_or_const(meta, from_locals, v, None);
 						let read_operand = |v: &Expr, from_locals| operand(meta, from_locals, v);
 						let lower_expr = |e: &Expr, from_locals| lower(meta, e, from_locals);
@@ -1978,6 +2049,11 @@ fn emit(
 							type_name: meta.nominal_name(*id),
 							move_only: meta.move_only.contains(id),
 							converts,
+							requirements: IoRequirements {
+								input: &bounds.input,
+								output: &bounds.output,
+								size: &bounds.size,
+							},
 						};
 						let into_view = || -> Result<Tokens> {
 							codegen
@@ -2051,20 +2127,21 @@ fn emit(
 			let check = &import("crate::pds::stack", "check").qualified();
 			let mut parts = vec![def];
 			for codec in codec_set(meta, *id) {
-				let (pinput, poutput, presult) = meta.io(*id)?;
-				let (poutput, presult) = (&poutput, &presult);
+				let meta = &meta.with_codec(codec);
+				let io = &meta.io(*id)?;
+				let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 				let de_params = if has_args {
 					quote!(input: &mut $pinput$lt, $args_param)
 				} else {
 					quote!(input: &mut $pinput$lt)
 				};
 				parts.push(quote! {
-					pub fn $(codec_suffixed("serialize_guarded", codec))$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
+					pub fn $(codec_suffixed("serialize_guarded", codec))$lt$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 						$check()?;
 						$(codec_suffixed("serialize", codec))(_0, output)
 					}
 
-					pub fn $(codec_suffixed("deserialize_guarded", codec))$lt($(&de_params)) -> $presult<Ty$lt> {
+					pub fn $(codec_suffixed("deserialize_guarded", codec))$lt$(&io.de_generics)($(&de_params)) -> $presult<Ty$lt>$(&io.de_where) {
 						$check()?;
 						$(codec_suffixed("deserialize", codec))(input$(if has_args => , args))
 					}
@@ -2114,6 +2191,15 @@ pub(crate) fn test_module(
 	});
 	let elab = Elaborator::new(input, reg);
 	let lower_value = |e: &Expr| lower(&meta, e, false);
+	let requirement = |id: TypeId, codec: Option<&str>, direction| {
+		let bounds = meta.requirements_in(id, codec);
+		let list = match direction {
+			crate::specializer::Direction::Input => bounds.input,
+			crate::specializer::Direction::Output => bounds.output,
+			crate::specializer::Direction::Size => bounds.size,
+		};
+		list.first().map(Rust::text)
+	};
 	let mut fns = Vec::new();
 	let mut names = BTreeSet::new();
 	for test in tests {
@@ -2134,6 +2220,7 @@ pub(crate) fn test_module(
 		for outcome in mir::test::evaluate(input, reg, test)? {
 			let label = outcome.label.as_str();
 			let cx = CheckCx {
+				requirement: &requirement,
 				repr: &meta.repr(),
 				elab: &elab,
 				names: &meta,

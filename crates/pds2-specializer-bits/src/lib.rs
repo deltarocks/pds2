@@ -34,6 +34,7 @@ const IO: RustIo = RustIo {
 	input: ("crate::pds::bits", "Input"),
 	output: ("crate::pds::bits", "Output"),
 	from_slice: "new",
+	backing: None,
 };
 
 impl RustWireCodec<RustDefault> for Bits {
