@@ -2,7 +2,7 @@ protoc := "nix shell nixpkgs#protobuf -c protoc"
 
 lang:
 	rm -rf crates/lang-tests/src/generated ts/lang-tests/generated
-	cargo run compile crates/lang-tests/lang.pds rust --to crates/lang-tests/src/generated --view ''
+	cargo run compile crates/lang-tests/lang.pds rust --to crates/lang-tests/src/generated
 	cargo run compile crates/lang-tests/lang.pds typescript --to ts/lang-tests/generated
 
 csn1:
@@ -10,9 +10,8 @@ csn1:
 	cargo run compile crates/csn1-tests/csn1.pds rust --to crates/csn1-tests/src/generated
 
 asn1:
-	rm -rf crates/asn1-tests/src/generated crates/asn1-tests/src/generated_ber
-	cargo run compile crates/asn1-tests/der.pds rust --to crates/asn1-tests/src/generated
-	cargo run compile crates/asn1-tests/ber.pds rust --to crates/asn1-tests/src/generated_ber
+	rm -rf crates/asn1-tests/src/generated
+	cargo run compile crates/asn1-tests/asn1.pds rust --to crates/asn1-tests/src/generated
 
 mixed:
 	rm -rf crates/mixed-tests/src/generated

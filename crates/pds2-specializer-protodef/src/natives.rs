@@ -14,10 +14,10 @@ use pds2_core::specializer::reflect::{
 	self, bytes_of, count_arg, list_of, record_fields, record_of, use_of, variant_name,
 };
 use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Members, Names, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	Projection, Scalar, SlotVisitor, VALUE, ViewPolicy, Wire, byte_scalar, construct_vec,
-	into_view_vec, list_items, list_value, param_ty, pds_io, specialization_use, vec_of_value,
-	view_vec, visit_fields, visit_specialization,
+	CodecCx, AstHir, BoxCost, Embed, FunctionCodegen, LowerCx, Members, Names, StructCodegen, NativeLayout,
+	Projection, Scalar, SlotVisitor, VALUE, ViewPolicy, byte_scalar, construct_vec,
+	into_view_vec, list_items, list_value, param_ty, specialization_use, vec_of_value,
+	view_vec, visit_fields, visit_specialization, RustRepr, RustCx, RustCodecCx, RustWireCodec,
 };
 use pds2_specializer_bytes::reflect::{
 	decode_bytes, decode_count, decode_items, encode_bytes, encode_items,
@@ -37,14 +37,14 @@ fn invalid() -> rust::Tokens {
 	quote!(.map_err(|_| $(rust::import("crate::pds", "Error"))::InvalidValue))
 }
 
-fn write_count(ctx: &NativeCodegenCtx<Rust>, count: TypeId) -> rust::Tokens {
+fn write_count(ctx: &RustCx, count: TypeId) -> rust::Tokens {
 	let len = quote!(&_0.len().try_into()$(invalid())?);
-	quote!($(layout::call(ctx.names.serialize(count), vec![len, quote!(output)]))?;)
+	quote!($(layout::call(ctx.core.names.serialize(count), vec![len, quote!(output)]))?;)
 }
 
-fn read_count(ctx: &NativeCodegenCtx<Rust>, count: TypeId) -> rust::Tokens {
+fn read_count(ctx: &RustCx, count: TypeId) -> rust::Tokens {
 	let chain = layout::chain_at(
-		quote!($(ctx.names.deserialize(count))(input)?),
+		quote!($(ctx.core.names.deserialize(count))(input)?),
 		vec![quote!(.try_into()), quote!($(invalid())?)],
 		quote!(;),
 		layout::TAB + "let count: usize = ".len(),
@@ -56,26 +56,26 @@ fn arg_count() -> rust::Tokens {
 	quote!(let count: usize = (*args.count).try_into()$(invalid())?;)
 }
 
-fn count_size(ctx: &NativeCodegenCtx<Rust>, count: TypeId) -> rust::Tokens {
+fn count_size(ctx: &RustCx, count: TypeId) -> rust::Tokens {
 	layout::call(
-		ctx.names.size_of(count),
+		ctx.core.names.size_of(count),
 		vec![quote!(&_0.len().try_into().unwrap_or_default())],
 	)
 }
 
-fn check_size(ctx: &NativeCodegenCtx<Rust>) -> rust::Tokens {
-	match ctx.virtual_field("size") {
-		Some(virt) if (ctx.virtual_used)("size") => {
-			quote!(let _: $(ctx.names.ty(virt)) = _0.len().try_into()$(invalid())?;)
+fn check_size(ctx: &RustCx) -> rust::Tokens {
+	match ctx.core.virtual_field("size") {
+		Some(virt) if (ctx.code.virtual_used)("size") => {
+			quote!(let _: $(ctx.core.names.ty(virt)) = _0.len().try_into()$(invalid())?;)
 		}
 		_ => quote!(),
 	}
 }
 
-fn virtual_size(ctx: &NativeCodegenCtx<Rust>) -> rust::Tokens {
-	match ctx.virtual_field("size") {
+fn virtual_size(ctx: &RustCx) -> rust::Tokens {
+	match ctx.core.virtual_field("size") {
 		Some(virt) => quote! {
-			pub fn virtual_size$(ctx.lt())(_0: &$(ctx.this())) -> $(ctx.names.ty(virt)) {
+			pub fn virtual_size$(ctx.lt())(_0: &$(ctx.this())) -> $(ctx.core.names.ty(virt)) {
 				_0.len().try_into().unwrap_or_default()
 			}
 		},
@@ -187,7 +187,10 @@ impl NativeLayout for Bitfield {
 	}
 }
 
-impl NativeCodegen<Rust> for Bitfield {
+impl<R: RustRepr> StructCodegen<Rust, R> for Bitfield {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
@@ -197,16 +200,50 @@ impl NativeCodegen<Rust> for Bitfield {
 	) -> Result<rust::Tokens> {
 		reflect::construct_struct(cx, id, c)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let entries = bitfield_entries(&ctx.native.body)?;
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Bitfield {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Bitfield {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let entries = bitfield_entries(&ctx.core.native.body)?;
+		let total: u32 = entries.iter().map(|e| e.size).sum();
+		ensure!(
+			total.is_multiple_of(8),
+			"bitfield does not pack into whole bytes: {total} bits"
+		);
+		ctx.core.helper("U8", pds2_core::specializer::Scalar::U8)?;
+		let fname = |e: &BitfieldEntry| ctx.core.field(e.name.as_str());
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			$(ctx.derive())
+			pub struct $(ctx.nominal()) $(layout::block(
+				entries
+					.iter()
+					.zip(ctx.core.native.fields.iter())
+					.map(|(e, (_, ty))| quote!(pub $(fname(e)): $(ctx.core.names.ty(ty.target)),))
+					.collect(),
+			))
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let entries = bitfield_entries(&ctx.core.native.body)?;
 		let total: u32 = entries.iter().map(|e| e.size).sum();
 		ensure!(
 			total.is_multiple_of(8),
 			"bitfield does not pack into whole bytes: {total} bits"
 		);
 		let bytes = total / 8;
-		let u8id = ctx.helper("U8", pds2_core::specializer::Scalar::U8)?;
-		let (pinput, poutput, presult) = pds_io();
+		let u8id = ctx.core.helper("U8", pds2_core::specializer::Scalar::U8)?;
+		let (pinput, poutput, presult) = ctx.io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 
 		let acc_ty = match bytes {
@@ -216,7 +253,7 @@ impl NativeCodegen<Rust> for Bitfield {
 			5..=8 => "u64",
 			_ => "u128",
 		};
-		let fname = |e: &BitfieldEntry| ctx.field(e.name.as_str());
+		let fname = |e: &BitfieldEntry| ctx.core.field(e.name.as_str());
 		let mut pack = Vec::new();
 		let mut extract = Vec::new();
 		let mut offset = 0;
@@ -255,50 +292,39 @@ impl NativeCodegen<Rust> for Bitfield {
 			entries.iter().map(|e| quote!($(fname(e)))).collect(),
 		);
 		let write_bytes = if bytes == 1 {
-			quote!($(ctx.names.serialize(u8id))(&acc, output)?;)
+			quote!($(ctx.core.names.serialize(u8id))(&acc, output)?;)
 		} else {
 			quote! {
 				for i in (0..$(bytes.to_string())u32).rev() {
-					$(ctx.names.serialize(u8id))(&(((acc >> (i * 8)) & 0xff) as u8), output)?;
+					$(ctx.core.names.serialize(u8id))(&(((acc >> (i * 8)) & 0xff) as u8), output)?;
 				}
 			}
 		};
 		let read_bytes = if bytes == 1 {
-			quote!(let acc = $(ctx.names.deserialize(u8id))(input)?;)
+			quote!(let acc = $(ctx.core.names.deserialize(u8id))(input)?;)
 		} else {
 			quote! {
 				let mut acc: $acc_ty = 0;
 				for _ in 0..$(bytes.to_string())u32 {
-					acc = (acc << 8) | ($(ctx.names.deserialize(u8id))(input)? as $acc_ty);
+					acc = (acc << 8) | ($(ctx.core.names.deserialize(u8id))(input)? as $acc_ty);
 				}
 			}
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			$(ctx.derive())
-			pub struct $(ctx.nominal()) $(layout::block(
-				entries
-					.iter()
-					.zip(ctx.native.fields.iter())
-					.map(|(e, (_, ty))| quote!(pub $(fname(e)): $(ctx.names.ty(ty.target)),))
-					.collect(),
-			))
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				let mut acc: $acc_ty = 0;
 				$(for p in &pack join($['\r']) => $p)
 				$write_bytes
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				$read_bytes
 				$(for t in extract join($['\r']) => $t)
 				Ok($built)
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$(bytes.to_string())
 			}
 		})
@@ -387,7 +413,10 @@ impl NativeLayout for Bitflags {
 	}
 }
 
-impl NativeCodegen<Rust> for Bitflags {
+impl<R: RustRepr> StructCodegen<Rust, R> for Bitflags {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
@@ -397,58 +426,75 @@ impl NativeCodegen<Rust> for Bitflags {
 	) -> Result<rust::Tokens> {
 		reflect::construct_struct(cx, id, c)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let value = ctx.specialization("Value")?;
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Bitflags {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Bitflags {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		ctx.core.specialization("Value")?;
 		// flag bit i = 1 << i, in declaration order
 		let bit = |i: usize| format!("{:#x}", 1u64 << i);
-		let (pinput, poutput, presult) = pds_io();
-		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
-
-		let built = layout::record(
-			quote!(Ty),
-			ctx.native
-				.fields
-				.iter()
-				.enumerate()
-				.map(|(i, (name, _))| quote!($(ctx.field(name.as_str())): acc & $(bit(i)) != 0))
-				.collect(),
-		);
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			$(ctx.derive())
 			pub struct $(ctx.nominal()) $(layout::block(
-				ctx.native
+				ctx.core.native
 					.fields
 					.iter()
-					.map(|(name, ty)| quote!(pub $(ctx.field(name.as_str())): $(ctx.names.ty(ty.target)),))
+					.map(|(name, ty)| quote!(pub $(ctx.core.field(name.as_str())): $(ctx.core.names.ty(ty.target)),))
 					.collect(),
 			))
 
 			fn pack(_0: &Ty) -> u64 {
 				let mut acc: u64 = 0;
-				$(for (i, (name, _)) in ctx.native.fields.iter().enumerate() join($['\r']) =>
-					if _0.$(ctx.field(name.as_str())) {
+				$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
+					if _0.$(ctx.core.field(name.as_str())) {
 						acc |= $(bit(i));
 					}
 				)
 				acc
 			}
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let value = ctx.core.specialization("Value")?;
+		let bit = |i: usize| format!("{:#x}", 1u64 << i);
+		let (pinput, poutput, presult) = ctx.io();
+		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+		let built = layout::record(
+			quote!(Ty),
+			ctx.core.native
+				.fields
+				.iter()
+				.enumerate()
+				.map(|(i, (name, _))| quote!($(ctx.core.field(name.as_str())): acc & $(bit(i)) != 0))
+				.collect(),
+		);
+		Ok(quote! {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(layout::call(
-					ctx.names.serialize(value),
-					vec![quote!(&(pack(_0) as $(ctx.names.ty(value)))), quote!(output)],
+					ctx.core.names.serialize(value),
+					vec![quote!(&(pack(_0) as $(ctx.core.names.ty(value)))), quote!(output)],
 				))
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
-				let acc = $(ctx.names.deserialize(value))(input)? as u64;
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+				let acc = $(ctx.core.names.deserialize(value))(input)? as u64;
 				Ok($built)
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
-				$(ctx.names.size_of(value))(&(pack(_0) as $(ctx.names.ty(value))))
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
+				$(ctx.core.names.size_of(value))(&(pack(_0) as $(ctx.core.names.ty(value))))
 			}
 		})
 	}
@@ -560,7 +606,7 @@ impl ValueModel for Array {
 	}
 }
 
-impl NativeCodegen<Rust> for Array {
+impl<R: RustRepr> StructCodegen<Rust, R> for Array {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -606,10 +652,10 @@ impl NativeCodegen<Rust> for Array {
 	fn view_heap(&self, native: &mir::NativeType) -> bool {
 		const_count(native).is_none()
 	}
-	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
-		let value = ctx.specialization("Value").context("array element type")?;
-		let n = const_count(ctx.native);
-		Ok(Some(match (byte_scalar(ctx.types, value), n) {
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
+		let value = ctx.core.specialization("Value").context("array element type")?;
+		let n = const_count(ctx.core.native);
+		Ok(Some(match (byte_scalar(ctx.core.types, value), n) {
 			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => ctx.into_view_fn(quote!(_0.as_ref())),
 			(Some(_), Some(_)) => ctx.into_view_fn(quote!(&*_0)),
 			(Some(_), None) => ctx.into_view_fn(quote!(_0.as_slice())),
@@ -617,41 +663,147 @@ impl NativeCodegen<Rust> for Array {
 			(None, Some(n)) if n > MAX_STACK_ARRAY => ctx.into_view_fn(quote! {
 				let mut out = Vec::with_capacity($(n.to_string()));
 				for e in _0.iter_mut() {
-					out.push($(ctx.names.into_view_fn(value))(e));
+					out.push($(ctx.core.names.into_view_fn(value))(e));
 				}
 				out.into_boxed_slice().try_into().ok().expect("exact length")
 			}),
 			(None, Some(_)) => ctx.into_view_fn(quote! {
-				_0.each_mut().map(|e| $(ctx.names.into_view_fn(value))(e))
+				_0.each_mut().map(|e| $(ctx.core.names.into_view_fn(value))(e))
 			}),
 			(None, None) => into_view_vec(ctx, value),
 		}))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Array {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Array {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		let value_use = ctx
+			.core
 			.specialization_use("Value")
 			.context("array element type")?;
 		let value = value_use.target;
-		let count_const = const_count(ctx.native);
-		let bytes = byte_scalar(ctx.types, value).filter(|_| ctx.view);
+		let count_const = const_count(ctx.core.native);
+		let bytes = byte_scalar(ctx.core.types, value).filter(|_| ctx.view);
 		let ty = match (bytes, count_const) {
 			(Some(b), Some(n)) => quote!(&'i [$b; $(n.to_string())]),
 			(Some(b), None) => quote!(&'i [$b]),
 			(None, Some(n)) if n > MAX_STACK_ARRAY => {
-				quote!(Box<[$(ctx.names.ty(value)); $(n.to_string())]>)
+				quote!(Box<[$(ctx.core.names.ty(value)); $(n.to_string())]>)
 			}
-			(None, Some(n)) => quote!([$(ctx.names.ty(value)); $(n.to_string())]),
-			(None, None) => vec_of_value(ctx.native, ctx.names).context("array type")?,
+			(None, Some(n)) => quote!([$(ctx.core.names.ty(value)); $(n.to_string())]),
+			(None, None) => vec_of_value(ctx.core.native, ctx.core.names).context("array type")?,
 		};
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let fixed = match ctx.wire {
-			Wire::Bytes => fixed_numeric(ctx.types, value),
-			Wire::Bits => None,
+		let adapter = match (bytes, count_const) {
+			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0.as_ref()
+				}
+			},
+			(Some(_), Some(_)) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0
+				}
+			},
+			(Some(_), None) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0.as_slice()
+				}
+			},
+			(None, Some(0)) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					[]
+				}
+			},
+			(None, Some(n)) if n > MAX_STACK_ARRAY => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					let mut out = Vec::with_capacity($(n.to_string()));
+					for e in _0.iter() {
+						out.push($(ctx.core.names.view_fn(value))(e));
+					}
+					out.into_boxed_slice().try_into().ok().expect("exact length")
+				}
+			},
+			(None, Some(_)) => quote! {
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					::core::array::from_fn(|i| $(ctx.core.names.view_fn(value))(&_0[i]))
+				}
+			},
+			(None, None) => view_vec(ctx, value),
 		};
-		let min = match ctx.wire {
-			Wire::Bytes => Encoding::new(ctx.elab).min_size(value),
-			Wire::Bits => 0,
+		let virt = ctx.core.virtual_field("size");
+
+		let check_count = match ctx.core.variant.as_str() {
+			"inline" => {
+				ctx.core.specialization("Count").context("array count type")?;
+				quote!()
+			}
+			"sized" => {
+				if count_const.is_none() {
+					ensure!(
+						!ctx.core.params.is_empty(),
+						"array::sized needs a `count` argument"
+					);
+				}
+				if count_const.is_some() {
+					quote!()
+				} else {
+					check_count_rust(ctx)
+				}
+			}
+			v => bail!("unknown array overload: {v:?}"),
+		};
+
+		// the runtime length, referencable as `@size` (e.g. by a virtual length field)
+		let virtual_size = match virt {
+			Some(virt) => quote! {
+				pub fn virtual_size$lt(_0: &$this) -> $(ctx.core.names.ty(virt)) {
+					_0.len().try_into().unwrap_or_default()
+				}
+			},
+			None => rust::Tokens::new(),
+		};
+
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type $this = $ty;
+
+			$check_count
+
+			$virtual_size
+
+			$(if ctx.converts => $adapter)
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let value_use = ctx
+			.core
+			.specialization_use("Value")
+			.context("array element type")?;
+		let value = value_use.target;
+		let count_const = const_count(ctx.core.native);
+		let bytes = byte_scalar(ctx.core.types, value).filter(|_| ctx.view);
+		let lt = &ctx.lt();
+		let this = &ctx.this();
+		let bit_sized = ctx.wire.bit_sized();
+		let fixed = match bit_sized {
+			false => fixed_numeric(ctx.core.types, value),
+			true => None,
+		};
+		let min = match bit_sized {
+			false => <Encoding>::new(ctx.core.elab).min_size(value),
+			true => 0,
 		};
 		let raw_u8 = fixed.is_some_and(|f| f.scalar == Scalar::U8);
 		let read_items = &match count_const {
@@ -726,56 +878,18 @@ impl NativeCodegen<Rust> for Array {
 		} else {
 			quote! {
 				for e in _0.iter() {
-					$(ctx.names.serialize(value))(e, output)?;
+					$(ctx.core.names.serialize(value))(e, output)?;
 				}
 			}
 		};
-		let adapter = match (bytes, count_const) {
-			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_ref()
-				}
-			},
-			(Some(_), Some(_)) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0
-				}
-			},
-			(Some(_), None) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_slice()
-				}
-			},
-			(None, Some(0)) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					[]
-				}
-			},
-			(None, Some(n)) if n > MAX_STACK_ARRAY => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					let mut out = Vec::with_capacity($(n.to_string()));
-					for e in _0.iter() {
-						out.push($(ctx.names.view_fn(value))(e));
-					}
-					out.into_boxed_slice().try_into().ok().expect("exact length")
-				}
-			},
-			(None, Some(_)) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					::core::array::from_fn(|i| $(ctx.names.view_fn(value))(&_0[i]))
-				}
-			},
-			(None, None) => view_vec(ctx, value),
-		};
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let virt = ctx.virtual_field("size");
 		let check_size = &check_size(ctx);
 		let de_params = &ctx.de_params(quote!(input: &mut $(ctx.input())));
 
-		let main = match ctx.variant.as_str() {
+		Ok(match ctx.core.variant.as_str() {
 			"inline" => {
-				let count = ctx.specialization("Count").context("array count type")?;
+				let count = ctx.core.specialization("Count").context("array count type")?;
 				let size_body = match fixed {
 					Some(f) if f.bytes == 1 => quote!($(count_size(ctx, count)) + _0.len()),
 					Some(f) => {
@@ -784,25 +898,25 @@ impl NativeCodegen<Rust> for Array {
 					None => quote! {
 						$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
 						for e in _0.iter() {
-							n += $(ctx.names.size_of(value))(e);
+							n += $(ctx.core.names.size_of(value))(e);
 						}
 						n
 					},
 				};
 				quote! {
-					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$check_size
 						$(write_count(ctx, count))
 						$write_items
 						Ok(())
 					}
 
-					pub fn deserialize$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
 						$(read_count(ctx, count))
 						$read_items
 					}
 
-					pub fn size_of$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
 						$size_body
 					}
 				}
@@ -810,7 +924,7 @@ impl NativeCodegen<Rust> for Array {
 			"sized" => {
 				if count_const.is_none() {
 					ensure!(
-						!ctx.params.is_empty(),
+						!ctx.core.params.is_empty(),
 						"array::sized needs a `count` argument"
 					);
 				}
@@ -821,15 +935,10 @@ impl NativeCodegen<Rust> for Array {
 					(None, _) => quote! {
 						let mut n = 0;
 						for e in _0.iter() {
-							n += $(ctx.names.size_of(value))(e);
+							n += $(ctx.core.names.size_of(value))(e);
 						}
 						n
 					},
-				};
-				let check_count = if count_const.is_some() {
-					quote!()
-				} else {
-					check_count_rust(ctx)
 				};
 				let read_count = if count_const.is_some() {
 					quote!()
@@ -837,47 +946,23 @@ impl NativeCodegen<Rust> for Array {
 					arg_count()
 				};
 				quote! {
-					$check_count
-
-					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$check_size
 						$write_items
 						Ok(())
 					}
 
-					pub fn deserialize$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
 						$read_count
 						$read_items
 					}
 
-					pub fn size_of$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
 						$size_body
 					}
 				}
 			}
 			v => bail!("unknown array overload: {v:?}"),
-		};
-
-		// the runtime length, referencable as `@size` (e.g. by a virtual length field)
-		let virtual_size = match virt {
-			Some(virt) => quote! {
-				pub fn virtual_size$lt(_0: &$this) -> $(ctx.names.ty(virt)) {
-					_0.len().try_into().unwrap_or_default()
-				}
-			},
-			None => rust::Tokens::new(),
-		};
-
-		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type $this = $ty;
-
-			$main
-
-			$virtual_size
-
-			$(if ctx.view => $adapter)
 		})
 	}
 }
@@ -1008,7 +1093,7 @@ impl ValueModel for MapP {
 	}
 }
 
-impl NativeCodegen<Rust> for MapP {
+impl<R: RustRepr> StructCodegen<Rust, R> for MapP {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -1050,40 +1135,58 @@ impl NativeCodegen<Rust> for MapP {
 	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let key_use = ctx.specialization_use(KEY).context("map key type")?;
-		let value_use = ctx.specialization_use(VALUE).context("map value type")?;
-		let (key, value) = (key_use.target, value_use.target);
-		let count = ctx.specialization("Count").context("map count type")?;
-		let ty = self
-			.inline_ty(ctx.id, ctx.native, ctx.names)
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for MapP {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl MapP {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		ctx.core.specialization_use(KEY).context("map key type")?;
+		ctx.core.specialization_use(VALUE).context("map value type")?;
+		ctx.core.specialization("Count").context("map count type")?;
+		let ty = StructCodegen::<Rust, pds2_core::specializer::RustDefault>::inline_ty(self, ctx.core.id, ctx.core.native, ctx.core.names)
 			.context("map type")?;
+		let this = &ctx.this();
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type $this = $ty;
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let key_use = ctx.core.specialization_use(KEY).context("map key type")?;
+		let value_use = ctx.core.specialization_use(VALUE).context("map value type")?;
+		let (key, value) = (key_use.target, value_use.target);
+		let count = ctx.core.specialization("Count").context("map count type")?;
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let enc = Encoding::new(ctx.elab);
+		let enc = <Encoding>::new(ctx.core.elab);
 		let expect = match enc.min_size(key) + enc.min_size(value) {
 			0 => None,
 			1 => Some(quote!(input.expect(count)?;)),
 			n => Some(quote!(input.expect(count.saturating_mul($(n.to_string())))?;)),
 		};
-		let (_, poutput, presult) = pds_io();
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let perror = &rust::import("crate::pds", "Error");
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type $this = $ty;
-
-			pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 				$(write_count(ctx, count))
 				for (k, v) in _0.iter() {
-					$(ctx.names.serialize(key))(k, output)?;
-					$(ctx.names.serialize(value))(v, output)?;
+					$(ctx.core.names.serialize(key))(k, output)?;
+					$(ctx.core.names.serialize(value))(v, output)?;
 				}
 				Ok(())
 			}
 
-			pub fn deserialize$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
 				$(read_count(ctx, count))
 				$expect
 				let mut out = $(rust::import("std::collections", "BTreeMap"))::new();
@@ -1097,11 +1200,11 @@ impl NativeCodegen<Rust> for MapP {
 				Ok(out)
 			}
 
-			pub fn size_of$lt(_0: &$this) -> usize {
+			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
 				$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
 				for (k, v) in _0.iter() {
-					n += $(ctx.names.size_of(key))(k);
-					n += $(ctx.names.size_of(value))(v);
+					n += $(ctx.core.names.size_of(key))(k);
+					n += $(ctx.core.names.size_of(value))(v);
 				}
 				n
 			}
@@ -1209,10 +1312,11 @@ pub fn is_constant(e: &Expr) -> bool {
 	constant
 }
 
-fn check_count_rust(ctx: &NativeCodegenCtx<Rust>) -> rust::Tokens {
-	let (_, _, presult) = ctx.io();
+fn check_count_rust(ctx: &RustCx) -> rust::Tokens {
+	let presult = rust::import("crate::pds", "Result");
 	let perror = &rust::import("crate::pds", "Error");
 	let count = ctx
+		.core
 		.params
 		.iter()
 		.find(|(n, _)| n.as_str() == "count")
@@ -1233,7 +1337,7 @@ impl NativeLayout for Buffer {
 	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
 }
 
-impl NativeCodegen<Rust> for Buffer {
+impl<R: RustRepr> StructCodegen<Rust, R> for Buffer {
 	fn construct(
 		&self,
 		_cx: &LowerCx<Rust>,
@@ -1260,20 +1364,59 @@ impl NativeCodegen<Rust> for Buffer {
 	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
 		Ok(Some(ctx.into_view_fn(quote!(_0.as_slice()))))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Buffer {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Buffer {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		let ty = if ctx.view {
 			quote!(&'i [u8])
 		} else {
-			self.inline_ty(ctx.id, ctx.native, ctx.names)
+			StructCodegen::<Rust, pds2_core::specializer::RustDefault>::inline_ty(self, ctx.core.id, ctx.core.native, ctx.core.names)
 				.context("buffer type")?
 		};
+		let this = &ctx.this();
+		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
+		let check_count = match ctx.core.variant.as_str() {
+			"inline" => {
+				ctx.core.specialization("Count").context("buffer count type")?;
+				quote!()
+			}
+			"sized" => check_count_rust(ctx),
+			v => bail!("unknown buffer overload: {v:?}"),
+		};
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type $this = $ty;
+
+			$check_count
+
+			$(virtual_size(ctx))
+
+			$(if ctx.converts =>
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0.as_slice()
+				}
+			)
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let _ = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
-		let (_, poutput, presult) = pds_io();
+		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
+		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let check_size = check_size(ctx);
 		let de_params = &ctx.de_params(quote!(input: &mut $(ctx.input())));
@@ -1286,61 +1429,44 @@ impl NativeCodegen<Rust> for Buffer {
 			$check_size
 			output.write(_0);
 		};
-		let main = match ctx.variant.as_str() {
+		Ok(match ctx.core.variant.as_str() {
 			"inline" => {
-				let count = ctx.specialization("Count").context("buffer count type")?;
+				let count = ctx.core.specialization("Count").context("buffer count type")?;
 				quote! {
-					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$(write_count(ctx, count))
 						$write_bytes
 						Ok(())
 					}
 
-					pub fn deserialize$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
 						$(read_count(ctx, count))
 						$read_bytes
 					}
 
-					pub fn size_of$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
 						$(count_size(ctx, count)) + _0.len()
 					}
 				}
 			}
 			"sized" => {
 				quote! {
-					$(check_count_rust(ctx))
-
-					pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+					pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 						$write_bytes
 						Ok(())
 					}
 
-					pub fn deserialize$lt$de_params -> $presult<$this> {
+					pub fn $(ctx.func("deserialize"))$lt$de_params -> $presult<$this> {
 						$(arg_count())
 						$read_bytes
 					}
 
-					pub fn size_of$lt(_0: &$this) -> usize {
+					pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
 						_0.len()
 					}
 				}
 			}
 			v => bail!("unknown buffer overload: {v:?}"),
-		};
-		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type $this = $ty;
-
-			$main
-
-			$(virtual_size(ctx))
-
-			$(if ctx.view =>
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_slice()
-				}
-			)
 		})
 	}
 }
@@ -1381,7 +1507,7 @@ impl NativeLayout for OptionP {
 	}
 }
 
-impl NativeCodegen<Rust> for OptionP {
+impl<R: RustRepr> StructCodegen<Rust, R> for OptionP {
 	fn inline_ty(
 		&self,
 		id: TypeId,
@@ -1397,63 +1523,16 @@ impl NativeCodegen<Rust> for OptionP {
 	fn view_take(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
-		let value = ctx.specialization("Value").context("option value type")?;
-		let inner = ctx.slot_new(
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
+		let value = ctx.core.specialization("Value").context("option value type")?;
+		let inner = ctx.core.slot_new(
 			&Ident::new(VALUE),
-			quote!($(ctx.names.into_view_fn(value))(v)),
+			quote!($(ctx.core.names.into_view_fn(value))(v)),
 		);
 		Ok(Some(ctx.into_view_fn(quote!(_0.as_mut().map(|v| $inner)))))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let value_use = ctx
-			.specialization_use("Value")
-			.context("option value type")?;
-		let value = value_use.target;
-		let value_slot = Ident::new(VALUE);
-		let ty = quote!(Option<$(ctx.slot_ty(&value_slot, value))>);
-		let read_value = ctx.slot_new(&value_slot, quote!($(ctx.deserialize_call(value_use))?));
-		let boolean = ctx.helper("Present", pds2_core::specializer::Scalar::Bool)?;
-		let (_, poutput, presult) = pds_io();
-		let (poutput, presult) = (&poutput, &presult);
-		let lt = &ctx.lt();
-		let this = &ctx.this();
-		let view_value = ctx.slot_new(&value_slot, quote!($(ctx.names.view_fn(value))(v)));
-		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type $this = $ty;
-
-			pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
-				$(ctx.names.serialize(boolean))(&_0.is_some(), output)?;
-				if let Some(v) = _0 {
-					$(ctx.names.serialize(value))(v, output)?;
-				}
-				Ok(())
-			}
-
-			pub fn deserialize$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
-				Ok(if $(ctx.names.deserialize(boolean))(input)? {
-					Some($read_value)
-				} else {
-					None
-				})
-			}
-
-			pub fn size_of$lt(_0: &$this) -> usize {
-				let mut n = $(ctx.names.size_of(boolean))(&_0.is_some());
-				if let Some(v) = _0 {
-					n += $(ctx.names.size_of(value))(v);
-				}
-				n
-			}
-
-			$(if ctx.view =>
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_ref().map(|v| $view_value)
-				}
-			)
-		})
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
 	}
 	fn construct(
 		&self,
@@ -1469,6 +1548,77 @@ impl NativeCodegen<Rust> for OptionP {
 			.names
 			.slot_new(id, &Ident::new(VALUE), (cx.lower)(inner)?);
 		Ok(quote!(Some($value)))
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for OptionP {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl OptionP {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let value_use = ctx
+			.core
+			.specialization_use("Value")
+			.context("option value type")?;
+		let value = value_use.target;
+		let value_slot = Ident::new(VALUE);
+		let ty = quote!(Option<$(ctx.core.slot_ty(&value_slot, value))>);
+		ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
+		let this = &ctx.this();
+		let view_value = ctx.core.slot_new(&value_slot, quote!($(ctx.core.names.view_fn(value))(v)));
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type $this = $ty;
+
+			$(if ctx.converts =>
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0.as_ref().map(|v| $view_value)
+				}
+			)
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let value_use = ctx
+			.core
+			.specialization_use("Value")
+			.context("option value type")?;
+		let value = value_use.target;
+		let value_slot = Ident::new(VALUE);
+		let read_value = ctx.core.slot_new(&value_slot, quote!($(ctx.deserialize_call(value_use))?));
+		let boolean = ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
+		let (_, poutput, presult) = ctx.io();
+		let (poutput, presult) = (&poutput, &presult);
+		let lt = &ctx.lt();
+		let this = &ctx.this();
+		Ok(quote! {
+			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+				$(ctx.core.names.serialize(boolean))(&_0.is_some(), output)?;
+				if let Some(v) = _0 {
+					$(ctx.core.names.serialize(value))(v, output)?;
+				}
+				Ok(())
+			}
+
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+				Ok(if $(ctx.core.names.deserialize(boolean))(input)? {
+					Some($read_value)
+				} else {
+					None
+				})
+			}
+
+			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
+				let mut n = $(ctx.core.names.size_of(boolean))(&_0.is_some());
+				if let Some(v) = _0 {
+					n += $(ctx.core.names.size_of(value))(v);
+				}
+				n
+			}
+		})
 	}
 }
 
@@ -1515,7 +1665,7 @@ impl NativeLayout for PString {
 	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
 }
 
-impl NativeCodegen<Rust> for PString {
+impl<R: RustRepr> StructCodegen<Rust, R> for PString {
 	fn construct(
 		&self,
 		_cx: &LowerCx<Rust>,
@@ -1542,16 +1692,47 @@ impl NativeCodegen<Rust> for PString {
 	fn view_heap(&self, _native: &mir::NativeType) -> bool {
 		true
 	}
-	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
 		Ok(Some(ctx.into_view_fn(quote!(_0.as_str()))))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let count = ctx.specialization("Count").context("pstring count type")?;
-		let ty = self
-			.inline_ty(ctx.id, ctx.native, ctx.names)
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for PString {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl PString {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		ctx.core.specialization("Count").context("pstring count type")?;
+		let ty = StructCodegen::<Rust, pds2_core::specializer::RustDefault>::inline_ty(self, ctx.core.id, ctx.core.native, ctx.core.names)
 			.context("pstring type")?;
-		let _ = ctx.helper("Byte", pds2_core::specializer::Scalar::U8)?;
-		let (pinput, poutput, presult) = pds_io();
+		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
+		if ctx.view {
+			return Ok(quote! {
+				$((ctx.code.args_struct)())
+
+				pub type Ty<'i> = &'i str;
+
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					_0.as_str()
+				}
+			});
+		}
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = $ty;
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let count = ctx.core.specialization("Count").context("pstring count type")?;
+		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
+		let (pinput, poutput, presult) = ctx.io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 		let perror = &rust::import("crate::pds", "Error");
 		if ctx.view {
@@ -1561,47 +1742,35 @@ impl NativeCodegen<Rust> for PString {
 				quote!(),
 			);
 			return Ok(quote! {
-				$((ctx.args_struct)())
-
-				pub type Ty<'i> = &'i str;
-
-				pub fn serialize<'i>(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()> {
+				pub fn $(ctx.func("serialize"))<'i>(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()> {
 					$(write_count(ctx, count))
 					output.write(_0.as_bytes());
 					Ok(())
 				}
 
-				pub fn deserialize<'i>$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>> {
+				pub fn $(ctx.func("deserialize"))<'i>$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>> {
 					$(read_count(ctx, count))
 					$utf8
 				}
 
-				pub fn size_of<'i>(_0: &Ty<'i>) -> usize {
+				pub fn $(ctx.func("size_of"))<'i>(_0: &Ty<'i>) -> usize {
 					$(count_size(ctx, count)) + _0.len()
-				}
-
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_str()
 				}
 			});
 		}
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = $ty;
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(write_count(ctx, count))
 				output.write(_0.as_bytes());
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty> {
 				$(read_count(ctx, count))
 				String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| $perror::InvalidValue)
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$(count_size(ctx, count)) + _0.len()
 			}
 		})

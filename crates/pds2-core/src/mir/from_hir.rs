@@ -140,6 +140,9 @@ impl Definition {
 			kind: TypeKind::from_hir(&hir.kind)?,
 			derives: hir.derives.clone(),
 			mangle: hir.mangle,
+			ts_bool: hir.ts_bool.clone(),
+			nominal: hir.nominal,
+			reprs: hir.reprs.clone(),
 		})
 	}
 }
@@ -286,7 +289,7 @@ pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut out = HashMap::new();
 	let mut deferred = BTreeMap::new();
 	from_hir_internal(hir, &mut Vec::new(), 0, &mut out, &mut deferred)?;
-	let mut out = TypeMap(out.into_iter().collect(), deferred);
+	let mut out = TypeMap(out.into_iter().collect(), deferred, hir.outputs.dirs.clone());
 	super::pass::specialize_arrays(&mut out, reg);
 	super::pass::resolve_types(&mut out, reg)?;
 	super::pass::elaborate(&mut out, reg)?;

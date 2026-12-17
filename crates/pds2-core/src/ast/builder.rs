@@ -1,4 +1,4 @@
-use super::{Block, Ident, Item, ItemArgs, Path, Value};
+use super::{Block, Ident, Item, ItemArgs, Path, Statement, Value};
 
 pub struct ItemArgsBuilder {
 	args: ItemArgs,
@@ -69,6 +69,62 @@ impl Item {
 				args: ItemArgs::default(),
 				block: Block::default(),
 			},
+		}
+	}
+}
+
+impl Statement {
+	pub fn implied_output(reprs: &[(&str, &str, &str)], types: &[Path]) -> Statement {
+		let reprs = reprs
+			.iter()
+			.map(|(language, repr, codec)| {
+				let roots = types
+					.iter()
+					.map(|path| {
+						Statement::simple(vec![Value::Item(
+							Item::simple_builder("def")
+								.argsb(
+									ItemArgs::builder()
+										.arg(Value::Item(Item::path_builder(path.clone()).build())),
+								)
+								.build(),
+						)])
+					})
+					.collect();
+				let codec = Item::simple_builder("codec")
+					.argsb(ItemArgs::builder().arg(Value::new_simple_item(*codec)))
+					.block(Block {
+						statements: roots,
+						..Default::default()
+					})
+					.build();
+				let name = Item::path_builder(Path {
+					absolute: false,
+					path: vec![Ident::new(language)],
+					item: Ident::new(repr),
+				})
+				.build();
+				Statement::simple(vec![Value::Item(
+					Item::simple_builder("repr")
+						.argsb(ItemArgs::builder().arg(Value::Item(name)))
+						.block(Block {
+							statements: vec![Statement::simple(vec![Value::Item(codec)])],
+							..Default::default()
+						})
+						.build(),
+				)])
+			})
+			.collect();
+		Statement {
+			attributes: [(Ident::new("implied"), Vec::new())].into(),
+			items: vec![Value::Item(
+				Item::simple_builder("output")
+					.block(Block {
+						statements: reprs,
+						..Default::default()
+					})
+					.build(),
+			)],
 		}
 	}
 }

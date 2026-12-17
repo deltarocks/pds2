@@ -10,21 +10,21 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, const_eq};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::reflect::list_of;
-use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Members, Names, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	SlotVisitor, VALUE, construct_vec, list_value, pds_io, vec_of_value, visit_specialization,
+use pds2_core::specializer::{CodecCx, FunctionCodegen, 
+	AstHir, BoxCost, Embed, LowerCx, Members, Names, StructCodegen, NativeLayout,
+	SlotVisitor, VALUE, construct_vec, list_value, vec_of_value, visit_specialization, RustCx, RustCodecCx, RustRepr,
+	RustWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
-use crate::Rules;
-use crate::code::{Body, asn1, check, deref_slot, error, rules, tag_list, tag_pattern, tlv_module};
+use crate::{Asn1Codec, Rules};
+use crate::code::{Body, asn1, check, deref_slot, error, rules, tag_list, tag_pattern, tlv_functions};
 use crate::tags::{Tags, distinct, own, show_tags, tags, value};
 use crate::wire::{done, expect, peek, put, starts, written};
 
 #[derive(Clone, Copy)]
 pub struct Sequence {
 	pub set: bool,
-	pub rules: Rules,
 }
 
 #[derive(Clone, Copy)]
@@ -188,7 +188,10 @@ impl ValueModel for Sequence {
 	}
 }
 
-impl NativeCodegen<Rust> for Sequence {
+impl<R: RustRepr> StructCodegen<Rust, R> for Sequence {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
@@ -217,18 +220,27 @@ impl NativeCodegen<Rust> for Sequence {
 		Ok(layout::record(cx.names.ty(id), parts))
 	}
 
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Sequence {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)
+	}
+}
+
+impl Sequence {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		check(ctx)?;
-		let members = self.members(ctx.types, ctx.native)?;
-		let own = own(ctx.types, ctx.id)?.context("a sequence has a tag")?;
-		let names = ctx.names;
-		let a = &asn1();
-		let r = &rules(self.rules);
-		let invalid = &error("InvalidValue");
-		let f = |m: &Member| ctx.field(m.name.as_str());
+		let members = self.members(ctx.core.types, ctx.core.native)?;
+		own(ctx.core.types, ctx.core.id)?.context("a sequence has a tag")?;
+		let names = ctx.core.names;
+		let f = |m: &Member| ctx.core.field(m.name.as_str());
 		let default_fn = |m: &Member| format!("default_{}", f(m));
 		let decls = members.iter().map(|m| {
-			let slot = ctx.slot_ty(m.name, m.ty.target);
+			let slot = ctx.core.slot_ty(m.name, m.ty.target);
 			match m.presence {
 				Presence::Optional => quote!(pub $(f(m)): Option<$slot>,),
 				_ => quote!(pub $(f(m)): $slot,),
@@ -237,7 +249,7 @@ impl NativeCodegen<Rust> for Sequence {
 		let mut defaults = Vec::new();
 		for m in &members {
 			if let Presence::Default(d) = m.presence {
-				let value = (ctx.lower)(&default_value(ctx.elab, m, d)?, false)?;
+				let value = (ctx.core.lower)(&default_value(ctx.core.elab, m, d)?, false)?;
 				defaults.push(quote! {
 					fn $(default_fn(m))() -> $(names.ty(m.ty.target)) {
 						$value
@@ -245,6 +257,23 @@ impl NativeCodegen<Rust> for Sequence {
 				});
 			}
 		}
+		Ok(quote! {
+			$(ctx.derive())
+			pub struct $(ctx.nominal()) $(layout::block(decls.collect()))
+
+			$(for d in defaults join($['\r']) => $d)
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let members = self.members(ctx.core.types, ctx.core.native)?;
+		let own = own(ctx.core.types, ctx.core.id)?.context("a sequence has a tag")?;
+		let names = ctx.core.names;
+		let a = &asn1();
+		let r = &rules(rules_of);
+		let invalid = &error("InvalidValue");
+		let f = |m: &Member| ctx.core.field(m.name.as_str());
+		let default_fn = |m: &Member| format!("default_{}", f(m));
 		let differs = |m: &Member| quote!($(deref_slot(ctx, m.name, quote!(_0.$(f(m))))) != $(default_fn(m))());
 		let present = |m: &Member| -> rust::Tokens {
 			match &m.tags {
@@ -322,10 +351,10 @@ impl NativeCodegen<Rust> for Sequence {
 					let l = local(m.name);
 					let value = match (self.set, m.presence) {
 						(false, Presence::Optional) => quote!($l),
-						(false, _) => ctx.slot_new(m.name, quote!($l)),
+						(false, _) => ctx.core.slot_new(m.name, quote!($l)),
 						(true, Presence::Required) => quote!($l.ok_or($invalid)?),
 						(true, Presence::Optional) => quote!($l),
-						(true, Presence::Default(_)) => ctx.slot_new(
+						(true, Presence::Default(_)) => ctx.core.slot_new(
 							m.name,
 							quote! {
 								match $l {
@@ -352,7 +381,7 @@ impl NativeCodegen<Rust> for Sequence {
 					};
 					let read = match m.presence {
 						Presence::Default(_) => quote!($(de_of(m))?),
-						_ => ctx.slot_new(m.name, quote!($(de_of(m))?)),
+						_ => ctx.core.slot_new(m.name, quote!($(de_of(m))?)),
 					};
 					Ok(quote!($(tag_pattern(t)) if $(&l).is_none() => $l = Some($read),))
 				})
@@ -377,7 +406,7 @@ impl NativeCodegen<Rust> for Sequence {
 					Presence::Required => quote!(let $l = $(de_of(m))?;),
 					Presence::Optional => quote! {
 						let $l = match $(present(m)) {
-							true => Some($(ctx.slot_new(m.name, quote!($(de_of(m))?)))),
+							true => Some($(ctx.core.slot_new(m.name, quote!($(de_of(m))?)))),
 							false => None,
 						};
 					},
@@ -399,13 +428,7 @@ impl NativeCodegen<Rust> for Sequence {
 				Ok($built)
 			}
 		};
-		let decl = quote! {
-			$(ctx.derive())
-			pub struct $(ctx.nominal()) $(layout::block(decls.collect()))
-
-			$(for d in defaults join($['\r']) => $d)
-		};
-		Ok(tlv_module(self.rules, own, decl, Body { ser, de, size }))
+		Ok(tlv_functions(ctx, rules_of, own, Body { ser, de, size }))
 	}
 }
 
@@ -413,8 +436,8 @@ fn tag_after(input: &Input, at: usize) -> Result<Tag> {
 	peek(input)?.ok_or_else(|| anyhow!("byte {at}: the input ends"))
 }
 
-impl Encoder for Sequence {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+impl<C: Asn1Codec> Encoder<C> for Sequence {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
 		let members = self.members(cx.types(), v.native)?;
 		let own = own(cx.types(), v.id)?.context("a sequence has a tag")?;
 		let Construction::Record(given) = v.c else {
@@ -444,7 +467,7 @@ impl Encoder for Sequence {
 		}
 		let content = match self.set {
 			true => written(|o| {
-				asn1::write_set_with(o, parts, self.rules.der());
+				asn1::write_set_with(o, parts, C::RULES.der());
 				Ok(())
 			})?,
 			false => parts.concat(),
@@ -453,8 +476,8 @@ impl Encoder for Sequence {
 		Ok(())
 	}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = self.rules.der();
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
+		let der = C::RULES.der();
 		let name = cx.name(t.id);
 		let members = self.members(cx.types(), t.native)?;
 		let own = own(cx.types(), t.id)?.context("a sequence has a tag")?;
@@ -531,7 +554,6 @@ impl Encoder for Sequence {
 #[derive(Clone, Copy)]
 pub struct SequenceOf {
 	pub set: bool,
-	pub rules: Rules,
 }
 
 impl AstHir for SequenceOf {}
@@ -554,7 +576,7 @@ impl ValueModel for SequenceOf {
 	}
 }
 
-impl NativeCodegen<Rust> for SequenceOf {
+impl<R: RustRepr> StructCodegen<Rust, R> for SequenceOf {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -574,15 +596,35 @@ impl NativeCodegen<Rust> for SequenceOf {
 		construct_vec(cx, c)
 	}
 
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for SequenceOf {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)
+	}
+}
+
+impl SequenceOf {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		check(ctx)?;
-		let own = own(ctx.types, ctx.id)?.context("a sequence of has a tag")?;
-		let item = value(ctx.native)?;
-		tags(ctx.types, item.target).context("item")?;
-		let names = ctx.names;
+		own(ctx.core.types, ctx.core.id)?.context("a sequence of has a tag")?;
+		let item = value(ctx.core.native)?;
+		tags(ctx.core.types, item.target).context("item")?;
+		let ty = vec_of_value(ctx.core.native, ctx.core.names).context("sequence of type")?;
+		Ok(quote!(pub type Ty = $ty;))
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let own = own(ctx.core.types, ctx.core.id)?.context("a sequence of has a tag")?;
+		let item = value(ctx.core.native)?;
+		tags(ctx.core.types, item.target).context("item")?;
+		let names = ctx.core.names;
 		let a = &asn1();
-		let r = &rules(self.rules);
-		let (pinput, _, presult) = pds_io();
+		let r = &rules(rules_of);
+		let (pinput, _, presult) = ctx.io();
 		let ser = names.serialize(item.target);
 		let size = names.size_of(item.target);
 		let read = ctx.deserialize_from(item, quote!(item));
@@ -627,18 +669,12 @@ impl NativeCodegen<Rust> for SequenceOf {
 				size: quote!(_0.iter().map(|v| $size(v)).sum()),
 			},
 		};
-		let ty = vec_of_value(ctx.native, names).context("sequence of type")?;
-		Ok(tlv_module(
-			self.rules,
-			own,
-			quote!(pub type Ty = $ty;),
-			body,
-		))
+		Ok(tlv_functions(ctx, rules_of, own, body))
 	}
 }
 
-impl Encoder for SequenceOf {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+impl<C: Asn1Codec> Encoder<C> for SequenceOf {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
 		let own = own(cx.types(), v.id)?.context("a sequence of has a tag")?;
 		let item = value(v.native)?;
 		let scope = v.scope();
@@ -654,7 +690,7 @@ impl Encoder for SequenceOf {
 			.collect::<Result<Vec<_>>>()?;
 		let content = match self.set {
 			true => written(|o| {
-				asn1::write_set_of_with(o, parts, self.rules.der());
+				asn1::write_set_of_with(o, parts, C::RULES.der());
 				Ok(())
 			})?,
 			false => parts.concat(),
@@ -663,8 +699,8 @@ impl Encoder for SequenceOf {
 		Ok(())
 	}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = self.rules.der();
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
+		let der = C::RULES.der();
 		let name = cx.name(t.id);
 		let own = own(cx.types(), t.id)?.context("a sequence of has a tag")?;
 		let item = value(t.native)?;

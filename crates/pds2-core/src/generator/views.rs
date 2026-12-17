@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
-use genco::lang::Rust;
 
 use crate::ast::Ident;
 use crate::hir::TypeId;
 use crate::mir::{Expr, TypeKind, TypeMap};
-use crate::specializer::{Embed, Registry, Scalar, SlotVisitor, ViewPolicy};
+use crate::specializer::{Embed, Registry, RustView, Scalar, SlotVisitor, ViewPolicy, repr_name};
 
 use super::boxing::{Boxed, visit_type};
+use super::rust::{Owned, Represented};
 use super::common::scalar_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +31,7 @@ pub struct ViewSet {
 	pub kinds: BTreeMap<TypeId, Kind>,
 	pub into: BTreeMap<TypeId, Into>,
 	pub moves: BTreeSet<TypeId>,
+	pub standalone: BTreeSet<TypeId>,
 	pub roots: Vec<(String, TypeId)>,
 }
 
@@ -55,7 +56,9 @@ impl ViewSet {
 		}
 	}
 	pub fn emitted(&self, id: TypeId) -> bool {
-		!self.same(id) || self.into.get(&id) == Some(&Into::Module)
+		!self.same(id)
+			|| self.into.get(&id) == Some(&Into::Module)
+			|| self.standalone.contains(&id)
 	}
 	pub fn same(&self, id: TypeId) -> bool {
 		self.kind(id) == Kind::Same
@@ -134,13 +137,30 @@ fn native_view(types: &TypeMap, id: TypeId) -> bool {
 	raw || native_attr(types, id, "borrow") || native_moves(types, id)
 }
 
-pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) -> Result<ViewSet> {
-	let prefix: Vec<&str> = namespace.split("::").filter(|s| !s.is_empty()).collect();
+pub fn analyze(
+	types: &TypeMap,
+	reg: &Registry,
+	boxed: &Boxed,
+	namespace: Option<&str>,
+	owned: Owned,
+) -> Result<ViewSet> {
+	let converts = owned == Owned::Default;
+	let view = repr_name::<RustView>();
+	let declared = Ident::new(&view);
+	let prefix: Vec<&str> = namespace
+		.unwrap_or_default()
+		.split("::")
+		.filter(|s| !s.is_empty())
+		.collect();
 	let mut roots = Vec::new();
 	let mut names = BTreeMap::new();
 	for (id, def) in &types.0 {
 		let path: Vec<&str> = def.name.path.iter().map(|i| i.as_str()).collect();
-		if !path.starts_with(&prefix) {
+		let root = match namespace {
+			Some(_) => path.starts_with(&prefix),
+			None => def.reprs.contains_key(&declared),
+		};
+		if !root {
 			continue;
 		}
 		roots.push(*id);
@@ -155,7 +175,10 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 		}
 	}
 	if roots.is_empty() {
-		bail!("no types under namespace {namespace:?}");
+		match namespace {
+			Some(namespace) => bail!("no types under namespace {namespace:?}"),
+			None => bail!("no def has `repr({view})`, though the schema outputs it"),
+		}
 	}
 
 	let mut included = BTreeSet::new();
@@ -172,8 +195,7 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 	}
 	let policy = |id: TypeId| match &types[id].kind {
 		TypeKind::Alias(_) => (ViewPolicy::Composite, false),
-		TypeKind::Native(n) => reg
-			.codegen_of::<Rust>(n)
+		TypeKind::Native(n) => Represented::of(reg, n, false, owned)
 			.map_or((ViewPolicy::Opaque, false), |c| {
 				(c.view_policy(), c.view_borrows(types, n))
 			}),
@@ -212,7 +234,7 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 		.collect();
 
 	let codegen = |id: TypeId| match &types[id].kind {
-		TypeKind::Native(n) => reg.codegen_of::<Rust>(n),
+		TypeKind::Native(n) => Represented::of(reg, n, false, owned),
 		TypeKind::Alias(_) => None,
 	};
 	let boxed_owners: BTreeSet<TypeId> = boxed.iter().map(|(owner, _)| *owner).collect();
@@ -283,11 +305,28 @@ pub fn analyze(types: &TypeMap, reg: &Registry, boxed: &Boxed, namespace: &str) 
 			_ => None,
 		})
 		.collect();
+	let standalone: BTreeSet<TypeId> = match converts {
+		true => BTreeSet::new(),
+		false => included
+			.iter()
+			.copied()
+			.filter(|id| kinds[id] == Kind::Same)
+			.filter(|id| match &types[*id].kind {
+				TypeKind::Alias(_) => true,
+				TypeKind::Native(n) => n.specializer.is_some(),
+			})
+			.collect(),
+	};
+	let moves = match converts {
+		true => moves,
+		false => BTreeSet::new(),
+	};
 	Ok(ViewSet {
 		included,
 		kinds,
 		into,
 		moves,
+		standalone,
 		roots,
 	})
 }

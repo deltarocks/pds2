@@ -8,20 +8,18 @@ use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
-use pds2_core::specializer::{
-	AstHir, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout, SlotVisitor,
+use pds2_core::specializer::{FunctionCodegen, 
+	AstHir, LowerCx, Members, StructCodegen, NativeLayout, SlotVisitor, RustCx, RustCodecCx, RustRepr, RustWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
-use crate::Rules;
-use crate::code::{Body, asn1, check, error, tlv_module};
+use crate::{Asn1Codec, Rules};
+use crate::code::{Body, asn1, check, error, tlv_functions};
 use crate::tags::own;
 use crate::wire::{expect, put, written};
 
 #[derive(Clone, Copy)]
-pub struct Enumerated {
-	pub rules: Rules,
-}
+pub struct Enumerated;
 
 fn values(native: &mir::NativeType) -> Result<Vec<(&Ident, i128)>> {
 	let values = native
@@ -125,7 +123,10 @@ impl ValueModel for Enumerated {
 	}
 }
 
-impl NativeCodegen<Rust> for Enumerated {
+impl<R: RustRepr> StructCodegen<Rust, R> for Enumerated {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
@@ -139,13 +140,24 @@ impl NativeCodegen<Rust> for Enumerated {
 		Ok(quote!($(cx.names.ty(id))::$(cx.names.variant(id, name.as_str()))))
 	}
 
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enumerated {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)
+	}
+}
+
+impl Enumerated {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		check(ctx)?;
-		let values = values(ctx.native)?;
-		let own = own(ctx.types, ctx.id)?.context("enumerated has a tag")?;
-		let a = &asn1();
-		let v = |n: &Ident| ctx.variant(n.as_str());
-		let decl = quote! {
+		let values = values(ctx.core.native)?;
+		own(ctx.core.types, ctx.core.id)?.context("enumerated has a tag")?;
+		let v = |n: &Ident| ctx.core.variant(n.as_str());
+		Ok(quote! {
 			$(ctx.derive())
 			pub enum $(ctx.nominal()) {
 				$(for (n, _) in &values join($['\r']) => $(v(n)),)
@@ -156,7 +168,14 @@ impl NativeCodegen<Rust> for Enumerated {
 					$(for (n, num) in &values join($['\r']) => Ty::$(v(n)) => $(num.to_string()),)
 				}
 			}
-		};
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let values = values(ctx.core.native)?;
+		let own = own(ctx.core.types, ctx.core.id)?.context("enumerated has a tag")?;
+		let a = &asn1();
+		let v = |n: &Ident| ctx.core.variant(n.as_str());
 		let body = Body {
 			ser: quote!($a::write_integer(output, number(_0)); Ok(())),
 			de: quote! {
@@ -167,12 +186,12 @@ impl NativeCodegen<Rust> for Enumerated {
 			},
 			size: quote!($a::integer_size(number(_0))),
 		};
-		Ok(tlv_module(self.rules, own, decl, body))
+		Ok(tlv_functions(ctx, rules_of, own, body))
 	}
 }
 
-impl Encoder for Enumerated {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+impl<C: Asn1Codec> Encoder<C> for Enumerated {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
 		let n = number_of(cx.elab, v.id, v.native, v.c)?;
 		let own = own(cx.types(), v.id)?.context("enumerated has a tag")?;
 		let content = written(|o| {
@@ -183,10 +202,10 @@ impl Encoder for Enumerated {
 		Ok(())
 	}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
 		let name = cx.name(t.id);
 		let own = own(cx.types(), t.id)?.context("enumerated has a tag")?;
-		let el = expect(input, own, self.rules.der(), &name)?;
+		let el = expect(input, own, C::RULES.der(), &name)?;
 		let n = el.read(asn1::integer)?;
 		let (v, _) = values(t.native)?
 			.into_iter()

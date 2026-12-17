@@ -8,14 +8,14 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, int_of, wrap};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::reflect::{bytes_of, string_of};
-use pds2_core::specializer::{
-	AstHir, Function, LowerCx, NativeCodegen, NativeCodegenCtx, NativeLayout, Scalar, SlotVisitor,
-	pds_io,
+use pds2_core::specializer::{CodecCx, FunctionCodegen, 
+	AstHir, Function, LowerCx, StructCodegen, NativeLayout, Scalar, SlotVisitor,
+	RustCx, RustCodecCx, RustRepr, RustWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
-use crate::Rules;
-use crate::code::{Body, asn1, check, error, rules, tlv_module};
+use crate::{Asn1Codec, Rules};
+use crate::code::{Body, asn1, check, error, rules, tlv_functions};
 use crate::tags::{own, string_kind};
 use crate::wire::{element, expect, put, rt, written};
 
@@ -37,7 +37,6 @@ pub enum Prim {
 #[derive(Clone, Copy)]
 pub struct Primitive {
 	pub prim: Prim,
-	pub rules: Rules,
 }
 
 fn scalar(native: &mir::NativeType) -> Option<Scalar> {
@@ -262,7 +261,7 @@ impl ValueModel for Primitive {
 	}
 }
 
-impl NativeCodegen<Rust> for Primitive {
+impl<R: RustRepr> StructCodegen<Rust, R> for Primitive {
 	fn construct(
 		&self,
 		_cx: &LowerCx<Rust>,
@@ -294,139 +293,132 @@ impl NativeCodegen<Rust> for Primitive {
 		}
 	}
 
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Primitive {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)
+	}
+}
+
+impl Primitive {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		check(ctx)?;
 		let a = &asn1();
-		let r = &rules(self.rules);
-		let shape = self.shape(ctx.native)?;
+		let shape = self.shape(ctx.core.native)?;
+		if !matches!(shape, Shape::Any) {
+			own(ctx.core.types, ctx.core.id)?.context("a primitive has a tag")?;
+		}
+		let ty = match shape {
+			Shape::Any | Shape::BigInteger | Shape::Octets => quote!(Vec<u8>),
+			Shape::Boolean => quote!(bool),
+			Shape::Integer(s) => quote!($(prim_ty(s))),
+			Shape::Null => quote!(()),
+			Shape::BitString => quote!($(rust::import("crate::pds", "BitVec"))),
+			Shape::Oid => quote!($a::Oid),
+			Shape::RelativeOid => quote!($a::RelativeOid),
+			Shape::UtcTime => quote!($a::UtcTime),
+			Shape::GeneralizedTime => quote!($a::GeneralizedTime),
+			Shape::Text(_) => quote!(String),
+		};
+		Ok(quote!(pub type Ty = $ty;))
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
+		check(ctx)?;
+		let a = &asn1();
+		let r = &rules(rules_of);
+		let shape = self.shape(ctx.core.native)?;
 		if let Shape::Any = shape {
-			let (pinput, poutput, presult) = pds_io();
+			let (pinput, poutput, presult) = ctx.io();
 			return Ok(quote! {
-				pub type Ty = Vec<u8>;
-
-				pub fn serialize(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
+				pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
 					$r::write_any(output, _0)
 				}
 
-				pub fn deserialize(input: &mut $pinput) -> $(&presult)<Ty> {
+				pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $(&presult)<Ty> {
 					$r::any(input)
 				}
 
-				pub fn size_of(_0: &Ty) -> usize {
+				pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 					_0.len()
 				}
 			});
 		}
-		let own = own(ctx.types, ctx.id)?.context("a primitive has a tag")?;
-		let (ty, body) = match shape {
-			Shape::Boolean => (
-				quote!(bool),
-				Body {
-					ser: quote!($a::write_boolean(output, *_0); Ok(())),
-					de: quote!($r::boolean(input, constructed)),
-					size: quote!(1),
-				},
-			),
+		let own = own(ctx.core.types, ctx.core.id)?.context("a primitive has a tag")?;
+		let body = match shape {
+			Shape::Boolean => Body {
+				ser: quote!($a::write_boolean(output, *_0); Ok(())),
+				de: quote!($r::boolean(input, constructed)),
+				size: quote!(1),
+			},
 			Shape::Integer(s) => {
 				let ty = prim_ty(s);
-				(
-					quote!($ty),
-					Body {
-						ser: quote!($a::write_integer(output, i128::from(*_0)); Ok(())),
-						de: quote!($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("TooLargeInteger")))),
-						size: quote!($a::integer_size(i128::from(*_0))),
-					},
-				)
+				Body {
+					ser: quote!($a::write_integer(output, i128::from(*_0)); Ok(())),
+					de: quote!($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("TooLargeInteger")))),
+					size: quote!($a::integer_size(i128::from(*_0))),
+				}
 			}
-			Shape::BigInteger => (
-				quote!(Vec<u8>),
-				Body {
-					ser: quote!($a::write_big_integer(output, _0)),
-					de: quote!($a::big_integer(input, constructed)),
-					size: quote!(_0.len()),
-				},
-			),
-			Shape::Null => (
-				quote!(()),
-				Body {
-					ser: quote!(Ok(())),
-					de: quote!($a::null(input, constructed)),
-					size: quote!(0),
-				},
-			),
-			Shape::BitString => (
-				quote!($(rust::import("crate::pds", "BitVec"))),
-				Body {
-					ser: quote!($a::write_bit_string(output, _0); Ok(())),
-					de: quote!($r::bit_string(input, constructed)),
-					size: quote!($a::bit_string_size(_0)),
-				},
-			),
-			Shape::Octets => (
-				quote!(Vec<u8>),
-				Body {
-					ser: quote!(output.write(_0); Ok(())),
-					de: quote!($r::octets(input, constructed)),
-					size: quote!(_0.len()),
-				},
-			),
-			Shape::Oid => (
-				quote!($a::Oid),
-				Body {
-					ser: quote!($a::write_oid(output, _0); Ok(())),
-					de: quote!($a::oid(input, constructed)),
-					size: quote!($a::oid_size(_0)),
-				},
-			),
-			Shape::RelativeOid => (
-				quote!($a::RelativeOid),
-				Body {
-					ser: quote!($a::write_relative_oid(output, _0); Ok(())),
-					de: quote!($a::relative_oid(input, constructed)),
-					size: quote!($a::relative_oid_size(_0)),
-				},
-			),
-			Shape::UtcTime => (
-				quote!($a::UtcTime),
-				Body {
-					ser: quote!($r::write_utc_time(output, _0)),
-					de: quote!($r::utc_time(input, constructed)),
-					size: quote!($a::utc_time_size(_0)),
-				},
-			),
-			Shape::GeneralizedTime => (
-				quote!($a::GeneralizedTime),
-				Body {
-					ser: quote!($r::write_generalized_time(output, _0)),
-					de: quote!($r::generalized_time(input, constructed)),
-					size: quote!($a::generalized_time_size(_0)),
-				},
-			),
+			Shape::BigInteger => Body {
+				ser: quote!($a::write_big_integer(output, _0)),
+				de: quote!($a::big_integer(input, constructed)),
+				size: quote!(_0.len()),
+			},
+			Shape::Null => Body {
+				ser: quote!(Ok(())),
+				de: quote!($a::null(input, constructed)),
+				size: quote!(0),
+			},
+			Shape::BitString => Body {
+				ser: quote!($a::write_bit_string(output, _0); Ok(())),
+				de: quote!($r::bit_string(input, constructed)),
+				size: quote!($a::bit_string_size(_0)),
+			},
+			Shape::Octets => Body {
+				ser: quote!(output.write(_0); Ok(())),
+				de: quote!($r::octets(input, constructed)),
+				size: quote!(_0.len()),
+			},
+			Shape::Oid => Body {
+				ser: quote!($a::write_oid(output, _0); Ok(())),
+				de: quote!($a::oid(input, constructed)),
+				size: quote!($a::oid_size(_0)),
+			},
+			Shape::RelativeOid => Body {
+				ser: quote!($a::write_relative_oid(output, _0); Ok(())),
+				de: quote!($a::relative_oid(input, constructed)),
+				size: quote!($a::relative_oid_size(_0)),
+			},
+			Shape::UtcTime => Body {
+				ser: quote!($r::write_utc_time(output, _0)),
+				de: quote!($r::utc_time(input, constructed)),
+				size: quote!($a::utc_time_size(_0)),
+			},
+			Shape::GeneralizedTime => Body {
+				ser: quote!($r::write_generalized_time(output, _0)),
+				de: quote!($r::generalized_time(input, constructed)),
+				size: quote!($a::generalized_time_size(_0)),
+			},
 			Shape::Text(k) => {
 				let kind = &quote!($a::Kind::$(kind_name(k)));
-				(
-					quote!(String),
-					Body {
-						ser: quote!($a::write_string(output, _0, $kind)),
-						de: quote!($r::string(input, constructed, $kind)),
-						size: quote!($a::string_size(_0, $kind)),
-					},
-				)
+				Body {
+					ser: quote!($a::write_string(output, _0, $kind)),
+					de: quote!($r::string(input, constructed, $kind)),
+					size: quote!($a::string_size(_0, $kind)),
+				}
 			}
 			Shape::Any => unreachable!("handled above"),
 		};
-		Ok(tlv_module(
-			self.rules,
-			own,
-			quote!(pub type Ty = $ty;),
-			body,
-		))
+		Ok(tlv_functions(ctx, rules_of, own, body))
 	}
 }
 
-impl Encoder for Primitive {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let der = self.rules.der();
+impl<C: Asn1Codec> Encoder<C> for Primitive {
+	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
+		let der = C::RULES.der();
 		let name = cx.name(v.id);
 		let shape = self.shape(v.native)?;
 		if let Shape::Any = shape {
@@ -505,8 +497,8 @@ impl Encoder for Primitive {
 		Ok(())
 	}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = self.rules.der();
+	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
+		let der = C::RULES.der();
 		let name = cx.name(t.id);
 		let shape = self.shape(t.native)?;
 		if let Shape::Any = shape {

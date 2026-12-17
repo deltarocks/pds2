@@ -11,7 +11,6 @@
 )]
 
 pub mod generated;
-pub mod generated_ber;
 pub mod pds {
 	pub use pds_bytes_runtime::*;
 }
@@ -41,7 +40,7 @@ mod tests {
 
 	#[test]
 	fn certificate_fields_decode() {
-		let cert = decode(x509::certificate::deserialize, CERT).unwrap();
+		let cert = decode(x509::certificate::deserialize_der, CERT).unwrap();
 		let tbs = &cert.tbs_certificate;
 		assert_eq!(tbs.version, 2);
 		assert_eq!(tbs.serial_number.len(), 20);

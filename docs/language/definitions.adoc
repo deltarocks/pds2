@@ -63,6 +63,117 @@ evaluated nor generated: it uses a native taking `value`, and the compiler
 hands that value, as written, to the custom definition that emitted the def.
 `test` stores its values this way, see xref:tests.adoc[Tests].
 
+A union def of two variants without values can have `ts_bool(variant);` in its
+block. TypeScript then represents it as `boolean`, the named variant being
+`true` and the other `false`; other languages keep the enum.
+
+[source,pds]
+----
+def(Switch) {
+    ts_bool(on);
+} => union(Tag: u8) {
+    variant(off, match: 0);
+    variant(on, match: 1);
+};
+----
+
+An alias of a number, bool or opaque native with `nominal;` in its block is a type of its own:
+a tuple struct in Rust, a branded type in TypeScript. It is exported, and it
+can't be used in expressions, only stored and written as a literal.
+
+[source,pds]
+----
+def(Handle) {
+    derive(Copy, Eq, Hash);
+    nominal;
+} => u16be;
+----
+
+The root schema declares what is generated in `output` blocks: a directory
+named like a namespace (`output(view)`, or `output()` for the root; it can't
+share its name with an item of the schema),
+the representations written to it, the codecs of each, and the types each
+codec starts from. `def` names one type, `namespace` every def of a
+namespace. A codec belongs to the representations it has functions in, any
+other is rejected. Blocks of the same directory are merged, and so are the roots a
+definition such as `service` adds on its own. An `output` block
+may sit in any namespace and means the same as at the top level, with its
+roots named from there. An imported schema has no `output` blocks of its own.
+
+[source,pds]
+----
+output() {
+    repr(rust::default) {
+        codec(der) {
+            def(Certificate);
+        };
+        codec(ber) {
+            def(Certificate);
+        };
+    };
+    repr(ts::default) {
+        codec(der) {
+            namespace(x509);
+        };
+    };
+};
+
+output(view) {
+    repr(rust::view) {
+        codec(der) {
+            def(Certificate);
+        };
+    };
+};
+
+def(Certificate) => sequence {
+    field(serial_number) => big_integer;
+};
+----
+
+`pds2 compile schema.pds lean` writes `Model.lean` for the roots of
+`repr(lean::model)`: a Lean 4 model of the values, without their bytes.
+Containers are structures, unions and choices are inductive types, unsigned
+numbers are `Fin` of their range, flags are `Bool`, and every other native is
+an opaque type. A virtual field is the function its `value` computes, and a
+union with a `tag` has `select`, the arm its `match` picks for a tag. Its
+codecs are what is proved about a root:
+
+* `selection`: `virtual_fields_select`, for every value the tags rebuilt from
+  it select the arms it holds, and `virtual_fields_determined`, no other tags
+  select them.
+* `totality`: `select_total`, every tag selects an arm, and `tag_injective`,
+  two arms never share a tag.
+
+`lean Model.lean` checks them with no other dependencies, and fails on a
+`value` that disagrees with the `match` of the union it feeds.
+
+[source,pds]
+----
+output(model) {
+    repr(lean::model) {
+        codec(selection) {
+            def(Header);
+        };
+    };
+};
+----
+
+A root is exported, and the functions of its codecs are generated for it
+and for every type its encoding goes through. Each codec has functions of its
+own on the same type, `serialize_der` and `serialize_ber`; a type with one
+codec also has them as `serialize`, `deserialize` and `size_of`. A type no
+declaration reaches has its declaration and no functions. `default` holds the
+values, and `view` borrows from the input: its types are generated for the
+roots of `repr(rust::view)` and what they hold. The types a `test` checks and the
+ones a custom definition uses get the first codec of their library.
+
+Byte encodings have the codec `bytes`. In `rust::shared` its functions read a
+`BytesInput`, an input over a `bytes::Bytes` of the runtime's `bytes` feature,
+so a native can keep slices of it instead of copying; `rust::default` and
+`rust::shared` are not output to the same directory. Bit encodings have `bits`. TypeScript has one codec for a type and
+exports its functions under both the plain and the codec names.
+
 The declared type may be a type parameter. A use-site that doesn't bind it takes
 it from the argument's value when that value has a written type, i.e. contains
 a cast, so `terminated(end: u8(0))` is short for `terminated(End: u8, end: 0)`:

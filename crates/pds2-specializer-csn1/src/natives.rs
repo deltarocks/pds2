@@ -11,9 +11,9 @@ use pds2_core::specializer::eval::{Target, Val, bits_of, int_of, signed, width};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::reflect::{list_of, use_of};
 use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Names, NativeCodegen, NativeCodegenCtx, NativeLayout, Scalar,
-	SlotVisitor, VALUE, construct_vec, list_value, specialization_use, vec_of_value,
-	visit_specialization,
+	AstHir, BoxCost, CodecCx, Embed, FunctionCodegen, LowerCx, Names, StructCodegen, TsCx,
+	NativeLayout, Scalar, SlotVisitor, VALUE, construct_vec, list_value, specialization_use, vec_of_value,
+	visit_specialization, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx, TsDefault, TsWireCodec,
 };
 
 use crate::pattern::{Pattern, pattern_arg, prefix_free, size_arg};
@@ -27,7 +27,7 @@ pub fn invalid() -> rust::Tokens {
 	quote!($(rust::import("crate::pds", "Error"))::InvalidValue)
 }
 
-pub fn no_view<L: genco::lang::Lang>(ctx: &NativeCodegenCtx<L>) -> Result<()> {
+pub fn no_view(ctx: &RustCx) -> Result<()> {
 	ensure!(!ctx.view, "CSN.1 natives have no views");
 	Ok(())
 }
@@ -107,10 +107,32 @@ impl NativeLayout for Uint {
 	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
 }
 
-impl NativeCodegen<Rust> for Uint {
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+impl<R: RustRepr> StructCodegen<Rust, R> for Uint {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Uint {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Uint {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let shape = uint_shape(ctx.native)?;
+		let shape = uint_shape(ctx.core.native)?;
+		let ty = prim(shape.scalar);
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = $ty;
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let shape = uint_shape(ctx.core.native)?;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let n = &shape.size.to_string();
@@ -146,38 +168,58 @@ impl NativeCodegen<Rust> for Uint {
 			),
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = $ty;
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$check
 				$write
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				$read
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$n
 			}
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for Uint {
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let shape = uint_shape(ctx.native)?;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let perror = &ctx.runtime("PdsError");
+impl StructCodegen<JavaScript, TsDefault> for Uint {
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Uint {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Uint {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let shape = uint_shape(ctx.core.native)?;
+		let ty = match shape.scalar {
+			Scalar::Bool => "boolean",
+			Scalar::U64 | Scalar::I64 => "bigint",
+			_ => "number",
+		};
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $ty;
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let shape = uint_shape(ctx.core.native)?;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let perror = &ctx.core.runtime("PdsError");
 		let n = &shape.size.to_string();
 		let (lo, hi) = uint_range(&shape);
-		let (ty, check, write, read) = match shape.scalar {
+		let (check, write, read) = match shape.scalar {
 			Scalar::Bool => (
-				"boolean",
 				quote!(),
 				quote!(output.write_bit(_0);),
 				quote!(return input.read_bit();),
@@ -190,7 +232,6 @@ impl NativeCodegen<JavaScript> for Uint {
 					quote!(if (_0 < 0n || _0 > $(format!("{hi}n"))) { throw new $perror("InvalidValue"); })
 				};
 				(
-					"bigint",
 					check,
 					quote!(output.write_u64(_0, $n);),
 					quote!(return input.read_u64($n);),
@@ -199,7 +240,6 @@ impl NativeCodegen<JavaScript> for Uint {
 			Scalar::I64 => {
 				let check = quote!(if (_0 < $(format!("{lo}n")) || _0 > $(format!("{hi}n"))) { throw new $perror("InvalidValue"); });
 				(
-					"bigint",
 					check,
 					quote!(output.write_u64(BigInt.asUintN($n, _0), $n);),
 					quote!(return BigInt.asIntN($n, input.read_u64($n));),
@@ -224,12 +264,11 @@ impl NativeCodegen<JavaScript> for Uint {
 						},
 					)
 				};
-				("number", check, write, read)
+				(check, write, read)
 			}
 			_ => {
 				let check = quote!(if (_0 < 0 || _0 > $(hi.to_string())) { throw new $perror("InvalidValue"); });
 				(
-					"number",
 					check,
 					quote!(output.write(_0, $n);),
 					quote!(return input.read($n);),
@@ -237,20 +276,16 @@ impl NativeCodegen<JavaScript> for Uint {
 			}
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $ty;
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$check
 				$write
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$read
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $n;
 			}
 		})
@@ -326,7 +361,7 @@ impl ValueModel for Optional {
 	}
 }
 
-impl NativeCodegen<Rust> for Optional {
+impl<R: RustRepr> StructCodegen<Rust, R> for Optional {
 	fn inline_ty(
 		&self,
 		id: TypeId,
@@ -351,29 +386,53 @@ impl NativeCodegen<Rust> for Optional {
 			.slot_new(id, &Ident::new(VALUE), (cx.lower)(inner)?);
 		Ok(quote!(Some($value)))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Optional {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Optional {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let (present, absent) = optional_patterns(ctx.native)?;
+		optional_patterns(ctx.core.native)?;
 		let value_use = ctx
+			.core
 			.specialization_use(VALUE)
 			.context("optional value type")?;
 		let value = value_use.target;
 		let slot = Ident::new(VALUE);
-		let read_value = ctx.slot_new(&slot, quote!($(ctx.deserialize_call(value_use))?));
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = Option<$(ctx.core.slot_ty(&slot, value))>;
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let (present, absent) = optional_patterns(ctx.core.native)?;
+		let value_use = ctx
+			.core
+			.specialization_use(VALUE)
+			.context("optional value type")?;
+		let value = value_use.target;
+		let slot = Ident::new(VALUE);
+		let read_value = ctx.core.slot_new(&slot, quote!($(ctx.deserialize_call(value_use))?));
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let (p, a) = (&present.literal(), &absent.literal());
 		let write = &present.writer();
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = Option<$(ctx.slot_ty(&slot, value))>;
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				match _0 {
 					Some(v) => {
 						$write(output, $p);
-						$(ctx.names.serialize(value))(v, output)
+						$(ctx.core.names.serialize(value))(v, output)
 					}
 					None => {
 						$write(output, $a);
@@ -382,16 +441,16 @@ impl NativeCodegen<Rust> for Optional {
 				}
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				Ok(match $(present.chooser())(input, &[$p, $a])? {
 					0 => Some($read_value),
 					_ => None,
 				})
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				match _0 {
-					Some(v) => $(present.len().to_string()) + $(ctx.names.size_of(value))(v),
+					Some(v) => $(present.len().to_string()) + $(ctx.core.names.size_of(value))(v),
 					None => $(absent.len().to_string()),
 				}
 			}
@@ -399,7 +458,7 @@ impl NativeCodegen<Rust> for Optional {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Optional {
+impl StructCodegen<JavaScript, TsDefault> for Optional {
 	fn inline_ty(
 		&self,
 		id: TypeId,
@@ -421,44 +480,67 @@ impl NativeCodegen<JavaScript> for Optional {
 		};
 		Ok(cx.names.slot_new(id, &Ident::new(VALUE), (cx.lower)(inner)?))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let (present, absent) = optional_patterns(ctx.native)?;
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Optional {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Optional {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		optional_patterns(ctx.core.native)?;
 		let value_use = ctx
+			.core
 			.specialization_use(VALUE)
 			.context("optional value type")?;
 		let value = value_use.target;
 		let slot = Ident::new(VALUE);
-		let read_value = ctx.slot_new(&slot, ctx.deserialize_call(value_use));
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $(ctx.core.slot_ty(&slot, value)) | null;
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let (present, absent) = optional_patterns(ctx.core.native)?;
+		let value_use = ctx
+			.core
+			.specialization_use(VALUE)
+			.context("optional value type")?;
+		let value = value_use.target;
+		let slot = Ident::new(VALUE);
+		let read_value = ctx.core.slot_new(&slot, ctx.deserialize_call(value_use));
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
 		let (p, a) = (&present.ts_literal(), &absent.ts_literal());
 		let write = &present.ts_writer(ctx);
 		let choose = &present.ts_chooser(ctx);
-		let v_ref = if ctx.boxed(&slot) {
+		let v_ref = if ctx.core.boxed(&slot) {
 			quote!(_0.value)
 		} else {
 			quote!(_0)
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $(ctx.slot_ty(&slot, value)) | null;
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				if (_0 !== null) {
 					$write(output, $p);
-					$(ctx.names.serialize(value))($(&v_ref), output);
+					$(ctx.core.names.serialize(value))($(&v_ref), output);
 				} else {
 					$write(output, $a);
 				}
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				return $choose(input, [$p, $a]) === 0 ? $read_value : null;
 			}
 
-			export function size_of(_0: Ty): number {
-				return _0 !== null ? $(present.len().to_string()) + $(ctx.names.size_of(value))($v_ref) : $(absent.len().to_string());
+			export function $(ctx.func("size_of"))(_0: Ty): number {
+				return _0 !== null ? $(present.len().to_string()) + $(ctx.core.names.size_of(value))($v_ref) : $(absent.len().to_string());
 			}
 		})
 	}
@@ -527,7 +609,7 @@ impl ValueModel for Repeated {
 	}
 }
 
-impl NativeCodegen<Rust> for Repeated {
+impl<R: RustRepr> StructCodegen<Rust, R> for Repeated {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -545,10 +627,35 @@ impl NativeCodegen<Rust> for Repeated {
 	) -> Result<rust::Tokens> {
 		construct_vec(cx, c)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Repeated {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Repeated {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let (more, end) = repeated_patterns(ctx.native)?;
+		repeated_patterns(ctx.core.native)?;
+		ctx.core
+			.specialization_use(VALUE)
+			.context("repeated value type")?;
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = $(vec_of_value(ctx.core.native, ctx.core.names).context("repeated type")?);
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let (more, end) = repeated_patterns(ctx.core.native)?;
 		let value_use = ctx
+			.core
 			.specialization_use(VALUE)
 			.context("repeated value type")?;
 		let value = value_use.target;
@@ -557,20 +664,16 @@ impl NativeCodegen<Rust> for Repeated {
 		let (m, e) = (&more.literal(), &end.literal());
 		let write = &more.writer();
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = $(vec_of_value(ctx.native, ctx.names).context("repeated type")?);
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				for v in _0.iter() {
 					$write(output, $m);
-					$(ctx.names.serialize(value))(v, output)?;
+					$(ctx.core.names.serialize(value))(v, output)?;
 				}
 				$write(output, $e);
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				let mut out = Vec::new();
 				while $(more.chooser())(input, &[$m, $e])? == 0 {
 					out.push($(ctx.deserialize_call(value_use))?);
@@ -578,10 +681,10 @@ impl NativeCodegen<Rust> for Repeated {
 				Ok(out)
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				let mut n = $(end.len().to_string());
 				for v in _0.iter() {
-					n += $(more.len().to_string()) + $(ctx.names.size_of(value))(v);
+					n += $(more.len().to_string()) + $(ctx.core.names.size_of(value))(v);
 				}
 				n
 			}
@@ -589,7 +692,7 @@ impl NativeCodegen<Rust> for Repeated {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Repeated {
+impl StructCodegen<JavaScript, TsDefault> for Repeated {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -612,31 +715,53 @@ impl NativeCodegen<JavaScript> for Repeated {
 			.collect::<Result<Vec<_>>>()?;
 		Ok(layout::array("[", items))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let (more, end) = repeated_patterns(ctx.native)?;
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Repeated {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Repeated {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		repeated_patterns(ctx.core.native)?;
 		let value_use = ctx
+			.core
 			.specialization_use(VALUE)
 			.context("repeated value type")?;
 		let value = value_use.target;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = ($(ctx.core.names.ty(value)))[];
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let (more, end) = repeated_patterns(ctx.core.native)?;
+		let value_use = ctx
+			.core
+			.specialization_use(VALUE)
+			.context("repeated value type")?;
+		let value = value_use.target;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
 		let (m, e) = (&more.ts_literal(), &end.ts_literal());
 		let write = &more.ts_writer(ctx);
 		let choose = &more.ts_chooser(ctx);
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = ($(ctx.names.ty(value)))[];
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				for (const v of _0) {
 					$write(output, $m);
-					$(ctx.names.serialize(value))(v, output);
+					$(ctx.core.names.serialize(value))(v, output);
 				}
 				$write(output, $e);
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				const out: Ty = [];
 				while ($choose(input, [$m, $e]) === 0) {
 					out.push($(ctx.deserialize_call(value_use)));
@@ -644,10 +769,10 @@ impl NativeCodegen<JavaScript> for Repeated {
 				return out;
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				let n = $(end.len().to_string());
 				for (const v of _0) {
-					n += $(more.len().to_string()) + $(ctx.names.size_of(value))(v);
+					n += $(more.len().to_string()) + $(ctx.core.names.size_of(value))(v);
 				}
 				return n;
 			}
@@ -704,7 +829,7 @@ impl ValueModel for Fixed {
 	}
 }
 
-impl NativeCodegen<Rust> for Fixed {
+impl<R: RustRepr> StructCodegen<Rust, R> for Fixed {
 	fn construct(
 		&self,
 		_cx: &LowerCx<Rust>,
@@ -714,23 +839,40 @@ impl NativeCodegen<Rust> for Fixed {
 	) -> Result<rust::Tokens> {
 		Ok(quote!(()))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Fixed {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Fixed {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let bits = pattern_arg(ctx.native, "bits")?;
+		pattern_arg(ctx.core.native, "bits")?;
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = ();
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let bits = pattern_arg(ctx.core.native, "bits")?;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let p = &bits.literal();
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = ();
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(bits.writer())(output, $p);
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				if $(bits.acceptor())(input, $p)? {
 					Ok(())
 				} else {
@@ -738,14 +880,14 @@ impl NativeCodegen<Rust> for Fixed {
 				}
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$(bits.len().to_string())
 			}
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for Fixed {
+impl StructCodegen<JavaScript, TsDefault> for Fixed {
 	fn construct(
 		&self,
 		_cx: &LowerCx<JavaScript>,
@@ -755,29 +897,45 @@ impl NativeCodegen<JavaScript> for Fixed {
 	) -> Result<js::Tokens> {
 		Ok(quote!(null))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let bits = pattern_arg(ctx.native, "bits")?;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let perror = &ctx.runtime("PdsError");
-		let p = &bits.ts_literal();
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Fixed {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Fixed {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		pattern_arg(ctx.core.native, "bits")?;
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = null;
-
-			export function serialize(_0: Ty, output: $poutput): void {
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let bits = pattern_arg(ctx.core.native, "bits")?;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let perror = &ctx.core.runtime("PdsError");
+		let p = &bits.ts_literal();
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(bits.ts_writer(ctx))(output, $p);
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				if ($(bits.ts_acceptor(ctx))(input, $p)) {
 					return null;
 				}
 				throw new $perror("InvalidValue");
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $(bits.len().to_string());
 			}
 		})
@@ -818,7 +976,7 @@ impl ValueModel for Spare {
 	}
 }
 
-impl NativeCodegen<Rust> for Spare {
+impl<R: RustRepr> StructCodegen<Rust, R> for Spare {
 	fn construct(
 		&self,
 		_cx: &LowerCx<Rust>,
@@ -828,33 +986,50 @@ impl NativeCodegen<Rust> for Spare {
 	) -> Result<rust::Tokens> {
 		Ok(quote!(()))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Spare {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Spare {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let size = &size_arg(ctx.native, "size")?.to_string();
+		size_arg(ctx.core.native, "size")?;
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = ();
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let size = &size_arg(ctx.core.native, "size")?.to_string();
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = ();
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$(runtime("write_zeros"))(output, $size);
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				input.skip($size)
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$size
 			}
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for Spare {
+impl StructCodegen<JavaScript, TsDefault> for Spare {
 	fn construct(
 		&self,
 		_cx: &LowerCx<JavaScript>,
@@ -864,26 +1039,42 @@ impl NativeCodegen<JavaScript> for Spare {
 	) -> Result<js::Tokens> {
 		Ok(quote!(null))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let size = &size_arg(ctx.native, "size")?.to_string();
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let bits_mod = &ctx.runtime("bits");
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Spare {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Spare {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		size_arg(ctx.core.native, "size")?;
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$((ctx.code.args_struct)())
 
 			export type Ty = null;
-
-			export function serialize(_0: Ty, output: $poutput): void {
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let size = &size_arg(ctx.core.native, "size")?.to_string();
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let bits_mod = &ctx.core.runtime("bits");
+		Ok(quote! {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$bits_mod.csn1.write_zeros(output, $size);
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				input.skip($size);
 				return null;
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $size;
 			}
 		})
@@ -948,7 +1139,7 @@ impl ValueModel for Padded {
 	}
 }
 
-impl NativeCodegen<Rust> for Padded {
+impl<R: RustRepr> StructCodegen<Rust, R> for Padded {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -969,10 +1160,33 @@ impl NativeCodegen<Rust> for Padded {
 		};
 		(cx.lower)(inner)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Padded {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Padded {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let octets = padded_octets(ctx.native)?;
-		let value_use = ctx.specialization_use(VALUE).context("padded value type")?;
+		padded_octets(ctx.core.native)?;
+		let value_use = ctx.core.specialization_use(VALUE).context("padded value type")?;
+		let value = value_use.target;
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			pub type Ty = $(ctx.core.names.ty(value));
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let octets = padded_octets(ctx.core.native)?;
+		let value_use = ctx.core.specialization_use(VALUE).context("padded value type")?;
 		let value = value_use.target;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
@@ -980,7 +1194,7 @@ impl NativeCodegen<Rust> for Padded {
 		let (serialize, deserialize, size_of) = match octets {
 			None => (
 				quote! {
-					$(ctx.names.serialize(value))(_0, output)?;
+					$(ctx.core.names.serialize(value))(_0, output)?;
 					$(runtime("write_padding"))(output);
 					Ok(())
 				},
@@ -989,14 +1203,14 @@ impl NativeCodegen<Rust> for Padded {
 					$(runtime("skip_padding"))(input);
 					Ok(v)
 				},
-				quote!($(ctx.names.size_of(value))(_0).next_multiple_of(8)),
+				quote!($(ctx.core.names.size_of(value))(_0).next_multiple_of(8)),
 			),
 			Some(octets) => {
 				let bits = &(octets * 8).to_string();
 				(
 					quote! {
 						let end = output.len() + $bits;
-						$(ctx.names.serialize(value))(_0, output)?;
+						$(ctx.core.names.serialize(value))(_0, output)?;
 						if output.len() > end {
 							return Err($(invalid()));
 						}
@@ -1012,26 +1226,22 @@ impl NativeCodegen<Rust> for Padded {
 			}
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			pub type Ty = $(ctx.names.ty(value));
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$serialize
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				$deserialize
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$size_of
 			}
 		})
 	}
 }
 
-impl NativeCodegen<JavaScript> for Padded {
+impl StructCodegen<JavaScript, TsDefault> for Padded {
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -1052,19 +1262,41 @@ impl NativeCodegen<JavaScript> for Padded {
 		};
 		(cx.lower)(inner)
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let octets = padded_octets(ctx.native)?;
-		let value_use = ctx.specialization_use(VALUE).context("padded value type")?;
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Padded {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Padded {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		padded_octets(ctx.core.native)?;
+		let value_use = ctx.core.specialization_use(VALUE).context("padded value type")?;
 		let value = value_use.target;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let perror = &ctx.runtime("PdsError");
-		let bits_mod = &ctx.runtime("bits");
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $(ctx.core.names.ty(value));
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let octets = padded_octets(ctx.core.native)?;
+		let value_use = ctx.core.specialization_use(VALUE).context("padded value type")?;
+		let value = value_use.target;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let perror = &ctx.core.runtime("PdsError");
+		let bits_mod = &ctx.core.runtime("bits");
 		let read_value = ctx.deserialize_call(value_use);
 		let (serialize, deserialize, size_of) = match octets {
 			None => (
 				quote! {
-					$(ctx.names.serialize(value))(_0, output);
+					$(ctx.core.names.serialize(value))(_0, output);
 					$bits_mod.csn1.write_padding(output);
 				},
 				quote! {
@@ -1072,14 +1304,14 @@ impl NativeCodegen<JavaScript> for Padded {
 					$bits_mod.csn1.skip_padding(input);
 					return v;
 				},
-				quote!(Math.ceil($(ctx.names.size_of(value))(_0) / 8) * 8),
+				quote!(Math.ceil($(ctx.core.names.size_of(value))(_0) / 8) * 8),
 			),
 			Some(octets) => {
 				let bits = &(octets * 8).to_string();
 				(
 					quote! {
 						const end = output.length + $bits;
-						$(ctx.names.serialize(value))(_0, output);
+						$(ctx.core.names.serialize(value))(_0, output);
 						if (output.length > end) {
 							throw new $perror("InvalidValue");
 						}
@@ -1094,19 +1326,15 @@ impl NativeCodegen<JavaScript> for Padded {
 			}
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $(ctx.names.ty(value));
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$serialize
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$deserialize
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $size_of;
 			}
 		})

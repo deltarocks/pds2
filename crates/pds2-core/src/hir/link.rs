@@ -581,6 +581,7 @@ impl Linker<'_> {
 							items: BTreeMap::new(),
 							functions: BTreeMap::new(),
 							overloads: inner.overloads,
+							outputs: Default::default(),
 						})
 					});
 					let NamespaceItem::Inner(entry) = entry else {
@@ -593,6 +594,28 @@ impl Linker<'_> {
 				}
 			}
 			path.pop();
+		}
+	}
+}
+
+fn output_root(item: &mut NamespaceItem, root: &crate::hir::OutputRoot) {
+	match item {
+		NamespaceItem::Inner(ns) => {
+			for item in ns.items.values_mut() {
+				output_root(item, root);
+			}
+		}
+		NamespaceItem::Type(t) => {
+			if root.namespace
+				&& (!t.types.is_empty() || matches!(t.kind, TypeKind::Native(_)))
+			{
+				return;
+			}
+			let codecs = t.reprs.entry(root.repr.clone()).or_default();
+			if !codecs.contains(&root.codec) {
+				codecs.push(root.codec.clone());
+			}
+			t.export = true;
 		}
 	}
 }
@@ -919,7 +942,17 @@ pub fn link(
 		items: BTreeMap::new(),
 		functions: BTreeMap::new(),
 		overloads: false,
+		outputs: Default::default(),
 	};
+	let mut roots = Vec::new();
+	for (i, m) in modules.iter().enumerate() {
+		let written = m.ns.outputs.roots.iter().any(|root| !root.implied);
+		if i != 0 && (!m.ns.outputs.dirs.is_empty() || written) {
+			bail!("{} declares an output, only the root schema does", m.spec);
+		}
+		roots.extend(m.ns.outputs.roots.iter().cloned().map(|root| (i, root)));
+	}
+	let outputs = modules[0].ns.outputs.clone();
 	let mut definitions = Vec::new();
 	let mut modules: Vec<Option<Module>> = modules.into_iter().map(Some).collect();
 	for &i in &order {
@@ -950,6 +983,49 @@ pub fn link(
 		linker.insert(&mut out, m.ns, i, &mut Vec::new());
 		definitions.extend(m.definitions);
 	}
+	for (module, root) in &roots {
+		let known = reg.repr_codecs(root.repr.as_str());
+		if !known.contains(&root.codec.as_str()) {
+			bail!(
+				"repr {:?} has no codec {:?}, it has {known:?}",
+				root.repr,
+				root.codec.as_str()
+			);
+		}
+		let accept: fn(Kind) -> bool = if root.namespace {
+			|k| k == Kind::Namespace
+		} else {
+			Kind::is_type
+		};
+		let Some((merged, _)) = linker.lookup(*module, &root.scope, &root.path, accept) else {
+			bail!("output root not found: {:?}", root.path);
+		};
+		let mut at = &mut out;
+		let (last, parents) = merged.split_last().expect("paths have an item");
+		for segment in parents {
+			at = match at.items.get_mut(segment) {
+				Some(NamespaceItem::Inner(inner)) => inner,
+				_ => bail!("output root not found: {:?}", root.path),
+			};
+		}
+		match at.items.get_mut(last) {
+			Some(item) => output_root(item, root),
+			None => bail!("output root not found: {:?}", root.path),
+		}
+	}
+	for dir in outputs.dirs.values() {
+		let Some(first) = dir.strip_prefix("./").and_then(|d| d.split('/').next()) else {
+			continue;
+		};
+		if let Some(taken) = out
+			.items
+			.keys()
+			.find(|name| heck::ToSnakeCase::to_snake_case(name.as_str()) == first)
+		{
+			bail!("output {first:?} is the directory of {taken:?}, name one of them differently");
+		}
+	}
+	out.outputs = outputs;
 	let info = LinkInfo {
 		library_items: linker.library_items,
 		library_namespaces: linker.library_namespaces,

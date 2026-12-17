@@ -10,8 +10,8 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	Projection, SlotVisitor,
+	AstHir, BoxCost, CodecCx, Embed, FunctionCodegen, LowerCx, Members, StructCodegen, TsCx,
+	NativeLayout, Projection, SlotVisitor, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx, TsDefault, TsWireCodec,
 };
 
 use crate::natives::{invalid, no_view};
@@ -134,7 +134,10 @@ impl ValueModel for Choice {
 	}
 }
 
-impl NativeCodegen<Rust> for Choice {
+impl<R: RustRepr> StructCodegen<Rust, R> for Choice {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn construct(
 		&self,
 		cx: &LowerCx<Rust>,
@@ -155,24 +158,54 @@ impl NativeCodegen<Rust> for Choice {
 			_ => bail!("variant {name:?} holds one value"),
 		})
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Choice {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Choice {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
-		let arms = arms(ctx.native)?;
-		let names = ctx.names;
+		let arms = arms(ctx.core.native)?;
+		let mut decl = Vec::new();
+		for arm in arms.iter() {
+			let v = &ctx.core.variant(arm.name.as_str());
+			if ctx.core.types.is_void(arm.ty.target) {
+				decl.push(quote!($v,));
+			} else {
+				let target = arm.ty.target;
+				decl.push(quote!($v($(ctx.core.slot_ty(arm.name, target))),));
+			}
+		}
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			$(ctx.derive())
+			pub enum $(ctx.nominal()) $(layout::block(decl))
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		no_view(ctx)?;
+		let arms = arms(ctx.core.native)?;
+		let names = ctx.core.names;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let write = &arms[0].bits.writer();
-		let mut decl = Vec::new();
 		let mut ser = Vec::new();
 		let mut de = Vec::new();
 		let mut size = Vec::new();
 		for (i, arm) in arms.iter().enumerate() {
-			let v = &ctx.variant(arm.name.as_str());
+			let v = &ctx.core.variant(arm.name.as_str());
 			let p = &arm.bits.literal();
 			let len = &arm.bits.len().to_string();
 			let index = i.to_string();
-			if ctx.types.is_void(arm.ty.target) {
-				decl.push(quote!($v,));
+			if ctx.core.types.is_void(arm.ty.target) {
 				ser.push(layout::arm(
 					quote!(Ty::$v),
 					vec![],
@@ -183,8 +216,7 @@ impl NativeCodegen<Rust> for Choice {
 				size.push(layout::arm(quote!(Ty::$v), vec![], quote!($len), 2));
 			} else {
 				let target = arm.ty.target;
-				let read = ctx.slot_new(arm.name, quote!($(ctx.deserialize_call(arm.ty))?));
-				decl.push(quote!($v($(ctx.slot_ty(arm.name, target))),));
+				let read = ctx.core.slot_new(arm.name, quote!($(ctx.deserialize_call(arm.ty))?));
 				ser.push(quote! {
 					Ty::$v(v) => {
 						$write(output, $p);
@@ -209,26 +241,21 @@ impl NativeCodegen<Rust> for Choice {
 			quote!(&$(layout::array("[", arms.iter().map(|a| a.bits.literal()).collect())));
 		let choose = layout::call(arms[0].bits.chooser(), vec![quote!(input), patterns]);
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			$(ctx.derive())
-			pub enum $(ctx.nominal()) $(layout::block(decl))
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				match _0 {
 					$(for s in ser join($['\r']) => $s)
 				}
 				Ok(())
 			}
 
-			pub fn deserialize$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty> {
 				Ok(match $choose? {
 					$(for d in de join($['\r']) => $d)
 					_ => return Err($(invalid())),
 				})
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				match _0 {
 					$(for s in size join($['\r']) => $s)
 				}
@@ -237,7 +264,7 @@ impl NativeCodegen<Rust> for Choice {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Choice {
+impl StructCodegen<JavaScript, TsDefault> for Choice {
 	fn construct(
 		&self,
 		cx: &LowerCx<JavaScript>,
@@ -258,24 +285,53 @@ impl NativeCodegen<JavaScript> for Choice {
 			_ => bail!("variant {name:?} holds one value"),
 		})
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let arms = arms(ctx.native)?;
-		let names = ctx.names;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let perror = &ctx.runtime("PdsError");
-		let write = &arms[0].bits.ts_writer(ctx);
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Choice {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Choice {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let arms = arms(ctx.core.native)?;
 		let mut variants = Vec::new();
+		for arm in arms.iter() {
+			let kind: js::Tokens = quote!($(quoted(ctx.core.variant(arm.name.as_str()))));
+			if ctx.core.types.is_void(arm.ty.target) {
+				variants.push(quote!({ kind: $(&kind) }));
+			} else {
+				let target = arm.ty.target;
+				variants.push(quote!({ kind: $(&kind); value: $(ctx.core.slot_ty(arm.name, target)) }));
+			}
+		}
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty =
+				$(for v in variants join($['\r']) => | $v);
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let arms = arms(ctx.core.native)?;
+		let names = ctx.core.names;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let perror = &ctx.core.runtime("PdsError");
+		let write = &arms[0].bits.ts_writer(ctx);
 		let mut ser = Vec::new();
 		let mut de = Vec::new();
 		let mut size = Vec::new();
 		for (i, arm) in arms.iter().enumerate() {
-			let kind: js::Tokens = quote!($(quoted(ctx.variant(arm.name.as_str()))));
+			let kind: js::Tokens = quote!($(quoted(ctx.core.variant(arm.name.as_str()))));
 			let p = &arm.bits.ts_literal();
 			let len = &arm.bits.len().to_string();
 			let index = i.to_string();
-			if ctx.types.is_void(arm.ty.target) {
-				variants.push(quote!({ kind: $(&kind) }));
+			if ctx.core.types.is_void(arm.ty.target) {
 				ser.push(quote! {
 					case $(&kind):
 						$write(output, $p);
@@ -291,13 +347,12 @@ impl NativeCodegen<JavaScript> for Choice {
 				});
 			} else {
 				let target = arm.ty.target;
-				let read = ctx.slot_new(arm.name, ctx.deserialize_call(arm.ty));
-				let v_ref = if ctx.boxed(arm.name) {
+				let read = ctx.core.slot_new(arm.name, ctx.deserialize_call(arm.ty));
+				let v_ref = if ctx.core.boxed(arm.name) {
 					quote!(_0.value.value)
 				} else {
 					quote!(_0.value)
 				};
-				variants.push(quote!({ kind: $(&kind); value: $(ctx.slot_ty(arm.name, target)) }));
 				ser.push(quote! {
 					case $(&kind):
 						$write(output, $p);
@@ -317,16 +372,11 @@ impl NativeCodegen<JavaScript> for Choice {
 		let patterns = layout::array("[", arms.iter().map(|a| a.bits.ts_literal()).collect());
 		let choose = layout::call(arms[0].bits.ts_chooser(ctx), vec![quote!(input), patterns]);
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty =
-				$(for v in variants join($['\r']) => | $v);
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				switch (_0.kind) $(layout::block(ser))
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				switch ($choose) {
 					$(for d in de join($['\r']) => $d)
 					default:
@@ -334,7 +384,7 @@ impl NativeCodegen<JavaScript> for Choice {
 				}
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				switch (_0.kind) $(layout::block(size))
 			}
 		})

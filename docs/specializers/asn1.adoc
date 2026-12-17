@@ -2,11 +2,11 @@
 :order: 8
 
 `pds2-specializer-asn1` describes ASN.1 types (ITU-T X.680) and encodes them
-with BER or DER (X.690). It registers the specializer libraries `asn1_der` and
-`asn1_ber`, both with the natives of `crates/pds2-specializer-asn1/asn1.pds`,
-and a schema imports them from the rules it uses. A native declared in the
-schema itself with an `asn1_*` specializer is DER, or names the rules:
-`@specializer asn1_ber::asn1_integer`. Generated code runs on `pds-bytes-runtime` (`pub mod pds { pub use pds_bytes_runtime::*; }`) and
+with BER or DER (X.690). It registers the specializer library `asn1` with the
+natives of `crates/pds2-specializer-asn1/asn1.pds`, and the codecs `der` and
+`ber`. An `output` block names the codecs of its roots, see
+xref:../language/definitions.adoc[Definitions]: the functions of a codec are
+named after it, `deserialize_ber`. Generated code runs on `pds-bytes-runtime` (`pub mod pds { pub use pds_bytes_runtime::*; }`) and
 calls `crate::pds::asn1::der` or `crate::pds::asn1::ber`. Only Rust is
 generated.
 
@@ -40,7 +40,7 @@ def(TBSCertificate) => sequence {
 | Native | ASN.1 | Value
 
 | `boolean` | BOOLEAN | `bool`
-| `integer`, `big_integer` | INTEGER | `i64`; a native of any integer `@scalar` with `@specializer asn1_der::asn1_integer` (`asn1_ber::` for BER) works the same, and values it can't hold fail to deserialize. `big_integer` holds the minimal big endian two's complement octets, for serial numbers and moduli
+| `integer`, `big_integer` | INTEGER | `i64`; a native of any integer `@scalar` with `@specializer asn1::asn1_integer` works the same, and values it can't hold fail to deserialize. `big_integer` holds the minimal big endian two's complement octets, for serial numbers and moduli
 | `enumerated { value(name, number: n); }` | ENUMERATED | an enum; other numbers fail to deserialize
 | `null` | NULL | `()`
 | `bit_string` | BIT STRING | `BitVec` of the runtime, written as a bit string like `'b0101`
@@ -76,16 +76,16 @@ writes.
 
 A generated module of a type with a tag of its own has `serialize_content`,
 `deserialize_content(input, constructed)` and `content_size` next to the usual
-functions; `implicit` builds on them. `serialized` and `deserialized` encode
-with the registered rules at compile time. Both libraries export the function
+functions, each named after its codec; `implicit` builds on them. `serialized`
+and `deserialized` encode at compile time with the first codec of the type, or
+with the one named: `deserialized(bytes, ber)`. The library exports the function
 `oid`, turning a dotted string into the arcs of an `object_identifier` or
-`relative_oid`: `import("specializer:asn1_der", object_identifier, oid)`.
+`relative_oid`: `import("specializer:asn1", object_identifier, oid)`.
 
 REAL, EXTERNAL, EMBEDDED PDV, CHARACTER STRING, the time types of X.680
 (2008), extension markers, named bits and numbers, constraints and information
 object classes are not described; an `any` holds what they would type.
 
 `crates/asn1-tests` holds a part of X.509 (RFC 5280) and a certificate made by
-OpenSSL, which reads and writes back byte for byte. `der.pds` and `ber.pds`
-import the natives of their rules and include the same types; `just asn1`
-generates both.
+OpenSSL, which reads and writes back byte for byte. `asn1.pds` checks the same
+types under both codecs; `just asn1` generates them.

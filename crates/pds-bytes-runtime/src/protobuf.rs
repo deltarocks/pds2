@@ -1,11 +1,11 @@
-use crate::{Error, Input, Output, Result};
+use crate::{Backing, Error, Input, Output, Result};
 
 pub const VARINT: u8 = 0;
 pub const I64: u8 = 1;
 pub const LEN: u8 = 2;
 pub const I32: u8 = 5;
 
-pub fn read_varint(input: &Input) -> Result<u64> {
+pub fn read_varint<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<u64> {
 	let mut out = 0u64;
 	for i in 0..10 {
 		let b = input.read()?;
@@ -33,7 +33,7 @@ pub fn varint_size(v: u64) -> usize {
 	(64 - (v | 1).leading_zeros() as usize).div_ceil(7)
 }
 
-pub fn read_key(input: &Input) -> Result<(u32, u8)> {
+pub fn read_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<(u32, u8)> {
 	let key = read_varint(input)?;
 	let number = u32::try_from(key >> 3).map_err(|_| Error::InvalidValue)?;
 	Ok((number, (key & 7) as u8))
@@ -55,7 +55,7 @@ pub fn expect(wire: u8, expected: u8) -> Result<()> {
 	}
 }
 
-pub fn len<'i>(input: &Input<'i>) -> Result<Input<'i>> {
+pub fn len<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Input<'i, B>> {
 	let n = usize::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)?;
 	input.take(n)
 }
@@ -68,7 +68,7 @@ pub fn len_size(n: usize) -> usize {
 	varint_size(n as u64) + n
 }
 
-pub fn skip(input: &Input, wire: u8) -> Result<()> {
+pub fn skip<'i, B: Backing<'i>>(input: &Input<'i, B>, wire: u8) -> Result<()> {
 	match wire {
 		VARINT => {
 			read_varint(input)?;
@@ -95,7 +95,7 @@ pub mod natives {
 			pub mod $name {
 				use super::*;
 				pub type Ty = $ty;
-				pub fn deserialize(input: &mut Input) -> Result<Ty> {
+				pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 					let decode: fn(u64) -> Ty = $decode;
 					Ok(decode(read_varint(input)?))
 				}
@@ -137,7 +137,7 @@ pub mod natives {
 			pub mod $name {
 				use super::*;
 				pub type Ty = $ty;
-				pub fn deserialize(input: &mut Input) -> Result<Ty> {
+				pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 					Ok(<$ty>::from_le_bytes(input.exact()?))
 				}
 				pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
@@ -158,14 +158,14 @@ pub mod natives {
 	fixed_native!(pds_float, f32);
 	fixed_native!(pds_double, f64);
 
-	fn rest(input: &Input) -> Result<Vec<u8>> {
+	fn rest<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Vec<u8>> {
 		Ok(input.rest().to_vec())
 	}
 
 	pub mod pds_string {
 		use super::*;
 		pub type Ty = String;
-		pub fn deserialize(input: &mut Input) -> Result<Ty> {
+		pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 			String::from_utf8(rest(input)?).map_err(|_| Error::InvalidValue)
 		}
 		pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {
@@ -180,7 +180,7 @@ pub mod natives {
 	pub mod pds_bytes {
 		use super::*;
 		pub type Ty = Vec<u8>;
-		pub fn deserialize(input: &mut Input) -> Result<Ty> {
+		pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
 			rest(input)
 		}
 		pub fn serialize(_0: &Ty, output: &mut Output) -> Result<()> {

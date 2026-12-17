@@ -15,6 +15,24 @@ use crate::{
 use super::{IdGenerator, Namespace, Type, TypeKind};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
+fn repr_name(item: &Item) -> Result<Ident> {
+	match item.args.positional() {
+		[Value::Item(name)]
+			if !name.name.absolute
+				&& name.name.path.len() == 1
+				&& name.args.is_empty()
+				&& name.block.statements.is_empty() =>
+		{
+			Ok(Ident::new(&format!(
+				"{}::{}",
+				name.name.path[0].as_str(),
+				name.name.item.as_str()
+			)))
+		}
+		_ => bail!("a representation is named with its language: `repr(rust::default)`"),
+	}
+}
+
 fn library_attr(attrs: &Attributes, name: &str) -> Result<(Option<Ident>, Option<Ident>)> {
 	let Some(values) = attrs.get(&Ident::new(name)) else {
 		return Ok((None, None));
@@ -539,6 +557,9 @@ impl Type {
 		let mut names_target = false;
 		let mut deferred = false;
 		let mut mangle = false;
+		let mut ts_bool: Option<Ident> = None;
+		let mut nominal = false;
+		let reprs: BTreeMap<Ident, Vec<Ident>> = BTreeMap::new();
 		let mut derives = Vec::new();
 		for stmt in block.statements {
 			let (_attrs, item, mut items) = stmt.pop_item()?;
@@ -574,6 +595,18 @@ impl Type {
 					item.args.verify_unused()?;
 					ensure!(!mangle, "mangle set twice");
 					mangle = true;
+				}
+				"ts_bool" => {
+					ensure!(items.is_empty(), "ts_bool has no items");
+					ensure!(ts_bool.is_none(), "ts_bool set twice");
+					ts_bool = Some(item.args.arg(0, "variant standing for true")?);
+					item.args.verify_unused()?;
+				}
+				"nominal" => {
+					ensure!(items.is_empty(), "nominal has no items");
+					item.args.verify_unused()?;
+					ensure!(!nominal, "nominal set twice");
+					nominal = true;
 				}
 				"derive" => {
 					ensure!(items.is_empty(), "derive has no items");
@@ -616,11 +649,14 @@ impl Type {
 			params,
 			param_types,
 			kind: TypeKind::from_ast(value, items)?,
-			export,
+			export: export || nominal || !reprs.is_empty(),
 			derives,
 			names_target,
 			deferred,
 			mangle,
+			ts_bool,
+			nominal,
+			reprs,
 		})
 	}
 }
@@ -674,10 +710,98 @@ impl Namespace {
 	pub(crate) fn from_ast(value: Block) -> Result<Self> {
 		let mut out = BTreeMap::new();
 		let mut functions = BTreeMap::new();
+		let mut outputs = super::Outputs::default();
 		let root = value.root;
 		for statement in value.statements {
 			let (attrs, item, mut items) = statement.pop_item()?;
 
+			if item.name.simple_name().is_some_and(|n| n.as_str() == "output") {
+				ensure!(items.is_empty(), "output has no items");
+				let implied = attrs.contains_key(&Ident::new("implied"));
+				let dir = match item.args.positional() {
+					[] => ".".to_owned(),
+					[Value::Item(target)]
+						if !target.name.absolute
+							&& target.args.is_empty()
+							&& target.block.statements.is_empty() =>
+					{
+						let mut dir = String::from(".");
+						for segment in target.name.path.iter().chain([&target.name.item]) {
+							dir.push('/');
+							dir.push_str(segment.as_str());
+						}
+						dir
+					}
+					_ => bail!(
+						"output names its directory as a namespace: `output(view) {{ .. }}`, or none for the root"
+					),
+				};
+				for stmt in item.block.statements {
+					let (_attrs, repr, repr_items) = stmt.pop_item()?;
+					ensure!(
+						repr.name.simple_name().is_some_and(|n| n.as_str() == "repr")
+							&& repr_items.is_empty(),
+						"an output block lists representations: `repr(rust::default) {{ .. }};`"
+					);
+					let name = repr_name(&repr)?;
+					match outputs.dirs.get(&name) {
+						_ if implied => {}
+						Some(other) => ensure!(
+							*other == dir,
+							"repr {name:?} is output to both {other:?} and {dir:?}"
+						),
+						None => {
+							outputs.dirs.insert(name.clone(), dir.clone());
+						}
+					}
+					let mut listed = Vec::new();
+					for stmt in repr.block.statements {
+						let (_attrs, entry, entry_items) = stmt.pop_item()?;
+						if entry.name.simple_name().is_some_and(|n| n.as_str() == "codec") {
+							ensure!(
+								entry_items.is_empty() && entry.args.positional_count() == 1,
+								"a repr block lists codecs, one each: `codec(name) {{ .. }};`"
+							);
+							let codec: Ident = entry.args.arg(0, "codec name")?;
+							entry.args.verify_unused()?;
+							for stmt in entry.block.statements {
+								let (_attrs, root, root_items) = stmt.pop_item()?;
+								listed.push((codec.clone(), root, root_items));
+							}
+						} else {
+							bail!("a repr block lists codecs, one each: `codec(name) {{ .. }};`");
+						}
+					}
+					for (codec, root, root_items) in listed {
+						let kind = root.name.simple_name();
+						let namespace = match kind.as_ref().map(|n| n.as_str()) {
+							Some("def") => false,
+							Some("namespace") => true,
+							_ => bail!(
+								"an output lists its roots: `def(Name);` or `namespace(name);`"
+							),
+						};
+						ensure!(root_items.is_empty(), "an output root has no items");
+						let path = match root.args.positional() {
+							[Value::Item(target)]
+								if target.args.is_empty() && target.block.statements.is_empty() =>
+							{
+								target.name.clone()
+							}
+							_ => bail!("an output root is a path: `def(Name);`"),
+						};
+						outputs.roots.push(super::OutputRoot {
+							repr: name.clone(),
+							codec,
+							path,
+							namespace,
+							scope: Vec::new(),
+							implied,
+						});
+					}
+				}
+				continue;
+			}
 			if item.name.simple_name().is_some_and(|n| n.as_str() == "fn") {
 				let (name, function) = Function::from_ast(item, items)?;
 				ensure!(
@@ -695,9 +819,26 @@ impl Namespace {
 						"packages can only be declared at the top level"
 					);
 					let name = item.args.arg(0, "ns name")?;
-					let ns = Namespace::from_ast(item.block)
+					let mut ns = Namespace::from_ast(item.block)
 						.with_context(|| format!("{kind} {:?}", name))?;
-					(name, NamespaceItem::Inner(ns))
+					let inner = std::mem::take(&mut ns.outputs);
+					for (repr, dir) in inner.dirs {
+						match outputs.dirs.get(&repr) {
+							Some(other) => ensure!(
+								*other == dir,
+								"repr {repr:?} is output to both {other:?} and {dir:?}"
+							),
+							None => {
+								outputs.dirs.insert(repr, dir);
+							}
+						}
+					}
+					let scope: Ident = name;
+					for mut root in inner.roots {
+						root.scope.insert(0, scope.clone());
+						outputs.roots.push(root);
+					}
+					(scope, NamespaceItem::Inner(ns))
 				}
 				"def_native" => {
 					// TODO: Parse @type, arguments
@@ -921,6 +1062,9 @@ impl Namespace {
 								names_target: false,
 								deferred: false,
 								mangle: false,
+								ts_bool: None,
+								nominal: false,
+								reprs: BTreeMap::new(),
 							}
 						}
 					}
@@ -1022,6 +1166,7 @@ impl Namespace {
 								items,
 								functions: BTreeMap::new(),
 								overloads: true,
+								outputs: Default::default(),
 							}),
 						)
 					}
@@ -1060,6 +1205,7 @@ impl Namespace {
 			items: out,
 			functions,
 			overloads: false,
+			outputs,
 		})
 	}
 }

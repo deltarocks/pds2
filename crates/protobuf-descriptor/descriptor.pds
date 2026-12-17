@@ -21,6 +21,21 @@ import(
 
 namespace(google) {
 	namespace(protobuf) {
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(DescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(DescriptorProto);
+				};
+			};
+		};
+
 		def(DescriptorProto) => message {
 			optional(name, number: 1) => root::string;
 
@@ -47,12 +62,42 @@ namespace(google) {
 			optional(visibility, number: 11) => root::google::protobuf::SymbolVisibility;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(DescriptorProto_ExtensionRange);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(DescriptorProto_ExtensionRange);
+				};
+			};
+		};
+
 		def(DescriptorProto_ExtensionRange) => message {
 			optional(start, number: 1) => root::int32;
 
 			optional(end, number: 2) => root::int32;
 
 			optional(options, number: 3) => root::google::protobuf::ExtensionRangeOptions;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(DescriptorProto_ReservedRange);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(DescriptorProto_ReservedRange);
+				};
+			};
 		};
 
 		def(DescriptorProto_ReservedRange) => message {
@@ -91,6 +136,21 @@ namespace(google) {
 			value(EDITION_MAX, number: 2147483647);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(EnumDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(EnumDescriptorProto);
+				};
+			};
+		};
+
 		def(EnumDescriptorProto) => message {
 			optional(name, number: 1) => root::string;
 
@@ -106,10 +166,40 @@ namespace(google) {
 			optional(visibility, number: 6) => root::google::protobuf::SymbolVisibility;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(EnumDescriptorProto_EnumReservedRange);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(EnumDescriptorProto_EnumReservedRange);
+				};
+			};
+		};
+
 		def(EnumDescriptorProto_EnumReservedRange) => message {
 			optional(start, number: 1) => root::int32;
 
 			optional(end, number: 2) => root::int32;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(EnumOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(EnumOptions);
+				};
+			};
 		};
 
 		def(EnumOptions) => message {
@@ -124,12 +214,42 @@ namespace(google) {
 			repeated(uninterpreted_option, number: 999) => root::google::protobuf::UninterpretedOption;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(EnumValueDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(EnumValueDescriptorProto);
+				};
+			};
+		};
+
 		def(EnumValueDescriptorProto) => message {
 			optional(name, number: 1) => root::string;
 
 			optional(number, number: 2) => root::int32;
 
 			optional(options, number: 3) => root::google::protobuf::EnumValueOptions;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(EnumValueOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(EnumValueOptions);
+				};
+			};
 		};
 
 		def(EnumValueOptions) => message {
@@ -145,6 +265,21 @@ namespace(google) {
 			repeated(uninterpreted_option, number: 999) => root::google::protobuf::UninterpretedOption;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(ExtensionRangeOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(ExtensionRangeOptions);
+				};
+			};
+		};
+
 		def(ExtensionRangeOptions) => message {
 			repeated(uninterpreted_option, number: 999) => root::google::protobuf::UninterpretedOption;
 
@@ -155,6 +290,21 @@ namespace(google) {
 
 			optional(verification, number: 3)
 			=> root::google::protobuf::ExtensionRangeOptions_VerificationState;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(ExtensionRangeOptions_Declaration);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(ExtensionRangeOptions_Declaration);
+				};
+			};
 		};
 
 		def(ExtensionRangeOptions_Declaration) => message {
@@ -173,6 +323,21 @@ namespace(google) {
 			value(DECLARATION, number: 0);
 
 			value(UNVERIFIED, number: 1);
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FeatureSet);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FeatureSet);
+				};
+			};
 		};
 
 		def(FeatureSet) => message {
@@ -244,6 +409,21 @@ namespace(google) {
 			value(DELIMITED, number: 2);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FeatureSet_ProtoLimitsFeature);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FeatureSet_ProtoLimitsFeature);
+				};
+			};
+		};
+
 		def(FeatureSet_ProtoLimitsFeature) => message;
 
 		def(FeatureSet_ProtoLimitsFeature_EnforceProtoLimits) => enum(Tag: root::int32) {
@@ -270,6 +450,21 @@ namespace(google) {
 			value(NONE, number: 3);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FeatureSet_VisibilityFeature);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FeatureSet_VisibilityFeature);
+				};
+			};
+		};
+
 		def(FeatureSet_VisibilityFeature) => message;
 
 		def(FeatureSet_VisibilityFeature_DefaultSymbolVisibility) => enum(Tag: root::int32) {
@@ -284,6 +479,21 @@ namespace(google) {
 			value(STRICT, number: 4);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FeatureSetDefaults);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FeatureSetDefaults);
+				};
+			};
+		};
+
 		def(FeatureSetDefaults) => message {
 			repeated(defaults, number: 1)
 			=> root::google::protobuf::FeatureSetDefaults_FeatureSetEditionDefault;
@@ -293,12 +503,42 @@ namespace(google) {
 			optional(maximum_edition, number: 5) => root::google::protobuf::Edition;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FeatureSetDefaults_FeatureSetEditionDefault);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FeatureSetDefaults_FeatureSetEditionDefault);
+				};
+			};
+		};
+
 		def(FeatureSetDefaults_FeatureSetEditionDefault) => message {
 			optional(edition, number: 3) => root::google::protobuf::Edition;
 
 			optional(overridable_features, number: 4) => root::google::protobuf::FeatureSet;
 
 			optional(fixed_features, number: 5) => root::google::protobuf::FeatureSet;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FieldDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FieldDescriptorProto);
+				};
+			};
 		};
 
 		def(FieldDescriptorProto) => message {
@@ -371,6 +611,21 @@ namespace(google) {
 			value(TYPE_SINT64, number: 18);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FieldOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FieldOptions);
+				};
+			};
+		};
+
 		def(FieldOptions) => message {
 			optional(ctype, number: 1) => root::google::protobuf::FieldOptions_CType;
 
@@ -411,10 +666,40 @@ namespace(google) {
 			value(STRING_PIECE, number: 2);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FieldOptions_EditionDefault);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FieldOptions_EditionDefault);
+				};
+			};
+		};
+
 		def(FieldOptions_EditionDefault) => message {
 			optional(edition, number: 3) => root::google::protobuf::Edition;
 
 			optional(value, number: 2) => root::string;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FieldOptions_FeatureSupport);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FieldOptions_FeatureSupport);
+				};
+			};
 		};
 
 		def(FieldOptions_FeatureSupport) => message {
@@ -467,6 +752,21 @@ namespace(google) {
 			value(TARGET_TYPE_METHOD, number: 9);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FileDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FileDescriptorProto);
+				};
+			};
+		};
+
 		def(FileDescriptorProto) => message {
 			optional(name, number: 1) => root::string;
 
@@ -497,8 +797,38 @@ namespace(google) {
 			optional(edition, number: 14) => root::google::protobuf::Edition;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FileDescriptorSet);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FileDescriptorSet);
+				};
+			};
+		};
+
 		def(FileDescriptorSet) => message {
 			repeated(file, number: 1) => root::google::protobuf::FileDescriptorProto;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(FileOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(FileOptions);
+				};
+			};
 		};
 
 		def(FileOptions) => message {
@@ -553,8 +883,38 @@ namespace(google) {
 			value(LITE_RUNTIME, number: 3);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(GeneratedCodeInfo);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(GeneratedCodeInfo);
+				};
+			};
+		};
+
 		def(GeneratedCodeInfo) => message {
 			repeated(annotation, number: 1) => root::google::protobuf::GeneratedCodeInfo_Annotation;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(GeneratedCodeInfo_Annotation);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(GeneratedCodeInfo_Annotation);
+				};
+			};
 		};
 
 		def(GeneratedCodeInfo_Annotation) => message {
@@ -578,6 +938,21 @@ namespace(google) {
 			value(ALIAS, number: 2);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(MessageOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(MessageOptions);
+				};
+			};
+		};
+
 		def(MessageOptions) => message {
 			optional(message_set_wire_format, number: 1) => root::bool;
 
@@ -594,6 +969,21 @@ namespace(google) {
 			repeated(uninterpreted_option, number: 999) => root::google::protobuf::UninterpretedOption;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(MethodDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(MethodDescriptorProto);
+				};
+			};
+		};
+
 		def(MethodDescriptorProto) => message {
 			optional(name, number: 1) => root::string;
 
@@ -606,6 +996,21 @@ namespace(google) {
 			optional(client_streaming, number: 5) => root::bool;
 
 			optional(server_streaming, number: 6) => root::bool;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(MethodOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(MethodOptions);
+				};
+			};
 		};
 
 		def(MethodOptions) => message {
@@ -627,16 +1032,61 @@ namespace(google) {
 			value(IDEMPOTENT, number: 2);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(OneofDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(OneofDescriptorProto);
+				};
+			};
+		};
+
 		def(OneofDescriptorProto) => message {
 			optional(name, number: 1) => root::string;
 
 			optional(options, number: 2) => root::google::protobuf::OneofOptions;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(OneofOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(OneofOptions);
+				};
+			};
+		};
+
 		def(OneofOptions) => message {
 			optional(features, number: 1) => root::google::protobuf::FeatureSet;
 
 			repeated(uninterpreted_option, number: 999) => root::google::protobuf::UninterpretedOption;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(ServiceDescriptorProto);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(ServiceDescriptorProto);
+				};
+			};
 		};
 
 		def(ServiceDescriptorProto) => message {
@@ -647,6 +1097,21 @@ namespace(google) {
 			optional(options, number: 3) => root::google::protobuf::ServiceOptions;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(ServiceOptions);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(ServiceOptions);
+				};
+			};
+		};
+
 		def(ServiceOptions) => message {
 			optional(features, number: 34) => root::google::protobuf::FeatureSet;
 
@@ -655,8 +1120,38 @@ namespace(google) {
 			repeated(uninterpreted_option, number: 999) => root::google::protobuf::UninterpretedOption;
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(SourceCodeInfo);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(SourceCodeInfo);
+				};
+			};
+		};
+
 		def(SourceCodeInfo) => message {
 			repeated(location, number: 1) => root::google::protobuf::SourceCodeInfo_Location;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(SourceCodeInfo_Location);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(SourceCodeInfo_Location);
+				};
+			};
 		};
 
 		def(SourceCodeInfo_Location) => message {
@@ -679,6 +1174,21 @@ namespace(google) {
 			value(VISIBILITY_EXPORT, number: 2);
 		};
 
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(UninterpretedOption);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(UninterpretedOption);
+				};
+			};
+		};
+
 		def(UninterpretedOption) => message {
 			repeated(name, number: 2) => root::google::protobuf::UninterpretedOption_NamePart;
 
@@ -693,6 +1203,21 @@ namespace(google) {
 			optional(string_value, number: 7) => root::bytes;
 
 			optional(aggregate_value, number: 8) => root::string;
+		};
+
+		@implied yes
+		output {
+			repr(rust::default) {
+				codec(bytes) {
+					def(UninterpretedOption_NamePart);
+				};
+			};
+
+			repr(ts::default) {
+				codec(bytes) {
+					def(UninterpretedOption_NamePart);
+				};
+			};
 		};
 
 		def(UninterpretedOption_NamePart) => message {

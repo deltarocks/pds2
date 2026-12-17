@@ -121,6 +121,9 @@ impl Visitor for TypeReceiver<'_> {
 			names_target: false,
 			deferred: false,
 			mangle: self.parent_mangle,
+			ts_bool: None,
+			nominal: false,
+			reprs: BTreeMap::new(),
 		});
 		Ok(())
 	}

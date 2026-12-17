@@ -1,13 +1,15 @@
-use anyhow::Result;
+use anyhow::{Result, anyhow, bail};
 use genco::lang::{Lang, Rust, rust};
 use genco::prelude::*;
 
 use crate::hir::TypeId;
 use crate::lang::{JavaScript, js};
-use crate::mir::{Construction, Expr};
+use crate::mir::{Construction, Expr, Value};
 
 use super::expr::Traced;
-use super::{CheckCx, Wire, io};
+use super::{
+	CheckCx, RustDefault, RustIo, RustShared, RustView, RustWireCodec, TsWireCodec, repr_name,
+};
 
 fn bytes_of(e: &Expr) -> Option<Vec<u8>> {
 	match e {
@@ -28,14 +30,34 @@ fn listed(bytes: &[u8]) -> String {
 		.join(", ")
 }
 
+pub fn codec_name(e: &Expr) -> Result<String> {
+	match e {
+		Expr::Const(Value::UnionDescriminator(name)) => Ok(name.as_str().to_owned()),
+		Expr::Const(Value::String(name)) => Ok(name.clone()),
+		e => bail!("a codec is written as its name, got {e:?}"),
+	}
+}
+
+fn codec_arg(rest: &[Expr]) -> Result<Option<Option<String>>> {
+	Ok(match rest {
+		[] => Some(None),
+		[codec] => Some(Some(codec_name(codec)?)),
+		_ => None,
+	})
+}
+
 struct Encoded {
 	value: Expr,
 	ty: TypeId,
 	bytes: Option<Vec<u8>>,
+	codec: Option<String>,
 }
 
 fn serialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<Encoded>> {
-	let [value] = call.args.as_slice() else {
+	let Some((value, rest)) = call.args.split_first() else {
+		return Ok(None);
+	};
+	let Some(codec) = codec_arg(rest)? else {
 		return Ok(None);
 	};
 	let bytes = match &call.result {
@@ -53,46 +75,92 @@ fn serialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<Encoded>
 	Ok(value
 		.ty()
 		.filter(|ty| plain(cx, *ty))
-		.map(|ty| Encoded { value, ty, bytes }))
+		.map(|ty| Encoded {
+			value,
+			ty,
+			bytes,
+			codec,
+		}))
 }
 
-fn deserialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<(TypeId, Vec<u8>)>> {
-	let ([bytes], Some(ty)) = (call.args.as_slice(), call.ty) else {
+type Decoded = (TypeId, Vec<u8>, Option<String>);
+
+fn deserialized<L: Lang>(cx: &CheckCx<L>, call: &Traced) -> Result<Option<Decoded>> {
+	let (Some((bytes, rest)), Some(ty)) = (call.args.split_first(), call.ty) else {
+		return Ok(None);
+	};
+	let Some(codec) = codec_arg(rest)? else {
 		return Ok(None);
 	};
 	let bytes = match bytes {
 		Expr::Const(_) => bytes.clone(),
 		e => cx.elab.elaborate(e.clone())?,
 	};
-	Ok(bytes_of(&bytes).filter(|_| plain(cx, ty)).map(|b| (ty, b)))
+	Ok(bytes_of(&bytes)
+		.filter(|_| plain(cx, ty))
+		.map(|b| (ty, b, codec)))
 }
 
-pub fn rust_serialized(
+pub trait RustCheckCodec:
+	RustWireCodec<RustDefault> + RustWireCodec<RustShared> + RustWireCodec<RustView>
+{
+}
+
+impl<C> RustCheckCodec for C where
+	C: RustWireCodec<RustDefault> + RustWireCodec<RustShared> + RustWireCodec<RustView>
+{
+}
+
+fn rust_io<C: RustCheckCodec>(cx: &CheckCx<Rust>) -> Result<RustIo> {
+	[
+		(repr_name::<RustDefault>(), <C as RustWireCodec<RustDefault>>::IO),
+		(repr_name::<RustShared>(), <C as RustWireCodec<RustShared>>::IO),
+		(repr_name::<RustView>(), <C as RustWireCodec<RustView>>::IO),
+	]
+	.into_iter()
+	.find(|(repr, _)| repr == cx.repr)
+	.map(|(_, io)| io)
+	.ok_or_else(|| anyhow!("{} has no {} wire", cx.repr, C::WIRE.name()))
+}
+
+pub fn rust_serialized<C: RustCheckCodec>(
 	cx: &CheckCx<Rust>,
 	call: &Traced,
-	wire: Wire,
 ) -> Result<Option<rust::Tokens>> {
-	let Some(Encoded { value, ty, bytes }) = serialized(cx, call)? else {
+	let Some(Encoded {
+		value,
+		ty,
+		bytes,
+		codec,
+	}) = serialized(cx, call)?
+	else {
 		return Ok(None);
 	};
-	let (_, output, _) = io(wire);
+	let (serialize, size_of) = match codec.as_deref() {
+		Some(codec) => (
+			cx.names.codec_fn(ty, "serialize", Some(codec)),
+			cx.names.codec_fn(ty, "size_of", Some(codec)),
+		),
+		None => (cx.names.serialize(ty), cx.names.size_of(ty)),
+	};
+	let output = rust_io::<C>(cx)?.output();
 	let message = format!("{}: {}", cx.label, call.callee);
 	let check = match bytes {
 		Some(bytes) => {
 			let n = bytes.len();
-			let size = match wire {
-				Wire::Bytes => quote!($(cx.names.size_of(ty))(&value)),
-				Wire::Bits => quote!($(cx.names.size_of(ty))(&value).div_ceil(8)),
+			let size = match C::WIRE.bit_sized() {
+				false => quote!($size_of(&value)),
+				true => quote!($size_of(&value).div_ceil(8)),
 			};
 			quote! {
 				let expected: [u8; $n] = [$(listed(&bytes))];
-				$(cx.names.serialize(ty))(&value, &mut output).unwrap();
+				$serialize(&value, &mut output).unwrap();
 				assert_eq!(output.into_inner(), expected, $(quoted(&message)));
 				assert_eq!($size, $n, $(quoted(&message)));
 			}
 		}
 		None => quote! {
-			assert!($(cx.names.serialize(ty))(&value, &mut output).is_err(), $(quoted(&message)));
+			assert!($serialize(&value, &mut output).is_err(), $(quoted(&message)));
 		},
 	};
 	Ok(Some(quote! {
@@ -104,43 +172,47 @@ pub fn rust_serialized(
 	}))
 }
 
-fn rust_consumed(wire: Wire) -> rust::Tokens {
-	match wire {
-		Wire::Bytes => quote!(input.remaining() == 0),
-		Wire::Bits => quote! {
+fn rust_consumed(bit_sized: bool) -> rust::Tokens {
+	match bit_sized {
+		false => quote!(input.remaining() == 0),
+		true => quote! {
 			(input.remaining() == 0
 				|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
 		},
 	}
 }
 
-pub fn rust_deserialized(
+pub fn rust_deserialized<C: RustCheckCodec>(
 	cx: &CheckCx<Rust>,
 	call: &Traced,
-	wire: Wire,
 ) -> Result<Option<rust::Tokens>> {
-	let Some((ty, bytes)) = deserialized(cx, call)? else {
+	let Some((ty, bytes, codec)) = deserialized(cx, call)? else {
 		return Ok(None);
 	};
-	let (input, _, _) = io(wire);
+	let deserialize = &match codec.as_deref() {
+		Some(codec) => cx.names.codec_fn(ty, "deserialize", Some(codec)),
+		None => cx.names.deserialize(ty),
+	};
+	let io = rust_io::<C>(cx)?;
+	let over = quote!($(io.input())::$(io.from_slice)(&bytes));
 	let n = bytes.len();
 	let message = format!("{}: {}", cx.label, call.callee);
-	let consumed = rust_consumed(wire);
+	let consumed = rust_consumed(C::WIRE.bit_sized());
 	let check = match &call.result {
 		Ok(value) => quote! {
-			let value = $(cx.names.deserialize(ty))(&mut input).unwrap();
+			let value = $deserialize(&mut input).unwrap();
 			assert!($(&consumed), $(quoted(&message)));
 			assert_eq!(value, $((cx.lower)(value)?), $(quoted(&message)));
 		},
 		Err(_) => quote! {
-			let accepted = $(cx.names.deserialize(ty))(&mut input).is_ok() && $(&consumed);
+			let accepted = $deserialize(&mut input).is_ok() && $(&consumed);
 			assert!(!accepted, $(quoted(&message)));
 		},
 	};
 	Ok(Some(quote! {
 		{
 			let bytes: [u8; $n] = [$(listed(&bytes))];
-			let mut input = $input::new(&bytes);
+			let mut input = $over;
 			$check
 		}
 	}))
@@ -150,28 +222,23 @@ fn assert(name: &str) -> js::Tokens {
 	quote!($(js::import("@std/assert", name)))
 }
 
-pub fn ts_serialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
-	ts_serialized_wire(cx, call, Wire::Bytes)
-}
-
-pub fn ts_serialized_wire(
+pub fn ts_serialized<C: TsWireCodec>(
 	cx: &CheckCx<JavaScript>,
 	call: &Traced,
-	wire: Wire,
 ) -> Result<Option<js::Tokens>> {
-	let Some(Encoded { value, ty, bytes }) = serialized(cx, call)? else {
+	let Some(Encoded { value, ty, bytes, codec: None }) = serialized(cx, call)? else {
 		return Ok(None);
 	};
 	let message = format!("{}: {}", cx.label, call.callee);
-	let output_ctor = match wire {
-		Wire::Bytes => cx.names.runtime("Output"),
-		Wire::Bits => quote!($(cx.names.runtime("bits")).Output),
+	let output_ctor = match C::IO.namespace {
+		None => cx.names.runtime("Output"),
+		Some(namespace) => quote!($(cx.names.runtime(namespace)).Output),
 	};
 	let check = match bytes {
 		Some(bytes) => {
-			let size = match wire {
-				Wire::Bytes => quote!($(cx.names.size_of(ty))(value)),
-				Wire::Bits => quote!(Math.ceil($(cx.names.size_of(ty))(value) / 8)),
+			let size = match C::WIRE.bit_sized() {
+				false => quote!($(cx.names.size_of(ty))(value)),
+				true => quote!(Math.ceil($(cx.names.size_of(ty))(value) / 8)),
 			};
 			quote! {
 				$(cx.names.serialize(ty))(value, output);
@@ -192,59 +259,55 @@ pub fn ts_serialized_wire(
 	}))
 }
 
-pub fn ts_deserialized(cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
-	ts_deserialized_wire(cx, call, Wire::Bytes)
-}
-
-pub fn ts_deserialized_wire(
+pub fn ts_deserialized<C: TsWireCodec>(
 	cx: &CheckCx<JavaScript>,
 	call: &Traced,
-	wire: Wire,
 ) -> Result<Option<js::Tokens>> {
-	let Some((ty, bytes)) = deserialized(cx, call)? else {
+	let Some((ty, bytes, None)) = deserialized(cx, call)? else {
 		return Ok(None);
 	};
 	let message = format!("{}: {}", cx.label, call.callee);
-	let input_ctor = match wire {
-		Wire::Bytes => cx.names.runtime("Input"),
-		Wire::Bits => quote!($(cx.names.runtime("bits")).Input),
+	let bit_sized = C::WIRE.bit_sized();
+	let input_ctor = match C::IO.namespace {
+		None => cx.names.runtime("Input"),
+		Some(namespace) => quote!($(cx.names.runtime(namespace)).Input),
 	};
-	let consumed = match wire {
-		Wire::Bytes => quote!(input.remaining() === 0),
-		Wire::Bits => quote! {
+	let consumed = match bit_sized {
+		false => quote!(input.remaining() === 0),
+		true => quote! {
 			(input.remaining() === 0 || (input.remaining() < 8 && (bytes[bytes.length - 1] & ((1 << input.remaining()) - 1)) === 0))
 		},
 	};
-	let check = match (&call.result, wire) {
-		(Ok(value), Wire::Bytes) => quote! {
+	let check = match (&call.result, bit_sized) {
+		(Ok(value), false) => quote! {
 			$(assert("assertEquals"))($(cx.names.deserialize(ty))(input), $((cx.lower)(value)?), $(quoted(&message)));
 			$(assert("assertEquals"))(input.remaining(), 0, $(quoted(&message)));
 		},
-		(Ok(value), Wire::Bits) => quote! {
+		(Ok(value), true) => quote! {
 			$(assert("assertEquals"))($(cx.names.deserialize(ty))(input), $((cx.lower)(value)?), $(quoted(&message)));
 			$(assert("assert"))($(&consumed), $(quoted(&message)));
 		},
-		(Err(_), Wire::Bytes) => quote! {
+		(Err(_), false) => quote! {
 			$(assert("assertThrows"))(() => {
 				$(cx.names.deserialize(ty))(input);
 				if (input.remaining() !== 0) throw new Error("input is left over");
 			}, $(quoted(&message)));
 		},
-		(Err(_), Wire::Bits) => quote! {
+		(Err(_), true) => quote! {
 			$(assert("assertThrows"))(() => {
 				$(cx.names.deserialize(ty))(input);
 				if (!($(&consumed))) throw new Error("input is left over");
 			}, $(quoted(&message)));
 		},
 	};
-	Ok(Some(match wire {
-		Wire::Bytes => quote! {
+	Ok(Some(match bit_sized {
+		false => quote! {
 			{
 				const input = new $input_ctor(new Uint8Array([$(listed(&bytes))]));
 				$check
 			}
 		},
-		Wire::Bits => quote! {
+		true => quote! {
 			{
 				const bytes = new Uint8Array([$(listed(&bytes))]);
 				const input = new $input_ctor(bytes);

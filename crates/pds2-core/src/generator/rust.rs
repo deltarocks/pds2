@@ -3,7 +3,7 @@ use genco::prelude::*;
 use genco::quote;
 use heck::ToSnakeCase as _;
 use rust::Tokens;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -21,7 +21,7 @@ use super::split::{Layout, Split};
 use super::views;
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	CheckCx, LowerCx, Names, NativeCodegen, NativeCodegenCtx, Registry, Scalar, Wire,
+	CheckCx, CodeCx, LowerCx, Names, NativeCx, Registry, RustCx, RustDefault, RustRepr, RustShared, RustView, Scalar, StructCodegen, ViewPolicy, Wire, repr_name,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::Rust;
@@ -96,6 +96,21 @@ impl Loc {
 	}
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owned {
+	Default,
+	Shared,
+}
+
+impl Owned {
+	fn name(self) -> String {
+		match self {
+			Self::Default => repr_name::<RustDefault>(),
+			Self::Shared => repr_name::<RustShared>(),
+		}
+	}
+}
+
 #[derive(Clone)]
 struct RustMeta<'a> {
 	raw_names: Rc<BTreeMap<TypeId, String>>,
@@ -111,16 +126,20 @@ struct RustMeta<'a> {
 	move_only: Rc<BTreeSet<TypeId>>,
 	inlining: Rc<RefCell<BTreeSet<TypeId>>>,
 	mode: Mode,
+	owned: Owned,
+	codecs: Rc<common::Codecs>,
+	view_codecs: Rc<common::Codecs>,
+	codec: Option<Rc<str>>,
 }
 
-fn move_only(types: &TypeMap, reg: &Registry) -> Result<BTreeSet<TypeId>> {
+fn move_only(types: &TypeMap, reg: &Registry, owned: Owned) -> Result<BTreeSet<TypeId>> {
 	let mut set: BTreeSet<TypeId> = types
 		.0
 		.iter()
 		.filter(|(_, def)| match &def.kind {
-			TypeKind::Native(n) => reg
-				.codegen_of::<Rust>(n)
-				.is_some_and(|c| !c.value_traits(n)),
+			TypeKind::Native(n) => {
+				Represented::of(reg, n, false, owned).is_some_and(|c| !c.value_traits(n))
+			}
 			TypeKind::Alias(_) => false,
 		})
 		.map(|(id, _)| *id)
@@ -156,6 +175,33 @@ impl<'a> RustMeta<'a> {
 		let layout = split
 			.map(|split| Layout::new(source, reg, &modules, split))
 			.transpose()?;
+		let (default, shared) = (Owned::Default.name(), Owned::Shared.name());
+		let declared = |name: &str| source.2.get(&Ident::new(name));
+		let owned = match (declared(&default), declared(&shared)) {
+			(Some(a), Some(b)) if a == b => {
+				bail!("{default} and {shared} are both output to {a:?}")
+			}
+			(Some(_), Some(_)) => {
+				bail!("one of {default} and {shared} is generated at a time for now")
+			}
+			(None, Some(_)) => Owned::Shared,
+			(Some(_), None) => Owned::Default,
+			(None, None) => {
+				let uses = |name: &str| {
+					source
+						.0
+						.values()
+						.any(|def| def.reprs.contains_key(&Ident::new(name)))
+				};
+				match (uses(&default), uses(&shared)) {
+					(true, true) => bail!(
+						"some types are {default} and some {shared}, declare which one is output"
+					),
+					(false, true) => Owned::Shared,
+					_ => Owned::Default,
+				}
+			}
+		};
 		Ok(Self {
 			raw_names: Rc::new(raw_names),
 			members: Rc::new(member_names(source, reg, &modules)?),
@@ -167,9 +213,16 @@ impl<'a> RustMeta<'a> {
 			reg,
 			boxed: Rc::new(boxing::analyze(source, reg)?),
 			guarded: Rc::new(recursion::guarded(source, reg)?),
-			move_only: Rc::new(move_only(source, reg)?),
+			move_only: Rc::new(move_only(source, reg, owned)?),
 			inlining: Rc::default(),
 			mode: Mode::Owned,
+			owned,
+			codecs: Rc::new(match owned {
+				Owned::Default => common::codecs::<RustDefault>(source, reg)?,
+				Owned::Shared => common::codecs::<RustShared>(source, reg)?,
+			}),
+			view_codecs: Rc::new(common::codecs::<RustView>(source, reg)?),
+			codec: None,
 		})
 	}
 	fn with_mode(&self, mode: Mode) -> Self {
@@ -279,7 +332,7 @@ impl<'a> RustMeta<'a> {
 		let TypeKind::Native(native) = &self.types[type_id].kind else {
 			return None;
 		};
-		let codegen = self.reg.codegen_of::<Rust>(native)?;
+		let codegen = Represented::of(self.reg, native, false, self.owned)?;
 		if !self.inlining.borrow_mut().insert(type_id) {
 			return None;
 		}
@@ -290,8 +343,13 @@ impl<'a> RustMeta<'a> {
 	fn wire(&self, type_id: TypeId) -> Wire {
 		crate::mir::domain::wire(self.types, self.reg, type_id).unwrap_or(Wire::Bytes)
 	}
-	fn io(&self, type_id: TypeId) -> (rust::Import, rust::Import, rust::Import) {
-		crate::specializer::io(self.wire(type_id))
+	fn io(&self, type_id: TypeId) -> Result<(rust::Import, rust::Import, rust::Import)> {
+		let (repr, wire) = (self.repr(), self.wire(type_id));
+		let io = self
+			.reg
+			.rust_io(&repr, wire)
+			.ok_or_else(|| anyhow!("{repr} has no {} wire", wire.name()))?;
+		Ok(io.imports())
 	}
 	fn name_str(&self, type_id: TypeId) -> String {
 		assert!(type_id.is_valid());
@@ -309,7 +367,9 @@ impl<'a> RustMeta<'a> {
 	fn imported(&self, type_id: TypeId, ty: impl AsRef<str>) -> Tokens {
 		assert!(type_id.is_valid());
 		let module = match &self.mode {
-			Mode::View(v) if !v.same(type_id) => self.view_module(type_id),
+			Mode::View(v) if !v.same(type_id) || v.standalone.contains(&type_id) => {
+				self.view_module(type_id)
+			}
 			_ => self.owned_module(type_id),
 		};
 		self.item_path(type_id, module, ty.as_ref())
@@ -340,11 +400,41 @@ impl<'a> RustMeta<'a> {
 	fn args(&self, type_id: TypeId) -> Tokens {
 		self.imported(type_id, "Args")
 	}
+	fn repr(&self) -> String {
+		match self.mode {
+			Mode::View(_) => repr_name::<RustView>(),
+			_ => self.owned.name(),
+		}
+	}
+	fn with_codec(&self, codec: Option<&str>) -> Self {
+		Self {
+			codec: codec.map(Rc::from),
+			..self.clone()
+		}
+	}
+	fn codec_name(&self, type_id: TypeId, name: &str, codec: Option<&str>) -> String {
+		let plan = match &self.mode {
+			Mode::View(v) if !v.same(type_id) => &self.view_codecs,
+			_ => &self.codecs,
+		};
+		match plan.get(&type_id) {
+			Some(set) if !set.is_empty() => {
+				let codec = codec
+					.filter(|c| set.iter().any(|s| s.as_str() == *c))
+					.unwrap_or(set[0].as_str());
+				format!("{name}_{codec}")
+			}
+			_ => name.to_owned(),
+		}
+	}
+	fn codec_fn(&self, type_id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
+		self.imported(type_id, self.codec_name(type_id, name, codec))
+	}
 	fn serialize(&self, type_id: TypeId) -> Tokens {
-		self.imported(type_id, self.entry(type_id, "serialize"))
+		self.codec_fn(type_id, &self.entry(type_id, "serialize"), self.codec.as_deref())
 	}
 	fn deserialize(&self, type_id: TypeId) -> Tokens {
-		self.imported(type_id, self.entry(type_id, "deserialize"))
+		self.codec_fn(type_id, &self.entry(type_id, "deserialize"), self.codec.as_deref())
 	}
 	fn entry(&self, type_id: TypeId, name: &str) -> String {
 		if self.guarded.contains(&type_id) {
@@ -354,7 +444,7 @@ impl<'a> RustMeta<'a> {
 		}
 	}
 	fn size_of(&self, type_id: TypeId) -> Tokens {
-		self.imported(type_id, "size_of")
+		self.codec_fn(type_id, "size_of", self.codec.as_deref())
 	}
 	fn boxed_slot(&self, owner: TypeId, slot: &Ident) -> bool {
 		let mut id = owner;
@@ -549,6 +639,9 @@ impl Names<Rust> for RustMeta<'_> {
 	}
 	fn size_of(&self, id: TypeId) -> Tokens {
 		RustMeta::size_of(self, id)
+	}
+	fn codec_fn(&self, id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
+		RustMeta::codec_fn(self, id, name, codec.or(self.codec.as_deref()))
 	}
 	fn boxed(&self, owner: TypeId, slot: &Ident) -> bool {
 		self.boxed.contains(&(owner, slot.clone()))
@@ -830,7 +923,7 @@ fn literal_prec(value: &Value) -> Prec {
 fn native_codegen<'m>(
 	meta: &RustMeta<'m>,
 	id: TypeId,
-) -> Result<(&'m mir::NativeType, &'m dyn NativeCodegen<Rust>)> {
+) -> Result<(&'m mir::NativeType, Represented<'m>)> {
 	let TypeKind::Native(n) = &meta.types[id].kind else {
 		bail!("{} is not a native", meta.name_str(id));
 	};
@@ -838,9 +931,7 @@ fn native_codegen<'m>(
 		.specializer
 		.as_ref()
 		.ok_or_else(|| anyhow!("{} has no specializer", meta.name_str(id)))?;
-	let codegen = meta
-		.reg
-		.codegen_of::<Rust>(n)
+	let codegen = Represented::of(meta.reg, n, false, meta.owned)
 		.ok_or_else(|| anyhow!("no rust codegen for specializer {spec:?}"))?;
 	Ok((n, codegen))
 }
@@ -885,6 +976,12 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 		}
 		Expr::Construct(id, _) if meta.types.is_void(*id) => Ex::postfix(quote!(())),
 		Expr::Construct(id, c) => match (scalar_of(meta.types, *id), c) {
+			(Some(s), Construction::Literal(v)) if meta.types[*id].nominal => {
+				let name = meta
+					.nominal_name(*id)
+					.with_context(|| format!("nominal {:?} has no type name", meta.types[*id].name))?;
+				Ex::postfix(quote!($(meta.imported(*id, name))($(literal(s, v)?))))
+			}
 			(Some(s), Construction::Literal(v)) => Ex::new(literal(s, v)?, literal_prec(v)),
 			_ => {
 				let (n, codegen) = native_codegen(meta_for_values, *id)?;
@@ -1171,6 +1268,18 @@ pub fn generate(
 	let meta = RustMeta::new(input, reg, split)?;
 	let (mut extras, files) = definition_extras(&meta, reg, definitions)?;
 	let ids: Vec<TypeId> = input.0.keys().copied().collect();
+	let view_repr = repr_name::<RustView>();
+	let view = match (view, input.2.get(&Ident::new(&view_repr))) {
+		(Some(namespace), _) => Some(Some(namespace)),
+		(None, Some(output)) => {
+			ensure!(
+				output.trim_start_matches("./").trim_end_matches('/') == "view",
+				"repr({view_repr}) is output to \"./view\", not {output:?}"
+			);
+			Some(None)
+		}
+		(None, None) => None,
+	};
 	let plan = view
 		.map(|namespace| view_plan(&meta, input, reg, namespace))
 		.transpose()?;
@@ -1316,7 +1425,13 @@ fn mod_files(
 		for (m, is_dir) in &children {
 			if let Some(target) = aliased.get(&(key.clone(), m.clone())) {
 				ensure!(!is_dir, "alias {:?} has nested modules", m.ident);
-				items.uses.push(use_as(at.rel(&at.home(*target)), &m.ident));
+				let module = match &at.mode {
+					Mode::View(v) if v.same(*target) && !v.standalone.contains(target) => {
+						at.owned_module(*target)
+					}
+					_ => at.home(*target),
+				};
+				items.uses.push(use_as(at.rel(&module), &m.ident));
 				continue;
 			}
 			let decl = if !m.needs_path() {
@@ -1379,7 +1494,7 @@ pub fn view_generator(
 	namespace: &str,
 ) -> Result<()> {
 	let meta = RustMeta::new(input, reg, None)?;
-	let (view_meta, ids, more) = view_plan(&meta, input, reg, namespace)?;
+	let (view_meta, ids, more) = view_plan(&meta, input, reg, Some(namespace))?;
 	emit(
 		&view_meta,
 		input,
@@ -1401,9 +1516,15 @@ fn view_plan<'a>(
 	owned: &RustMeta<'a>,
 	input: &mir::TypeMap,
 	reg: &Registry,
-	namespace: &str,
+	namespace: Option<&str>,
 ) -> Result<(RustMeta<'a>, Vec<TypeId>, BTreeMap<Dir, DirItems>)> {
-	let set = Rc::new(views::analyze(input, reg, &owned.boxed, namespace)?);
+	let set = Rc::new(views::analyze(
+		input,
+		reg,
+		&owned.boxed,
+		namespace,
+		owned.owned,
+	)?);
 	if let Some(id) = set.included.iter().find(|id| owned.move_only.contains(id)) {
 		bail!(
 			"views can't include {}: it holds a move-only value (such as a resource)",
@@ -1456,10 +1577,166 @@ fn view_plan<'a>(
 	Ok((meta, ids, more))
 }
 
-fn native_view(meta: &RustMeta, id: TypeId) -> Tokens {
-	quote! {
-		pub use $(format!("crate::pds_native::view::{}", meta.name_str(id)))::*;
+pub(super) enum Represented<'r> {
+	Default(&'r dyn StructCodegen<Rust, RustDefault>),
+	Shared(&'r dyn StructCodegen<Rust, RustShared>),
+	View(&'r dyn StructCodegen<Rust, RustView>),
+}
+
+macro_rules! represented {
+	($this:expr, $c:ident => $e:expr) => {
+		match $this {
+			Represented::Default($c) => $e,
+			Represented::Shared($c) => $e,
+			Represented::View($c) => $e,
+		}
+	};
+}
+
+impl<'r> Represented<'r> {
+	pub(super) fn of(
+		reg: &'r Registry,
+		native: &mir::NativeType,
+		view: bool,
+		owned: Owned,
+	) -> Option<Self> {
+		Some(match (view, owned) {
+			(true, _) => Self::View(reg.codegen_as::<RustView>(native)?),
+			(false, Owned::Shared) => Self::Shared(reg.codegen_as::<RustShared>(native)?),
+			(false, Owned::Default) => Self::Default(reg.codegen_as::<RustDefault>(native)?),
+		})
 	}
+	fn nominal(&self) -> bool {
+		represented!(self, c => c.nominal())
+	}
+	fn declare(&self, ctx: &RustCx) -> Result<Tokens> {
+		represented!(self, c => c.declare(ctx))
+	}
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<Tokens>> {
+		represented!(self, c => c.into_view(ctx))
+	}
+	fn inline_ty(
+		&self,
+		id: TypeId,
+		native: &mir::NativeType,
+		names: &dyn Names<Rust>,
+	) -> Option<Tokens> {
+		represented!(self, c => c.inline_ty(id, native, names))
+	}
+	fn construct(
+		&self,
+		cx: &LowerCx<Rust>,
+		id: TypeId,
+		native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<Tokens> {
+		represented!(self, codegen => codegen.construct(cx, id, native, c))
+	}
+	fn cast(
+		&self,
+		cx: &LowerCx<Rust>,
+		id: TypeId,
+		native: &mir::NativeType,
+		value: Tokens,
+		to: TypeId,
+	) -> Result<Tokens> {
+		represented!(self, c => c.cast(cx, id, native, value, to))
+	}
+	fn value_traits(&self, native: &mir::NativeType) -> bool {
+		represented!(self, c => c.value_traits(native))
+	}
+	pub(super) fn view_policy(&self) -> ViewPolicy {
+		represented!(self, c => c.view_policy())
+	}
+	pub(super) fn view_borrows(&self, types: &TypeMap, native: &mir::NativeType) -> bool {
+		represented!(self, c => c.view_borrows(types, native))
+	}
+	pub(super) fn view_take(&self, native: &mir::NativeType) -> bool {
+		represented!(self, c => c.view_take(native))
+	}
+	pub(super) fn view_heap(&self, native: &mir::NativeType) -> bool {
+		represented!(self, c => c.view_heap(native))
+	}
+	pub(super) fn view_moves(&self) -> bool {
+		represented!(self, c => c.view_moves())
+	}
+	fn functions(
+		&self,
+		reg: &Registry,
+		native: &mir::NativeType,
+		codec: &str,
+		ctx: &RustCx,
+	) -> Option<Result<Tokens>> {
+		match self {
+			Self::Default(_) => functions_of::<RustDefault>(reg, native, codec, ctx),
+			Self::Shared(_) => functions_of::<RustShared>(reg, native, codec, ctx),
+			Self::View(_) => functions_of::<RustView>(reg, native, codec, ctx),
+		}
+	}
+}
+
+fn functions_of<R: RustRepr>(
+	reg: &Registry,
+	native: &mir::NativeType,
+	codec: &str,
+	ctx: &RustCx,
+) -> Option<Result<Tokens>> {
+	let (_, functions) = reg
+		.functions_as::<R>(native)
+		.iter()
+		.find(|(name, _)| *name == codec)?;
+	Some(functions.functions(ctx))
+}
+
+fn codec_set<'m>(meta: &'m RustMeta, id: TypeId) -> Vec<Option<&'m str>> {
+	let plan = match meta.mode {
+		Mode::View(_) => &meta.view_codecs,
+		_ => &meta.codecs,
+	};
+	plan.get(&id)
+		.into_iter()
+		.flatten()
+		.map(|c| Some(c.as_str()))
+		.collect()
+}
+
+fn codec_suffixed(name: &str, codec: Option<&str>) -> String {
+	match codec {
+		Some(codec) => format!("{name}_{codec}"),
+		None => name.to_owned(),
+	}
+}
+
+fn codec_aliases(set: &[Option<&str>]) -> Option<Tokens> {
+	let [Some(default)] = *set else {
+		return None;
+	};
+	Some(quote! {
+		pub use self::{
+			deserialize_$default as deserialize, serialize_$default as serialize,
+			size_of_$default as size_of,
+		};
+	})
+}
+
+fn native_aliases(meta: &RustMeta, id: TypeId) -> Tokens {
+	quote! {
+		$(for codec in codec_set(meta, id).into_iter().flatten() join($['\r']) =>
+			pub use self::{
+				deserialize as deserialize_$codec, serialize as serialize_$codec,
+				size_of as size_of_$codec,
+			};
+		)
+	}
+}
+
+fn native_view(meta: &RustMeta, id: TypeId) -> Tokens {
+	layout::paragraphs([
+		quote! {
+			pub use $(format!("crate::pds_native::view::{}", meta.name_str(id)))::*;
+		},
+		native_aliases(meta, id),
+	])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1473,6 +1750,7 @@ fn emit(
 	more: BTreeMap<Dir, DirItems>,
 	output: &mut GeneratorOutput,
 ) -> Result<()> {
+	common::check_nominals(input)?;
 	let virtuals_used = common::virtuals_used(input);
 	let elab = Elaborator::new(input, reg);
 	let elaborated = common::elaborate(&elab)?;
@@ -1500,19 +1778,25 @@ fn emit(
 			&& ty.params.is_empty()
 			&& target.args.is_empty()
 			&& !meta.guarded.contains(id)
+			&& !ty.nominal
 		{
 			reexports.insert(*id, target.target);
 			exports.insert(*id, false);
 			continue;
 		}
 		let meta = &meta.at(meta.home(*id));
-		let declared = Cell::new(false);
-		let (pinput, poutput, presult) = meta.io(*id);
-		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+		let mut declared = false;
 		let has_args = !ty.params.is_empty();
 		let kind = view.map(|v| v.kind(*id));
 		let forward = kind == Some(views::Kind::Native);
-		let take = kind == Some(views::Kind::Same);
+		let standalone = view.is_some_and(|v| v.standalone.contains(id));
+		let take = kind == Some(views::Kind::Same) && !standalone;
+		let converts = view.is_some() && meta.owned == Owned::Default;
+		let owned_items = meta.path_to(&meta.owned_module(*id), "*");
+		let lt = &match standalone {
+			true => quote!(),
+			false => lt.clone(),
+		};
 		// Params with no inferred type (only ever bound to constants) fall back to a
 		// plain integer.
 		let param_lt = |par: TypeId| par.is_valid() && view.is_some_and(|v| !v.same(par));
@@ -1552,26 +1836,70 @@ fn emit(
 			native_view(meta, *id)
 		} else if !ty.kind.is_native() {
 			match &ty.kind {
+				TypeKind::Alias(target) if ty.nominal => {
+					let name = meta
+						.nominal_name(*id)
+						.with_context(|| format!("nominal {:?} has no type name", ty.name))?;
+					declared = true;
+					let mut parts = vec![match standalone {
+						true => quote!(pub use $(&owned_items);),
+						false => quote! {
+							#[derive(Debug, Clone, PartialEq$(for d in &ty.derives => , $(d.as_str())))]
+							pub struct $name(pub $(meta.ty(target.target)));
+						},
+					}];
+					let set = codec_set(meta, *id);
+					for codec in &set {
+						let meta = &meta.with_codec(*codec);
+						let (pinput, poutput, presult) = meta.io(*id)?;
+						let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+						parts.push(quote! {
+							pub fn $(codec_suffixed("serialize", *codec))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+								$(meta.serialize(target.target))(&_0.0, output)
+							}
+
+							pub fn $(codec_suffixed("deserialize", *codec))(input: &mut $pinput$lt) -> $presult<Ty> {
+								Ok($name($(meta.deserialize(target.target))(input)?))
+							}
+
+							pub fn $(codec_suffixed("size_of", *codec))(_0: &Ty) -> usize {
+								$(meta.size_of(target.target))(&_0.0)
+							}
+						});
+					}
+					parts.extend(codec_aliases(&set));
+					layout::paragraphs(parts)
+				}
 				TypeKind::Alias(target) => {
 					let pass = args_of(target.target, target);
-					let de_args = std::iter::once(quote!(input))
+					let de_args: Vec<Tokens> = std::iter::once(quote!(input))
 						.chain((!pass.is_empty()).then_some(pass))
 						.collect();
-					quote! {
-						pub type Ty$lt = $(meta.ty(target.target));
+					let mut parts = vec![match standalone {
+						true => quote!(pub use $(&owned_items);),
+						false => quote!(pub type Ty$lt = $(meta.ty(target.target));),
+					}];
+					let set = codec_set(meta, *id);
+					for codec in &set {
+						let meta = &meta.with_codec(*codec);
+						let (pinput, poutput, presult) = meta.io(*id)?;
+						let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+						parts.push(quote! {
+							pub fn $(codec_suffixed("serialize", *codec))$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
+								$(meta.serialize(target.target))(_0, output)
+							}
 
-						pub fn serialize$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
-							$(meta.serialize(target.target))(_0, output)
-						}
+							pub fn $(codec_suffixed("deserialize", *codec))$lt(input: &mut $pinput$lt) -> $presult<Ty$lt> {
+								$(layout::call(meta.deserialize(target.target), de_args.clone()))
+							}
 
-						pub fn deserialize$lt(input: &mut $pinput$lt) -> $presult<Ty$lt> {
-							$(layout::call(meta.deserialize(target.target), de_args))
-						}
-
-						pub fn size_of$lt(_0: &Ty$lt) -> usize {
-							$(meta.size_of(target.target))(_0)
-						}
-
+							pub fn $(codec_suffixed("size_of", *codec))$lt(_0: &Ty$lt) -> usize {
+								$(meta.size_of(target.target))(_0)
+							}
+						});
+					}
+					parts.extend(codec_aliases(&set));
+					parts.push(quote! {
 						$(if view.is_some() =>
 							pub fn view<'i>(_0: &'i $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
 								$(meta.imported(target.target, "view"))(_0)
@@ -1583,7 +1911,8 @@ fn emit(
 								$(meta.into_view_fn(target.target))(_0)
 							}
 						)
-					}
+					});
+					layout::paragraphs(parts)
 				}
 				TypeKind::Native(_) => unreachable!("handled by the native branch"),
 			}
@@ -1596,111 +1925,152 @@ fn emit(
 					specializer: Some((specializer, variant)),
 					..
 				} => {
-					let Some(codegen) = reg.codegen_of::<Rust>(native) else {
+					let Some(codegen) = Represented::of(reg, native, view.is_some(), meta.owned) else {
 						anyhow::bail!("no rust codegen for specializer {specializer:?}");
 					};
-					let args_struct_gen = || args_struct.clone();
-					let args_param_gen = || args_param.clone();
-					let pass_args = |u: &Type| args_of(u.target, u);
-					let virtual_used =
-						|name: &str| virtuals_used.contains(&(*id, Ident::new(name)));
-					let read = |v: &Expr, from_locals| read_or_const(meta, from_locals, v, None);
-					let read_operand = |v: &Expr, from_locals| operand(meta, from_locals, v);
-					let lower_expr = |e: &Expr, from_locals| lower(meta, e, from_locals);
-					let match_branch = |subject, pat: &mir::Pattern, body| {
-						rust_match_branch(meta, subject, pat, body)
+					let set = match codec_set(meta, *id) {
+						set if take || set.is_empty() => vec![None],
+						set => set,
 					};
-					let match_test = |subject, pat: &mir::Pattern| {
-						rust_match_test(meta, subject, pat)
-					};
-					let ctx = NativeCodegenCtx {
-						id: *id,
-						variant,
-						native,
-						params: &ty.params,
-						names: meta,
-						args_struct: &args_struct_gen,
-						args_param: &args_param_gen,
-						pass_args: &pass_args,
-						types: input,
-						elab: &elab,
-						exprs: elaborated.exprs(*id),
-						cast_to: elaborated.cast_to(*id),
-						virtual_used: &virtual_used,
-						read: &read,
-						operand: &read_operand,
-						lower: &lower_expr,
-						match_branch: &match_branch,
-						match_test: &match_test,
-						view: view.is_some(),
-						take,
-						type_name: meta.nominal_name(*id),
-						declared: &declared,
-						move_only: meta.move_only.contains(id),
-						wire: meta.wire(*id),
-					};
-					let into_view = || -> Result<Tokens> {
-						codegen
-							.into_view(&ctx)?
-							.ok_or_else(|| anyhow!("specializer {specializer:?} has no into_view"))
-					};
-					if take {
-						into_view().with_context(|| format!("into_view for {:?}", ty.name))?
-					} else {
-						let module = codegen
-							.generate(&ctx)
-							.with_context(|| format!("codegen for {:?}", ty.name))?;
-						match view {
-							Some(v) if v.moves(*id) => {
-								let into = into_view()
-									.with_context(|| format!("into_view for {:?}", ty.name))?;
-								layout::paragraphs([module, into])
+					declared = !take && codegen.nominal() && meta.nominal_name(*id).is_some();
+					let mut parts = Vec::new();
+					for (index, codec) in set.iter().enumerate() {
+						let meta = &meta.with_codec(*codec);
+						let args_struct_gen = || args_struct.clone();
+						let args_param_gen = || args_param.clone();
+						let pass_args = |u: &Type| args_of(u.target, u);
+						let virtual_used =
+							|name: &str| virtuals_used.contains(&(*id, Ident::new(name)));
+						let read = |v: &Expr, from_locals| read_or_const(meta, from_locals, v, None);
+						let read_operand = |v: &Expr, from_locals| operand(meta, from_locals, v);
+						let lower_expr = |e: &Expr, from_locals| lower(meta, e, from_locals);
+						let match_branch = |subject, pat: &mir::Pattern, body| {
+							rust_match_branch(meta, subject, pat, body)
+						};
+						let match_test = |subject, pat: &mir::Pattern| {
+							rust_match_test(meta, subject, pat)
+						};
+						let ctx = RustCx {
+							core: NativeCx {
+								id: *id,
+								variant,
+								native,
+								params: &ty.params,
+								names: meta,
+								types: input,
+								elab: &elab,
+								lower: &lower_expr,
+								match_branch: &match_branch,
+								match_test: &match_test,
+							},
+							code: CodeCx {
+								args_struct: &args_struct_gen,
+								args_param: &args_param_gen,
+								pass_args: &pass_args,
+								exprs: elaborated.exprs(*id),
+								cast_to: elaborated.cast_to(*id),
+								virtual_used: &virtual_used,
+								read: &read,
+							},
+							operand: &read_operand,
+							view: view.is_some() && !standalone,
+							take,
+							type_name: meta.nominal_name(*id),
+							move_only: meta.move_only.contains(id),
+							converts,
+						};
+						let into_view = || -> Result<Tokens> {
+							codegen
+								.into_view(&ctx)?
+								.ok_or_else(|| anyhow!("specializer {specializer:?} has no into_view"))
+						};
+						let part = if take {
+							into_view().with_context(|| format!("into_view for {:?}", ty.name))?
+						} else if let Some(codec) = codec {
+							if index == 0 && standalone {
+								parts.push(quote!(pub use $(&owned_items);));
+							} else if index == 0 {
+								parts.push(
+									codegen
+										.declare(&ctx)
+										.with_context(|| format!("declaration of {:?}", ty.name))?,
+								);
+								if view.is_some_and(|v| v.moves(*id)) {
+									parts.push(
+										into_view()
+											.with_context(|| format!("into_view for {:?}", ty.name))?,
+									);
+								}
 							}
-							_ => module,
-						}
+							codegen
+								.functions(reg, native, codec, &ctx)
+								.with_context(|| format!("{:?} has no codec {codec}", ty.name))?
+								.with_context(|| format!("{codec} functions of {:?}", ty.name))?
+						} else {
+							let module = codegen
+								.declare(&ctx)
+								.with_context(|| format!("declaration of {:?}", ty.name))?;
+							match view {
+								Some(v) if v.moves(*id) => {
+									let into = into_view()
+										.with_context(|| format!("into_view for {:?}", ty.name))?;
+									layout::paragraphs([module, into])
+								}
+								_ => module,
+							}
+						};
+						parts.push(part);
 					}
+					parts.extend(codec_aliases(&set));
+					layout::paragraphs(parts)
 				}
 				_ => {
 					let import = import(
 						"crate::pds_native",
 						format!("pds_{}", ty.name.readable_name()),
 					);
-					quote! {
-						pub use $import::*;
-					}
+					layout::paragraphs([
+						quote! {
+							pub use $import::*;
+						},
+						native_aliases(meta, *id),
+					])
 				}
 			}
 		};
 		let def = match meta.nominal_name(*id) {
-			Some(name) if declared.get() => {
+			Some(name) if declared && !standalone => {
 				layout::paragraphs([def, quote!(pub type Ty$lt = $name$lt;)])
 			}
 			_ => def,
 		};
 		if !take {
-			exports.insert(*id, declared.get());
+			exports.insert(*id, declared);
 		}
 		let def = if meta.guarded.contains(id) && !forward && !take {
 			let check = &import("crate::pds::stack", "check").qualified();
-			let de_params = if has_args {
-				quote!(input: &mut $pinput$lt, $args_param)
-			} else {
-				quote!(input: &mut $pinput$lt)
-			};
-			layout::paragraphs([
-				def,
-				quote! {
-					pub fn serialize_guarded$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
+			let mut parts = vec![def];
+			for codec in codec_set(meta, *id) {
+				let (pinput, poutput, presult) = meta.io(*id)?;
+				let (poutput, presult) = (&poutput, &presult);
+				let de_params = if has_args {
+					quote!(input: &mut $pinput$lt, $args_param)
+				} else {
+					quote!(input: &mut $pinput$lt)
+				};
+				parts.push(quote! {
+					pub fn $(codec_suffixed("serialize_guarded", codec))$lt(_0: &Ty$lt, output: &mut $poutput) -> $presult<()> {
 						$check()?;
-						serialize(_0, output)
+						$(codec_suffixed("serialize", codec))(_0, output)
 					}
 
-					pub fn deserialize_guarded$lt($de_params) -> $presult<Ty$lt> {
+					pub fn $(codec_suffixed("deserialize_guarded", codec))$lt($(&de_params)) -> $presult<Ty$lt> {
 						$check()?;
-						deserialize(input$(if has_args => , args))
+						$(codec_suffixed("deserialize", codec))(input$(if has_args => , args))
 					}
-				},
-			])
+				});
+			}
+			layout::paragraphs(parts)
 		} else {
 			def
 		};
@@ -1764,6 +2134,7 @@ pub(crate) fn test_module(
 		for outcome in mir::test::evaluate(input, reg, test)? {
 			let label = outcome.label.as_str();
 			let cx = CheckCx {
+				repr: &meta.repr(),
 				elab: &elab,
 				names: &meta,
 				lower: &lower_value,

@@ -12,8 +12,9 @@ use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap, Value};
 use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	Scalar, SlotVisitor,
+	AstHir, BoxCost, CodecCx, Embed, FunctionCodegen, LowerCx, Members, StructCodegen,
+	TsCx, NativeLayout, Scalar, SlotVisitor, RustRepr, RustCx, RustCodecCx, RustWireCodec,
+	TsCodecCx, TsDefault, TsWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input, write_varint};
 
@@ -630,25 +631,74 @@ fn with_base(head: rust::Tokens, fields: Vec<rust::Tokens>) -> rust::Tokens {
 	}
 }
 
-impl NativeCodegen<Rust> for Message {
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
+impl Message {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let Plan { fields, groups, .. } = plan(ctx.core.types, ctx.core.native)?;
+		let names = ctx.core.names;
+		let group_ty = |g: &str| ctx.core.member_type(g);
+		let group_field = |g: &str| ctx.core.field(g);
+		let mut decl = Vec::new();
+		let mut seen_groups = Vec::new();
+		for f in &fields {
+			let name = ctx.core.field(f.name.as_str());
+			decl.push(match f.label {
+				Label::Required | Label::Implicit => {
+					quote!(pub $name: $(ctx.core.slot_ty(f.name, f.ty.target)),)
+				}
+				Label::Optional => quote!(pub $name: Option<$(ctx.core.slot_ty(f.name, f.ty.target))>,),
+				Label::Repeated => quote!(pub $name: Vec<$(names.ty(f.ty.target))>,),
+				Label::Oneof(g) => {
+					if seen_groups.contains(&g) {
+						continue;
+					}
+					seen_groups.push(g);
+					quote!(pub $(group_field(g)): Option<$(group_ty(g))>,)
+				}
+			});
+		}
+		let enums: Vec<rust::Tokens> = groups
+			.iter()
+			.map(|(g, members)| {
+				let variants = members
+					.iter()
+					.map(|i| {
+						let f = &fields[*i];
+						quote!($(ctx.core.variant(f.name.as_str()))($(ctx.core.slot_ty(f.name, f.ty.target))),)
+					})
+					.collect();
+				quote! {
+					#[derive(Debug, Clone, PartialEq)]
+					pub enum $(group_ty(g)) $(layout::block(variants))
+				}
+			})
+			.collect();
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			#[derive(Debug, Clone, PartialEq, Default)]
+			pub struct $(ctx.nominal()) $(layout::block(decl))
+
+			$(for e in enums join($['\n']) => $e)
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let Plan {
 			fields,
 			wires,
 			groups,
 			by_number,
 			zeros,
-		} = plan(ctx.types, ctx.native)?;
-		let whole = whole(ctx.types, &fields);
-		let names = ctx.names;
+		} = plan(ctx.core.types, ctx.core.native)?;
+		let whole = whole(ctx.core.types, &fields);
+		let names = ctx.core.names;
 		let pb = |f: &str| rust::import("crate::pds::protobuf", f);
 		let pinput = &rust::import("crate::pds", "Input");
 		let poutput = &rust::import("crate::pds", "Output");
 		let presult = &rust::import("crate::pds", "Result");
 		let perror = &rust::import("crate::pds", "Error");
-		let group_ty = |g: &str| ctx.member_type(g);
-		let group_field = |g: &str| ctx.field(g);
-		let has_args = !ctx.params.is_empty();
+		let group_ty = |g: &str| ctx.core.member_type(g);
+		let group_field = |g: &str| ctx.core.field(g);
+		let has_args = !ctx.core.params.is_empty();
 		let required: Vec<usize> = (0..fields.len())
 			.filter(|i| matches!(fields[*i].label, Label::Required))
 			.collect();
@@ -673,42 +723,6 @@ impl NativeCodegen<Rust> for Message {
 				.collect()
 		};
 
-		let mut decl = Vec::new();
-		let mut seen_groups = Vec::new();
-		for f in &fields {
-			let name = ctx.field(f.name.as_str());
-			decl.push(match f.label {
-				Label::Required | Label::Implicit => {
-					quote!(pub $name: $(ctx.slot_ty(f.name, f.ty.target)),)
-				}
-				Label::Optional => quote!(pub $name: Option<$(ctx.slot_ty(f.name, f.ty.target))>,),
-				Label::Repeated => quote!(pub $name: Vec<$(names.ty(f.ty.target))>,),
-				Label::Oneof(g) => {
-					if seen_groups.contains(&g) {
-						continue;
-					}
-					seen_groups.push(g);
-					quote!(pub $(group_field(g)): Option<$(group_ty(g))>,)
-				}
-			});
-		}
-		let enums: Vec<rust::Tokens> = groups
-			.iter()
-			.map(|(g, members)| {
-				let variants = members
-					.iter()
-					.map(|i| {
-						let f = &fields[*i];
-						quote!($(ctx.variant(f.name.as_str()))($(ctx.slot_ty(f.name, f.ty.target))),)
-					})
-					.collect();
-				quote! {
-					#[derive(Debug, Clone, PartialEq)]
-					pub enum $(group_ty(g)) $(layout::block(variants))
-				}
-			})
-			.collect();
-
 		let decode = |i: usize, from: rust::Tokens| -> rust::Tokens {
 			quote!($(ctx.deserialize_from(fields[i].ty, from))?)
 		};
@@ -723,14 +737,14 @@ impl NativeCodegen<Rust> for Message {
 		type Extend = (Option<rust::Tokens>, rust::Tokens, Vec<rust::Tokens>);
 		let extend =
 			|f: &MessageField, from: rust::Tokens, into: rust::Tokens| -> Result<Option<Extend>> {
-				let Some((msg, chain)) = embedded_message(ctx.types, f.ty) else {
+				let Some((msg, chain)) = embedded_message(ctx.core.types, f.ty) else {
 					return Ok(None);
 				};
 				let pass = if msg == f.ty.target {
-					(ctx.pass_args)(f.ty)
+					(ctx.code.pass_args)(f.ty)
 				} else {
 					ensure!(
-						ctx.types[msg].params.is_empty(),
+						ctx.core.types[msg].params.is_empty(),
 						"{:?} reaches a message with arguments through an alias",
 						f.name
 					);
@@ -744,7 +758,7 @@ impl NativeCodegen<Rust> for Message {
 					.chain((!pass.is_empty()).then_some(pass))
 					.chain([into])
 					.collect();
-				Ok(Some((check, names.item(msg, "deserialize_extend"), args)))
+				Ok(Some((check, names.codec_fn(msg, "deserialize_extend", None), args)))
 			};
 		let fit = |callee: rust::Tokens, args: Vec<rust::Tokens>, used: usize| -> rust::Tokens {
 			let flat = layout::width(&callee)
@@ -760,14 +774,14 @@ impl NativeCodegen<Rust> for Message {
 			quote!($call?)
 		};
 		let into_binding = |f: &MessageField| {
-			if ctx.boxed(f.name) {
+			if ctx.core.boxed(f.name) {
 				quote!(&mut **v)
 			} else {
 				quote!(v)
 			}
 		};
 		let into_place = |f: &MessageField, name: &str| {
-			if ctx.boxed(f.name) {
+			if ctx.core.boxed(f.name) {
 				quote!(&mut *out.$name)
 			} else {
 				quote!(&mut out.$name)
@@ -790,7 +804,7 @@ impl NativeCodegen<Rust> for Message {
 			.iter()
 			.enumerate()
 			.map(|(i, f)| -> Result<rust::Tokens> {
-				let name = ctx.field(f.name.as_str());
+				let name = ctx.core.field(f.name.as_str());
 				let w = wires[i] as u8;
 				let expect = quote!($(pb("expect"))(wire, $(w.to_string()))?;);
 				let number = f.number.to_string();
@@ -799,7 +813,7 @@ impl NativeCodegen<Rust> for Message {
 					body.extend(clear(i));
 					if let Label::Oneof(g) = f.label {
 						let (field, ty) = (group_field(g), group_ty(g));
-						let v = ctx.variant(f.name.as_str());
+						let v = ctx.core.variant(f.name.as_str());
 						body.push(quote! {
 							if !matches!(out.$(&field), Some($(&ty)::$(&v)(_))) {
 								out.$(&field) = None;
@@ -819,7 +833,7 @@ impl NativeCodegen<Rust> for Message {
 					}
 					return Ok(quote!($number => $(layout::block(body))));
 				}
-				let value = || ctx.slot_new(f.name, read(i));
+				let value = || ctx.core.slot_new(f.name, read(i));
 				match f.label {
 					Label::Implicit => body.push(quote!(out.$(&name) = $(value());)),
 					Label::Required => match extend(f, framed(), into_place(f, &name))? {
@@ -842,7 +856,7 @@ impl NativeCodegen<Rust> for Message {
 					},
 					Label::Oneof(g) => {
 						body.extend(clear(i));
-						let v = ctx.variant(f.name.as_str());
+						let v = ctx.core.variant(f.name.as_str());
 						let (field, ty) = (group_field(g), group_ty(g));
 						let set = quote!(out.$(&field) = Some($(&ty)::$(&v)($(value()))));
 						match extend(f, framed(), into_binding(f))? {
@@ -884,9 +898,9 @@ impl NativeCodegen<Rust> for Message {
 			.filter(|i| whole[*i])
 			.map(|i| -> Result<rust::Tokens> {
 				let f = &fields[i];
-				let name = ctx.field(f.name.as_str());
+				let name = ctx.core.field(f.name.as_str());
 				let missing = || anyhow!("{:?} is merged but holds no message", f.name);
-				let value = ctx.slot_new(f.name, decode(i, quote!(input)));
+				let value = ctx.core.slot_new(f.name, decode(i, quote!(input)));
 				let apply = match f.label {
 					Label::Required => {
 						let (check, callee, args) =
@@ -910,7 +924,7 @@ impl NativeCodegen<Rust> for Message {
 						3,
 					),
 					Label::Oneof(g) => {
-						let v = ctx.variant(f.name.as_str());
+						let v = ctx.core.variant(f.name.as_str());
 						let (field, ty) = (group_field(g), group_ty(g));
 						merge_match(
 							quote!(out.$(&field)),
@@ -949,26 +963,27 @@ impl NativeCodegen<Rust> for Message {
 		let input_param = || quote!(input: &mut $pinput);
 		let sig = |head: rust::Tokens, rest: Vec<rust::Tokens>, ret: rust::Tokens| {
 			let list = std::iter::once(input_param())
-				.chain(Some((ctx.args_param)()).filter(|a| !a.is_empty()))
+				.chain(Some((ctx.code.args_param)()).filter(|a| !a.is_empty()))
 				.chain(rest)
 				.collect();
 			layout::signature(head, list, quote!($[' ']-> $presult<$ret>), 0)
 		};
 		let call = |f: &str, rest: Vec<rust::Tokens>| {
+			let f = ctx.func(f);
 			let list = std::iter::once(quote!(input))
 				.chain(has_args.then(|| quote!(args)))
 				.chain(rest)
 				.collect();
-			layout::call(quote!($f), list)
+			layout::call(quote!($(&f)), list)
 		};
-		let functions = if required.is_empty() {
+		let deserialize = if required.is_empty() {
 			quote! {
-				$(sig(quote!(pub fn deserialize_extend), vec![quote!(out: &mut Ty)], quote!(()))) {
+				$(sig(quote!(pub fn $(ctx.func("deserialize_extend"))), vec![quote!(out: &mut Ty)], quote!(()))) {
 					$body
 					Ok(())
 				}
 
-				$(sig(quote!(pub fn deserialize), vec![], quote!(Ty))) {
+				$(sig(quote!(pub fn $(ctx.func("deserialize"))), vec![], quote!(Ty))) {
 					let mut out = Ty::default();
 					$(call("deserialize_extend", vec![quote!(&mut out)]))?;
 					Ok(out)
@@ -976,7 +991,7 @@ impl NativeCodegen<Rust> for Message {
 			}
 		} else {
 			quote! {
-				$(sig(quote!(fn deserialize_into), vec![quote!(out: &mut Ty), quote!(check: bool)], quote!(()))) {
+				$(sig(quote!(fn $(ctx.func("deserialize_into"))), vec![quote!(out: &mut Ty), quote!(check: bool)], quote!(()))) {
 					let mut seen = [false; $(required.len().to_string())];
 					$body
 					if check && seen.contains(&false) {
@@ -985,11 +1000,11 @@ impl NativeCodegen<Rust> for Message {
 					Ok(())
 				}
 
-				$(sig(quote!(pub fn deserialize_extend), vec![quote!(out: &mut Ty)], quote!(()))) {
+				$(sig(quote!(pub fn $(ctx.func("deserialize_extend"))), vec![quote!(out: &mut Ty)], quote!(()))) {
 					$(call("deserialize_into", vec![quote!(out), quote!(false)]))
 				}
 
-				$(sig(quote!(pub fn deserialize), vec![], quote!(Ty))) {
+				$(sig(quote!(pub fn $(ctx.func("deserialize"))), vec![], quote!(Ty))) {
 					let mut out = Ty::default();
 					$(call("deserialize_into", vec![quote!(&mut out), quote!(true)]))?;
 					Ok(out)
@@ -1045,7 +1060,7 @@ impl NativeCodegen<Rust> for Message {
 		let mut sizes = Vec::new();
 		for &i in &by_number {
 			let f = &fields[i];
-			let name = ctx.field(f.name.as_str());
+			let name = ctx.core.field(f.name.as_str());
 			let n = f.number.to_string();
 			let w = (wires[i] as u8).to_string();
 			let key = quote!($(pb("write_key"))(output, $(&n), $(&w)););
@@ -1071,7 +1086,7 @@ impl NativeCodegen<Rust> for Message {
 				Label::Optional | Label::Oneof(_) => {
 					let pattern = match f.label {
 						Label::Oneof(g) => {
-							quote!(Some($(group_ty(g))::$(ctx.variant(f.name.as_str()))(v)) = &_0.$(group_field(g)))
+							quote!(Some($(group_ty(g))::$(ctx.core.variant(f.name.as_str()))(v)) = &_0.$(group_field(g)))
 						}
 						_ => quote!(Some(v) = &$(&place)),
 					};
@@ -1137,23 +1152,31 @@ impl NativeCodegen<Rust> for Message {
 		};
 
 		Ok(quote! {
-			$((ctx.args_struct)())
+			$deserialize
 
-			#[derive(Debug, Clone, PartialEq, Default)]
-			pub struct $(ctx.nominal()) $(layout::block(decl))
-
-			$(for e in enums join($['\n']) => $e)
-
-			$functions
-
-			pub fn serialize(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 				$serialize_body
 			}
 
-			pub fn size_of(_0: &Ty) -> usize {
+			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
 				$size_body
 			}
 		})
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl<R: RustRepr> StructCodegen<Rust, R> for Message {
+	fn nominal(&self) -> bool {
+		true
+	}
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
 	}
 	fn construct(
 		&self,
@@ -1191,23 +1214,71 @@ impl NativeCodegen<Rust> for Message {
 	}
 }
 
-impl NativeCodegen<JavaScript> for Message {
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Message {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Message {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let Plan { fields, groups, .. } = plan(ctx.core.types, ctx.core.native)?;
+		let names = ctx.core.names;
+		let mut decl = Vec::new();
+		let mut seen = Vec::new();
+		for f in &fields {
+			let name = ctx.core.field(f.name.as_str());
+			decl.push(match f.label {
+				Label::Required | Label::Implicit => quote!($name: $(names.ty(f.ty.target));),
+				Label::Optional => quote!($name?: $(names.ty(f.ty.target));),
+				Label::Repeated => quote!($name?: Array<$(names.ty(f.ty.target))>;),
+				Label::Oneof(g) => {
+					if seen.contains(&g) {
+						continue;
+					}
+					seen.push(g);
+					let gf = ctx.core.field(g);
+					let members = &groups.iter().find(|(n, _)| *n == g).expect("collected").1;
+					let mut member = quote!($gf?:);
+					member.indent();
+					for (k, i) in members.iter().enumerate() {
+						if k > 0 {
+							member.push();
+						}
+						let f = &fields[*i];
+						let v = ctx.core.variant(f.name.as_str());
+						member.append(
+							quote!(| { kind: $(quoted(v)); value: $(names.ty(f.ty.target)) }),
+						);
+					}
+					member.append(";");
+					member.unindent();
+					member
+				}
+			});
+		}
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $(layout::block(decl));
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		let Plan {
 			fields,
 			wires,
 			groups,
 			by_number,
 			zeros,
-		} = plan(ctx.types, ctx.native)?;
-		let whole = whole(ctx.types, &fields);
-		let names = ctx.names;
-		let pb = &ctx.runtime("protobuf");
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let perror = &ctx.runtime("PdsError");
+		} = plan(ctx.core.types, ctx.core.native)?;
+		let whole = whole(ctx.core.types, &fields);
+		let names = ctx.core.names;
+		let pb = &ctx.core.runtime("protobuf");
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let perror = &ctx.core.runtime("PdsError");
 		let zero_lit = |i: usize| -> Result<js::Tokens> {
-			(ctx.lower)(&zero(ctx.elab, fields[i].ty.target)?, false)
+			(ctx.core.lower)(&zero(ctx.core.elab, fields[i].ty.target)?, false)
 		};
 		let pending = |i: usize| format!("pending_{i}");
 		let clear = |i: usize| -> Vec<js::Tokens> {
@@ -1223,40 +1294,6 @@ impl NativeCodegen<JavaScript> for Message {
 				.collect()
 		};
 
-		let mut decl = Vec::new();
-		let mut seen = Vec::new();
-		for f in &fields {
-			let name = ctx.field(f.name.as_str());
-			decl.push(match f.label {
-				Label::Required | Label::Implicit => quote!($name: $(names.ty(f.ty.target));),
-				Label::Optional => quote!($name?: $(names.ty(f.ty.target));),
-				Label::Repeated => quote!($name?: Array<$(names.ty(f.ty.target))>;),
-				Label::Oneof(g) => {
-					if seen.contains(&g) {
-						continue;
-					}
-					seen.push(g);
-					let gf = ctx.field(g);
-					let members = &groups.iter().find(|(n, _)| *n == g).expect("collected").1;
-					let mut member = quote!($gf?:);
-					member.indent();
-					for (k, i) in members.iter().enumerate() {
-						if k > 0 {
-							member.push();
-						}
-						let f = &fields[*i];
-						let v = ctx.variant(f.name.as_str());
-						member.append(
-							quote!(| { kind: $(quoted(v)); value: $(names.ty(f.ty.target)) }),
-						);
-					}
-					member.append(";");
-					member.unindent();
-					member
-				}
-			});
-		}
-
 		let decode =
 			|i: usize, from: js::Tokens| -> js::Tokens { ctx.deserialize_from(fields[i].ty, from) };
 		let read = |i: usize, from: js::Tokens| -> js::Tokens {
@@ -1268,14 +1305,14 @@ impl NativeCodegen<JavaScript> for Message {
 		};
 		let extend =
 			|f: &MessageField, from: js::Tokens, into: js::Tokens| -> Result<Option<js::Tokens>> {
-				let Some((msg, _)) = embedded_message(ctx.types, f.ty) else {
+				let Some((msg, _)) = embedded_message(ctx.core.types, f.ty) else {
 					return Ok(None);
 				};
 				let pass = if msg == f.ty.target {
-					(ctx.pass_args)(f.ty)
+					(ctx.code.pass_args)(f.ty)
 				} else {
 					ensure!(
-						ctx.types[msg].params.is_empty(),
+						ctx.core.types[msg].params.is_empty(),
 						"{:?} reaches a message with arguments through an alias",
 						f.name
 					);
@@ -1285,7 +1322,7 @@ impl NativeCodegen<JavaScript> for Message {
 					.chain((!pass.is_empty()).then_some(pass))
 					.chain([into])
 					.collect();
-				let call = layout::call(names.item(msg, "deserialize_extend"), args);
+				let call = layout::call(names.codec_fn(msg, "deserialize_extend", None), args);
 				Ok(Some(quote!($call;)))
 			};
 		let object = |fields: Vec<js::Tokens>, used: usize| {
@@ -1296,8 +1333,8 @@ impl NativeCodegen<JavaScript> for Message {
 			.iter()
 			.enumerate()
 			.map(|(i, f)| -> Result<js::Tokens> {
-				let name = ctx.field(f.name.as_str());
-				let vname = ctx.variant(f.name.as_str());
+				let name = ctx.core.field(f.name.as_str());
+				let vname = ctx.core.variant(f.name.as_str());
 				let w = (wires[i] as u8).to_string();
 				let expect = quote!($pb.expect(wire, $(&w)););
 				let framed = quote!($pb.len(input));
@@ -1305,7 +1342,7 @@ impl NativeCodegen<JavaScript> for Message {
 				if whole[i] {
 					body.extend(clear(i));
 					if let Label::Oneof(g) = f.label {
-						let gf = ctx.field(g);
+						let gf = ctx.core.field(g);
 						body.push(quote! {
 							if (out.$(&gf)?.kind !== $(quoted(&vname))) {
 								out.$gf = undefined;
@@ -1313,7 +1350,7 @@ impl NativeCodegen<JavaScript> for Message {
 						});
 					}
 					body.push(
-						quote!(($(pending(i)) ??= new $(ctx.runtime("Output"))()).write($pb.len(input).read_rest());),
+						quote!(($(pending(i)) ??= new $(ctx.core.runtime("Output"))()).write($pb.len(input).read_rest());),
 					);
 				} else {
 					match f.label {
@@ -1331,7 +1368,7 @@ impl NativeCodegen<JavaScript> for Message {
 						}
 						Label::Oneof(g) => {
 							body.extend(clear(i));
-							let gf = ctx.field(g);
+							let gf = ctx.core.field(g);
 							let merged = extend(f, framed, quote!(out.$(&gf).value))?;
 							let depth = if merged.is_some() { 5 } else { 4 };
 							let value = object(
@@ -1379,8 +1416,8 @@ impl NativeCodegen<JavaScript> for Message {
 			.map(|i| -> Result<js::Tokens> {
 				let f = &fields[i];
 				let raw_name = f.name.as_str();
-				let name = ctx.field(raw_name);
-				let vname = ctx.variant(raw_name);
+				let name = ctx.core.field(raw_name);
+				let vname = ctx.core.variant(raw_name);
 				let value = decode(i, quote!(sub));
 				let apply = match f.label {
 					Label::Required | Label::Optional => {
@@ -1393,7 +1430,7 @@ impl NativeCodegen<JavaScript> for Message {
 						)
 					}
 					Label::Oneof(g) => {
-						let gf = ctx.field(g);
+						let gf = ctx.core.field(g);
 						let merge = extend(f, quote!(sub), quote!(out.$(&gf).value))?
 							.ok_or_else(|| anyhow!("{raw_name:?} is merged but holds no message"))?;
 						let built = object(
@@ -1410,7 +1447,7 @@ impl NativeCodegen<JavaScript> for Message {
 				};
 				Ok(quote! {
 					if ($(pending(i)) !== undefined) {
-						const sub = new $(ctx.runtime("Input"))($(pending(i)).into_inner());
+						const sub = new $(ctx.core.runtime("Input"))($(pending(i)).into_inner());
 						$apply
 					}
 				})
@@ -1422,12 +1459,12 @@ impl NativeCodegen<JavaScript> for Message {
 			.collect();
 		let defaults = (0..fields.len())
 			.filter(|i| matches!(fields[*i].label, Label::Implicit))
-			.map(|i| Ok(layout::field(&ctx.field(fields[i].name.as_str()), zero_lit(i)?)))
+			.map(|i| Ok(layout::field(&ctx.core.field(fields[i].name.as_str()), zero_lit(i)?)))
 			.collect::<Result<Vec<js::Tokens>>>()?;
 		let required: Vec<(&str, String)> = fields
 			.iter()
 			.filter(|f| matches!(f.label, Label::Required))
-			.map(|f| (f.name.as_str(), ctx.field(f.name.as_str())))
+			.map(|f| (f.name.as_str(), ctx.core.field(f.name.as_str())))
 			.collect();
 
 		let size = |i: usize, v: js::Tokens| -> js::Tokens {
@@ -1453,13 +1490,13 @@ impl NativeCodegen<JavaScript> for Message {
 				Some(Zero::Scalar(Scalar::F32 | Scalar::F64)) => quote!(!Object.is($v, 0)),
 				Some(Zero::Scalar(Scalar::Bytes)) => quote!($v.length !== 0),
 				Some(Zero::Enum(e)) => {
-					let tag = match &ctx.types[e].kind {
+					let tag = match &ctx.core.types[e].kind {
 						TypeKind::Native(n) => crate::enumeration::view(n).map(|v| v.tag.target),
 						TypeKind::Alias(_) => None,
 					}
 					.ok_or_else(|| anyhow!("malformed enum"))?;
 					let lit =
-						(ctx.lower)(&ctx.elab.build(tag, &Expr::Const(Value::Signed(0)))?, false)?;
+						(ctx.core.lower)(&ctx.core.elab.build(tag, &Expr::Const(Value::Signed(0)))?, false)?;
 					quote!($(names.item(e, "number"))($v) !== $lit)
 				}
 				Some(Zero::Scalar(_)) => quote!($v !== $(zero_lit(i)?)),
@@ -1472,8 +1509,8 @@ impl NativeCodegen<JavaScript> for Message {
 		let mut sizes = Vec::new();
 		for &i in &by_number {
 			let f = &fields[i];
-			let name = ctx.field(f.name.as_str());
-			let vname = ctx.variant(f.name.as_str());
+			let name = ctx.core.field(f.name.as_str());
+			let vname = ctx.core.variant(f.name.as_str());
 			let n = f.number.to_string();
 			let w = (wires[i] as u8).to_string();
 			let key = quote!($pb.writeKey(output, $(&n), $(&w)););
@@ -1510,7 +1547,7 @@ impl NativeCodegen<JavaScript> for Message {
 					sizes.push(within(test, vec![add(place.clone(), 2)]));
 				}
 				Label::Oneof(g) => {
-					let gf = ctx.field(g);
+					let gf = ctx.core.field(g);
 					let test = quote!(if (_0.$(&gf)?.kind === $(quoted(&vname))));
 					let value = quote!(_0.$gf.value);
 					let mut stmts = vec![key.clone()];
@@ -1557,14 +1594,14 @@ impl NativeCodegen<JavaScript> for Message {
 		};
 		let extend_params = params(
 			quote!(input: $pinput),
-			(ctx.args_param)(),
+			(ctx.code.args_param)(),
 			vec![quote!(out: Ty)],
 		);
 		let extend_args = std::iter::once(quote!(input))
 			.chain(
-				ctx.params
+				ctx.core.params
 					.iter()
-					.map(|(n, _)| quote!($(ctx.arg(n.as_str())))),
+					.map(|(n, _)| quote!($(ctx.core.arg(n.as_str())))),
 			)
 			.chain([quote!(out)])
 			.collect();
@@ -1592,15 +1629,11 @@ impl NativeCodegen<JavaScript> for Message {
 			)
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $(layout::block(decl));
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(for s in ser join($['\r']) => $s)
 			}
 
-			export function deserialize_extend$extend_params: void {
+			export function $(ctx.func("deserialize_extend"))$extend_params: void {
 				$(for p in pendings join($['\r']) => $p)
 				while (input.remaining() > 0) {
 					const [number, wire] = $pb.readKey(input);
@@ -1613,17 +1646,23 @@ impl NativeCodegen<JavaScript> for Message {
 				$(for f in finish join($['\r']) => $f)
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$out_decl
-				$(layout::call(quote!(deserialize_extend), extend_args));
+				$(layout::call(quote!($(ctx.func("deserialize_extend"))), extend_args));
 				$(for c in checks join($['\r']) => $c)
 				return out;
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				$size_body
 			}
 		})
+	}
+}
+
+impl StructCodegen<JavaScript, TsDefault> for Message {
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
 	}
 	fn construct(
 		&self,

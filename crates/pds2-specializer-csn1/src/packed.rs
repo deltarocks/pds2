@@ -1,13 +1,13 @@
 use anyhow::Result;
-use genco::lang::{Rust, rust};
+use genco::lang::rust;
 use genco::prelude::*;
 use pds2_core::ast::Ident;
 use pds2_core::generator::layout;
 use pds2_core::hir::TypeId;
-use pds2_core::lang::{JavaScript, js};
+use pds2_core::lang::js;
 use pds2_core::mir::{TypeKind, TypeMap};
 use pds2_core::specializer::eval::{bits_of, signed, width};
-use pds2_core::specializer::{NativeCodegenCtx, Scalar};
+use pds2_core::specializer::{TsCx, Scalar, RustCx};
 use pds2_specializer_protodef::container;
 
 use crate::choice;
@@ -174,7 +174,7 @@ fn analyze_node(
 }
 
 pub(crate) fn plan_rust(
-	ctx: &NativeCodegenCtx<Rust>,
+	ctx: &RustCx,
 	octets: usize,
 	inner: TypeId,
 ) -> Option<PackedPlan> {
@@ -182,13 +182,13 @@ pub(crate) fn plan_rust(
 		return None;
 	}
 	let total_bits = octets * 8;
-	let boxed = |owner: TypeId, slot: &Ident| ctx.names.boxed(owner, slot);
-	let (root, _) = analyze_node(ctx.types, &boxed, inner, 0, total_bits)?;
+	let boxed = |owner: TypeId, slot: &Ident| ctx.core.names.boxed(owner, slot);
+	let (root, _) = analyze_node(ctx.core.types, &boxed, inner, 0, total_bits)?;
 	Some(PackedPlan { octets, root })
 }
 
 pub(crate) fn plan_ts(
-	ctx: &NativeCodegenCtx<JavaScript>,
+	ctx: &TsCx,
 	octets: usize,
 	inner: TypeId,
 ) -> Option<PackedPlan> {
@@ -196,8 +196,8 @@ pub(crate) fn plan_ts(
 		return None;
 	}
 	let total_bits = octets * 8;
-	let boxed = |owner: TypeId, slot: &Ident| ctx.names.boxed(owner, slot);
-	let (root, _) = analyze_node(ctx.types, &boxed, inner, 0, total_bits)?;
+	let boxed = |owner: TypeId, slot: &Ident| ctx.core.names.boxed(owner, slot);
+	let (root, _) = analyze_node(ctx.core.types, &boxed, inner, 0, total_bits)?;
 	Some(PackedPlan { octets, root })
 }
 
@@ -238,7 +238,7 @@ fn mask_u64(bits: usize) -> u64 {
 }
 
 fn rust_ser_node(
-	ctx: &NativeCodegenCtx<Rust>,
+	ctx: &RustCx,
 	node: &Node,
 	val: rust::Tokens,
 	is_ref: bool,
@@ -305,7 +305,7 @@ fn rust_ser_node(
 			let mut cur = offset;
 			let mut stmts = Vec::new();
 			for (fname, fnode) in fields {
-				let rfield = ctx.names.field(*ty, fname.as_str());
+				let rfield = ctx.core.names.field(*ty, fname.as_str());
 				let (stmt, w) = rust_ser_node(
 					ctx,
 					fnode,
@@ -331,11 +331,11 @@ fn rust_ser_node(
 			arms,
 			fixed_width,
 		} => {
-			let ty_path = ctx.names.ty(*ty);
+			let ty_path = ctx.core.names.ty(*ty);
 			let bind = format!("__v{depth}");
 			let mut arm_toks = Vec::new();
 			for arm in arms {
-				let vname = ctx.names.variant(*ty, arm.name.as_str());
+				let vname = ctx.core.names.variant(*ty, arm.name.as_str());
 				let shift = total_bits - offset - arm.bits_len;
 				let put_tag = if arm.bits == 0 {
 					quote!()
@@ -386,7 +386,7 @@ fn rust_ser_node(
 }
 
 fn rust_de_node(
-	ctx: &NativeCodegenCtx<Rust>,
+	ctx: &RustCx,
 	node: &Node,
 	offset: usize,
 	total_bits: usize,
@@ -438,11 +438,11 @@ fn rust_de_node(
 			(expr, w)
 		}
 		Node::Container { ty, fields } => {
-			let ty_path = ctx.names.ty(*ty);
+			let ty_path = ctx.core.names.ty(*ty);
 			let mut cur = offset;
 			let mut parts = Vec::new();
 			for (fname, fnode) in fields {
-				let rfield = ctx.names.field(*ty, fname.as_str());
+				let rfield = ctx.core.names.field(*ty, fname.as_str());
 				let (expr, w) = rust_de_node(ctx, fnode, cur, total_bits, acc_ty);
 				cur += w;
 				parts.push(layout::field(&rfield, expr));
@@ -454,10 +454,10 @@ fn rust_de_node(
 			arms,
 			fixed_width,
 		} => {
-			let ty_path = ctx.names.ty(*ty);
+			let ty_path = ctx.core.names.ty(*ty);
 			let mut branches = Vec::new();
 			for (i, arm) in arms.iter().enumerate() {
-				let vname = ctx.names.variant(*ty, arm.name.as_str());
+				let vname = ctx.core.names.variant(*ty, arm.name.as_str());
 				let shift = total_bits - offset - arm.bits_len;
 				let mask = format!("{:#x}_{acc_ty}", mask_u64(arm.bits_len));
 				let extracted = if shift == 0 {
@@ -495,7 +495,7 @@ fn rust_de_node(
 }
 
 pub(crate) fn gen_rust(
-	ctx: &NativeCodegenCtx<Rust>,
+	ctx: &RustCx,
 	plan: &PackedPlan,
 ) -> Result<(rust::Tokens, rust::Tokens, rust::Tokens)> {
 	let total_bits = plan.octets * 8;
@@ -543,14 +543,14 @@ pub(crate) fn gen_rust(
 }
 
 fn ts_ser_node(
-	ctx: &NativeCodegenCtx<JavaScript>,
+	ctx: &TsCx,
 	node: &Node,
 	val: js::Tokens,
 	offset: usize,
 	total_bits: usize,
 	depth: usize,
 ) -> (js::Tokens, usize) {
-	let perror = &ctx.runtime("PdsError");
+	let perror = &ctx.core.runtime("PdsError");
 	match node {
 		Node::Void => (quote!(), 0),
 		Node::Spare { size } => (quote!(), *size),
@@ -604,7 +604,7 @@ fn ts_ser_node(
 			let mut cur = offset;
 			let mut stmts = Vec::new();
 			for (fname, fnode) in fields {
-				let tfield = ctx.names.field(*ty, fname.as_str());
+				let tfield = ctx.core.names.field(*ty, fname.as_str());
 				let (stmt, w) = ts_ser_node(
 					ctx,
 					fnode,
@@ -628,7 +628,7 @@ fn ts_ser_node(
 			let bind = format!("__v{depth}");
 			let mut cases = Vec::new();
 			for arm in arms {
-				let kind = quoted(ctx.names.variant(*ty, arm.name.as_str()));
+				let kind = quoted(ctx.core.names.variant(*ty, arm.name.as_str()));
 				let shift = total_bits - offset - arm.bits_len;
 				let put_tag = if arm.bits == 0 {
 					quote!()
@@ -679,12 +679,12 @@ fn ts_ser_node(
 }
 
 fn ts_de_node(
-	ctx: &NativeCodegenCtx<JavaScript>,
+	ctx: &TsCx,
 	node: &Node,
 	offset: usize,
 	total_bits: usize,
 ) -> (js::Tokens, usize) {
-	let perror = &ctx.runtime("PdsError");
+	let perror = &ctx.core.runtime("PdsError");
 	match node {
 		Node::Void => (quote!(null), 0),
 		Node::Spare { size } => (quote!(null), *size),
@@ -740,7 +740,7 @@ fn ts_de_node(
 			let mut cur = offset;
 			let mut parts = Vec::new();
 			for (fname, fnode) in fields {
-				let tfield = ctx.names.field(*ty, fname.as_str());
+				let tfield = ctx.core.names.field(*ty, fname.as_str());
 				let (expr, w) = ts_de_node(ctx, fnode, cur, total_bits);
 				cur += w;
 				parts.push(layout::field(&tfield, expr));
@@ -754,7 +754,7 @@ fn ts_de_node(
 		} => {
 			let mut branches = Vec::new();
 			for arm in arms {
-				let kind = quoted(ctx.names.variant(*ty, arm.name.as_str()));
+				let kind = quoted(ctx.core.names.variant(*ty, arm.name.as_str()));
 				let shift = total_bits - offset - arm.bits_len;
 				let mask = format!("{:#x}", mask_u64(arm.bits_len));
 				let extracted = if shift == 0 {
@@ -777,7 +777,7 @@ fn ts_de_node(
 			}
 			(
 				quote! {
-					((): $(ctx.names.ty(*ty)) => {
+					((): $(ctx.core.names.ty(*ty)) => {
 						$(for b in branches join($['\r']) => $b)
 						throw new $perror("InvalidValue");
 					})()
@@ -789,7 +789,7 @@ fn ts_de_node(
 }
 
 pub(crate) fn gen_ts(
-	ctx: &NativeCodegenCtx<JavaScript>,
+	ctx: &TsCx,
 	plan: &PackedPlan,
 ) -> Result<(js::Tokens, js::Tokens, js::Tokens)> {
 	let total_bits = plan.octets * 8;
@@ -818,10 +818,10 @@ pub(crate) fn gen_ts(
 		quote!($(for s in stmts join($['\r']) => $s))
 	};
 	let de = if let Node::Choice { ty, arms, .. } = &plan.root {
-		let perror = &ctx.runtime("PdsError");
+		let perror = &ctx.core.runtime("PdsError");
 		let mut branches = Vec::new();
 		for arm in arms {
-			let kind = quoted(ctx.names.variant(*ty, arm.name.as_str()));
+			let kind = quoted(ctx.core.names.variant(*ty, arm.name.as_str()));
 			let shift = total_bits - arm.bits_len;
 			let mask = format!("{:#x}", mask_u64(arm.bits_len));
 			let extracted = if shift == 0 {

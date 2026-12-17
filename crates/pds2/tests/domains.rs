@@ -37,7 +37,7 @@ fn crossing_wires_needs_a_crossing_native() {
 #[test]
 fn typescript_generates_bits() {
 	let types = compile(
-		"def(Fine) => container { field(a) => bits => bits_container { field(b) => uint8(size: 3); }; };",
+		"output() { repr(rust::default) { codec(bytes) { def(Fine); }; }; repr(ts::default) { codec(bytes) { def(Fine); }; }; }; def(Fine) => container { field(a) => bits => bits_container { field(b) => uint8(size: 3); }; };",
 	)
 	.unwrap();
 	let mut out = GeneratorOutput::new();

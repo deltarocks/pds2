@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::lang::JavaScript;
@@ -10,6 +9,7 @@ use genco::prelude::*;
 
 pub mod check;
 pub mod eval;
+pub mod model;
 pub mod expr;
 pub mod reflect;
 pub mod ts;
@@ -47,6 +47,7 @@ pub struct Projection {
 pub enum GeneratorKind {
 	Rust,
 	Typescript,
+	Lean,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +102,12 @@ pub trait Names<L: Lang> {
 	fn slot_ty(&self, owner: TypeId, slot: &Ident, target: TypeId) -> Tokens<L>;
 	fn slot_new(&self, owner: TypeId, slot: &Ident, value: Tokens<L>) -> Tokens<L>;
 	fn scalar(&self, id: TypeId) -> Option<Scalar>;
+	fn nominal(&self, _id: TypeId) -> bool {
+		false
+	}
+	fn codec_fn(&self, id: TypeId, name: &str, _codec: Option<&str>) -> Tokens<L> {
+		self.item(id, name)
+	}
 	fn item(&self, id: TypeId, name: &str) -> Tokens<L>;
 	fn owned(&self, id: TypeId) -> Tokens<L> {
 		self.ty(id)
@@ -169,9 +176,7 @@ pub trait NativeLayout {
 	}
 }
 
-/// Everything a native codegen needs to emit the module contents for one concrete
-/// (monomorphized) native instance.
-pub struct NativeCodegenCtx<'a, L: Lang> {
+pub struct NativeCx<'a, L: Lang> {
 	pub id: TypeId,
 	/// the selected def_native overload
 	pub variant: &'a Ident,
@@ -180,29 +185,200 @@ pub struct NativeCodegenCtx<'a, L: Lang> {
 	/// resolved types
 	pub params: &'a [(Ident, TypeId)],
 	pub names: &'a dyn Names<L>,
+	pub types: &'a mir::TypeMap,
+	pub elab: &'a Elaborator<'a>,
+	pub lower: &'a dyn Fn(&mir::Expr, bool) -> Result<Tokens<L>>,
+	pub match_branch: &'a dyn Fn(Tokens<L>, &mir::Pattern, Tokens<L>) -> Result<Tokens<L>>,
+	pub match_test: &'a dyn Fn(Tokens<L>, &mir::Pattern) -> Result<Tokens<L>>,
+}
+
+impl<'a, L: Lang> AsRef<NativeCx<'a, L>> for NativeCx<'a, L> {
+	fn as_ref(&self) -> &NativeCx<'a, L> {
+		self
+	}
+}
+
+/// Everything a native codegen needs to emit the module contents for one concrete
+/// (monomorphized) native instance.
+pub struct CodeCx<'a, L: Lang> {
 	/// resolve a top-level type by name (e.g. `u8` for raw byte IO)
 	/// the `pub struct Args<'a> { ... }` declaration for this def's params (empty
 	/// tokens when there are none)
 	pub args_struct: &'a dyn Fn() -> Tokens<L>,
 	pub args_param: &'a dyn Fn() -> Tokens<L>,
 	pub pass_args: &'a dyn Fn(&mir::Type) -> Tokens<L>,
-	pub types: &'a mir::TypeMap,
-	pub elab: &'a Elaborator<'a>,
 	pub exprs: &'a [mir::Expr],
 	pub cast_to: &'a [TypeId],
 	pub virtual_used: &'a dyn Fn(&str) -> bool,
 	pub read: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
-	pub operand: &'a dyn Fn(&mir::Expr, bool) -> Tokens<L>,
-	pub lower: &'a dyn Fn(&mir::Expr, bool) -> Result<Tokens<L>>,
-	pub match_branch: &'a dyn Fn(Tokens<L>, &mir::Pattern, Tokens<L>) -> Result<Tokens<L>>,
-	pub match_test: &'a dyn Fn(Tokens<L>, &mir::Pattern) -> Result<Tokens<L>>,
+}
+
+pub struct RustCx<'a> {
+	pub core: NativeCx<'a, Rust>,
+	pub code: CodeCx<'a, Rust>,
+	pub operand: &'a dyn Fn(&mir::Expr, bool) -> rust::Tokens,
 	pub view: bool,
 	pub take: bool,
 	pub type_name: Option<&'a str>,
-	pub declared: &'a Cell<bool>,
 	pub move_only: bool,
-	/// the wire this native reads and writes, see [`Domain`]
+	pub converts: bool,
+}
+
+pub struct TsCx<'a> {
+	pub core: NativeCx<'a, JavaScript>,
+	pub code: CodeCx<'a, JavaScript>,
+}
+
+impl<'a> AsRef<NativeCx<'a, Rust>> for RustCx<'a> {
+	fn as_ref(&self) -> &NativeCx<'a, Rust> {
+		&self.core
+	}
+}
+
+impl<'a> AsRef<NativeCx<'a, JavaScript>> for TsCx<'a> {
+	fn as_ref(&self) -> &NativeCx<'a, JavaScript> {
+		&self.core
+	}
+}
+
+pub trait CodecCx<'a, L: LanguageTokens> {
+	fn core(&self) -> &NativeCx<'a, L>;
+	fn code(&self) -> &CodeCx<'a, L>;
+	fn codec(&self) -> &'static str;
+	fn func(&self, name: &str) -> String {
+		format!("{name}_{}", self.codec())
+	}
+	/// a full `deserialize(input, args...)` call expression for a type-use,
+	/// threading the use's bound arguments (assumes `input`/`args` in scope)
+	fn deserialize_call(&self, u: &mir::Type) -> Tokens<L>
+	where
+		L: Layout,
+	{
+		self.deserialize_from(u, quote!(input))
+	}
+	fn deserialize_at(&self, u: &mir::Type, used: usize) -> Tokens<L>
+	where
+		L: Layout,
+	{
+		let pass = (self.code().pass_args)(u);
+		let args = std::iter::once(quote!(input))
+			.chain((!pass.is_empty()).then_some(pass))
+			.collect();
+		layout::call_at(self.core().names.deserialize(u.target), args, used)
+	}
+	fn deserialize_from(&self, u: &mir::Type, input: Tokens<L>) -> Tokens<L>
+	where
+		L: Layout,
+	{
+		let pass = (self.code().pass_args)(u);
+		let args = std::iter::once(input)
+			.chain((!pass.is_empty()).then_some(pass))
+			.collect();
+		layout::call(self.core().names.deserialize(u.target), args)
+	}
+	fn de_params(&self, input: Tokens<L>) -> Tokens<L> {
+		let args = (self.code().args_param)();
+		quote!(($input$(if !args.is_empty() => , $args)))
+	}
+}
+
+pub struct RustCodecCx<'c, 'a> {
+	cx: &'c RustCx<'a>,
+	io: RustIo,
 	pub wire: Wire,
+	codec: &'static str,
+}
+
+impl<'a> std::ops::Deref for RustCodecCx<'_, 'a> {
+	type Target = RustCx<'a>;
+	fn deref(&self) -> &RustCx<'a> {
+		self.cx
+	}
+}
+
+impl<'a> CodecCx<'a, Rust> for RustCodecCx<'_, 'a> {
+	fn core(&self) -> &NativeCx<'a, Rust> {
+		&self.cx.core
+	}
+	fn code(&self) -> &CodeCx<'a, Rust> {
+		&self.cx.code
+	}
+	fn codec(&self) -> &'static str {
+		self.codec
+	}
+}
+
+impl RustCodecCx<'_, '_> {
+	pub fn io(&self) -> (rust::Import, rust::Import, rust::Import) {
+		self.io.imports()
+	}
+	pub fn input(&self) -> rust::Tokens {
+		quote!($(self.io.input())$(self.cx.lt()))
+	}
+}
+
+pub struct TsCodecCx<'c, 'a> {
+	cx: &'c TsCx<'a>,
+	io: TsIo,
+	pub wire: Wire,
+	codec: &'static str,
+}
+
+impl<'a> std::ops::Deref for TsCodecCx<'_, 'a> {
+	type Target = TsCx<'a>;
+	fn deref(&self) -> &TsCx<'a> {
+		self.cx
+	}
+}
+
+impl<'a> CodecCx<'a, JavaScript> for TsCodecCx<'_, 'a> {
+	fn core(&self) -> &NativeCx<'a, JavaScript> {
+		&self.cx.core
+	}
+	fn code(&self) -> &CodeCx<'a, JavaScript> {
+		&self.cx.code
+	}
+	fn codec(&self) -> &'static str {
+		self.codec
+	}
+}
+
+impl TsCodecCx<'_, '_> {
+	fn io_type(&self, item: &str) -> Tokens<JavaScript> {
+		let names = self.cx.core.names;
+		match self.io.namespace {
+			None => names.runtime_type(item),
+			Some(namespace) => quote!($(names.runtime_type(namespace)).$item),
+		}
+	}
+	pub fn input(&self) -> Tokens<JavaScript> {
+		self.io_type("Input")
+	}
+	pub fn output(&self) -> Tokens<JavaScript> {
+		self.io_type("Output")
+	}
+}
+
+impl<'a> RustCx<'a> {
+	pub fn of_codec<C: RustWireCodec<R>, R: RustRepr>(&self) -> RustCodecCx<'_, 'a> {
+		RustCodecCx {
+			cx: self,
+			io: C::IO,
+			wire: C::WIRE,
+			codec: <C as Codec<R>>::NAME,
+		}
+	}
+}
+
+impl<'a> TsCx<'a> {
+	pub fn of_codec<C: TsWireCodec>(&self) -> TsCodecCx<'_, 'a> {
+		TsCodecCx {
+			cx: self,
+			io: C::IO,
+			wire: C::WIRE,
+			codec: <C as Codec<TsDefault>>::NAME,
+		}
+	}
 }
 
 pub struct LowerCx<'a, L: Lang> {
@@ -212,7 +388,7 @@ pub struct LowerCx<'a, L: Lang> {
 	pub lower: &'a dyn Fn(&mir::Expr) -> Result<Tokens<L>>,
 }
 
-impl<L: Lang> NativeCodegenCtx<'_, L> {
+impl<L: Lang> NativeCx<'_, L> {
 	pub fn specialization_use(&self, name: &str) -> Result<&mir::Type> {
 		specialization_use(self.native, name)
 			.ok_or_else(|| anyhow!("generic {name:?} is not bound"))
@@ -267,33 +443,7 @@ impl<L: Lang> NativeCodegenCtx<'_, L> {
 	}
 }
 
-impl<L: Layout> NativeCodegenCtx<'_, L> {
-	/// a full `deserialize(input, args...)` call expression for a type-use,
-	/// threading the use's bound arguments (assumes `input`/`args` in scope)
-	pub fn deserialize_call(&self, u: &mir::Type) -> Tokens<L> {
-		self.deserialize_from(u, quote!(input))
-	}
-	pub fn deserialize_at(&self, u: &mir::Type, used: usize) -> Tokens<L> {
-		let pass = (self.pass_args)(u);
-		let args = std::iter::once(quote!(input))
-			.chain((!pass.is_empty()).then_some(pass))
-			.collect();
-		layout::call_at(self.names.deserialize(u.target), args, used)
-	}
-	pub fn deserialize_from(&self, u: &mir::Type, input: Tokens<L>) -> Tokens<L> {
-		let pass = (self.pass_args)(u);
-		let args = std::iter::once(input)
-			.chain((!pass.is_empty()).then_some(pass))
-			.collect();
-		layout::call(self.names.deserialize(u.target), args)
-	}
-	pub fn de_params(&self, input: Tokens<L>) -> Tokens<L> {
-		let args = (self.args_param)();
-		quote!(($input$(if !args.is_empty() => , $args)))
-	}
-}
-
-impl NativeCodegenCtx<'_, Rust> {
+impl RustCx<'_> {
 	pub fn lt(&self) -> rust::Tokens {
 		if self.view { quote!(<'i>) } else { quote!() }
 	}
@@ -302,24 +452,16 @@ impl NativeCodegenCtx<'_, Rust> {
 	}
 	pub fn nominal(&self) -> rust::Tokens {
 		match self.type_name {
-			Some(name) => {
-				self.declared.set(true);
-				quote!($name$(self.lt()))
-			}
+			Some(name) => quote!($name$(self.lt())),
 			None => self.this(),
 		}
 	}
-	pub fn io(&self) -> (rust::Import, rust::Import, rust::Import) {
-		io(self.wire)
-	}
-	pub fn input(&self) -> rust::Tokens {
-		quote!($(self.io().0)$(self.lt()))
-	}
 	pub fn derive(&self) -> rust::Tokens {
 		let extra = self
+			.core
 			.types
 			.0
-			.get(&self.id)
+			.get(&self.core.id)
 			.map(|d| d.derives.as_slice())
 			.unwrap_or_default();
 		if self.move_only {
@@ -328,7 +470,7 @@ impl NativeCodegenCtx<'_, Rust> {
 		quote!(#[derive(Debug, Clone, PartialEq$(for d in extra => , $(d.as_str())))])
 	}
 	pub fn owned_this(&self) -> rust::Tokens {
-		self.names.owned(self.id)
+		self.core.names.owned(self.core.id)
 	}
 	pub fn into_path(&self) -> rust::Tokens {
 		if self.take {
@@ -358,40 +500,177 @@ impl NativeCodegenCtx<'_, Rust> {
 /// A token type a generator produces, tied to its dedicated codegen storage in
 /// [`Registry`] (one field per language: trait objects of different `T` can't share
 /// a map).
-pub trait LanguageTokens: Lang + Sized {
-	fn language() -> GeneratorKind;
-	fn storage(reg: &Facets) -> &HashMap<String, Box<dyn NativeCodegen<Self>>>;
-	fn storage_mut(reg: &mut Facets) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>>;
+pub trait Codec<R: Repr>: 'static {
+	const NAME: &'static str;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Wire {
+	Bytes,
+	Bits,
+}
+
+impl Wire {
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Bytes => "bytes",
+			Self::Bits => "bits",
+		}
+	}
+	pub const fn bit_sized(self) -> bool {
+		matches!(self, Self::Bits)
+	}
+}
+
+pub trait WireCodec: 'static {
+	const NAME: &'static str;
+	const WIRE: Wire;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RustIo {
+	pub input: (&'static str, &'static str),
+	pub output: (&'static str, &'static str),
+	pub from_slice: &'static str,
+}
+
+impl RustIo {
+	pub fn input(&self) -> rust::Import {
+		rust::import(self.input.0, self.input.1)
+	}
+	pub fn output(&self) -> rust::Import {
+		rust::import(self.output.0, self.output.1)
+	}
+	pub fn imports(&self) -> (rust::Import, rust::Import, rust::Import) {
+		(
+			self.input(),
+			self.output(),
+			rust::import("crate::pds", "Result"),
+		)
+	}
+}
+
+pub trait RustWireCodec<R: RustRepr>: Codec<R> + WireCodec {
+	const IO: RustIo;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TsIo {
+	pub namespace: Option<&'static str>,
+}
+
+pub trait TsWireCodec: Codec<TsDefault> + WireCodec {
+	const IO: TsIo;
+}
+
+pub trait Repr: 'static {
+	type Lang: LanguageTokens;
+	const NAME: &'static str;
+	const TEST_ROOTS: bool;
+	type Cx<'a>: AsRef<NativeCx<'a, Self::Lang>>;
+}
+
+pub trait RustRepr: for<'a> Repr<Lang = Rust, Cx<'a> = RustCx<'a>> {}
+
+pub struct RustDefault;
+
+impl Repr for RustDefault {
+	type Lang = Rust;
+	const NAME: &'static str = "default";
+	const TEST_ROOTS: bool = true;
+	type Cx<'a> = RustCx<'a>;
+}
+
+impl RustRepr for RustDefault {}
+
+pub struct RustShared;
+
+impl Repr for RustShared {
+	type Lang = Rust;
+	const NAME: &'static str = "shared";
+	const TEST_ROOTS: bool = true;
+	type Cx<'a> = RustCx<'a>;
+}
+
+impl RustRepr for RustShared {}
+
+pub struct RustView;
+
+impl Repr for RustView {
+	type Lang = Rust;
+	const NAME: &'static str = "view";
+	const TEST_ROOTS: bool = false;
+	type Cx<'a> = RustCx<'a>;
+}
+
+impl RustRepr for RustView {}
+
+pub struct TsDefault;
+
+impl Repr for TsDefault {
+	type Lang = JavaScript;
+	const NAME: &'static str = "default";
+	const TEST_ROOTS: bool = true;
+	type Cx<'a> = TsCx<'a>;
+}
+
+pub struct LeanModel;
+
+impl Repr for LeanModel {
+	type Lang = crate::lang::Lean;
+	const NAME: &'static str = "model";
+	const TEST_ROOTS: bool = true;
+	type Cx<'a> = NativeCx<'a, crate::lang::Lean>;
+}
+
+pub trait FunctionCodegen<L: LanguageTokens, C: Codec<R>, R: Repr<Lang = L>> {
+	fn functions(&self, ctx: &R::Cx<'_>) -> Result<Tokens<L>>;
+}
+
+pub trait CodecFunctions<R: Repr> {
+	fn functions(&self, ctx: &R::Cx<'_>) -> Result<Tokens<R::Lang>>;
+}
+
+struct OfCodec<S, C, R>(S, std::marker::PhantomData<(C, R)>);
+
+impl<R: Repr, C: Codec<R>, S: FunctionCodegen<R::Lang, C, R>> CodecFunctions<R> for OfCodec<S, C, R> {
+	fn functions(&self, ctx: &R::Cx<'_>) -> Result<Tokens<R::Lang>> {
+		self.0.functions(ctx)
+	}
+}
+
+pub type CodecList<R> = Vec<(&'static str, Box<dyn CodecFunctions<R>>)>;
+
+pub trait LanguageTokens: Lang + Sized + 'static {
+	const NAME: &'static str;
 }
 
 impl LanguageTokens for Rust {
-	fn language() -> GeneratorKind {
-		GeneratorKind::Rust
-	}
-	fn storage(reg: &Facets) -> &HashMap<String, Box<dyn NativeCodegen<Self>>> {
-		&reg.codegen_rust
-	}
-	fn storage_mut(reg: &mut Facets) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>> {
-		&mut reg.codegen_rust
-	}
+	const NAME: &'static str = "rust";
+}
+
+impl LanguageTokens for crate::lang::Lean {
+	const NAME: &'static str = "lean";
 }
 
 impl LanguageTokens for JavaScript {
-	fn language() -> GeneratorKind {
-		GeneratorKind::Typescript
-	}
-	fn storage(reg: &Facets) -> &HashMap<String, Box<dyn NativeCodegen<Self>>> {
-		&reg.codegen_ts
-	}
-	fn storage_mut(reg: &mut Facets) -> &mut HashMap<String, Box<dyn NativeCodegen<Self>>> {
-		&mut reg.codegen_ts
-	}
+	const NAME: &'static str = "ts";
+}
+
+pub fn output_root<C: Codec<R>, R: Repr>() -> (&'static str, &'static str, &'static str) {
+	(R::Lang::NAME, R::NAME, C::NAME)
+}
+
+pub fn repr_name<R: Repr>() -> String {
+	format!("{}::{}", R::Lang::NAME, R::NAME)
 }
 
 /// Object-safe per language: registered per specializer, produces the module
 /// contents for a concrete native instance in the generator's language.
-pub trait NativeCodegen<L: Lang> {
-	fn generate(&self, ctx: &NativeCodegenCtx<L>) -> Result<Tokens<L>>;
+pub trait StructCodegen<L: LanguageTokens, R: Repr<Lang = L>> {
+	fn generate(&self, ctx: &R::Cx<'_>) -> Result<Tokens<L>> {
+		bail!("{:?} is generated per codec", ctx.as_ref().id)
+	}
 	fn inline_ty(
 		&self,
 		_id: TypeId,
@@ -419,6 +698,20 @@ pub trait NativeCodegen<L: Lang> {
 	) -> Result<Tokens<L>> {
 		bail!("{id:?} has no cast to {to:?}")
 	}
+	fn nominal(&self) -> bool {
+		false
+	}
+	fn declare(&self, ctx: &R::Cx<'_>) -> Result<Tokens<L>> {
+		bail!("{:?} declares no type apart from its functions", ctx.as_ref().id)
+	}
+	fn check_ts_bool(
+		&self,
+		_types: &mir::TypeMap,
+		_native: &mir::NativeType,
+		_truthy: &Ident,
+	) -> Result<()> {
+		bail!("ts_bool needs a union of two variants without values")
+	}
 	fn nullable(&self, _native: &mir::NativeType) -> bool {
 		false
 	}
@@ -443,7 +736,7 @@ pub trait NativeCodegen<L: Lang> {
 	fn view_moves(&self) -> bool {
 		false
 	}
-	fn into_view(&self, _ctx: &NativeCodegenCtx<L>) -> Result<Option<Tokens<L>>> {
+	fn into_view(&self, _ctx: &R::Cx<'_>) -> Result<Option<Tokens<L>>> {
 		Ok(None)
 	}
 }
@@ -492,12 +785,12 @@ pub fn byte_scalar(types: &mir::TypeMap, value: TypeId) -> Option<&'static str> 
 	}
 }
 
-pub fn view_vec(ctx: &NativeCodegenCtx<Rust>, value: TypeId) -> rust::Tokens {
+pub fn view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 	let body = layout::chain(
 		quote!(_0),
 		vec![
 			quote!(.iter()),
-			quote!(.map(|e| $(ctx.names.view_fn(value))(e))),
+			quote!(.map(|e| $(ctx.core.names.view_fn(value))(e))),
 			quote!(.collect()),
 		],
 		quote!(),
@@ -509,12 +802,12 @@ pub fn view_vec(ctx: &NativeCodegenCtx<Rust>, value: TypeId) -> rust::Tokens {
 	}
 }
 
-pub fn into_view_vec(ctx: &NativeCodegenCtx<Rust>, value: TypeId) -> rust::Tokens {
+pub fn into_view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 	ctx.into_view_fn(layout::chain(
 		quote!(_0),
 		vec![
 			quote!(.iter_mut()),
-			quote!(.map(|e| $(ctx.names.into_view_fn(value))(e))),
+			quote!(.map(|e| $(ctx.core.names.into_view_fn(value))(e))),
 			quote!(.collect()),
 		],
 		quote!(),
@@ -526,6 +819,7 @@ pub struct CheckCx<'a, L: Lang> {
 	pub elab: &'a Elaborator<'a>,
 	pub names: &'a dyn Names<L>,
 	pub lower: &'a dyn Fn(&mir::Expr) -> Result<Tokens<L>>,
+	pub repr: &'a str,
 }
 
 pub trait Parser {
@@ -551,30 +845,18 @@ pub trait Function {
 	}
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Wire {
-	Bytes,
-	Bits,
-}
-
-/// How a native's encoding relates to the wire: it reads and writes `Wire`
-/// itself, takes the wire of its `Value`, or holds a `Value` of the other wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Domain {
-	On(Wire),
-	Inherit,
-	Cross { outer: Wire, inner: Wire },
-}
-
 #[derive(Default)]
 pub struct Facets {
-	domains: HashMap<String, Domain>,
+	transparent: std::collections::HashSet<String>,
+	models: HashMap<String, Box<dyn model::Model>>,
+	repr_codecs: std::collections::BTreeSet<(String, &'static str)>,
+	crossings: HashMap<String, &'static str>,
 	asthir: HashMap<String, Box<dyn AstHir>>,
 	layout: HashMap<String, Box<dyn NativeLayout>>,
-	codegen_rust: HashMap<String, Box<dyn NativeCodegen<Rust>>>,
-	codegen_ts: HashMap<String, Box<dyn NativeCodegen<JavaScript>>>,
+	codegens: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
+	functions: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
 	value: HashMap<String, Box<dyn ValueModel>>,
-	encoders: HashMap<String, Box<dyn Any>>,
+	encoders: HashMap<String, Vec<(&'static str, Box<dyn Any>)>>,
 }
 
 fn insert<T: ?Sized>(map: &mut HashMap<String, Box<T>>, facet: &str, name: &str, item: Box<T>) {
@@ -585,23 +867,53 @@ fn insert<T: ?Sized>(map: &mut HashMap<String, Box<T>>, facet: &str, name: &str,
 }
 
 impl Facets {
-	pub fn register_encoder<E: ?Sized + 'static>(&mut self, name: &str, encoder: Box<E>) {
-		insert::<dyn Any>(&mut self.encoders, "encoder", name, Box::new(encoder));
+	pub fn register_encoder<E: ?Sized + 'static>(
+		&mut self,
+		name: &str,
+		codec: &'static str,
+		encoder: Box<E>,
+	) {
+		let list = self.encoders.entry(name.to_owned()).or_default();
+		assert!(
+			list.iter().all(|(c, _)| *c != codec),
+			"encoder {name:?} is registered twice for {codec}"
+		);
+		list.push((codec, Box::new(encoder)));
 	}
 	pub fn encoder<E: ?Sized + 'static>(&self, name: &str) -> Option<&E> {
 		self.encoders
 			.get(name)?
-			.downcast_ref::<Box<E>>()
+			.iter()
+			.find_map(|(_, e)| e.downcast_ref::<Box<E>>())
 			.map(|b| b.as_ref())
+	}
+	pub fn encoder_codecs(&self, name: &str) -> impl Iterator<Item = &'static str> + '_ {
+		self.encoders
+			.get(name)
+			.into_iter()
+			.flatten()
+			.map(|(codec, _)| *codec)
 	}
 	pub fn has_encoder(&self, name: &str) -> bool {
 		self.encoders.contains_key(name)
 	}
-	pub fn set_domain(&mut self, name: &str, domain: Domain) {
-		self.domains.insert(name.to_owned(), domain);
+	pub fn register_model(&mut self, name: &str, model: impl model::Model + 'static) {
+		insert(&mut self.models, "model", name, Box::new(model));
 	}
-	pub fn domain(&self, name: &str) -> Option<Domain> {
-		self.domains.get(name).copied()
+	pub fn model(&self, name: &str) -> Option<&dyn model::Model> {
+		self.models.get(name).map(|b| b.as_ref())
+	}
+	pub fn set_transparent(&mut self, name: &str) {
+		self.transparent.insert(name.to_owned());
+	}
+	pub fn is_transparent(&self, name: &str) -> bool {
+		self.transparent.contains(name)
+	}
+	pub fn set_crossing(&mut self, name: &str, inner: &'static str) {
+		self.crossings.insert(name.to_owned(), inner);
+	}
+	pub fn crossing(&self, name: &str) -> Option<&'static str> {
+		self.crossings.get(name).copied()
 	}
 	pub fn register_value(&mut self, name: &str, model: impl ValueModel + 'static) {
 		insert(&mut self.value, "value model", name, Box::new(model));
@@ -621,22 +933,58 @@ impl Facets {
 	pub fn layout(&self, name: &str) -> Option<&dyn NativeLayout> {
 		self.layout.get(name).map(|b| b.as_ref())
 	}
-	pub fn register_codegen<T: LanguageTokens>(
+	pub fn register_codegen<R: Repr>(
 		&mut self,
 		name: &str,
-		codegen: impl NativeCodegen<T> + 'static,
+		codegen: impl StructCodegen<R::Lang, R> + 'static,
 	) {
-		insert(T::storage_mut(self), "codegen", name, Box::new(codegen));
+		let codegen: Box<dyn StructCodegen<R::Lang, R>> = Box::new(codegen);
+		let key = (std::any::TypeId::of::<R>(), name.to_owned());
+		assert!(
+			self.codegens.insert(key, Box::new(codegen)).is_none(),
+			"codegen {name:?} is registered twice for {}",
+			R::NAME
+		);
 	}
-	pub fn codegen<T: LanguageTokens>(&self, name: &str) -> Option<&dyn NativeCodegen<T>> {
-		T::storage(self).get(name).map(|b| b.as_ref())
+	pub fn codegen<R: Repr>(&self, name: &str) -> Option<&dyn StructCodegen<R::Lang, R>> {
+		self.codegens
+			.get(&(std::any::TypeId::of::<R>(), name.to_owned()))?
+			.downcast_ref::<Box<dyn StructCodegen<R::Lang, R>>>()
+			.map(|b| b.as_ref())
+	}
+	pub fn register_functions<C: Codec<R>, R: Repr>(
+		&mut self,
+		name: &str,
+		functions: impl FunctionCodegen<R::Lang, C, R> + 'static,
+	) {
+		let list = self
+			.functions
+			.entry((std::any::TypeId::of::<R>(), name.to_owned()))
+			.or_insert_with(|| Box::new(CodecList::<R>::new()))
+			.downcast_mut::<CodecList<R>>()
+			.expect("the list is keyed by its repr");
+		assert!(
+			list.iter().all(|(codec, _)| *codec != C::NAME),
+			"functions of {name:?} are registered twice for {}",
+			C::NAME
+		);
+		self.repr_codecs.insert((repr_name::<R>(), C::NAME));
+		list.push((
+			C::NAME,
+			Box::new(OfCodec(functions, std::marker::PhantomData::<(C, R)>)),
+		));
+	}
+	pub fn functions<R: Repr>(&self, name: &str) -> &[(&'static str, Box<dyn CodecFunctions<R>>)] {
+		self.functions
+			.get(&(std::any::TypeId::of::<R>(), name.to_owned()))
+			.and_then(|list| list.downcast_ref::<CodecList<R>>())
+			.map_or(&[], Vec::as_slice)
 	}
 	pub fn specializers(&self) -> BTreeSet<&str> {
 		self.asthir
 			.keys()
 			.chain(self.layout.keys())
-			.chain(self.codegen_rust.keys())
-			.chain(self.codegen_ts.keys())
+			.chain(self.codegens.keys().map(|(_, name)| name))
 			.chain(self.value.keys())
 			.map(String::as_str)
 			.collect()
@@ -651,7 +999,7 @@ pub struct Library {
 	facets: Facets,
 	prelude: Option<&'static str>,
 	functions: BTreeMap<String, Box<dyn Function>>,
-	codec: Option<Wire>,
+	wire: Option<Wire>,
 }
 
 impl Library {
@@ -660,8 +1008,8 @@ impl Library {
 		self.prelude = Some(prelude);
 		self
 	}
-	pub fn set_codec(&mut self, wire: Wire) -> &mut Self {
-		self.codec = Some(wire);
+	pub fn set_wire(&mut self, wire: Wire) -> &mut Self {
+		self.wire = Some(wire);
 		self
 	}
 	pub fn register_function(
@@ -694,12 +1042,76 @@ impl std::ops::DerefMut for Library {
 
 #[derive(Default)]
 pub struct Registry {
+	codecs: HashMap<String, Box<dyn Any>>,
+	wire_codecs: Vec<(std::any::TypeId, Wire, &'static str)>,
+	codec_wires: HashMap<&'static str, Wire>,
+	rust_ios: HashMap<(String, Wire), RustIo>,
+	ts_ios: HashMap<Wire, TsIo>,
 	libraries: BTreeMap<String, Library>,
 	parsers: HashMap<String, Box<dyn Parser>>,
 	definitions: HashMap<String, Box<dyn Definition>>,
 }
 
 impl Registry {
+	fn register_wire_codec<C: Codec<R> + WireCodec, R: Repr>(&mut self) {
+		let entry = (
+			std::any::TypeId::of::<R>(),
+			C::WIRE,
+			<C as WireCodec>::NAME,
+		);
+		if !self.wire_codecs.contains(&entry) {
+			self.wire_codecs.push(entry);
+		}
+	}
+	pub fn register_rust_wire_codec<C: RustWireCodec<R>, R: RustRepr>(&mut self) {
+		self.register_wire_codec::<C, R>();
+		self.rust_ios.insert((repr_name::<R>(), C::WIRE), C::IO);
+	}
+	pub fn register_ts_wire_codec<C: TsWireCodec>(&mut self) {
+		self.register_wire_codec::<C, TsDefault>();
+		self.ts_ios.insert(C::WIRE, C::IO);
+	}
+	pub fn rust_io(&self, repr: &str, wire: Wire) -> Option<RustIo> {
+		self.rust_ios.get(&(repr.to_owned(), wire)).copied()
+	}
+	pub fn ts_io(&self, wire: Wire) -> Option<TsIo> {
+		self.ts_ios.get(&wire).copied()
+	}
+	pub fn wire_codecs<R: Repr>(&self, wire: Wire) -> Vec<&'static str> {
+		self.wire_codecs
+			.iter()
+			.filter(|(r, w, _)| *r == std::any::TypeId::of::<R>() && *w == wire)
+			.map(|(_, _, c)| *c)
+			.collect()
+	}
+	pub fn repr_codecs(&self, repr: &str) -> Vec<&'static str> {
+		let mut out: Vec<&'static str> = self
+			.libraries
+			.values()
+			.flat_map(|l| l.facets.repr_codecs.iter())
+			.filter(|(r, _)| *r == repr)
+			.map(|(_, c)| *c)
+			.collect();
+		out.sort_unstable();
+		out.dedup();
+		out
+	}
+	pub fn knows_codec(&self, codec: &str) -> bool {
+		self.codecs.contains_key(codec) || self.wire_codecs.iter().any(|(_, _, c)| *c == codec)
+	}
+	pub fn all_wire_codecs<R: Repr>(&self) -> Vec<&'static str> {
+		self.wire_codecs
+			.iter()
+			.filter(|(r, _, _)| *r == std::any::TypeId::of::<R>())
+			.map(|(_, _, c)| *c)
+			.collect()
+	}
+	pub fn register_codec_roots<T: 'static>(&mut self, name: &str, roots: T) {
+		insert::<dyn Any>(&mut self.codecs, "codec", name, Box::new(roots));
+	}
+	pub fn codec_roots<T: 'static>(&self, name: &str) -> Option<&T> {
+		self.codecs.get(name)?.downcast_ref()
+	}
 	pub fn library(&mut self, name: &str) -> &mut Library {
 		self.libraries.entry(name.to_owned()).or_default()
 	}
@@ -739,10 +1151,10 @@ impl Registry {
 				.map(|b| b.as_ref()),
 		}
 	}
-	pub fn codec(&self, wire: Wire) -> Option<&str> {
+	pub fn wire_library(&self, wire: Wire) -> Option<&str> {
 		self.libraries
 			.iter()
-			.find(|(_, l)| l.codec == Some(wire))
+			.find(|(_, l)| l.wire == Some(wire))
 			.map(|(n, _)| n.as_str())
 	}
 	pub fn functions_in(&self, library: &str) -> impl Iterator<Item = &str> {
@@ -782,12 +1194,29 @@ impl Registry {
 		let (name, _) = native.specializer.as_ref()?;
 		self.facets(library(native))?.layout(name.as_str())
 	}
-	pub fn codegen_of<T: LanguageTokens>(
+	pub fn codegen_as<R: Repr>(
 		&self,
 		native: &mir::NativeType,
-	) -> Option<&dyn NativeCodegen<T>> {
+	) -> Option<&dyn StructCodegen<R::Lang, R>> {
 		let (name, _) = native.specializer.as_ref()?;
-		self.facets(library(native))?.codegen::<T>(name.as_str())
+		self.facets(library(native))?.codegen::<R>(name.as_str())
+	}
+	pub fn any_functions(&self, native: &mir::NativeType) -> bool {
+		let Some((name, _)) = native.specializer.as_ref() else {
+			return false;
+		};
+		self.facets(library(native))
+			.is_some_and(|f| f.functions.keys().any(|(_, n)| n == name.as_str()))
+	}
+	pub fn functions_as<R: Repr>(
+		&self,
+		native: &mir::NativeType,
+	) -> &[(&'static str, Box<dyn CodecFunctions<R>>)] {
+		let Some((name, _)) = native.specializer.as_ref() else {
+			return &[];
+		};
+		self.facets(library(native))
+			.map_or(&[], |f| f.functions::<R>(name.as_str()))
 	}
 	pub fn value_model_of(&self, native: &mir::NativeType) -> Option<&dyn ValueModel> {
 		let (name, _) = native.specializer.as_ref()?;
@@ -800,11 +1229,49 @@ impl Registry {
 	) -> Option<&E> {
 		self.encoder_in::<E>(library(native), name)
 	}
+	pub fn encoder_codecs_of(
+		&self,
+		native: &mir::NativeType,
+		name: &str,
+	) -> Vec<&'static str> {
+		self.facets(library(native))
+			.map(|f| f.encoder_codecs(name).collect())
+			.unwrap_or_default()
+	}
 	pub fn has_encoder_of(&self, native: &mir::NativeType, name: &str) -> bool {
 		self.has_encoder_in(library(native), name)
 	}
-	pub fn domain_of(&self, native: &mir::NativeType, name: &str) -> Option<Domain> {
-		self.facets(library(native))?.domain(name)
+	pub fn model_of(&self, native: &mir::NativeType) -> Option<&dyn model::Model> {
+		let (name, _) = native.specializer.as_ref()?;
+		self.facets(library(native))?.model(name.as_str())
+	}
+	pub fn is_transparent_of(&self, native: &mir::NativeType, name: &str) -> bool {
+		self.facets(library(native))
+			.is_some_and(|f| f.is_transparent(name))
+	}
+	pub fn crossing_codec_of(&self, native: &mir::NativeType, name: &str) -> Option<&'static str> {
+		self.facets(library(native))?.crossing(name)
+	}
+	pub fn crossing_of(&self, native: &mir::NativeType, name: &str) -> Option<Wire> {
+		Some(self.codec_wire(self.crossing_codec_of(native, name)?))
+	}
+	pub fn crossing_between(&self, outer: Wire, inner: Wire) -> Option<&str> {
+		self.libraries.values().find_map(|l| {
+			l.facets.crossings.iter().find_map(|(name, codec)| {
+				let own = l.facets.encoder_codecs(name).next()?;
+				(self.codec_wire(own) == outer && self.codec_wire(codec) == inner)
+					.then_some(name.as_str())
+			})
+		})
+	}
+	pub fn register_codec_wire<C: WireCodec>(&mut self) {
+		self.codec_wires.insert(C::NAME, C::WIRE);
+	}
+	pub fn codec_wire(&self, codec: &str) -> Wire {
+		*self
+			.codec_wires
+			.get(codec)
+			.unwrap_or_else(|| panic!("codec {codec:?} has no registered wire"))
 	}
 	pub fn all_specializers(&self) -> Vec<(&str, &str)> {
 		self.libraries
@@ -820,33 +1287,12 @@ fn library(native: &mir::NativeType) -> Option<&str> {
 
 /// A def param type for generated Args structs: uninferred (const-only usage) params
 /// fall back to a plain integer.
-pub fn param_ty(ctx: &NativeCodegenCtx<Rust>, id: TypeId) -> rust::Tokens {
+pub fn param_ty(ctx: &RustCx, id: TypeId) -> rust::Tokens {
 	if id.is_valid() {
-		quote!($(ctx.names.ty(id)))
+		quote!($(ctx.core.names.ty(id)))
 	} else {
 		quote!(usize)
 	}
-}
-
-pub fn io(wire: Wire) -> (rust::Import, rust::Import, rust::Import) {
-	let module = match wire {
-		Wire::Bytes => "crate::pds",
-		Wire::Bits => "crate::pds::bits",
-	};
-	(
-		rust::import(module, "Input"),
-		rust::import(module, "Output"),
-		rust::import("crate::pds", "Result"),
-	)
-}
-
-/// the `crate::pds` IO types every generated module uses
-pub fn pds_io() -> (rust::Import, rust::Import, rust::Import) {
-	(
-		rust::import("crate::pds", "Input"),
-		rust::import("crate::pds", "Output"),
-		rust::import("crate::pds", "Result"),
-	)
 }
 
 pub fn list_value(

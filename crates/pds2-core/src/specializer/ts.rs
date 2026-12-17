@@ -3,23 +3,22 @@ use genco::prelude::*;
 
 use anyhow::Result;
 
-use super::{LowerCx, Names, NativeCodegenCtx, Scalar, VALUE, specialization_use};
+use super::{LowerCx, Names, Scalar, TsCx, VALUE, specialization_use};
 use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::mir;
 
 pub type Tokens = js::Tokens;
-pub type Ctx<'a> = NativeCodegenCtx<'a, JavaScript>;
+pub type Ctx<'a> = TsCx<'a>;
 
 pub fn pds(names: &dyn Names<JavaScript>, name: &str) -> Tokens {
 	names.runtime(name)
 }
 
-pub fn pds_type(names: &dyn Names<JavaScript>, name: &str) -> Tokens {
-	names.runtime_type(name)
-}
-
 pub fn typed_array(names: &dyn Names<JavaScript>, value: TypeId) -> Option<&'static str> {
+	if names.nominal(value) {
+		return None;
+	}
 	Some(match names.scalar(value)? {
 		Scalar::I8 => "Int8Array",
 		Scalar::U8 => "Uint8Array",
@@ -74,8 +73,8 @@ pub fn value_of(native: &mir::NativeType) -> Option<TypeId> {
 }
 
 pub fn collect(ctx: &Ctx, value: TypeId, count: Tokens, read: Tokens) -> Tokens {
-	let perror = &pds(ctx.names, "PdsError");
-	match typed_array(ctx.names, value) {
+	let perror = &pds(ctx.core.names, "PdsError");
+	match typed_array(ctx.core.names, value) {
 		Some(a) => quote! {
 			if ($(&count) > input.remaining()) {
 				throw new $perror("NotEnoughData", "array length exceeds the input");
@@ -97,7 +96,7 @@ pub fn collect(ctx: &Ctx, value: TypeId, count: Tokens, read: Tokens) -> Tokens 
 }
 
 pub fn read_count(ctx: &Ctx, expr: Tokens) -> Tokens {
-	let perror = &pds(ctx.names, "PdsError");
+	let perror = &pds(ctx.core.names, "PdsError");
 	quote! {
 		const count = Number($expr);
 		if (!Number.isSafeInteger(count) || count < 0) {
@@ -107,7 +106,7 @@ pub fn read_count(ctx: &Ctx, expr: Tokens) -> Tokens {
 }
 
 pub fn from_list(ctx: &Ctx, value: TypeId) -> Tokens {
-	match typed_array(ctx.names, value) {
+	match typed_array(ctx.core.names, value) {
 		Some(a) => quote!($a.from(out)),
 		None => quote!(out),
 	}

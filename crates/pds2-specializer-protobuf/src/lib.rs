@@ -1,5 +1,3 @@
-use genco::lang::Rust;
-use pds2_core::lang::JavaScript;
 use pds2_core::specializer::{Facets, Registry};
 use pds2_specializer_bytes::register_encoder;
 
@@ -14,15 +12,25 @@ use message::Message;
 fn register_facets(reg: &mut Facets) {
 	reg.register_asthir("message", Message);
 	reg.register_layout("message", Message);
-	reg.register_codegen::<Rust>("message", Message);
-	reg.register_codegen::<JavaScript>("message", Message);
+	reg.register_codegen::<pds2_core::specializer::RustDefault>("message", Message);
+	reg.register_codegen::<pds2_core::specializer::RustShared>("message", Message);
+	reg.register_codegen::<pds2_core::specializer::RustView>("message", Message);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustDefault>("message", Message);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustView>("message", Message);
+	reg.register_codegen::<pds2_core::specializer::TsDefault>("message", Message);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("message", Message);
 	reg.register_value("message", Message);
 	register_encoder(reg, "message", Message);
 
 	reg.register_asthir("enum", Enum);
 	reg.register_layout("enum", Enum);
-	reg.register_codegen::<Rust>("enum", Enum);
-	reg.register_codegen::<JavaScript>("enum", Enum);
+	reg.register_codegen::<pds2_core::specializer::RustDefault>("enum", Enum);
+	reg.register_codegen::<pds2_core::specializer::RustShared>("enum", Enum);
+	reg.register_codegen::<pds2_core::specializer::RustView>("enum", Enum);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustDefault>("enum", Enum);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustView>("enum", Enum);
+	reg.register_codegen::<pds2_core::specializer::TsDefault>("enum", Enum);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("enum", Enum);
 	reg.register_value("enum", Enum);
 	register_encoder(reg, "enum", Enum);
 }

@@ -2,6 +2,16 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.0] 2026-12-17
+
+### Breaking changes
+
+- Repr/codec split
+
+### Added features
+
+- Repr/codec split
+
 ## [v0.2.3] 2026-12-17
 
 ### Added features

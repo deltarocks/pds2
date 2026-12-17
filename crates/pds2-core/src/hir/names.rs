@@ -17,6 +17,9 @@ type Shape = (
 	TypeKind,
 	Vec<Ident>,
 	bool,
+	Option<Ident>,
+	bool,
+	BTreeMap<Ident, Vec<Ident>>,
 );
 
 struct Redirect<'m>(&'m BTreeMap<TypeId, TypeId>);
@@ -159,6 +162,7 @@ fn namespace_at_mut<'n>(ns: &'n mut Namespace, path: &[Ident]) -> Result<&'n mut
 			items: BTreeMap::new(),
 			functions: BTreeMap::new(),
 			overloads: false,
+			outputs: Default::default(),
 		})
 	});
 	match item {
@@ -320,6 +324,9 @@ impl Names {
 					t.kind.clone(),
 					t.derives.clone(),
 					t.mangle,
+					t.ts_bool.clone(),
+					t.nominal,
+					t.reprs.clone(),
 				);
 				match seen.entry((path, name, shape)) {
 					Entry::Occupied(keep) => {

@@ -13,8 +13,9 @@ use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap};
 use pds2_core::specializer::eval::{Scope, Target, Val, const_eq};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::{
-	AstHir, BoxCost, Embed, LowerCx, Members, NativeCodegen, NativeCodegenCtx, NativeLayout,
-	SlotVisitor, ViewPolicy, Wire,
+	AstHir, BoxCost, CodecCx, Embed, FunctionCodegen, LowerCx, Members, TsCx,
+	NativeLayout, StructCodegen,
+	SlotVisitor, ViewPolicy, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx, TsDefault, TsWireCodec,
 };
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
@@ -290,20 +291,23 @@ fn count_check_arg<'a>(
 	sized_count(types, field.ty).filter(|val| readable_in_serialize(siblings, val))
 }
 
-impl NativeCodegen<Rust> for Container {
+impl<R: RustRepr> StructCodegen<Rust, R> for Container {
+	fn nominal(&self) -> bool {
+		true
+	}
 	fn view_policy(&self) -> ViewPolicy {
 		ViewPolicy::Composite
 	}
-	fn into_view(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<Option<rust::Tokens>> {
-		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed container"))?;
+	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
+		let fields = view(ctx.core.native).ok_or_else(|| anyhow!("malformed container"))?;
 		let parts = fields
 			.iter()
 			.filter(|f| f.load_from.is_none())
 			.map(|f| {
-				let name = ctx.field(f.name.as_str());
-				let v = ctx.slot_new(
+				let name = ctx.core.field(f.name.as_str());
+				let v = ctx.core.slot_new(
 					f.name,
-					quote!($(ctx.names.into_view_fn(f.ty.target))(&mut _0.$(&name))),
+					quote!($(ctx.core.names.into_view_fn(f.ty.target))(&mut _0.$(&name))),
 				);
 				layout::field(&name, v)
 			})
@@ -312,61 +316,106 @@ impl NativeCodegen<Rust> for Container {
 			ctx.into_view_fn(layout::record(ctx.into_path(), parts)),
 		))
 	}
-	fn generate(&self, ctx: &NativeCodegenCtx<Rust>) -> Result<rust::Tokens> {
-		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed container"))?;
-		let min = match ctx.wire {
-			Wire::Bytes => Encoding::new(ctx.elab).min_size(ctx.id),
-			Wire::Bits => 0,
-		};
-		let expect = (min > 0).then(|| quote!(input.expect($(min.to_string()))?;));
-		let names = ctx.names;
-		let (_, poutput, presult) = ctx.io();
-		let (poutput, presult) = (&poutput, &presult);
-		let lt = &ctx.lt();
-		let this = &ctx.this();
+	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.declaration(ctx)
+	}
+	fn construct(
+		&self,
+		cx: &LowerCx<Rust>,
+		id: TypeId,
+		_native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<rust::Tokens> {
+		let mut parts = Vec::new();
+		for (n, e) in record_of(c)? {
+			let value = cx.names.slot_new(id, n, (cx.lower)(e)?);
+			parts.push(layout::field(&cx.names.field(id, n.as_str()), value));
+		}
+		Ok(layout::record(cx.names.ty(id), parts))
+	}
+}
+
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Container {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, R>())
+	}
+}
+
+impl Container {
+	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let fields = view(ctx.core.native).ok_or_else(|| anyhow!("malformed container"))?;
+		let names = ctx.core.names;
 		let stored: Vec<&ContainerField> =
 			fields.iter().filter(|f| f.load_from.is_none()).collect();
-		let fname = |f: &ContainerField| ctx.field(f.name.as_str());
+		let fname = |f: &ContainerField| ctx.core.field(f.name.as_str());
 		let view_fields = stored
 			.iter()
 			.map(|f| {
-				let v = ctx.slot_new(
+				let v = ctx.core.slot_new(
 					f.name,
 					quote!($(names.view_fn(f.ty.target))(&_0.$(fname(f)))),
 				);
 				layout::field(&fname(f), v)
 			})
 			.collect();
+		let decls = fields.iter().map(|field| match field.load_from {
+			None => quote!(pub $(fname(field)): $(ctx.core.slot_ty(field.name, field.ty.target)),),
+			Some(_) => quote!($(format!("// {} - virtual field", field.name.as_str()))),
+		});
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			$(ctx.derive())
+			pub struct $(ctx.nominal()) $(layout::block(decls.collect()))
+
+			$(if ctx.converts =>
+				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+					$(layout::record(quote!(Ty), view_fields))
+				}
+			)
+		})
+	}
+	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+		let fields = view(ctx.core.native).ok_or_else(|| anyhow!("malformed container"))?;
+		let min = match ctx.wire.bit_sized() {
+			false => <Encoding>::new(ctx.core.elab).min_size(ctx.core.id),
+			true => 0,
+		};
+		let expect = (min > 0).then(|| quote!(input.expect($(min.to_string()))?;));
+		let names = ctx.core.names;
+		let (_, poutput, presult) = ctx.io();
+		let (poutput, presult) = (&poutput, &presult);
+		let lt = &ctx.lt();
+		let this = &ctx.this();
+		let stored: Vec<&ContainerField> =
+			fields.iter().filter(|f| f.load_from.is_none()).collect();
+		let fname = |f: &ContainerField| ctx.core.field(f.name.as_str());
 		let assert_tag_call = |field: &ContainerField| -> rust::Tokens {
-			let Some(val) = assert_tag_arg(ctx.types, &fields, field) else {
+			let Some(val) = assert_tag_arg(ctx.core.types, &fields, field) else {
 				return quote!();
 			};
 			let call = layout::call(
 				names.item(field.ty.target, "debug_assert_tag"),
-				vec![quote!(&_0.$(fname(field))), (ctx.read)(val, false)],
+				vec![quote!(&_0.$(fname(field))), (ctx.code.read)(val, false)],
 			);
 			quote!($call;)
 		};
 		let check_count_call = |field: &ContainerField| -> rust::Tokens {
-			let Some(val) = count_check_arg(ctx.types, &fields, field) else {
+			let Some(val) = count_check_arg(ctx.core.types, &fields, field) else {
 				return quote!();
 			};
 			let call = layout::call(
 				names.item(field.ty.target, "check_count"),
-				vec![quote!(&_0.$(fname(field))), (ctx.read)(val, false)],
+				vec![quote!(&_0.$(fname(field))), (ctx.code.read)(val, false)],
 			);
 			quote!($call?;)
 		};
 		let value_of = |field: &ContainerField| -> rust::Tokens {
 			match field.load_from {
 				None => quote!(&_0.$(fname(field))),
-				Some(from) => (ctx.read)(from, false),
+				Some(from) => (ctx.code.read)(from, false),
 			}
 		};
-		let decls = fields.iter().map(|field| match field.load_from {
-			None => quote!(pub $(fname(field)): $(ctx.slot_ty(field.name, field.ty.target)),),
-			Some(_) => quote!($(format!("// {} - virtual field", field.name.as_str()))),
-		});
 		let serialize = fields.iter().map(|field| {
 			let call = layout::call(
 				names.serialize(field.ty.target),
@@ -404,7 +453,7 @@ impl NativeCodegen<Rust> for Container {
 			quote!(Ty),
 			stored
 				.iter()
-				.map(|f| layout::field(&fname(f), ctx.slot_new(f.name, quote!($(local(f.name))))))
+				.map(|f| layout::field(&fname(f), ctx.core.slot_new(f.name, quote!($(local(f.name))))))
 				.collect(),
 		);
 		let sizes: Vec<rust::Tokens> = fields
@@ -417,83 +466,98 @@ impl NativeCodegen<Rust> for Container {
 			layout::binary(sizes, "+", 100 - layout::TAB, quote!())
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			$(ctx.derive())
-			pub struct $(ctx.nominal()) $(layout::block(decls.collect()))
-
-			pub fn serialize$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
+			pub fn $(ctx.func("serialize"))$lt(_0: &$this, output: &mut $poutput) -> $presult<()> {
 				$(for s in serialize join($['\r']) => $s)
 				Ok(())
 			}
 
-			pub fn deserialize$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
+			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this> {
 				$expect
 				$(for d in deserialize join($['\r']) => $d)
 				$(for c in checks join($['\r']) => $c)
 				Ok($built)
 			}
 
-			pub fn size_of$lt(_0: &$this) -> usize {
+			pub fn $(ctx.func("size_of"))$lt(_0: &$this) -> usize {
 				$size
 			}
-
-			$(if ctx.view =>
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					$(layout::record(quote!(Ty), view_fields))
-				}
-			)
 		})
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let mut parts = Vec::new();
-		for (n, e) in record_of(c)? {
-			let value = cx.names.slot_new(id, n, (cx.lower)(e)?);
-			parts.push(layout::field(&cx.names.field(id, n.as_str()), value));
-		}
-		Ok(layout::record(cx.names.ty(id), parts))
 	}
 }
 
-impl NativeCodegen<JavaScript> for Container {
-	fn generate(&self, ctx: &NativeCodegenCtx<JavaScript>) -> Result<js::Tokens> {
-		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed container"))?;
-		let names = ctx.names;
-		let pinput = &ctx.runtime_type("Input");
-		let poutput = &ctx.runtime_type("Output");
-		let perror = &ctx.runtime("PdsError");
-		let pequal = &ctx.runtime("equal");
-		let fname = |f: &ContainerField| ctx.field(f.name.as_str());
+impl StructCodegen<JavaScript, TsDefault> for Container {
+	fn construct(
+		&self,
+		cx: &LowerCx<JavaScript>,
+		id: TypeId,
+		_native: &mir::NativeType,
+		c: &Construction,
+	) -> Result<js::Tokens> {
+		let mut parts = Vec::new();
+		for (n, e) in record_of(c)? {
+			parts.push(layout::field(
+				&cx.names.field(id, n.as_str()),
+				(cx.lower)(e)?,
+			));
+		}
+		Ok(layout::record(quote!(), parts))
+	}
+	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_declaration(ctx)
+	}
+}
+
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Container {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+impl Container {
+	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let fields = view(ctx.core.native).ok_or_else(|| anyhow!("malformed container"))?;
+		let names = ctx.core.names;
+		let fname = |f: &ContainerField| ctx.core.field(f.name.as_str());
+		let stored: Vec<&ContainerField> =
+			fields.iter().filter(|f| f.load_from.is_none()).collect();
+		Ok(quote! {
+			$((ctx.code.args_struct)())
+
+			export type Ty = $(layout::block(stored.iter().map(|f| quote!($(fname(f)): $(names.ty(f.ty.target));)).collect()));
+		})
+	}
+	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+		let fields = view(ctx.core.native).ok_or_else(|| anyhow!("malformed container"))?;
+		let names = ctx.core.names;
+		let pinput = &ctx.input();
+		let poutput = &ctx.output();
+		let perror = &ctx.core.runtime("PdsError");
+		let pequal = &ctx.core.runtime("equal");
+		let fname = |f: &ContainerField| ctx.core.field(f.name.as_str());
 		let assert_tag_call = |field: &ContainerField| -> js::Tokens {
-			let Some(val) = assert_tag_arg(ctx.types, &fields, field) else {
+			let Some(val) = assert_tag_arg(ctx.core.types, &fields, field) else {
 				return quote!();
 			};
 			let call = layout::call(
 				names.item(field.ty.target, "assert_tag"),
-				vec![quote!(_0.$(fname(field))), (ctx.read)(val, false)],
+				vec![quote!(_0.$(fname(field))), (ctx.code.read)(val, false)],
 			);
 			quote!($call;)
 		};
 		let check_count_call = |field: &ContainerField| -> js::Tokens {
-			let Some(val) = count_check_arg(ctx.types, &fields, field) else {
+			let Some(val) = count_check_arg(ctx.core.types, &fields, field) else {
 				return quote!();
 			};
 			let call = layout::call(
 				names.item(field.ty.target, "check_count"),
-				vec![quote!(_0.$(fname(field))), (ctx.read)(val, false)],
+				vec![quote!(_0.$(fname(field))), (ctx.code.read)(val, false)],
 			);
 			quote!($call;)
 		};
 		let value_of = |field: &ContainerField| -> js::Tokens {
 			match field.load_from {
 				None => quote!(_0.$(fname(field))),
-				Some(from) => (ctx.read)(from, false),
+				Some(from) => (ctx.code.read)(from, false),
 			}
 		};
 		let stored: Vec<&ContainerField> =
@@ -516,7 +580,7 @@ impl NativeCodegen<JavaScript> for Container {
 				vec![quote!("InvalidValue"), quote!($message)],
 			);
 			Some(quote! {
-				if (!$pequal($(local(f.name)), $((ctx.read)(from, true)))) {
+				if (!$pequal($(local(f.name)), $((ctx.code.read)(from, true)))) {
 					throw $error;
 				}
 			})
@@ -538,15 +602,11 @@ impl NativeCodegen<JavaScript> for Container {
 			layout::fill(sizes, "+", layout::TS_TAB + 7, 1, quote!(;))
 		};
 		Ok(quote! {
-			$((ctx.args_struct)())
-
-			export type Ty = $(layout::block(stored.iter().map(|f| quote!($(fname(f)): $(names.ty(f.ty.target));)).collect()));
-
-			export function serialize(_0: Ty, output: $poutput): void {
+			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(for s in serialize join($['\r']) => $s)
 			}
 
-			export function deserialize$(ctx.de_params(quote!(input: $pinput))): Ty {
+			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$(for f in fields.iter() join($['\r']) =>
 					const $(local(f.name)) = $(ctx.deserialize_call(f.ty));
 				)
@@ -554,25 +614,9 @@ impl NativeCodegen<JavaScript> for Container {
 				return $built;
 			}
 
-			export function size_of(_0: Ty): number {
+			export function $(ctx.func("size_of"))(_0: Ty): number {
 				return $size
 			}
 		})
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<js::Tokens> {
-		let mut parts = Vec::new();
-		for (n, e) in record_of(c)? {
-			parts.push(layout::field(
-				&cx.names.field(id, n.as_str()),
-				(cx.lower)(e)?,
-			));
-		}
-		Ok(layout::record(quote!(), parts))
 	}
 }
