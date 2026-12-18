@@ -153,6 +153,7 @@ impl Visitor for Apply<'_> {
 			library: library.clone(),
 			specializer: Some(name.clone()),
 			variant: variant.clone(),
+			is_default_variant: false,
 			virtual_fields,
 			fields,
 			accepts_body: None,
