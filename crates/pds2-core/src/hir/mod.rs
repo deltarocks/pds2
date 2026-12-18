@@ -213,6 +213,9 @@ pub struct NativeType {
 	/// references select the overload during path resolution, so a separate TypeId per
 	/// overload exists and MIR never sees variants.
 	pub variant: Ident,
+	/// `default;` inside a `variant(..)` block: selected when a bare reference matches
+	/// multiple variants equally, and emitted under the base native name.
+	pub is_default_variant: bool,
 
 	pub virtual_fields: Vec<(Ident, TypeKind)>,
 	pub fields: Vec<(Ident, TypeKind)>,
@@ -586,6 +589,8 @@ impl BodyDecl {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reference {
 	pub ty: ReferenceKind,
+	/// Explicit overload variant selector passed positionally, e.g. `pipe(read)`.
+	pub variant: Option<Ident>,
 	pub args: Vec<(Ident, Expr)>,
 	pub types: BTreeMap<Ident, TypeKind>,
 	/// body of a use-site reference to a body-accepting native, consumed by its specializer

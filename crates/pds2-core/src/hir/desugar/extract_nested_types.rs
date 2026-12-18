@@ -101,6 +101,7 @@ impl Visitor for TypeReceiver<'_> {
 			ty,
 			TypeKind::Reference(Reference {
 				ty: ReferenceKind::Resolved(id),
+				variant: None,
 				args: collector
 					.args
 					.into_iter()

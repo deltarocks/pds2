@@ -168,6 +168,7 @@ impl Visitor for ReplaceAliasedReferences<'_> {
 				.collect();
 			*value = Reference {
 				ty: ReferenceKind::Resolved(alias.target),
+				variant: None,
 				args,
 				types: BTreeMap::new(),
 				body: vec![],

@@ -25,6 +25,7 @@ use crate::{
 pub(crate) struct VariantSig {
 	name: Ident,
 	id: TypeId,
+	is_default: bool,
 	params: BTreeSet<Ident>,
 	types: BTreeSet<Ident>,
 	body_items: Option<BTreeSet<Ident>>,
@@ -34,6 +35,7 @@ impl VariantSig {
 		Self {
 			name: n.variant.clone(),
 			id: t.id(),
+			is_default: n.is_default_variant,
 			params: t.params.iter().cloned().collect(),
 			types: t.types.keys().cloned().collect(),
 			body_items: n
@@ -59,6 +61,30 @@ pub(crate) fn select<'s>(r: &Reference, variants: &'s [VariantSig]) -> Result<&'
 	let provided_types: BTreeSet<&Ident> = r.types.keys().collect();
 	let has_body = !r.body.is_empty();
 
+	if let Some(wanted) = &r.variant {
+		let sig = variants
+			.iter()
+			.find(|v| v.name == *wanted)
+			.ok_or_else(|| {
+				let valid: Vec<_> = variants.iter().map(|v| v.name.as_str()).collect();
+				anyhow!("unknown variant {:?}; expected one of {:?}", wanted.as_str(), valid)
+			})?;
+		let args_ok = provided_args.iter().all(|n| sig.params.contains(*n));
+		let types_ok = provided_types.iter().all(|n| sig.types.contains(*n));
+		let body_ok = !has_body
+			|| sig
+				.body_items
+				.as_ref()
+				.is_some_and(|items| r.body.iter().all(|f| items.contains(&f.kind)));
+		if !(args_ok && types_ok && body_ok) {
+			bail!(
+				"variant {:?} does not accept (args: {provided_args:?}, types: {provided_types:?}, body: {has_body})",
+				wanted.as_str()
+			);
+		}
+		return Ok(sig);
+	}
+
 	let mut candidates: Vec<(&VariantSig, usize)> = Vec::new();
 	for v in variants {
 		let args_ok = provided_args.iter().all(|n| v.params.contains(*n));
@@ -77,16 +103,23 @@ pub(crate) fn select<'s>(r: &Reference, variants: &'s [VariantSig]) -> Result<&'
 			"no native overload matches use-site (args: {provided_args:?}, types: {provided_types:?}, body: {has_body})"
 		)
 	})?;
-	let mut top = candidates.iter().filter(|(_, s)| *s == best);
-	let (sig, _) = top.next().unwrap();
-	if let Some((other, _)) = top.next() {
-		bail!(
-			"ambiguous native overload: variants {:?} and {:?} both match",
-			sig.name,
-			other.name
-		);
+	let top: Vec<&VariantSig> = candidates
+		.iter()
+		.filter(|(_, s)| *s == best)
+		.map(|(v, _)| *v)
+		.collect();
+	if top.len() == 1 {
+		return Ok(top[0]);
 	}
-	Ok(sig)
+	let defaults: Vec<&VariantSig> = top.iter().copied().filter(|v| v.is_default).collect();
+	if defaults.len() == 1 {
+		return Ok(defaults[0]);
+	}
+	bail!(
+		"ambiguous native overload: variants {:?} and {:?} both match",
+		top[0].name,
+		top[1].name
+	);
 }
 
 impl TypeKind {
@@ -95,6 +128,9 @@ impl TypeKind {
 			TypeKind::Reference(r) => {
 				if let ReferenceKind::Path(path) = &r.ty {
 					let id = if let Some(id) = paths.plain.get(path) {
+						if let Some(v) = &r.variant {
+							bail!("type {path:?} does not accept variant argument {:?}", v.as_str());
+						}
 						*id
 					} else if let Some(variants) = paths.overloads.get(path) {
 						select(r, variants)
@@ -104,6 +140,7 @@ impl TypeKind {
 						bail!("path not found: {path:?}")
 					};
 					r.ty = ReferenceKind::Resolved(id);
+					r.variant = None;
 				}
 				for ty in r.nested_types_mut() {
 					ty.resolve_paths_to_ids(paths)?;
@@ -113,6 +150,7 @@ impl TypeKind {
 				specializer: _,
 				library: _,
 				variant: _,
+				is_default_variant: _,
 				virtual_fields,
 				fields,
 				accepts_body,

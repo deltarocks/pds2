@@ -346,6 +346,7 @@ fn cast_path(ty: &mut TypeKind) -> Option<&mut Path> {
 	match ty {
 		TypeKind::Reference(Reference {
 			ty: ReferenceKind::Path(path),
+			variant: None,
 			args,
 			types,
 			body,

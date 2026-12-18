@@ -71,6 +71,7 @@ impl Recipe {
 struct Fixed {
 	ns: Vec<Ident>,
 	name: Ident,
+	is_default_variant: bool,
 	item: (Vec<Ident>, Ident),
 	key: String,
 }
@@ -90,12 +91,21 @@ fn collect_fixed(ns: &Namespace, path: &mut Vec<Ident>, out: &mut BTreeMap<TypeI
 					let NamespaceItem::Type(t) = item else {
 						continue;
 					};
+					let is_default = matches!(
+						&t.kind,
+						super::TypeKind::Native(n) if n.is_default_variant
+					);
 					let key = path.iter().chain([name, variant]).map(Ident::as_str);
 					out.insert(
 						t.id(),
 						Fixed {
 							ns: path.clone(),
-							name: Ident::new(&format!("{name}_{variant}")),
+							name: if is_default {
+								name.clone()
+							} else {
+								Ident::new(&format!("{name}_{variant}"))
+							},
+							is_default_variant: is_default,
 							item: (
 								path.iter().chain([name]).cloned().collect(),
 								variant.clone(),
@@ -117,6 +127,7 @@ fn collect_fixed(ns: &Namespace, path: &mut Vec<Ident>, out: &mut BTreeMap<TypeI
 					Fixed {
 						ns: path.clone(),
 						name: name.clone(),
+						is_default_variant: false,
 						item: (path.clone(), name.clone()),
 						key: key.collect::<Vec<_>>().join("::"),
 					},
@@ -206,7 +217,11 @@ impl Names {
 			None => (ns.to_vec(), name.clone(), (ns.to_vec(), name.clone())),
 			Some(v) => (
 				ns.to_vec(),
-				Ident::new(&format!("{name}_{v}")),
+				if f.is_default_variant {
+					name.clone()
+				} else {
+					Ident::new(&format!("{name}_{v}"))
+				},
 				(ns.iter().chain([name]).cloned().collect(), v.clone()),
 			),
 		};

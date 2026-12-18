@@ -668,6 +668,23 @@ impl TypeKind {
 
 		let mut args = Vec::new();
 		let mut types = BTreeMap::new();
+		let variant = if value.args.positional().len() == 1 {
+			match &value.args.positional()[0] {
+				Value::Item(flag)
+					if !flag.name.absolute
+						&& flag.name.path.is_empty()
+						&& flag.args.is_empty()
+						&& flag.block.statements.is_empty()
+						&& !flag.name.item.is_type_arg() =>
+				{
+					let ident: Ident = value.args.arg(0, "variant")?;
+					Some(ident)
+				}
+				_ => None,
+			}
+		} else {
+			None
+		};
 		// We don't have reference resolved at this phase, so verify_unused check will only reject unused unnamed arguments
 		for name in value.args.named_names() {
 			if name.is_type_arg() {
@@ -699,6 +716,7 @@ impl TypeKind {
 
 		Ok(TypeKind::Reference(Reference {
 			ty: ReferenceKind::Path(value.name),
+			variant,
 			args,
 			types,
 			body,
@@ -887,6 +905,7 @@ impl Namespace {
 						Type(Ident, Option<TypeKind>),
 						Body(BodyDecl),
 						IsVoid,
+						IsDefaultVariant,
 						Requirements(Ident, Vec<(Ident, super::Requirements)>),
 
 						Variant(Ident, Vec<NativeStmt>),
@@ -1000,6 +1019,12 @@ impl Namespace {
 										TypeKind::from_ast(type_item, items)?,
 									)
 								}
+								"default" => {
+									ensure!(items.is_empty(), "default has no items");
+									item.args.verify_unused()?;
+									ensure!(item.block.statements.is_empty(), "default has no block");
+									Self::IsDefaultVariant
+								}
 								"type" => {
 									let default = if items.is_empty() {
 										None
@@ -1029,6 +1054,7 @@ impl Namespace {
 						types: BTreeMap<Ident, Option<TypeKind>>,
 						accepts_body: Option<BodyDecl>,
 						is_void: bool,
+						is_default_variant: bool,
 						requirements: BTreeMap<(Ident, Ident), super::Requirements>,
 					}
 					impl NativeParts {
@@ -1077,6 +1103,7 @@ impl Namespace {
 										t.clone().unwrap_or_else(|| {
 											TypeKind::Reference(Reference {
 												ty: ReferenceKind::Generic(n.clone()),
+												variant: None,
 												args: vec![],
 												types: BTreeMap::new(),
 												body: vec![],
@@ -1091,6 +1118,7 @@ impl Namespace {
 									specializer,
 									library: library.clone(),
 									variant,
+									is_default_variant: self.is_default_variant,
 									virtual_fields: self.virtual_fields,
 									fields: self.fields,
 									accepts_body: self.accepts_body,
@@ -1146,6 +1174,7 @@ impl Namespace {
 									parts.accepts_body = Some(decl);
 								}
 								NativeStmt::IsVoid => parts.is_void = true,
+								NativeStmt::IsDefaultVariant => parts.is_default_variant = true,
 								NativeStmt::Requirements(repr, codecs) => {
 									for (codec, requirements) in codecs {
 										let own = parts
