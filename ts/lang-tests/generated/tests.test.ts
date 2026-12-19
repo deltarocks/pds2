@@ -11,6 +11,7 @@ import * as pds$EndianArrays from "./EndianArrays.ts";
 import * as pds$FixedArm from "./FixedArm.ts";
 import * as pds$FixedArrays from "./FixedArrays.ts";
 import * as pds$Flags from "./Flags.ts";
+import * as pds$Gated from "./Gated.ts";
 import type * as pds$Handle from "./Handle.ts";
 import * as pds$Handled from "./Handled.ts";
 import * as pds$Holders from "./Holders.ts";
@@ -190,6 +191,85 @@ Deno.test("choices", () => {
 		assertEquals(pds$Choices.size_of(value), 4, "constant_tag: bytes::serialized");
 	}
 	assertEquals(new Uint8Array([1, 5, 0, 7]), new Uint8Array([1, 5, 0, 7]), "constant_tag");
+});
+
+Deno.test("comparisons", () => {
+	{
+		const value: pds$Gated.Ty = {
+			minor: 15,
+			since_16: { kind: "absent" },
+			exact: { kind: "absent" },
+			folded: { kind: "present", value: 1 },
+			below: { kind: "present", value: 2 },
+		};
+		const output = new Output();
+		pds$Gated.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x0f, 0x01, 0x02]), "old_encodes: bytes::serialized");
+		assertEquals(pds$Gated.size_of(value), 3, "old_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([15, 1, 2]), new Uint8Array([15, 1, 2]), "old_encodes");
+	{
+		const value: pds$Gated.Ty = {
+			minor: 17,
+			since_16: { kind: "present", value: 258 },
+			exact: { kind: "present", value: 9 },
+			folded: { kind: "present", value: 1 },
+			below: { kind: "absent" },
+		};
+		const output = new Output();
+		pds$Gated.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x11, 0x01, 0x02, 0x09, 0x01]), "new_encodes: bytes::serialized");
+		assertEquals(pds$Gated.size_of(value), 5, "new_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([17, 1, 2, 9, 1]), new Uint8Array([17, 1, 2, 9, 1]), "new_encodes");
+	{
+		const input = new Input(new Uint8Array([0x0f, 0x01, 0x02]));
+		assertEquals(pds$Gated.deserialize(input), {
+			minor: 15,
+			since_16: { kind: "absent" },
+			exact: { kind: "absent" },
+			folded: { kind: "present", value: 1 },
+			below: { kind: "present", value: 2 },
+		}, "old_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "old_decodes: bytes::deserialized");
+	}
+	assertEquals({
+		minor: 15,
+		since_16: { kind: "absent" },
+		exact: { kind: "absent" },
+		folded: { kind: "present", value: 1 },
+		below: { kind: "present", value: 2 },
+	}, {
+		minor: 15,
+		since_16: { kind: "absent" },
+		exact: { kind: "absent" },
+		folded: { kind: "present", value: 1 },
+		below: { kind: "present", value: 2 },
+	}, "old_decodes");
+	{
+		const input = new Input(new Uint8Array([0x11, 0x01, 0x02, 0x09, 0x01]));
+		assertEquals(pds$Gated.deserialize(input), {
+			minor: 17,
+			since_16: { kind: "present", value: 258 },
+			exact: { kind: "present", value: 9 },
+			folded: { kind: "present", value: 1 },
+			below: { kind: "absent" },
+		}, "new_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "new_decodes: bytes::deserialized");
+	}
+	assertEquals({
+		minor: 17,
+		since_16: { kind: "present", value: 258 },
+		exact: { kind: "present", value: 9 },
+		folded: { kind: "present", value: 1 },
+		below: { kind: "absent" },
+	}, {
+		minor: 17,
+		since_16: { kind: "present", value: 258 },
+		exact: { kind: "present", value: 9 },
+		folded: { kind: "present", value: 1 },
+		below: { kind: "absent" },
+	}, "new_decodes");
 });
 
 Deno.test("arguments", () => {

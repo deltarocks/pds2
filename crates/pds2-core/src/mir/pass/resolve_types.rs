@@ -232,6 +232,11 @@ impl Definition {
 				let b = Self::resolve_expr(scope, types, reg, locals, b)?;
 				a.or(b)
 			}
+			Expr::Compare(_, a, b, ty) => {
+				Self::resolve_expr(scope, types, reg, locals, a)?;
+				Self::resolve_expr(scope, types, reg, locals, b)?;
+				ty.is_valid().then_some(*ty)
+			}
 			Expr::Eq(a, b) => {
 				Self::resolve_expr(scope, types, reg, locals, a)?;
 				Self::resolve_expr(scope, types, reg, locals, b)?;

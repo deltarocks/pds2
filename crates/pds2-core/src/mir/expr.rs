@@ -71,6 +71,7 @@ pub enum Expr {
 	Cast(Box<Expr>, TypeId),
 	Typed(Box<Expr>, TypeId),
 	Binary(BinOp, Box<Expr>, Box<Expr>),
+	Compare(BinOp, Box<Expr>, Box<Expr>, TypeId),
 	Eq(Box<Expr>, Box<Expr>),
 	Match {
 		scrutinee: Box<Expr>,
@@ -117,6 +118,7 @@ impl Expr {
 					arms.iter().find_map(|(_, e)| e.ty())
 				}
 			}
+			Expr::Compare(.., ty) => ty.is_valid().then_some(*ty),
 			Expr::Field(f) => f.0.last().map(|i| i.to.get()),
 			Expr::Binary(_, a, b) => a.ty().or_else(|| b.ty()),
 			Expr::Const(_)
@@ -163,7 +165,7 @@ impl Expr {
 			Expr::Construct(_, Construction::Wrap(e)) | Expr::Cast(e, _) | Expr::Typed(e, _) => {
 				e.walk(f)
 			}
-			Expr::Binary(_, a, b) | Expr::Eq(a, b) => {
+			Expr::Binary(_, a, b) | Expr::Compare(_, a, b, _) | Expr::Eq(a, b) => {
 				a.walk(f);
 				b.walk(f);
 			}

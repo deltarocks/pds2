@@ -118,6 +118,13 @@ pub rule expr_root() -> Value
 rule expr() -> Value = precedence!{
 	x:(@) _ ".." !("/" !"/") _ y:@ { concat(x, y) }
 	--
+	x:(@) _ "==" _ y:@ { Value::Binary(BinOp::Eq, Box::new(x), Box::new(y)) }
+	x:(@) _ "!=" _ y:@ { Value::Binary(BinOp::Ne, Box::new(x), Box::new(y)) }
+	x:(@) _ "<=" _ y:@ { Value::Binary(BinOp::Le, Box::new(x), Box::new(y)) }
+	x:(@) _ ">=" _ y:@ { Value::Binary(BinOp::Ge, Box::new(x), Box::new(y)) }
+	x:(@) _ "<" _ y:@ { Value::Binary(BinOp::Lt, Box::new(x), Box::new(y)) }
+	x:(@) _ ">" _ y:@ { Value::Binary(BinOp::Gt, Box::new(x), Box::new(y)) }
+	--
 	x:(@) _ "+" _ y:@ { Value::Binary(BinOp::Add, Box::new(x), Box::new(y)) }
 	x:(@) _ "-" _ y:@ { Value::Binary(BinOp::Sub, Box::new(x), Box::new(y)) }
 	--

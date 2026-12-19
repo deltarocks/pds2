@@ -232,6 +232,92 @@ fn choices() {
 }
 
 #[test]
+fn comparisons() {
+	{
+		let value = super::Gated {
+			minor: 15_u8,
+			since_16: super::U16beWhen::Absent,
+			exact: super::U8When::Absent,
+			folded: super::U8When::Present(1_u8),
+			below: super::U8When::Present(2_u8),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 3] = [0x0f, 0x01, 0x02];
+		super::gated::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "old_encodes: bytes::serialized");
+		assert_eq!(super::gated::size_of_bytes(&value), 3, "old_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![15_u8, 1_u8, 2_u8], vec![15_u8, 1_u8, 2_u8], "old_encodes");
+	{
+		let value = super::Gated {
+			minor: 17_u8,
+			since_16: super::U16beWhen::Present(258_u16),
+			exact: super::U8When::Present(9_u8),
+			folded: super::U8When::Present(1_u8),
+			below: super::U8When::Absent,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 5] = [0x11, 0x01, 0x02, 0x09, 0x01];
+		super::gated::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "new_encodes: bytes::serialized");
+		assert_eq!(super::gated::size_of_bytes(&value), 5, "new_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![17_u8, 1_u8, 2_u8, 9_u8, 1_u8], vec![17_u8, 1_u8, 2_u8, 9_u8, 1_u8], "new_encodes");
+	{
+		let bytes: [u8; 3] = [0x0f, 0x01, 0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::gated::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "old_decodes: bytes::deserialized");
+		assert_eq!(value, super::Gated {
+			minor: 15_u8,
+			since_16: super::U16beWhen::Absent,
+			exact: super::U8When::Absent,
+			folded: super::U8When::Present(1_u8),
+			below: super::U8When::Present(2_u8),
+		}, "old_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Gated {
+		minor: 15_u8,
+		since_16: super::U16beWhen::Absent,
+		exact: super::U8When::Absent,
+		folded: super::U8When::Present(1_u8),
+		below: super::U8When::Present(2_u8),
+	}, super::Gated {
+		minor: 15_u8,
+		since_16: super::U16beWhen::Absent,
+		exact: super::U8When::Absent,
+		folded: super::U8When::Present(1_u8),
+		below: super::U8When::Present(2_u8),
+	}, "old_decodes");
+	{
+		let bytes: [u8; 5] = [0x11, 0x01, 0x02, 0x09, 0x01];
+		let mut input = Input::new(&bytes);
+		let value = super::gated::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "new_decodes: bytes::deserialized");
+		assert_eq!(value, super::Gated {
+			minor: 17_u8,
+			since_16: super::U16beWhen::Present(258_u16),
+			exact: super::U8When::Present(9_u8),
+			folded: super::U8When::Present(1_u8),
+			below: super::U8When::Absent,
+		}, "new_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Gated {
+		minor: 17_u8,
+		since_16: super::U16beWhen::Present(258_u16),
+		exact: super::U8When::Present(9_u8),
+		folded: super::U8When::Present(1_u8),
+		below: super::U8When::Absent,
+	}, super::Gated {
+		minor: 17_u8,
+		since_16: super::U16beWhen::Present(258_u16),
+		exact: super::U8When::Present(9_u8),
+		folded: super::U8When::Present(1_u8),
+		below: super::U8When::Absent,
+	}, "new_decodes");
+}
+
+#[test]
 fn arguments() {
 	{
 		let bytes: [u8; 12] = [0x01, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];

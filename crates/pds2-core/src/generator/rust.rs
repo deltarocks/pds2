@@ -1083,6 +1083,7 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 					let (left, right) = match op {
 						BinOp::Add | BinOp::Sub => (Prec::Sum, Prec::Product),
 						BinOp::Mul | BinOp::Div => (Prec::Product, Prec::Cast),
+						_ => bail!("comparison lowered as arithmetic"),
 					};
 					Ex::new(quote!($(a.at(left)) $(op.symbol()) $(b.at(right))), left)
 				}
@@ -1095,10 +1096,21 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 						BinOp::Sub => "wrapping_sub",
 						BinOp::Mul => "wrapping_mul",
 						BinOp::Div => "wrapping_div",
+						_ => bail!("comparison lowered as arithmetic"),
 					};
 					Ex::postfix(quote!($(a.at(Prec::Postfix)).$method($(b.t))))
 				}
 			}
+		}
+		Expr::Compare(op, a, b, _) => {
+			let a = lower_access(meta, a, from_locals)?.operand();
+			let a = if a.p == Prec::Cast {
+				quote!(($(a.t)))
+			} else {
+				a.at(Prec::Sum)
+			};
+			let b = lower_access(meta, b, from_locals)?.operand().at(Prec::Sum);
+			Ex::new(quote!($a $(op.symbol()) $b), Prec::Compare)
 		}
 		Expr::Eq(a, b) => {
 			let a = lower_access(meta, a, from_locals)?.operand().at(Prec::Sum);
