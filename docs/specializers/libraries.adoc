@@ -11,7 +11,7 @@ and encoders into a `Registry` as one or more named libraries:
 | `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, the `serialized`, `deserialized` functions, and the `bytes` include parser
 | `pds2-specializer-bits` | the bit `Encoder` other libraries implement, and bit `serialized`, `deserialized` functions
 | `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
-| `pds2-specializer-generic` | `terminated`, the constants of `const(name) => value`, and `test` with the `quote` native its deferred values use
+| `pds2-specializer-generic` | `terminated`, `padded_to`, the constants of `const(name) => value`, and `test` with the `quote` native its deferred values use
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
@@ -61,7 +61,7 @@ of a prelude that the schema doesn't reach are left out.
 
 | `specializer:bytes` | `void`; `u8`, `i8`, `bool`; big endian `u16be` to `u64be`, `i16be` to `i64be`, `f32be`, `f64be`; little endian `u16le` to `u64le`, `i16le` to `i64le`, `f32le`, `f64le`; `varint` (`i32`), `varlong` (`i64`), `varu32`, `varu64`, `vari32`, `vari64` as LEB128; the functions `serialized`, `deserialized`
 | `specializer:bits` | the functions `serialized`, `deserialized` for bits
-| `specializer:generic` | `terminated`
+| `specializer:generic` | `terminated`, `padded_to`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
 | `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`
 | `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`

@@ -13,6 +13,18 @@ def_native(terminated) {
 	body;
 };
 
+@specializer padded
+def_native(padded_to) {
+	type(Value);
+	variant(octets) {
+		argument(octets);
+	};
+	variant(multiple) {
+		argument(multiple);
+	};
+	body;
+};
+
 @specializer quote
 def_native(quote) {
 	argument(value);

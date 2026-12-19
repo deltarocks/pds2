@@ -14,3 +14,14 @@ def_native(terminated) { type(Value); type(End); argument(end) => End; body; };
 
 def(Compound) => terminated(end: u8(0)) => Entry;
 ----
+
+`padded_to(octets: N) => T` writes `T` and then zero bytes up to `N` bytes in
+all, and reads exactly `N`. `padded_to(multiple: N) => T` pads `T` with
+zero bytes to the next multiple of `N` of its own length instead. Both reject a
+padding byte that is not zero, and a `T` longer than `octets`; neither has a
+view.
+
+[source,pds]
+----
+def(text) => padded_to(multiple: 8) => buffer(Count: u64le);
+----
