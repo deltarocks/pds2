@@ -1594,11 +1594,37 @@ impl OptionP {
 		let value = value_use.target;
 		let value_slot = Ident::new(VALUE);
 		let read_value = ctx.core.slot_new(&value_slot, quote!($(ctx.deserialize_call(value_use))?));
-		let boolean = ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let lt = &ctx.lt();
 		let this = &ctx.this();
+		if ctx.core.variant.as_str() == "external" {
+			let present = &ctx.core.arg("present");
+			return Ok(quote! {
+				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					if let Some(v) = _0 {
+						$(ctx.core.names.serialize(value))(v, output)?;
+					}
+					Ok(())
+				}
+
+				pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+					Ok(if *args.$present {
+						Some($read_value)
+					} else {
+						None
+					})
+				}
+
+				pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					match _0 {
+						Some(v) => $(ctx.core.names.sized(value, quote!(v))),
+						None => 0,
+					}
+				}
+			});
+		}
+		let boolean = ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
 		Ok(quote! {
 			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(ctx.core.names.serialize(boolean))(&_0.is_some(), output)?;
@@ -1806,23 +1832,44 @@ fn counted_min_size(cx: &Encoding, native: &mir::NativeType) -> usize {
 
 impl Encoder for OptionP {
 	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+		if pds2_core::specializer::reflect::native_variant(native) == "external" {
+			return 0;
+		}
 		specialization_use(native, "Present").map_or(0, |p| cx.min_size(p.target))
 	}
 	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let boolean = use_of(v.native, "Present")?.target;
 		let present = matches!(v.c, Construction::Wrap(_));
-		cx.encode(
-			&cx.elab.build(boolean, &Expr::Const(Value::Bool(present)))?,
-			&Args::new(),
-			out,
-		)?;
+		if variant_name(v) != "external" {
+			let boolean = use_of(v.native, "Present")?.target;
+			cx.encode(
+				&cx.elab.build(boolean, &Expr::Const(Value::Bool(present)))?,
+				&Args::new(),
+				out,
+			)?;
+		}
 		if let Construction::Wrap(inner) = v.c {
 			cx.encode_use(use_of(v.native, VALUE)?, inner, &v.scope(), out)?;
 		}
 		Ok(())
 	}
 	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let present = cx.decode(use_of(t.native, "Present")?.target, &Args::new(), input)?;
+		let present = match pds2_core::specializer::reflect::native_variant(t.native) {
+			"external" => {
+				let given = t
+					.args
+					.get(&Ident::new("present"))
+					.or_else(|| {
+						t.native
+							.ref_args
+							.iter()
+							.find(|(n, _)| n.as_str() == "present")
+							.map(|(_, e)| e)
+					})
+					.ok_or_else(|| anyhow!("{} has no present argument", cx.name(t.id)))?;
+				cx.eval(given, &t.scope()).context("present")?
+			}
+			_ => cx.decode(use_of(t.native, "Present")?.target, &Args::new(), input)?,
+		};
 		Ok(match int_of(&present) {
 			Some(0) => Construction::Variant(Ident::new("none"), vec![]),
 			Some(_) => Construction::Wrap(Box::new(cx.decode_use(

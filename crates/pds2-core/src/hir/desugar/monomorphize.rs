@@ -234,6 +234,18 @@ impl Visitor for ImplementMonomorphized<'_> {
 				let mut params = ty.params.clone();
 				params.extend(captured_params);
 				let mut created = Type::new(pending, params, kind, BTreeMap::new());
+				for (n, declared) in &ty.param_types {
+					let declared = match declared {
+						TypeKind::Reference(r) => match &r.ty {
+							ReferenceKind::Generic(g) => types.get(g).cloned(),
+							_ => Some(declared.clone()),
+						},
+						_ => Some(declared.clone()),
+					};
+					if let Some(declared) = declared {
+						created.param_types.insert(n.clone(), declared);
+					}
+				}
 				created.mangle = ty.mangle;
 				self.created.push(created);
 			} else {

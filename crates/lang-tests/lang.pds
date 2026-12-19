@@ -502,13 +502,52 @@ def(Gated) {
 } => container {
 	field(minor) => u8;
 
-	field(since_16) => When(on: bool(../minor >= 16)) => u16be;
+	field(since_16) => When(on: ../minor >= 16) => u16be;
 
 	field(exact) => When(on: bool(u16be(../minor) * 2 == 34)) => u8;
 
-	field(folded) => When(on: bool(1 + 1 < 3)) => u8;
+	field(folded) => When(on: 1 + 1 < 3) => u8;
 
-	field(below) => When(on: bool(../minor != 17)) => u8;
+	field(below) => When(on: ../minor != 17) => u8;
+};
+
+def(Optioned) {
+	export;
+} => container {
+	field(minor) => u8;
+
+	field(since_16) => option(present: ../minor >= 16) => u16be;
+
+	field(folded) => option(present: 1 + 1 < 3) => u8;
+
+	field(inline) => option => u8;
+
+	field(name) => option(present: ../minor != 17) => pstring(Count: u8);
+};
+
+def(Trailing) {
+	export;
+} => container {
+	field(minor) => u8;
+
+	field(a) => option(present: ../minor >= 16) => u16be;
+
+	field(b) => option(present: ../minor >= 17) => u8;
+};
+
+test(absent_options_take_no_bytes) {
+	equals(none, Trailing(deserialized(b"\x0f")), Trailing(minor: 15, a: none, b: none));
+	equals(one, Trailing(deserialized(b"\x10\x01\x02")), Trailing(minor: 16, a: 0x0102, b: none));
+	equals(encodes, bytes(serialized(Trailing(minor: 15, a: none, b: none))), b"\x0f");
+};
+
+test(external_options) {
+	val(old) => Optioned(minor: 15, since_16: none, folded: 1, inline: none, name: "ab");
+	val(new) => Optioned(minor: 17, since_16: 0x0102, folded: 1, inline: 7, name: none);
+	equals(old_encodes, bytes(serialized(old)), b"\x0f\x01\x00\x02ab");
+	equals(new_encodes, bytes(serialized(new)), b"\x11\x01\x02\x01\x01\x07");
+	equals(old_decodes, Optioned(deserialized(b"\x0f\x01\x00\x02ab")), old);
+	equals(new_decodes, Optioned(deserialized(b"\x11\x01\x02\x01\x01\x07")), new);
 };
 
 test(comparisons) {

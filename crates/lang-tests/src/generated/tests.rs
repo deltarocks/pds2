@@ -275,6 +275,149 @@ fn choices() {
 }
 
 #[test]
+fn absent_options_take_no_bytes() {
+	{
+		let bytes: [u8; 1] = [0x0f];
+		let mut input = Input::new(&bytes);
+		let value = super::trailing::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "none: bytes::deserialized");
+		assert_eq!(value, super::Trailing {
+			minor: 15_u8,
+			a: None,
+			b: None,
+		}, "none: bytes::deserialized");
+	}
+	assert_eq!(super::Trailing {
+		minor: 15_u8,
+		a: None,
+		b: None,
+	}, super::Trailing {
+		minor: 15_u8,
+		a: None,
+		b: None,
+	}, "none");
+	{
+		let bytes: [u8; 3] = [0x10, 0x01, 0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::trailing::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "one: bytes::deserialized");
+		assert_eq!(value, super::Trailing {
+			minor: 16_u8,
+			a: Some(258_u16),
+			b: None,
+		}, "one: bytes::deserialized");
+	}
+	assert_eq!(super::Trailing {
+		minor: 16_u8,
+		a: Some(258_u16),
+		b: None,
+	}, super::Trailing {
+		minor: 16_u8,
+		a: Some(258_u16),
+		b: None,
+	}, "one");
+	{
+		let value = super::Trailing {
+			minor: 15_u8,
+			a: None,
+			b: None,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 1] = [0x0f];
+		super::trailing::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::trailing::size_of_bytes(&value), 1, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![15_u8], vec![15_u8], "encodes");
+}
+
+#[test]
+fn external_options() {
+	{
+		let value = super::Optioned {
+			minor: 15_u8,
+			since_16: None,
+			folded: Some(1_u8),
+			inline: None,
+			name: Some(String::from("ab")),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 6] = [0x0f, 0x01, 0x00, 0x02, 0x61, 0x62];
+		super::optioned::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "old_encodes: bytes::serialized");
+		assert_eq!(super::optioned::size_of_bytes(&value), 6, "old_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![15_u8, 1_u8, 0_u8, 2_u8, 97_u8, 98_u8], vec![15_u8, 1_u8, 0_u8, 2_u8, 97_u8, 98_u8], "old_encodes");
+	{
+		let value = super::Optioned {
+			minor: 17_u8,
+			since_16: Some(258_u16),
+			folded: Some(1_u8),
+			inline: Some(7_u8),
+			name: None,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 6] = [0x11, 0x01, 0x02, 0x01, 0x01, 0x07];
+		super::optioned::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "new_encodes: bytes::serialized");
+		assert_eq!(super::optioned::size_of_bytes(&value), 6, "new_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![17_u8, 1_u8, 2_u8, 1_u8, 1_u8, 7_u8], vec![17_u8, 1_u8, 2_u8, 1_u8, 1_u8, 7_u8], "new_encodes");
+	{
+		let bytes: [u8; 6] = [0x0f, 0x01, 0x00, 0x02, 0x61, 0x62];
+		let mut input = Input::new(&bytes);
+		let value = super::optioned::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "old_decodes: bytes::deserialized");
+		assert_eq!(value, super::Optioned {
+			minor: 15_u8,
+			since_16: None,
+			folded: Some(1_u8),
+			inline: None,
+			name: Some(String::from("ab")),
+		}, "old_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Optioned {
+		minor: 15_u8,
+		since_16: None,
+		folded: Some(1_u8),
+		inline: None,
+		name: Some(String::from("ab")),
+	}, super::Optioned {
+		minor: 15_u8,
+		since_16: None,
+		folded: Some(1_u8),
+		inline: None,
+		name: Some(String::from("ab")),
+	}, "old_decodes");
+	{
+		let bytes: [u8; 6] = [0x11, 0x01, 0x02, 0x01, 0x01, 0x07];
+		let mut input = Input::new(&bytes);
+		let value = super::optioned::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "new_decodes: bytes::deserialized");
+		assert_eq!(value, super::Optioned {
+			minor: 17_u8,
+			since_16: Some(258_u16),
+			folded: Some(1_u8),
+			inline: Some(7_u8),
+			name: None,
+		}, "new_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Optioned {
+		minor: 17_u8,
+		since_16: Some(258_u16),
+		folded: Some(1_u8),
+		inline: Some(7_u8),
+		name: None,
+	}, super::Optioned {
+		minor: 17_u8,
+		since_16: Some(258_u16),
+		folded: Some(1_u8),
+		inline: Some(7_u8),
+		name: None,
+	}, "new_decodes");
+}
+
+#[test]
 fn comparisons() {
 	{
 		let value = super::Gated {

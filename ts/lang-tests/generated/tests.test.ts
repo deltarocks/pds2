@@ -22,6 +22,7 @@ import * as pds$LeScalars from "./LeScalars.ts";
 import * as pds$Loop from "./Loop.ts";
 import * as pds$Mapped from "./Mapped.ts";
 import * as pds$Named from "./Named.ts";
+import * as pds$Optioned from "./Optioned.ts";
 import * as pds$Packed from "./Packed.ts";
 import * as pds$PartialMatch from "./PartialMatch.ts";
 import * as pds$PatternFrame from "./PatternFrame.ts";
@@ -34,6 +35,7 @@ import * as pds$TagNamed from "./TagNamed.ts";
 import * as pds$Tagged from "./Tagged.ts";
 import type * as pds$TopBits_Value from "./TopBits_Value.ts";
 import * as pds$TopBits_Value_topBitSetTerminatedArray from "./TopBits_Value_topBitSetTerminatedArray.ts";
+import * as pds$Trailing from "./Trailing.ts";
 import * as pds$Tree from "./Tree.ts";
 import * as pds$Widened from "./Widened.ts";
 import * as pds$Window from "./Window.ts";
@@ -213,6 +215,60 @@ Deno.test("choices", () => {
 		assertEquals(pds$Choices.size_of(value), 4, "constant_tag: bytes::serialized");
 	}
 	assertEquals(new Uint8Array([1, 5, 0, 7]), new Uint8Array([1, 5, 0, 7]), "constant_tag");
+});
+
+Deno.test("absent_options_take_no_bytes", () => {
+	{
+		const input = new Input(new Uint8Array([0x0f]));
+		assertEquals(pds$Trailing.deserialize(input), { minor: 15, a: null, b: null }, "none: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "none: bytes::deserialized");
+	}
+	assertEquals({ minor: 15, a: null, b: null }, { minor: 15, a: null, b: null }, "none");
+	{
+		const input = new Input(new Uint8Array([0x10, 0x01, 0x02]));
+		assertEquals(pds$Trailing.deserialize(input), { minor: 16, a: 258, b: null }, "one: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "one: bytes::deserialized");
+	}
+	assertEquals({ minor: 16, a: 258, b: null }, { minor: 16, a: 258, b: null }, "one");
+	{
+		const value: pds$Trailing.Ty = { minor: 15, a: null, b: null };
+		const output = new Output();
+		pds$Trailing.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x0f]), "encodes: bytes::serialized");
+		assertEquals(pds$Trailing.size_of(value), 1, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([15]), new Uint8Array([15]), "encodes");
+});
+
+Deno.test("external_options", () => {
+	{
+		const value: pds$Optioned.Ty = { minor: 15, since_16: null, folded: 1, inline: null, name: "ab" };
+		const output = new Output();
+		pds$Optioned.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x0f, 0x01, 0x00, 0x02, 0x61, 0x62]), "old_encodes: bytes::serialized");
+		assertEquals(pds$Optioned.size_of(value), 6, "old_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([15, 1, 0, 2, 97, 98]), new Uint8Array([15, 1, 0, 2, 97, 98]), "old_encodes");
+	{
+		const value: pds$Optioned.Ty = { minor: 17, since_16: 258, folded: 1, inline: 7, name: null };
+		const output = new Output();
+		pds$Optioned.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x11, 0x01, 0x02, 0x01, 0x01, 0x07]), "new_encodes: bytes::serialized");
+		assertEquals(pds$Optioned.size_of(value), 6, "new_encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([17, 1, 2, 1, 1, 7]), new Uint8Array([17, 1, 2, 1, 1, 7]), "new_encodes");
+	{
+		const input = new Input(new Uint8Array([0x0f, 0x01, 0x00, 0x02, 0x61, 0x62]));
+		assertEquals(pds$Optioned.deserialize(input), { minor: 15, since_16: null, folded: 1, inline: null, name: "ab" }, "old_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "old_decodes: bytes::deserialized");
+	}
+	assertEquals({ minor: 15, since_16: null, folded: 1, inline: null, name: "ab" }, { minor: 15, since_16: null, folded: 1, inline: null, name: "ab" }, "old_decodes");
+	{
+		const input = new Input(new Uint8Array([0x11, 0x01, 0x02, 0x01, 0x01, 0x07]));
+		assertEquals(pds$Optioned.deserialize(input), { minor: 17, since_16: 258, folded: 1, inline: 7, name: null }, "new_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "new_decodes: bytes::deserialized");
+	}
+	assertEquals({ minor: 17, since_16: 258, folded: 1, inline: 7, name: null }, { minor: 17, since_16: 258, folded: 1, inline: 7, name: null }, "new_decodes");
 });
 
 Deno.test("comparisons", () => {
