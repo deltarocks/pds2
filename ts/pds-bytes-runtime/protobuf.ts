@@ -1,4 +1,4 @@
-import { Input, type Native, Output, PdsError } from "./mod.ts";
+import { errors, Input, type Native, Output } from "./mod.ts";
 
 export const VARINT = 0;
 export const I64 = 1;
@@ -36,7 +36,7 @@ export function readVarint32(input: Input): number {
 			return out >>> 0;
 		}
 	}
-	throw new PdsError("TooLargeInteger");
+	throw new errors.VarintTooLong.Error();
 }
 
 export function writeVarint32(output: Output, value: number): void {
@@ -78,7 +78,7 @@ export function readVarint(input: Input): bigint {
 			return BigInt.asUintN(64, out);
 		}
 	}
-	throw new PdsError("TooLargeInteger");
+	throw new errors.VarintTooLong.Error();
 }
 
 export function writeVarint(output: Output, value: bigint): void {
@@ -122,7 +122,7 @@ export function keySize(number: number): number {
 
 export function expect(wire: number, expected: number): void {
 	if (wire !== expected) {
-		throw new PdsError("InvalidValue", `wire type ${wire}, expected ${expected}`);
+		throw new errors.WireTypeMismatch.Error();
 	}
 }
 
@@ -153,7 +153,7 @@ export function skip(input: Input, wire: number): void {
 			input.take(4);
 			return;
 		default:
-			throw new PdsError("InvalidValue", `wire type ${wire}`);
+			throw new errors.InvalidWireType.Error();
 	}
 }
 
@@ -289,7 +289,7 @@ export const pds_string: Native<string> = {
 		try {
 			return utf8.decode(input.read_rest());
 		} catch {
-			throw new PdsError("InvalidValue", "string is not utf-8");
+			throw new errors.InvalidUtf8.Error();
 		}
 	},
 	size_of(v: string): number {

@@ -251,7 +251,7 @@ impl Choice {
 			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
 				Ok(match $choose? {
 					$(for d in de join($['\r']) => $d)
-					_ => return Err($(invalid())),
+					_ => return Err($(invalid("NoArmMatched"))),
 				})
 			}
 
@@ -321,7 +321,7 @@ impl Choice {
 		let names = ctx.core.names;
 		let pinput = &ctx.input();
 		let poutput = &ctx.output();
-		let perror = &ctx.core.runtime("PdsError");
+		let perror = &ctx.core.runtime("errors");
 		let write = &arms[0].bits.ts_writer(ctx);
 		let mut ser = Vec::new();
 		let mut de = Vec::new();
@@ -380,7 +380,7 @@ impl Choice {
 				switch ($choose) {
 					$(for d in de join($['\r']) => $d)
 					default:
-						throw new $perror("InvalidValue");
+						throw new $perror.NoArmMatched.Error();
 				}
 			}
 

@@ -25,7 +25,7 @@ pub struct Check {
 pub enum CheckKind {
 	Equals(Expr, Expr),
 	Roundtrips(Expr),
-	Rejects(Expr, Option<String>),
+	Rejects(Expr, Option<String>, Option<Expr>),
 }
 
 impl Test {
@@ -49,7 +49,7 @@ pub struct Outcome {
 	pub calls: Vec<Traced>,
 }
 
-fn shown(elab: &Elaborator, e: &Expr) -> String {
+pub fn shown(elab: &Elaborator, e: &Expr) -> String {
 	elab.literal(e)
 		.and_then(|l| source(&l))
 		.map(|v| ast::format_value(&v))
@@ -79,7 +79,7 @@ fn outcome(types: &TypeMap, reg: &Registry, check: &Check) -> Result<Outcome> {
 		trace: Some(&trace),
 		..Elaborator::new(types, reg)
 	};
-	if let CheckKind::Rejects(e, message) = &check.kind {
+	if let CheckKind::Rejects(e, message, thrown) = &check.kind {
 		let error = match value(&elab, e) {
 			Ok(v) => bail!("{} is accepted", shown(&elab, &v)),
 			Err(error) => format!("{error:#}"),
@@ -95,6 +95,34 @@ fn outcome(types: &TypeMap, reg: &Registry, check: &Check) -> Result<Outcome> {
 			ensure!(
 				error.contains(message.as_str()),
 				"fails with \"{error}\", not \"{message}\""
+			);
+		}
+		if let Some(expected) = thrown {
+			let actual = calls
+				.iter()
+				.rev()
+				.find_map(|c| c.thrown.clone())
+				.ok_or_else(|| anyhow!("fails with \"{error}\", which is not thrown"))?;
+			let expected = match (actual.ty(), expected) {
+				(Some(ty), Expr::Const(super::Value::UnionDescriminator(name)))
+					if types[plain.resolve(ty)].name.item == *name =>
+				{
+					plain.coerce(Expr::Record(vec![]), ty)?
+				}
+				(Some(ty), Expr::Const(super::Value::UnionDescriminator(name))) => bail!(
+					"throws {}, not {}",
+					types[plain.resolve(ty)].name.item.as_str(),
+					name.as_str()
+				),
+				(Some(ty), expected) => plain.coerce(expected.clone(), ty)?,
+				(None, expected) => value(&plain, expected)?,
+			};
+			ensure!(
+				expected.ty().map(|t| plain.resolve(t)) == actual.ty().map(|t| plain.resolve(t))
+					&& const_eq(&actual, &expected),
+				"throws {}, not {}",
+				shown(&plain, &actual),
+				shown(&plain, &expected)
 			);
 		}
 		return Ok(Outcome {

@@ -247,7 +247,6 @@ fn rust_ser_node(
 	acc_ty: &str,
 	depth: usize,
 ) -> (rust::Tokens, usize) {
-	let invalid = || quote!($(rust::import("crate::pds", "Error"))::InvalidValue);
 	let deref = |v: &rust::Tokens| if is_ref { quote!(*$v) } else { quote!($v) };
 	match node {
 		Node::Void => (quote!(), 0),
@@ -275,7 +274,7 @@ fn rust_ser_node(
 			let check = (!fits).then(|| {
 				quote! {
 					if !($(lo.to_string())..=$(hi.to_string())).contains(&($(&v) as i128)) {
-						return Err($(invalid()));
+						return Err($(ctx.core.thrown("ValueOutOfRange").expect("checked by the caller")) {}.into());
 					}
 				}
 			});
@@ -392,7 +391,7 @@ fn rust_de_node(
 	total_bits: usize,
 	acc_ty: &str,
 ) -> (rust::Tokens, usize) {
-	let invalid = || quote!($(rust::import("crate::pds", "Error"))::InvalidValue);
+	let invalid = |error: &str| quote!($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", error)) {}).into());
 	match node {
 		Node::Void => (quote!(()), 0),
 		Node::Spare { size } => (quote!(()), *size),
@@ -408,7 +407,7 @@ fn rust_de_node(
 				quote! {
 					{
 						if ($extracted) != $(format!("{bits}_{acc_ty}")) {
-							return Err($(invalid()));
+							return Err($(ctx.core.thrown("FixedBitsMismatch").expect("checked by the caller")) {}.into());
 						}
 					}
 				},
@@ -484,7 +483,7 @@ fn rust_de_node(
 				quote! {
 					{
 						$(for b in branches join($[' ']) => $b) else {
-							return Err($(invalid()));
+							return Err($(invalid("NoArmMatched")));
 						}
 					}
 				},
@@ -499,6 +498,8 @@ pub(crate) fn gen_rust(
 	plan: &PackedPlan,
 ) -> Result<(rust::Tokens, rust::Tokens, rust::Tokens)> {
 	let total_bits = plan.octets * 8;
+	ctx.core.thrown_id("ValueOutOfRange")?;
+	ctx.core.thrown_id("FixedBitsMismatch")?;
 	let (acc_ty, acc_bytes) = rust_acc_ty(plan.octets);
 	let (ser_body, _) = rust_ser_node(ctx, &plan.root, quote!(_0), true, 0, total_bits, acc_ty, 0);
 	let write_acc = if plan.octets == 1 {
@@ -550,7 +551,6 @@ fn ts_ser_node(
 	total_bits: usize,
 	depth: usize,
 ) -> (js::Tokens, usize) {
-	let perror = &ctx.core.runtime("PdsError");
 	match node {
 		Node::Void => (quote!(), 0),
 		Node::Spare { size } => (quote!(), *size),
@@ -573,15 +573,15 @@ fn ts_ser_node(
 			let (check, bits_expr) = match shape.scalar {
 				Scalar::Bool => (quote!(), quote!(($val ? 1 : 0))),
 				Scalar::U64 | Scalar::I64 => (
-					quote!(if ($(&val) < $(format!("{lo}n")) || $(&val) > $(format!("{hi}n"))) { throw new $perror("InvalidValue"); }),
+					quote!(if ($(&val) < $(format!("{lo}n")) || $(&val) > $(format!("{hi}n"))) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange").expect("checked by the caller"), "Error"))(); }),
 					quote!((Number($val) & $mask)),
 				),
 				s if signed(s) => (
-					quote!(if ($(&val) < $(lo.to_string()) || $(&val) > $(hi.to_string())) { throw new $perror("InvalidValue"); }),
+					quote!(if ($(&val) < $(lo.to_string()) || $(&val) > $(hi.to_string())) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange").expect("checked by the caller"), "Error"))(); }),
 					quote!(($val & $mask)),
 				),
 				_ => (
-					quote!(if ($(&val) < 0 || $(&val) > $(hi.to_string())) { throw new $perror("InvalidValue"); }),
+					quote!(if ($(&val) < 0 || $(&val) > $(hi.to_string())) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange").expect("checked by the caller"), "Error"))(); }),
 					quote!(($val & $mask)),
 				),
 			};
@@ -684,7 +684,7 @@ fn ts_de_node(
 	offset: usize,
 	total_bits: usize,
 ) -> (js::Tokens, usize) {
-	let perror = &ctx.core.runtime("PdsError");
+	let perror = &ctx.core.runtime("errors");
 	match node {
 		Node::Void => (quote!(null), 0),
 		Node::Spare { size } => (quote!(null), *size),
@@ -700,7 +700,7 @@ fn ts_de_node(
 				quote! {
 					(() => {
 						if (($extracted) !== $(bits.to_string())) {
-							throw new $perror("InvalidValue");
+							throw new $(ctx.core.names.item(ctx.core.thrown_id("FixedBitsMismatch").expect("checked by the caller"), "Error"))();
 						}
 						return null;
 					})()
@@ -779,7 +779,7 @@ fn ts_de_node(
 				quote! {
 					((): $(ctx.core.names.ty(*ty)) => {
 						$(for b in branches join($['\r']) => $b)
-						throw new $perror("InvalidValue");
+						throw new $perror.NoArmMatched.Error();
 					})()
 				},
 				fixed_width.unwrap_or(0),
@@ -793,6 +793,8 @@ pub(crate) fn gen_ts(
 	plan: &PackedPlan,
 ) -> Result<(js::Tokens, js::Tokens, js::Tokens)> {
 	let total_bits = plan.octets * 8;
+	ctx.core.thrown_id("ValueOutOfRange")?;
+	ctx.core.thrown_id("FixedBitsMismatch")?;
 	let (ser_body, _) = ts_ser_node(ctx, &plan.root, quote!(_0), 0, total_bits, 0);
 	let mut write_bytes = Vec::new();
 	for i in (0..plan.octets).rev() {
@@ -818,7 +820,7 @@ pub(crate) fn gen_ts(
 		quote!($(for s in stmts join($['\r']) => $s))
 	};
 	let de = if let Node::Choice { ty, arms, .. } = &plan.root {
-		let perror = &ctx.core.runtime("PdsError");
+		let perror = &ctx.core.runtime("errors");
 		let mut branches = Vec::new();
 		for arm in arms {
 			let kind = quoted(ctx.core.names.variant(*ty, arm.name.as_str()));
@@ -845,7 +847,7 @@ pub(crate) fn gen_ts(
 		quote! {
 			$read_acc
 			$(for b in branches join($['\r']) => $b)
-			throw new $perror("InvalidValue");
+			throw new $perror.NoArmMatched.Error();
 		}
 	} else {
 		let (de_expr, _) = ts_de_node(ctx, &plan.root, 0, total_bits);

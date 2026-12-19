@@ -14,7 +14,7 @@ use pds2_core::specializer::{FunctionCodegen,
 use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
 use crate::{Asn1Codec, Rules};
-use crate::code::{Body, asn1, check, error, tlv_functions};
+use crate::code::{Body, asn1, check, tlv_functions};
 use crate::tags::own;
 use crate::wire::{expect, put, written};
 
@@ -181,7 +181,9 @@ impl Enumerated {
 			de: quote! {
 				Ok(match $a::integer(input, constructed)? {
 					$(for (n, num) in &values join($['\r']) => $(num.to_string()) => Ty::$(v(n)),)
-					_ => return Err($(error("InvalidValue"))),
+					value => return Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "UnknownEnumValue")) {
+						value: value.clamp(i64::MIN.into(), i64::MAX.into()) as i64,
+					}).into()),
 				})
 			},
 			size: quote!($a::integer_size(number(_0))),
@@ -210,7 +212,12 @@ impl<C: Asn1Codec> Encoder<C> for Enumerated {
 		let (v, _) = values(t.native)?
 			.into_iter()
 			.find(|(_, m)| *m == n)
-			.ok_or_else(|| anyhow!("{name} has no value numbered {n}"))?;
+			.ok_or_else(|| {
+				let value = n.clamp(i64::MIN.into(), i64::MAX.into());
+				cx.elab
+					.throw_runtime_with("UnknownEnumValue", vec![("value", pds2_core::mir::Value::Signed(value))])
+					.context(format!("{name} has no value numbered {n}"))
+			})?;
 		Ok(Construction::Variant(v.clone(), vec![]))
 	}
 }

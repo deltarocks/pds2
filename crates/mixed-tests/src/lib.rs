@@ -23,7 +23,8 @@ pub mod pds_native {
 #[cfg(test)]
 mod tests {
 	use crate::generated::{self as g, Frame};
-	use crate::pds::{Error, Input, Output};
+	use crate::generated::BytesError as Error;
+	use crate::pds::{Input, Output};
 
 	const FRAME: &[u8] = &[0x07, 0xdb, 0xee, 0xfb, 0x2b, 0xa2, 0x46, 0x80, 0xca, 0xfe];
 
@@ -69,13 +70,13 @@ mod tests {
 		let mut input = Input::new(&FRAME[..7]);
 		assert!(matches!(
 			g::frame::deserialize(&mut input),
-			Err(Error::NotEnoughData)
+			Err(Error::Error(crate::pds::Error::NotEnoughData(_)))
 		));
 		assert_eq!(input.needed(), 8);
 		let mut input = Input::new(&FRAME[..3]);
 		assert!(matches!(
 			g::frame::deserialize(&mut input),
-			Err(Error::NotEnoughData)
+			Err(Error::Error(crate::pds::Error::NotEnoughData(_)))
 		));
 	}
 }

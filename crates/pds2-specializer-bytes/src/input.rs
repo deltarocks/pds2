@@ -40,12 +40,14 @@ impl<'b> Input<'b> {
 	}
 
 	pub fn take(&mut self, n: usize) -> Result<&'b [u8]> {
-		ensure!(
-			n <= self.remaining(),
-			"byte {}: {n} bytes needed, {} left",
-			self.position(),
-			self.remaining()
-		);
+		if n > self.remaining() {
+			let short = pds_bytes_runtime::Error::from(pds_bytes_runtime::NotEnoughData {});
+			return Err(anyhow::Error::new(short).context(format!(
+				"byte {}: {n} bytes needed, {} left",
+				self.position(),
+				self.remaining()
+			)));
+		}
 		let out = &self.bytes[self.pos..self.pos + n];
 		self.pos += n;
 		Ok(out)

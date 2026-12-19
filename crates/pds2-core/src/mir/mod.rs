@@ -30,6 +30,7 @@ pub struct Definition {
 	pub mangle: bool,
 	pub ts_bool: Option<Ident>,
 	pub nominal: bool,
+	pub error: bool,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
 }
 
@@ -53,6 +54,10 @@ pub struct NativeType {
 	pub arg_types: Vec<(Ident, TypeId)>,
 	pub arg_virtuals: Vec<Ident>,
 	pub is_void: bool,
+	pub is_error: bool,
+	pub nested: Vec<TypeId>,
+	pub error_generated: bool,
+	pub throws: Vec<(Option<(Ident, Ident)>, TypeId)>,
 	pub scalar: Option<Ident>,
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
 	pub requirements: BTreeMap<(Ident, Ident), crate::hir::Requirements>,
@@ -166,15 +171,98 @@ pub struct TypeMap(
 	pub BTreeMap<TypeId, Definition>,
 	pub BTreeMap<Path, Expr>,
 	pub BTreeMap<Ident, String>,
+	pub BTreeMap<TypeId, Definition>,
 );
 impl Index<TypeId> for TypeMap {
 	type Output = Definition;
 
 	fn index(&self, index: TypeId) -> &Self::Output {
-		self.0.get(&index).as_ref().unwrap()
+		self.0.get(&index).or_else(|| self.3.get(&index)).unwrap()
 	}
 }
 impl TypeMap {
+	pub(crate) fn hide_error_fields(&mut self) {
+		fn exprs(e: &Expr, out: &mut Vec<TypeId>) {
+			e.walk(&mut |e| out.extend(e.ty()));
+		}
+		let mut pinned: Vec<TypeId> = Vec::new();
+		for e in self.1.values() {
+			exprs(e, &mut pinned);
+		}
+		let mut referrers: BTreeMap<TypeId, Vec<(TypeId, bool)>> = BTreeMap::new();
+		for (id, def) in &self.0 {
+			if !def.reprs.is_empty() {
+				pinned.push(*id);
+			}
+			let mut plain: Vec<TypeId> = Vec::new();
+			let mut fields: Vec<TypeId> = Vec::new();
+			plain.extend(def.params.iter().chain(&def.param_types).map(|(_, t)| *t));
+			match &def.kind {
+				TypeKind::Alias(t) => {
+					plain.push(t.target);
+					for (_, e) in &t.args {
+						exprs(e, &mut plain);
+					}
+				}
+				TypeKind::Native(n) => {
+					let provided = n.is_error && !n.error_generated && n.nested.is_empty();
+					for (_, t) in n.specialization.iter().chain(&n.virtual_fields) {
+						plain.push(t.target);
+						for (_, e) in &t.args {
+							exprs(e, &mut plain);
+						}
+					}
+					for (_, t) in &n.fields {
+						match provided {
+							true => fields.push(t.target),
+							false => plain.push(t.target),
+						}
+						for (_, e) in &t.args {
+							exprs(e, &mut plain);
+						}
+					}
+					plain.extend(n.arg_types.iter().map(|(_, t)| *t));
+					plain.extend(n.throws.iter().map(|(_, t)| *t));
+					plain.extend(n.nested.iter().copied());
+					for (_, e) in &n.ref_args {
+						exprs(e, &mut plain);
+					}
+					for item in &n.body {
+						for (_, e) in &item.args {
+							exprs(e, &mut plain);
+						}
+					}
+				}
+			}
+			for t in plain {
+				referrers.entry(t).or_default().push((*id, false));
+			}
+			for t in fields {
+				referrers.entry(t).or_default().push((*id, true));
+			}
+		}
+		let mut hidden: std::collections::BTreeSet<TypeId> = Default::default();
+		loop {
+			let found: Vec<TypeId> = referrers
+				.iter()
+				.filter(|(id, by)| {
+					!hidden.contains(*id)
+						&& !pinned.contains(*id)
+						&& by.iter().all(|(r, field)| *field || hidden.contains(r) || r == *id)
+				})
+				.map(|(id, _)| *id)
+				.collect();
+			if found.is_empty() {
+				break;
+			}
+			hidden.extend(found);
+		}
+		for id in hidden {
+			if let Some(def) = self.0.remove(&id) {
+				self.3.insert(id, def);
+			}
+		}
+	}
 	pub fn deferred(&self, path: &Path) -> anyhow::Result<&Expr> {
 		self.1
 			.get(path)

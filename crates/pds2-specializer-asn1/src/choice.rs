@@ -185,7 +185,7 @@ impl Choice {
 			pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $(&presult)<Ty> {
 				Ok(match $a::tag(input)? {
 					$(for d in de join($['\r']) => $d)
-					$(if !exhaustive => _ => return Err($(error("InvalidValue"))),)
+					$(if !exhaustive => _ => return Err($(error("NoArmMatched")).into()),)
 				})
 			}
 

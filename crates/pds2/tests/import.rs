@@ -459,7 +459,7 @@ fn shared_representation_reads_shared_buffers() {
 	let named = &out[&PathBuf::from("named.rs")];
 	assert!(
 		named.contains(
-			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> Result<Ty> where B: Backing<'static> {"
+			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {"
 		),
 		"{named}"
 	);

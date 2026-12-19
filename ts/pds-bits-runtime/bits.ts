@@ -1,4 +1,4 @@
-import { PdsError } from '@deltarocks/pds-bytes-runtime';
+import { errors, PdsError } from '@deltarocks/pds-bytes-runtime';
 
 export class Input {
 	#data: Uint8Array;
@@ -36,7 +36,7 @@ export class Input {
 
 	short(n: number): PdsError {
 		this.#needed = this.#offset + n;
-		return new PdsError('NotEnoughData');
+		return new errors.NotEnoughData.Error();
 	}
 
 	expect(n: number): void {

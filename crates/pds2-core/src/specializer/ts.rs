@@ -73,11 +73,11 @@ pub fn value_of(native: &mir::NativeType) -> Option<TypeId> {
 }
 
 pub fn collect(ctx: &Ctx, value: TypeId, count: Tokens, read: Tokens) -> Tokens {
-	let perror = &pds(ctx.core.names, "PdsError");
+	let perror = &pds(ctx.core.names, "errors");
 	match typed_array(ctx.core.names, value) {
 		Some(a) => quote! {
 			if ($(&count) > input.remaining()) {
-				throw new $perror("NotEnoughData", "array length exceeds the input");
+				throw new $perror.NotEnoughData.Error();
 			}
 			const out = new $a($(&count));
 			for (let i = 0; i < $(&count); i++) {
@@ -96,11 +96,11 @@ pub fn collect(ctx: &Ctx, value: TypeId, count: Tokens, read: Tokens) -> Tokens 
 }
 
 pub fn read_count(ctx: &Ctx, expr: Tokens) -> Tokens {
-	let perror = &pds(ctx.core.names, "PdsError");
+	let perror = &pds(ctx.core.names, "errors");
 	quote! {
 		const count = Number($expr);
 		if (!Number.isSafeInteger(count) || count < 0) {
-			throw new $perror("InvalidValue", "invalid length");
+			throw new $perror.InvalidLength.Error();
 		}
 	}
 }

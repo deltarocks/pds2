@@ -144,6 +144,10 @@ impl<'a> ModelCx<'a> {
 		matches!(&self.types[id].kind, TypeKind::Native(n) if n.is_void)
 	}
 
+	pub fn is_never(&self, id: TypeId) -> bool {
+		self.reg.is_never(self.types, id)
+	}
+
 	pub fn selects(&self, id: TypeId) -> Result<bool> {
 		let id = self.resolve(id)?;
 		match self.model(id) {
@@ -335,7 +339,7 @@ impl<'a> ModelCx<'a> {
 	pub fn inductive(&self, id: TypeId, native: &mir::NativeType) -> Tokens {
 		quote! {
 			inductive $(self.name(id)) where
-				$(for (variant, ty) in &native.fields join ($['\r']) =>
+				$(for (variant, ty) in native.fields.iter().filter(|(_, ty)| !self.is_never(ty.target)) join ($['\r']) =>
 					$(if self.is_void(ty.target) {
 						| $(ident(variant.as_str()))
 					} else {

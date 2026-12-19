@@ -48,6 +48,8 @@ pub enum Codegen {
 	Typescript,
 	/// Lean model with the proofs of its virtual fields
 	Lean,
+	/// The definitions of the schema as natives of the code generated for it, in `import.pds`
+	ImportLibrary,
 }
 
 #[derive(Debug, Args)]
@@ -188,6 +190,12 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 			&definitions,
 		)?,
 		Codegen::Lean => pds2_core::generator::lean::generate(&mir, &mut out, reg)?,
+		Codegen::ImportLibrary => {
+			out.insert(
+				"import.pds".into(),
+				pds2_core::definition::import_library(&mir, &definitions, reg)?,
+			);
+		}
 		Codegen::Typescript => {
 			GeneratorTypes::Typescript.generator()(&mir, &mut out, reg)?;
 			pds2_core::definition::generate_typescript(&mir, &definitions, reg, &mut out)?;

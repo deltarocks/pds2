@@ -134,6 +134,12 @@ pub trait Names<L: Lang> {
 	fn runtime_type(&self, item: &str) -> Tokens<L> {
 		self.runtime(item)
 	}
+	fn error(&self) -> Tokens<L> {
+		self.runtime("Error")
+	}
+	fn result(&self) -> Tokens<L> {
+		self.runtime("Result")
+	}
 	fn field(&self, _owner: TypeId, name: &str) -> String {
 		name.to_owned()
 	}
@@ -381,9 +387,10 @@ impl<'a> CodecCx<'a, Rust> for RustCodecCx<'_, 'a> {
 
 impl RustCodecCx<'_, '_> {
 	pub fn signature(&self) -> RustSignature {
-		self.io.signature(self.cx.requirements)
+		self.io
+			.signature(self.cx.requirements, self.cx.core.names.result())
 	}
-	pub fn io(&self) -> (rust::Tokens, rust::Tokens, rust::Import) {
+	pub fn io(&self) -> (rust::Tokens, rust::Tokens, rust::Tokens) {
 		let signature = self.signature();
 		(signature.input, signature.output, signature.result)
 	}
@@ -549,6 +556,26 @@ impl<L: Lang> NativeCx<'_, L> {
 	pub fn runtime_type(&self, item: &str) -> Tokens<L> {
 		self.names.runtime_type(item)
 	}
+	pub fn error(&self) -> Tokens<L> {
+		self.names.error()
+	}
+	/// an error the native lists in its `throws`
+	pub fn thrown_id(&self, name: &str) -> Result<TypeId> {
+		self.native
+			.throws
+			.iter()
+			.find(|(_, id)| self.types[*id].name.item.as_str() == name)
+			.map(|(_, id)| *id)
+			.ok_or_else(|| {
+				anyhow!(
+					"{} fails with {name}: import the native from its library, or import {name} and list it in `throws`",
+					self.types[self.id].name.readable_name()
+				)
+			})
+	}
+	pub fn thrown(&self, name: &str) -> Result<Tokens<L>> {
+		Ok(self.names.ty(self.thrown_id(name)?))
+	}
 	/// the declared type of a virtual field, if the variant declares it
 	pub fn virtual_field(&self, name: &str) -> Option<TypeId> {
 		self.native
@@ -660,7 +687,7 @@ pub struct RustIo {
 pub struct RustSignature {
 	pub input: rust::Tokens,
 	pub output: rust::Tokens,
-	pub result: rust::Import,
+	pub result: rust::Tokens,
 	pub de_generics: rust::Tokens,
 	pub de_where: rust::Tokens,
 	pub ser_generics: rust::Tokens,
@@ -702,8 +729,7 @@ impl RustIo {
 		let (module, name) = self.backing.map_or(self.input, |b| b.over_slice);
 		rust::import(module, name)
 	}
-	pub fn signature(&self, requirements: IoRequirements<Rust>) -> RustSignature {
-		let result = rust::import("crate::pds", "Result");
+	pub fn signature(&self, requirements: IoRequirements<Rust>, result: rust::Tokens) -> RustSignature {
 		let Some(backing) = self.backing else {
 			return RustSignature {
 				input: quote!($(self.input())),
@@ -1039,6 +1065,7 @@ pub trait Function {
 #[derive(Default)]
 pub struct Facets {
 	transparent: std::collections::HashSet<String>,
+	never: std::collections::HashSet<String>,
 	models: HashMap<String, Box<dyn model::Model>>,
 	repr_codecs: std::collections::BTreeSet<(String, &'static str)>,
 	crossings: HashMap<String, &'static str>,
@@ -1094,6 +1121,12 @@ impl Facets {
 	}
 	pub fn model(&self, name: &str) -> Option<&dyn model::Model> {
 		self.models.get(name).map(|b| b.as_ref())
+	}
+	pub fn set_never(&mut self, name: &str) {
+		self.never.insert(name.to_owned());
+	}
+	pub fn is_never(&self, name: &str) -> bool {
+		self.never.contains(name)
 	}
 	pub fn set_transparent(&mut self, name: &str) {
 		self.transparent.insert(name.to_owned());
@@ -1354,6 +1387,15 @@ impl Registry {
 		self.facets(Some(library))
 			.is_some_and(|f| f.specializers().contains(name) || f.has_encoder(name))
 	}
+	pub fn is_never(&self, types: &mir::TypeMap, id: TypeId) -> bool {
+		match &types[id].kind {
+			mir::TypeKind::Native(native) => native.specializer.as_ref().is_some_and(|(name, _)| {
+				self.facets(library(native))
+					.is_some_and(|f| f.is_never(name.as_str()))
+			}),
+			mir::TypeKind::Alias(_) => false,
+		}
+	}
 	pub fn asthir_in(&self, library: Option<&str>, name: &str) -> Option<&dyn AstHir> {
 		self.facets(library)?.asthir(name)
 	}
@@ -1408,6 +1450,13 @@ impl Registry {
 			"definition",
 			name,
 			Box::new(definition),
+		);
+	}
+	/// replaces a definition another library registered, to add to what it does
+	pub fn override_definition(&mut self, name: &str, definition: impl Definition + 'static) {
+		assert!(
+			self.definitions.insert(name.to_owned(), Box::new(definition)).is_some(),
+			"definition {name:?} is not registered"
 		);
 	}
 	pub fn definition(&self, name: &str) -> Option<&dyn Definition> {

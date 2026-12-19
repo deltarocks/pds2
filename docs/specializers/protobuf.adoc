@@ -99,3 +99,7 @@ The value file holds one expression, its names resolve in the schema file. Its t
 `root::Type(...)`; `--type` gives it otherwise. `decode` writes the value as
 `<--type>(...)`, so its output encodes again without `--type`. Repeated scalars
 are written packed, whatever the source did.
+
+A `message` fails with `MissingRequiredField`, an `error(...)` of the prelude
+holding the name of the `field` that was not read. Its field is a `string`, so
+a schema with messages provides the `string` native.

@@ -23,7 +23,7 @@ pub mod pds_native {
 #[cfg(test)]
 mod tests {
 	use crate::generated::{rr, synthetic};
-	use crate::pds::Error;
+	use crate::generated::BitsError as Error;
 	use crate::pds::bits::{Input, Output};
 
 	const SYNTHETIC: [u8; 7] = [0xaa, 0xf2, 0xc7, 0xe6, 0x17, 0xfe, 0xab];
@@ -43,13 +43,13 @@ mod tests {
 		v.items[0] = 16;
 		assert!(matches!(
 			synthetic::serialize(&v, &mut Output::new()),
-			Err(Error::InvalidValue)
+			Err(Error::ValueOutOfRange(_))
 		));
 		let mut v = sample;
 		v.deltas.push(16);
 		assert!(matches!(
 			synthetic::serialize(&v, &mut Output::new()),
-			Err(Error::InvalidValue)
+			Err(Error::ValueOutOfRange(_))
 		));
 	}
 
@@ -58,12 +58,12 @@ mod tests {
 		let mut input = Input::new(&[0b0010_0000]);
 		assert!(matches!(
 			synthetic::deserialize(&mut input),
-			Err(Error::InvalidValue)
+			Err(Error::FixedBitsMismatch(_))
 		));
 		let mut input = Input::new(&SYNTHETIC[..3]);
 		assert!(matches!(
 			synthetic::deserialize(&mut input),
-			Err(Error::NotEnoughData)
+			Err(Error::Error(crate::pds::Error::NotEnoughData(_)))
 		));
 		assert_eq!(input.needed(), 27);
 	}

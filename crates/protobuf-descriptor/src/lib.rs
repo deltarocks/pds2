@@ -27,6 +27,6 @@ pub use generated::google::protobuf::{
 
 use self::generated::google::protobuf::file_descriptor_set;
 
-pub fn decode(bytes: &[u8]) -> pds::Result<FileDescriptorSet> {
+pub fn decode(bytes: &[u8]) -> generated::BytesResult<FileDescriptorSet> {
 	file_descriptor_set::deserialize(&mut pds::Input::new(bytes))
 }

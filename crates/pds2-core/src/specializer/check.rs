@@ -179,8 +179,19 @@ pub fn rust_serialized<C: RustCheckCodec>(
 				assert_eq!($size, $n, $(quoted(&message)));
 			}
 		}
-		None => quote! {
-			assert!($serialize(&value, &mut output).is_err(), $(quoted(&message)));
+		None => match &call.thrown {
+			Some(thrown) => quote! {
+				fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+					match result {
+						Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+						Ok(()) => false,
+					}
+				}
+				assert!(thrown($serialize(&value, &mut output), $((cx.lower)(thrown)?)), $(quoted(&message)));
+			},
+			None => quote! {
+				assert!($serialize(&value, &mut output).is_err(), $(quoted(&message)));
+			},
 		},
 	};
 	Ok(Some(quote! {
@@ -219,13 +230,22 @@ pub fn rust_deserialized<C: RustCheckCodec>(
 	let n = bytes.len();
 	let message = format!("{}: {}", cx.label, call.callee);
 	let consumed = rust_consumed(C::WIRE.bit_sized());
-	let check = match &call.result {
-		Ok(value) => quote! {
+	let check = match (&call.result, &call.thrown) {
+		(Ok(value), _) => quote! {
 			let value = $deserialize(&mut input).unwrap();
 			assert!($(&consumed), $(quoted(&message)));
 			assert_eq!(value, $((cx.lower)(value)?), $(quoted(&message)));
 		},
-		Err(_) => quote! {
+		(Err(_), Some(thrown)) => quote! {
+			fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+				match result {
+					Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+					Ok(_) => false,
+				}
+			}
+			assert!(thrown($deserialize(&mut input), $((cx.lower)(thrown)?)), $(quoted(&message)));
+		},
+		(Err(_), None) => quote! {
 			let accepted = $deserialize(&mut input).is_ok() && $(&consumed);
 			assert!(!accepted, $(quoted(&message)));
 		},
@@ -303,6 +323,13 @@ pub fn ts_deserialized<C: TsWireCodec>(
 		},
 	};
 	let check = match (&call.result, bit_sized) {
+		(Err(_), _) if call.thrown.is_some() => {
+			let thrown = call.thrown.as_ref().expect("checked");
+			quote! {
+				const thrown = $(assert("assertThrows"))(() => $(cx.names.deserialize(ty))(input), $(quoted(&message)));
+				$(assert("assertEquals"))((thrown as { data?: unknown }).data, $((cx.lower)(thrown)?), $(quoted(&message)));
+			}
+		}
 		(Ok(value), false) => quote! {
 			$(assert("assertEquals"))($(cx.names.deserialize(ty))(input), $((cx.lower)(value)?), $(quoted(&message)));
 			$(assert("assertEquals"))(input.remaining(), 0, $(quoted(&message)));

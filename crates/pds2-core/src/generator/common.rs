@@ -246,9 +246,16 @@ pub fn codecs<R: crate::specializer::Repr>(
 			);
 		}
 	}
+	let rooted = !out.is_empty();
 	for (id, def) in &input.0 {
 		let supported = supported_codecs::<R>(input, reg, *id);
+		if matches!(&def.kind, TypeKind::Native(n) if n.is_error) {
+			continue;
+		}
 		if matches!(&def.kind, TypeKind::Native(n) if n.specializer.is_none()) {
+			if !rooted {
+				continue;
+			}
 			out.insert(*id, supported.iter().map(|c| Ident::new(c)).collect());
 		} else if let Some(set) = out.get_mut(id)
 			&& declared(def).is_empty()

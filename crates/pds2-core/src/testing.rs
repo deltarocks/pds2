@@ -18,7 +18,7 @@ pub struct Test;
 enum Kind {
 	Equals(usize, usize),
 	Roundtrips(usize),
-	Rejects(usize, Option<String>),
+	Rejects(usize, Option<String>, Option<usize>),
 }
 
 type Labeled = Vec<(Ident, Kind)>;
@@ -98,17 +98,15 @@ fn parse(block: Block) -> Result<(Vec<Value>, Labeled)> {
 			"equals" => Kind::Equals(operand(1, "first value")?, operand(2, "second value")?),
 			"roundtrips" => Kind::Roundtrips(operand(1, "value")?),
 			"rejects" => {
-				let message: Option<String> = match item.args.positional().get(2) {
-					None => None,
-					Some(Value::String { string, .. }) => Some(string.clone()),
-					Some(v) => {
-						bail!("rejects takes the expected error text as a string, got {v:?}")
+				let rejected = operand(1, "value")?;
+				match item.args.positional().get(2) {
+					None => Kind::Rejects(rejected, None, None),
+					Some(Value::String { string, .. }) => {
+						let _: Value = item.args.arg(2, "expected error")?;
+						Kind::Rejects(rejected, Some(string.clone()), None)
 					}
-				};
-				if message.is_some() {
-					let _: Value = item.args.arg(2, "expected error")?;
+					Some(_) => Kind::Rejects(rejected, None, Some(operand(2, "expected error")?)),
 				}
-				Kind::Rejects(operand(1, "value")?, message)
 			}
 			s => bail!(
 				"unknown test statement {s:?}, a test holds `val`, `equals`, `roundtrips` and `rejects`"
@@ -186,7 +184,11 @@ fn tests(uses: &[&DefinitionUse], types: &TypeMap) -> Result<Vec<Checks>> {
 						kind: match kind {
 							Kind::Equals(a, b) => CheckKind::Equals(operand(*a)?, operand(*b)?),
 							Kind::Roundtrips(e) => CheckKind::Roundtrips(operand(*e)?),
-							Kind::Rejects(e, m) => CheckKind::Rejects(operand(*e)?, m.clone()),
+							Kind::Rejects(e, m, thrown) => CheckKind::Rejects(
+								operand(*e)?,
+								m.clone(),
+								thrown.map(operand).transpose()?,
+							),
 						},
 					})
 				})

@@ -19,18 +19,22 @@ pub mod pds {
 mod tests {
 	use crate::generated::x509::{self, Name, Time};
 	use crate::generated::{self as g};
-	use crate::pds::{Input, Output, Result, asn1, stack};
+	use crate::pds::{Input, Output, asn1, stack};
 
 	const CERT: &[u8] = include_bytes!("../x509.der");
 
-	fn decode<T>(de: fn(&mut Input) -> Result<T>, bytes: &[u8]) -> Result<T> {
+	fn decode<T, E>(de: fn(&mut Input) -> Result<T, E>, bytes: &[u8]) -> Result<T, E> {
 		let mut input = Input::new(bytes);
 		let v = de(&mut input)?;
 		assert_eq!(input.remaining(), 0, "{bytes:02x?} not fully consumed");
 		Ok(v)
 	}
 
-	fn encode<T>(ser: fn(&T, &mut Output) -> Result<()>, size: fn(&T) -> usize, v: &T) -> Vec<u8> {
+	fn encode<T, E: std::fmt::Debug>(
+		ser: fn(&T, &mut Output) -> Result<(), E>,
+		size: fn(&T) -> usize,
+		v: &T,
+	) -> Vec<u8> {
 		let mut out = Output::new();
 		ser(v, &mut out).unwrap();
 		let bytes = out.into_inner();
@@ -90,7 +94,7 @@ mod tests {
 	fn tree(depth: usize) -> Vec<u8> {
 		let mut content = b"\x02\x01\x00".to_vec();
 		for _ in 0..depth {
-			let child = asn1::encoded(|o| {
+			let child = asn1::encoded(|o| -> crate::pds::Result<()> {
 				asn1::write_header(o, &[0xa0], content.len());
 				o.write(&content);
 				Ok(())
@@ -98,7 +102,7 @@ mod tests {
 			.unwrap();
 			content = [&b"\x02\x01\x00"[..], &child].concat();
 		}
-		asn1::encoded(|o| {
+		asn1::encoded(|o| -> crate::pds::Result<()> {
 			asn1::write_header(o, &[0x30], content.len());
 			o.write(&content);
 			Ok(())
@@ -116,7 +120,7 @@ mod tests {
 		let deep = tree(5000);
 		let result = stack::budget(64 << 10, || decode(g::tree::deserialize, &deep));
 		assert!(
-			matches!(result, Err(crate::pds::Error::TooDeep)),
+			matches!(result, Err(g::DerError::Error(crate::pds::Error::TooDeep(_)))),
 			"{result:?}"
 		);
 	}

@@ -1,19 +1,31 @@
 @!doc "ASN.1 types (ITU-T X.680). Encoding rules come from the library implementing the asn1_* specializers."
 
+import("specializer:bytes", Error);
+
 @scalar bool
 @specializer asn1_boolean
-def_native(boolean);
+def_native(boolean) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar i64
 @specializer asn1_integer
-def_native(integer);
+def_native(integer) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_integer
-def_native(big_integer);
+def_native(big_integer) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_enumerated
 def_native(enumerated) {
+	throws(Error);
 	body {
 		item(value) {
 			argument(number);
@@ -22,89 +34,147 @@ def_native(enumerated) {
 };
 
 @specializer asn1_null
-def_native(null);
+def_native(null) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_bit_string
-def_native(bit_string);
+def_native(bit_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_octet_string
-def_native(octet_string);
+def_native(octet_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_object_identifier
-def_native(object_identifier);
+def_native(object_identifier) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_relative_oid
-def_native(relative_oid);
+def_native(relative_oid) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 UTF8String
-def_native(utf8_string);
+def_native(utf8_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 NumericString
-def_native(numeric_string);
+def_native(numeric_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 PrintableString
-def_native(printable_string);
+def_native(printable_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_string
 @asn1 TeletexString
-def_native(teletex_string);
+def_native(teletex_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_string
 @asn1 VideotexString
-def_native(videotex_string);
+def_native(videotex_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 IA5String
-def_native(ia5_string);
+def_native(ia5_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_utc_time
-def_native(utc_time);
+def_native(utc_time) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_generalized_time
-def_native(generalized_time);
+def_native(generalized_time) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_string
 @asn1 GraphicString
-def_native(graphic_string);
+def_native(graphic_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 VisibleString
-def_native(visible_string);
+def_native(visible_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_string
 @asn1 GeneralString
-def_native(general_string);
+def_native(general_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 UniversalString
-def_native(universal_string);
+def_native(universal_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar string
 @specializer asn1_string
 @asn1 BMPString
-def_native(bmp_string);
+def_native(bmp_string) {
+	throws(Error);
+	throws(Error);
+};
 
 @scalar bytes
 @specializer asn1_string
 @asn1 ObjectDescriptor
-def_native(object_descriptor);
+def_native(object_descriptor) {
+	throws(Error);
+	throws(Error);
+};
 
 @specializer asn1_sequence
 def_native(sequence) {
+	throws(Error);
 	body {
 		item(field) {
 			type(Value);
@@ -119,8 +189,15 @@ def_native(sequence) {
 	};
 };
 
+@display("missing required field {field}")
+error(MissingRequiredField) {
+	field(field) => utf8_string;
+};
+
 @specializer asn1_set
 def_native(set) {
+	throws(Error);
+	throws(MissingRequiredField);
 	body {
 		item(field) {
 			type(Value);
@@ -137,18 +214,21 @@ def_native(set) {
 
 @specializer asn1_sequence_of
 def_native(sequence_of) {
+	throws(Error);
 	type(Value);
 	body;
 };
 
 @specializer asn1_set_of
 def_native(set_of) {
+	throws(Error);
 	type(Value);
 	body;
 };
 
 @specializer asn1_choice
 def_native(choice) {
+	throws(Error);
 	body {
 		item(variant) {
 			type(Value);
@@ -158,6 +238,7 @@ def_native(choice) {
 
 @specializer asn1_explicit
 def_native(explicit) {
+	throws(Error);
 	type(Value);
 	argument(number);
 	argument(class);
@@ -166,6 +247,7 @@ def_native(explicit) {
 
 @specializer asn1_implicit
 def_native(implicit) {
+	throws(Error);
 	type(Value);
 	argument(number);
 	argument(class);
@@ -174,4 +256,7 @@ def_native(implicit) {
 
 @scalar bytes
 @specializer asn1_any
-def_native(any);
+def_native(any) {
+	throws(Error);
+	throws(Error);
+};

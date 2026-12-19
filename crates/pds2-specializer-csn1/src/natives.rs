@@ -23,8 +23,8 @@ pub fn runtime(item: &str) -> rust::Tokens {
 	quote!($(rust::import("crate::pds::bits::csn1", item)))
 }
 
-pub fn invalid() -> rust::Tokens {
-	quote!($(rust::import("crate::pds", "Error"))::InvalidValue)
+pub fn invalid(error: &str) -> rust::Tokens {
+	quote!($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", error)) {}).into())
 }
 
 pub fn no_view(ctx: &RustCx) -> Result<()> {
@@ -142,10 +142,11 @@ impl Uint {
 			s => Some(shape.size) == width(s),
 		};
 		let (lo, hi) = uint_range(&shape);
+		let out_of_range = &ctx.core.thrown("ValueOutOfRange")?;
 		let check = (!fits).then(|| {
 			quote! {
 				if !($(lo.to_string())..=$(hi.to_string())).contains(&(*_0 as i128)) {
-					return Err($(invalid()));
+					return Err($out_of_range {}.into());
 				}
 			}
 		});
@@ -215,7 +216,6 @@ impl Uint {
 		let shape = uint_shape(ctx.core.native)?;
 		let pinput = &ctx.input();
 		let poutput = &ctx.output();
-		let perror = &ctx.core.runtime("PdsError");
 		let n = &shape.size.to_string();
 		let (lo, hi) = uint_range(&shape);
 		let (check, write, read) = match shape.scalar {
@@ -227,9 +227,9 @@ impl Uint {
 			Scalar::U64 => {
 				let fits = shape.size == 64;
 				let check = if fits {
-					quote!(if (_0 < 0n || _0 > $(format!("{hi}n"))) { throw new $perror("InvalidValue"); })
+					quote!(if (_0 < 0n || _0 > $(format!("{hi}n"))) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange")?, "Error"))(); })
 				} else {
-					quote!(if (_0 < 0n || _0 > $(format!("{hi}n"))) { throw new $perror("InvalidValue"); })
+					quote!(if (_0 < 0n || _0 > $(format!("{hi}n"))) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange")?, "Error"))(); })
 				};
 				(
 					check,
@@ -238,7 +238,7 @@ impl Uint {
 				)
 			}
 			Scalar::I64 => {
-				let check = quote!(if (_0 < $(format!("{lo}n")) || _0 > $(format!("{hi}n"))) { throw new $perror("InvalidValue"); });
+				let check = quote!(if (_0 < $(format!("{lo}n")) || _0 > $(format!("{hi}n"))) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange")?, "Error"))(); });
 				(
 					check,
 					quote!(output.write_u64(BigInt.asUintN($n, _0), $n);),
@@ -246,7 +246,7 @@ impl Uint {
 				)
 			}
 			s if signed(s) => {
-				let check = quote!(if (_0 < $(lo.to_string()) || _0 > $(hi.to_string())) { throw new $perror("InvalidValue"); });
+				let check = quote!(if (_0 < $(lo.to_string()) || _0 > $(hi.to_string())) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange")?, "Error"))(); });
 				let (write, read) = if shape.size == 32 {
 					(
 						quote!(output.write(_0 >>> 0, 32);),
@@ -267,7 +267,7 @@ impl Uint {
 				(check, write, read)
 			}
 			_ => {
-				let check = quote!(if (_0 < 0 || _0 > $(hi.to_string())) { throw new $perror("InvalidValue"); });
+				let check = quote!(if (_0 < 0 || _0 > $(hi.to_string())) { throw new $(ctx.core.names.item(ctx.core.thrown_id("ValueOutOfRange")?, "Error"))(); });
 				(
 					check,
 					quote!(output.write(_0, $n);),
@@ -876,7 +876,7 @@ impl Fixed {
 				if $(bits.acceptor())(input, $p)? {
 					Ok(())
 				} else {
-					Err($(invalid()))
+					Err($(ctx.core.thrown("FixedBitsMismatch")?) {}.into())
 				}
 			}
 
@@ -921,7 +921,6 @@ impl Fixed {
 		let bits = pattern_arg(ctx.core.native, "bits")?;
 		let pinput = &ctx.input();
 		let poutput = &ctx.output();
-		let perror = &ctx.core.runtime("PdsError");
 		let p = &bits.ts_literal();
 		Ok(quote! {
 			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
@@ -932,7 +931,7 @@ impl Fixed {
 				if ($(bits.ts_acceptor(ctx))(input, $p)) {
 					return null;
 				}
-				throw new $perror("InvalidValue");
+				throw new $(ctx.core.names.item(ctx.core.thrown_id("FixedBitsMismatch")?, "Error"))();
 			}
 
 			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
@@ -1019,7 +1018,7 @@ impl Spare {
 			}
 
 			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty>$(ctx.de_where()) {
-				input.skip($size)
+				Ok(input.skip($size)?)
 			}
 
 			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
@@ -1212,7 +1211,7 @@ impl Padded {
 						let end = output.len() + $bits;
 						$(ctx.core.names.serialize(value))(_0, output)?;
 						if output.len() > end {
-							return Err($(invalid()));
+							return Err($(invalid("ExceedsFixedSize")));
 						}
 						$(runtime("write_padding_to"))(output, end);
 						Ok(())
@@ -1293,7 +1292,7 @@ impl Padded {
 		let value = value_use.target;
 		let pinput = &ctx.input();
 		let poutput = &ctx.output();
-		let perror = &ctx.core.runtime("PdsError");
+		let perror = &ctx.core.runtime("errors");
 		let bits_mod = &ctx.core.runtime("bits");
 		let read_value = ctx.deserialize_call(value_use);
 		let (serialize, deserialize, size_of) = match octets {
@@ -1316,7 +1315,7 @@ impl Padded {
 						const end = output.length + $bits;
 						$(ctx.core.names.serialize(value))(_0, output);
 						if (output.length > end) {
-							throw new $perror("InvalidValue");
+							throw new $perror.ExceedsFixedSize.Error();
 						}
 						$bits_mod.csn1.write_padding_to(output, end);
 					},

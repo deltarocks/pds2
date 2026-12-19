@@ -1,6 +1,7 @@
 import {
 	Input as BytesInput,
 	Output as BytesOutput,
+	errors,
 	PdsError,
 } from '@deltarocks/pds-bytes-runtime';
 import { Input, Output } from './bits.ts';
@@ -24,7 +25,7 @@ export function bits_serialize_to<T>(
 	const bits = new Output(octets);
 	ser(v, bits);
 	if (bits.length > octets * 8) {
-		throw new PdsError('InvalidValue');
+		throw new errors.ExceedsFixedSize.Error();
 	}
 	const raw = bits.into_inner();
 	output.write(raw);
@@ -44,7 +45,7 @@ export function bits_deserialize<T>(
 		value = de(bits);
 	} catch (e) {
 		input.rewind(start);
-		if (e instanceof PdsError && e.kind === 'NotEnoughData') {
+		if (e instanceof errors.NotEnoughData.Error) {
 			input.expect(Math.ceil(bits.needed / 8));
 		}
 		throw e;
@@ -63,8 +64,8 @@ export function bits_deserialize_to<T>(
 	try {
 		return de(bits);
 	} catch (e) {
-		if (e instanceof PdsError && e.kind === 'NotEnoughData') {
-			throw new PdsError('InvalidValue');
+		if (e instanceof errors.NotEnoughData.Error) {
+			throw new errors.ExceedsFixedSize.Error();
 		}
 		throw e;
 	}
@@ -103,7 +104,7 @@ export function octets_deserialize<T>(
 	try {
 		value = de(bytes);
 	} catch (e) {
-		if (e instanceof PdsError && e.kind === 'NotEnoughData') {
+		if (e instanceof errors.NotEnoughData.Error) {
 			throw input.short(bytes.needed * 8);
 		}
 		throw e;

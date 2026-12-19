@@ -1437,9 +1437,15 @@ fn alias_declaration(block: &Block, statement: &Statement) -> Option<AliasDecl> 
 }
 
 fn declaration_key(statement: &Statement) -> String {
+	let mut statement = statement.clone();
+	if let Some(ast::Value::Item(head)) = statement.items.first_mut() {
+		head.block
+			.statements
+			.retain(|s| s.head().and_then(|h| h.head_name()) != Some("throws"));
+	}
 	let block = Block {
 		attributes: Default::default(),
-		statements: vec![statement.clone()],
+		statements: vec![statement],
 		root: true,
 	};
 	ast::format(&block)

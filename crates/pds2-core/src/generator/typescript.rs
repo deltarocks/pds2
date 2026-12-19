@@ -558,6 +558,18 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			Ex::postfix(layout::array("[", items))
 		}
 		Expr::Construct(id, _) if meta.types.is_void(*id) => Ex::postfix(quote!(null)),
+		Expr::Construct(id, Construction::Record(fields))
+			if matches!(&meta.types[*id].kind, TypeKind::Native(n) if n.is_error && n.nested.is_empty()) =>
+		{
+			let fields = fields
+				.iter()
+				.map(|(name, value)| Ok(quote!($(name.as_str()): $(rec(value)?))))
+				.collect::<Result<Vec<Tokens>>>()?;
+			match fields.is_empty() {
+				true => Ex::postfix(quote!({})),
+				false => Ex::postfix(quote!({ $(for f in fields join (, ) => $f) })),
+			}
+		}
 		Expr::Construct(id, c) => match (scalar_of(meta.types, *id), c) {
 			(Some(_), Construction::Literal(v)) if meta.types[*id].nominal => Ex::postfix(
 				quote!(($(literal(meta.types, v, *id)) as $(Names::ty(meta, *id)))),
@@ -644,12 +656,12 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				let body = rec(rhs)?;
 				branches.push(ts_match_branch(meta, quote!(__m), pat, quote!(return $body;))?);
 			}
-			let pds_err = Names::runtime(meta, "PdsError");
+			let pds_err = Names::runtime(meta, "errors");
 			Ex::postfix(quote! {
 				(() => {
 					const __m = $scr;
 					$(for b in branches => $b$['\r'])
-					throw new $pds_err("InvalidValue", "no match arm matched");
+					throw new $pds_err.NoArmMatched.Error();
 				})()
 			})
 		}
@@ -929,6 +941,11 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 						}
 						layout::paragraphs(parts)
 					}
+				}
+				None if native.is_error => quote!(export type Ty = unknown;),
+				None if !meta.codecs.contains_key(id) => {
+					let module = quoted(format!("{}pds_native.ts", meta.up()));
+					quote!(export type Ty = ReturnType<typeof import($module).$(meta.name_str(*id)).deserialize>;)
 				}
 				None => {
 					let native_import =

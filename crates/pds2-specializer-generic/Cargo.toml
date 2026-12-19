@@ -8,5 +8,6 @@ description = "PDS2 specializer for basic types"
 [dependencies]
 anyhow.workspace = true
 genco.workspace = true
+pds-bytes-runtime.workspace = true
 pds2-core.workspace = true
 pds2-specializer-bytes.workspace = true

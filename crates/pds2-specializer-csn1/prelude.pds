@@ -1,4 +1,5 @@
 import("specializer:bytes", void);
+import("specializer:protodef", LengthMismatch, LengthOverflow);
 
 @specializer container
 def_native(container) {
@@ -16,14 +17,22 @@ def_native(container) {
 @specializer array
 def_native(array) {
 	type(Value);
+	throws(LengthMismatch, LengthOverflow);
 	variant(sized) {
 		argument(count);
 	};
 };
 
+@display("value does not fit its bits")
+error(ValueOutOfRange) {};
+
+@display("fixed bits do not match")
+error(FixedBitsMismatch) {};
+
 @scalar bool
 @specializer uint
 def_native(flag) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -31,6 +40,7 @@ def_native(flag) {
 @scalar u8
 @specializer uint
 def_native(uint8) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -38,6 +48,7 @@ def_native(uint8) {
 @scalar u16
 @specializer uint
 def_native(uint16) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -45,6 +56,7 @@ def_native(uint16) {
 @scalar u32
 @specializer uint
 def_native(uint32) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -52,6 +64,7 @@ def_native(uint32) {
 @scalar u64
 @specializer uint
 def_native(uint64) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -59,6 +72,7 @@ def_native(uint64) {
 @scalar i8
 @specializer uint
 def_native(int8) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -66,6 +80,7 @@ def_native(int8) {
 @scalar i16
 @specializer uint
 def_native(int16) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -73,6 +88,7 @@ def_native(int16) {
 @scalar i32
 @specializer uint
 def_native(int32) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -80,6 +96,7 @@ def_native(int32) {
 @scalar i64
 @specializer uint
 def_native(int64) {
+	throws(ValueOutOfRange);
 	argument(size);
 	body;
 };
@@ -115,6 +132,7 @@ def_native(choice) {
 
 @specializer fixed
 def_native(fixed) {
+	throws(FixedBitsMismatch);
 	argument(bits);
 	argument(lh);
 	body;
@@ -141,12 +159,14 @@ def_native(padded_to) {
 
 @specializer bits
 def_native(bits) {
+	throws(ValueOutOfRange, FixedBitsMismatch);
 	type(Value);
 	body;
 };
 
 @specializer bits
 def_native(bits_to) {
+	throws(ValueOutOfRange, FixedBitsMismatch);
 	type(Value);
 	argument(octets);
 	body;

@@ -161,6 +161,10 @@ impl TypeKind {
 				arg_types: _,
 				arg_virtuals: _,
 				is_void: _,
+				is_error: _,
+				nested,
+				error_generated: _,
+				throws,
 				scalar: _,
 				attrs: _,
 				requirements: _,
@@ -177,6 +181,12 @@ impl TypeKind {
 					v.resolve_paths_to_ids(paths)?;
 				}
 				for (_, v) in fields.iter_mut() {
+					v.resolve_paths_to_ids(paths)?;
+				}
+				for (_, v) in throws.iter_mut() {
+					v.resolve_paths_to_ids(paths)?;
+				}
+				for v in nested.iter_mut() {
 					v.resolve_paths_to_ids(paths)?;
 				}
 			}

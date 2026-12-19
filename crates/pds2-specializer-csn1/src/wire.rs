@@ -26,11 +26,14 @@ pub fn choose(input: &Input, patterns: &[&Pattern]) -> Result<usize> {
 		true => pds_bits_runtime::csn1::choose_lh(input, &strs),
 		false => pds_bits_runtime::csn1::choose(input, &strs),
 	};
-	chosen.map_err(|e| match e {
-		pds_bits_runtime::Error::NotEnoughData => {
-			anyhow!("bit {at}: the input ends inside {{ {} }}", shown())
-		}
-		_ => anyhow!("bit {at}: none of {{ {} }} matches", shown()),
+	chosen.map_err(|e| {
+		let text = match e {
+			pds_bits_runtime::Error::NotEnoughData(_) => {
+				format!("bit {at}: the input ends inside {{ {} }}", shown())
+			}
+			_ => format!("bit {at}: none of {{ {} }} matches", shown()),
+		};
+		anyhow::Error::new(e).context(text)
 	})
 }
 

@@ -124,6 +124,7 @@ impl Visitor for TypeReceiver<'_> {
 			mangle: self.parent_mangle,
 			ts_bool: None,
 			nominal: false,
+			error: false,
 			reprs: BTreeMap::new(),
 		});
 		Ok(())
@@ -154,7 +155,7 @@ impl Visitor for ReferenceCollector {
 			name = existing.clone();
 		} else {
 			let mut i = 0;
-			while self.params.contains(&name) {
+			while self.params.contains(&name) || name.as_str() == "tag" {
 				name = Ident::new(&format!("{}_{i}", r.name().as_str()));
 				i += 1;
 			}

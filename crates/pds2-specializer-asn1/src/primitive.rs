@@ -335,11 +335,11 @@ impl Primitive {
 			let (pinput, poutput, presult) = ctx.io();
 			return Ok(quote! {
 				pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
-					$r::write_any(output, _0)
+					Ok($r::write_any(output, _0)?)
 				}
 
 				pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $(&presult)<Ty> {
-					$r::any(input)
+					Ok($r::any(input)?)
 				}
 
 				pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
@@ -351,62 +351,62 @@ impl Primitive {
 		let body = match shape {
 			Shape::Boolean => Body {
 				ser: quote!($a::write_boolean(output, *_0); Ok(())),
-				de: quote!($r::boolean(input, constructed)),
+				de: quote!(Ok($r::boolean(input, constructed)?)),
 				size: quote!(1),
 			},
 			Shape::Integer(s) => {
 				let ty = prim_ty(s);
 				Body {
 					ser: quote!($a::write_integer(output, i128::from(*_0)); Ok(())),
-					de: quote!($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("TooLargeInteger")))),
+					de: quote!(Ok($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("IntegerOverflow")))?)),
 					size: quote!($a::integer_size(i128::from(*_0))),
 				}
 			}
 			Shape::BigInteger => Body {
-				ser: quote!($a::write_big_integer(output, _0)),
-				de: quote!($a::big_integer(input, constructed)),
+				ser: quote!(Ok($a::write_big_integer(output, _0)?)),
+				de: quote!(Ok($a::big_integer(input, constructed)?)),
 				size: quote!(_0.len()),
 			},
 			Shape::Null => Body {
 				ser: quote!(Ok(())),
-				de: quote!($a::null(input, constructed)),
+				de: quote!(Ok($a::null(input, constructed)?)),
 				size: quote!(0),
 			},
 			Shape::BitString => Body {
 				ser: quote!($a::write_bit_string(output, _0); Ok(())),
-				de: quote!($r::bit_string(input, constructed)),
+				de: quote!(Ok($r::bit_string(input, constructed)?)),
 				size: quote!($a::bit_string_size(_0)),
 			},
 			Shape::Octets => Body {
 				ser: quote!(output.write(_0); Ok(())),
-				de: quote!($r::octets(input, constructed)),
+				de: quote!(Ok($r::octets(input, constructed)?)),
 				size: quote!(_0.len()),
 			},
 			Shape::Oid => Body {
 				ser: quote!($a::write_oid(output, _0); Ok(())),
-				de: quote!($a::oid(input, constructed)),
+				de: quote!(Ok($a::oid(input, constructed)?)),
 				size: quote!($a::oid_size(_0)),
 			},
 			Shape::RelativeOid => Body {
 				ser: quote!($a::write_relative_oid(output, _0); Ok(())),
-				de: quote!($a::relative_oid(input, constructed)),
+				de: quote!(Ok($a::relative_oid(input, constructed)?)),
 				size: quote!($a::relative_oid_size(_0)),
 			},
 			Shape::UtcTime => Body {
-				ser: quote!($r::write_utc_time(output, _0)),
-				de: quote!($r::utc_time(input, constructed)),
+				ser: quote!(Ok($r::write_utc_time(output, _0)?)),
+				de: quote!(Ok($r::utc_time(input, constructed)?)),
 				size: quote!($a::utc_time_size(_0)),
 			},
 			Shape::GeneralizedTime => Body {
-				ser: quote!($r::write_generalized_time(output, _0)),
-				de: quote!($r::generalized_time(input, constructed)),
+				ser: quote!(Ok($r::write_generalized_time(output, _0)?)),
+				de: quote!(Ok($r::generalized_time(input, constructed)?)),
 				size: quote!($a::generalized_time_size(_0)),
 			},
 			Shape::Text(k) => {
 				let kind = &quote!($a::Kind::$(kind_name(k)));
 				Body {
-					ser: quote!($a::write_string(output, _0, $kind)),
-					de: quote!($r::string(input, constructed, $kind)),
+					ser: quote!(Ok($a::write_string(output, _0, $kind)?)),
+					de: quote!(Ok($r::string(input, constructed, $kind)?)),
 					size: quote!($a::string_size(_0, $kind)),
 				}
 			}
@@ -513,7 +513,12 @@ impl<C: Asn1Codec> Encoder<C> for Primitive {
 			Shape::Boolean => Value::Bool(el.read(|i, c| asn1::boolean_with(i, c, der))?),
 			Shape::Integer(s) => {
 				let n = el.read(asn1::integer)?;
-				ensure!(wrap(n, s) == n, "{n} doesn't fit {name} ({s:?})");
+				if wrap(n, s) != n {
+					return Err(cx
+						.elab
+						.throw_runtime("IntegerOverflow")
+						.context(format!("{n} doesn't fit {name} ({s:?})")));
+				}
 				Value::Signed(n)
 			}
 			Shape::BigInteger => Value::Bytes(el.read(asn1::big_integer)?),

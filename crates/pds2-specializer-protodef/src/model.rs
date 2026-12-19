@@ -198,45 +198,74 @@ impl FunctionCodegen<Lean, Selection, LeanModel> for Container {
 	}
 }
 
+type Arm<'a> = &'a (Ident, mir::Type);
+
 enum Tag<'a> {
-	Consts(Vec<&'a Value>),
-	Patterns(Vec<&'a Pattern>),
+	Consts {
+		arms: Vec<(Arm<'a>, &'a Value)>,
+		thrown: Vec<&'a Value>,
+		rest_thrown: bool,
+	},
+	Patterns(Vec<(Option<Arm<'a>>, &'a Pattern)>),
 }
 
-fn tag(native: &mir::NativeType) -> Result<Option<(&Expr, Tag<'_>)>> {
+fn tag<'a>(cx: &ModelCx, native: &'a mir::NativeType) -> Result<Option<(&'a Expr, Tag<'a>)>> {
 	let Some((_, tag)) = native.ref_args.iter().find(|(n, _)| n.as_str() == "tag") else {
 		return Ok(None);
 	};
 	let mut consts = Vec::new();
+	let mut thrown = Vec::new();
+	let mut rest_thrown = false;
 	let mut patterns = Vec::new();
-	for (variant, _) in &native.fields {
-		let matched = native
-			.body
-			.iter()
-			.find(|item| item.kind.as_str() == "variant" && item.name.as_ref() == Some(variant))
+	let items = native
+		.body
+		.iter()
+		.filter(|item| matches!(item.kind.as_str(), "variant" | "default"));
+	for (item, arm) in items.zip(&native.fields) {
+		let (variant, ty) = arm;
+		let never = cx.is_never(ty.target);
+		if never && item.kind.as_str() == "default" {
+			rest_thrown = true;
+			continue;
+		}
+		let matched = Some(item)
+			.filter(|item| item.kind.as_str() == "variant")
 			.and_then(|item| item.args.iter().find(|(n, _)| n.as_str() == "match"))
 			.map(|(_, e)| e)
 			.ok_or_else(|| anyhow!("variant {variant:?} has no `match`"))?;
-		match matched {
-			Expr::Const(v) => consts.push(v),
-			Expr::Pattern(Pattern::Const(v)) => consts.push(v),
-			Expr::Pattern(p) => patterns.push(p),
-			other => bail!("variant {variant:?} matches {other:?}, which is not modelled"),
+		match (matched, never) {
+			(Expr::Const(v) | Expr::Pattern(Pattern::Const(v)), false) => consts.push((arm, v)),
+			(Expr::Const(v) | Expr::Pattern(Pattern::Const(v)), true) => thrown.push(v),
+			(Expr::Pattern(Pattern::Wildcard), true) => rest_thrown = true,
+			(Expr::Pattern(p), false) => patterns.push((Some(arm), p)),
+			(Expr::Pattern(p), true) => patterns.push((None, p)),
+			(other, _) => bail!("variant {variant:?} matches {other:?}, which is not modelled"),
 		}
+	}
+	if !patterns.is_empty() {
+		ensure!(
+			thrown.is_empty(),
+			"a union that matches patterns throws on a pattern or by default, not on a constant"
+		);
 	}
 	Ok(Some((
 		tag,
 		match (consts.is_empty(), patterns.is_empty()) {
-			(false, true) => Tag::Consts(consts),
+			(false, true) => Tag::Consts {
+				arms: consts,
+				thrown,
+				rest_thrown,
+			},
 			(true, false) => Tag::Patterns(patterns),
+			(true, true) => bail!("every arm of the union throws, there is nothing to model"),
 			_ => bail!("a union matches either constants or patterns"),
 		},
 	)))
 }
 
 impl Model for Union {
-	fn selects(&self, _cx: &ModelCx, _id: TypeId, native: &mir::NativeType) -> Result<bool> {
-		Ok(tag(native)?.is_some())
+	fn selects(&self, cx: &ModelCx, _id: TypeId, native: &mir::NativeType) -> Result<bool> {
+		Ok(tag(cx, native)?.is_some())
 	}
 	fn virtual_value(
 		&self,
@@ -250,7 +279,7 @@ impl Model for Union {
 			return Ok(None);
 		}
 		ensure!(
-			matches!(tag(native)?, Some((_, Tag::Consts(_)))),
+			matches!(tag(cx, native)?, Some((_, Tag::Consts { .. }))),
 			"{:?} has no tag to read back: its variants match patterns",
 			cx.types[id].name
 		);
@@ -268,15 +297,25 @@ struct Row<'a> {
 struct Consts<'a> {
 	tag_ty: TypeId,
 	rows: Vec<Row<'a>>,
+	thrown: Vec<Tokens>,
+	rest_thrown: bool,
 }
 
 fn consts<'a>(cx: &ModelCx, native: &'a mir::NativeType) -> Result<Option<Consts<'a>>> {
-	let Some((tag, Tag::Consts(consts))) = tag(native)? else {
+	let Some((
+		tag,
+		Tag::Consts {
+			arms,
+			thrown,
+			rest_thrown,
+		},
+	)) = tag(cx, native)?
+	else {
 		return Ok(None);
 	};
 	let tag_ty = tag.ty().ok_or_else(|| anyhow!("the tag has no type"))?;
 	let mut rows = Vec::new();
-	for ((variant, ty), raw) in native.fields.iter().zip(consts) {
+	for ((variant, ty), raw) in arms {
 		ensure!(
 			!cx.selects(ty.target)?,
 			"variant {variant:?} holds a tagged value under a constant tag, which is not modelled"
@@ -293,7 +332,16 @@ fn consts<'a>(cx: &ModelCx, native: &'a mir::NativeType) -> Result<Option<Consts
 			raw,
 		});
 	}
-	Ok(Some(Consts { tag_ty, rows }))
+	let thrown = thrown
+		.into_iter()
+		.map(|raw| cx.value(raw))
+		.collect::<Result<Vec<_>>>()?;
+	Ok(Some(Consts {
+		tag_ty,
+		rows,
+		thrown,
+		rest_thrown,
+	}))
 }
 
 impl StructCodegen<Lean, LeanModel> for Union {
@@ -301,7 +349,7 @@ impl StructCodegen<Lean, LeanModel> for Union {
 		let cx = ModelCx::of(ctx);
 		let (id, native) = (ctx.id, ctx.native);
 		let declaration = cx.inductive(id, native);
-		let Some(Consts { tag_ty, rows }) = consts(&cx, native)? else {
+		let Some(Consts { tag_ty, rows, .. }) = consts(&cx, native)? else {
 			return Ok(declaration);
 		};
 		let name = &cx.name(id);
@@ -368,13 +416,17 @@ impl FunctionCodegen<Lean, Selection, LeanModel> for Union {
 		let cx = ModelCx::of(ctx);
 		let (id, native) = (ctx.id, ctx.native);
 		let name = &cx.name(id);
-		let Some((tag, matches)) = tag(native)? else {
+		let Some((tag, matches)) = tag(&cx, native)? else {
 			return Ok(Tokens::new());
 		};
 		let tag_value = cx.expr(id, None, tag)?;
 		let params = &cx.params(id);
 		Ok(match matches {
-			Tag::Consts(_) => {
+			Tag::Consts { thrown, .. } => {
+				let thrown = thrown
+					.into_iter()
+					.map(|raw| cx.value(raw))
+					.collect::<Result<Vec<_>>>()?;
 				let tag_ty = tag
 					.ty()
 					.ok_or_else(|| anyhow!("the tag of {:?} has no type", cx.types[id].name))?;
@@ -393,11 +445,21 @@ impl FunctionCodegen<Lean, Selection, LeanModel> for Union {
 					@[simp] def $name.Selected$params (v : $name) : Prop :=
 						$name.select $tag_value = Option.some v.arm
 					$['\n']
+					$(if !thrown.is_empty() {
+						theorem $name.select_thrown : $(for value in &thrown join ($[' ']$("/\\")$[' ']) => $name.select $value = Option.none) := by
+							simp [$name.select]
+						$['\n']
+					})
 				}
 			}
 			Tag::Patterns(patterns) => {
 				let mut rows = Vec::new();
-				for ((variant, ty), pattern) in native.fields.iter().zip(&patterns) {
+				let live = patterns.iter().rposition(|(arm, _)| arm.is_some()).map_or(0, |at| at + 1);
+				for (arm, pattern) in &patterns[..live] {
+					let Some((variant, ty)) = arm else {
+						rows.push((cx.pattern(pattern, false)?, quote!(_), quote!(False)));
+						continue;
+					};
 					let holds = if cx.is_void(ty.target) {
 						None
 					} else {
@@ -428,15 +490,27 @@ impl FunctionCodegen<Lean, Selection, LeanModel> for Union {
 impl FunctionCodegen<Lean, Totality, LeanModel> for Union {
 	fn functions(&self, ctx: &NativeCx<Lean>) -> Result<Tokens> {
 		let cx = ModelCx::of(ctx);
-		let Some(Consts { tag_ty, .. }) = consts(&cx, ctx.native)? else {
+		let Some(Consts {
+			tag_ty,
+			thrown,
+			rest_thrown,
+			..
+		}) = consts(&cx, ctx.native)?
+		else {
 			return Ok(Tokens::new());
 		};
 		let name = &cx.name(ctx.id);
 		let tag_name = &cx.name(tag_ty);
+		let none: Tokens = match thrown.is_empty() {
+			true => quote!(Not ($name.select tag = Option.none)),
+			false => quote!($name.select tag = Option.none -> $(for value in &thrown join ($[' ']$("\\/")$[' ']) => tag = $value)),
+		};
 		Ok(quote! {
-			theorem $name.select_total (tag : $tag_name) : Not ($name.select tag = Option.none) := by
-				first | (cases tag <;> simp [$name.select]; done) | (revert tag; decide)
-			$['\n']
+			$(if !rest_thrown {
+				theorem $name.select_total (tag : $tag_name) : $none := by
+					first | (cases tag <;> simp [$name.select]; done) | (revert tag; decide)
+				$['\n']
+			})
 			theorem $name.tag_injective (a b : $name) : a.tag = b.tag -> a.arm = b.arm := by
 				cases a <;> cases b <;> simp [$name.tag, $name.arm]
 			$['\n']

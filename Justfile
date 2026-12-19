@@ -49,3 +49,13 @@ descriptor-check: descriptor-set
 test: lang csn1 asn1 mixed bifrostlink-gen descriptor-check
 	cargo test --workspace
 	cd ts && deno test --allow-net --allow-read
+
+runtime-errors:
+	rm -rf target/runtime-errors
+	cargo run compile crates/pds-bytes-runtime/errors.pds rust --to target/runtime-errors/rust
+	cargo run compile crates/pds-bytes-runtime/errors.pds import-library --to target/runtime-errors/import
+	cargo run compile crates/pds-bytes-runtime/errors.pds typescript --to target/runtime-errors/ts
+	rm -rf crates/pds-bytes-runtime/src/errors ts/pds-bytes-runtime/errors
+	mv target/runtime-errors/rust crates/pds-bytes-runtime/src/errors
+	mv target/runtime-errors/ts ts/pds-bytes-runtime/errors
+	cp target/runtime-errors/import/import.pds crates/pds-bytes-runtime/errors.import.pds

@@ -129,13 +129,18 @@ fn declare(
 	Ok(())
 }
 
-fn dependencies(types: &TypeMap, id: TypeId) -> Vec<TypeId> {
+fn dependencies(types: &TypeMap, reg: &Registry, id: TypeId) -> Vec<TypeId> {
 	let def = &types[id];
 	let mut out: Vec<TypeId> = def.params.iter().map(|(_, t)| *t).collect();
 	match &def.kind {
 		TypeKind::Alias(t) => out.push(t.target),
 		TypeKind::Native(n) => {
-			out.extend(n.fields.iter().map(|(_, t)| t.target));
+			out.extend(
+				n.fields
+					.iter()
+					.map(|(_, t)| t.target)
+					.filter(|t| !reg.is_never(types, *t)),
+			);
 			out.extend(n.specialization.iter().map(|(_, t)| t.target));
 			for (_, e) in &n.ref_args {
 				out.extend(e.ty());
@@ -156,6 +161,7 @@ fn dependencies(types: &TypeMap, id: TypeId) -> Vec<TypeId> {
 
 fn order(
 	types: &TypeMap,
+	reg: &Registry,
 	id: TypeId,
 	done: &mut Vec<TypeId>,
 	open: &mut Vec<TypeId>,
@@ -169,8 +175,8 @@ fn order(
 		types[id].name.readable_name()
 	);
 	open.push(id);
-	for dependency in dependencies(types, id) {
-		order(types, dependency, done, open)?;
+	for dependency in dependencies(types, reg, id) {
+		order(types, reg, dependency, done, open)?;
 	}
 	open.pop();
 	done.push(id);
@@ -194,7 +200,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	);
 	let mut ordered = Vec::new();
 	for root in roots {
-		order(types, root, &mut ordered, &mut Vec::new())?;
+		order(types, reg, root, &mut ordered, &mut Vec::new())?;
 	}
 	let mut names = BTreeMap::new();
 	let mut taken = BTreeSet::new();

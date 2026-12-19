@@ -172,6 +172,9 @@ impl Definition {
 				};
 				for (idx, (_, sub)) in native.fields.iter().enumerate() {
 					let mut arm_locals = BTreeMap::new();
+					if let Some(tag_ty) = union_tag_ty {
+						arm_locals.insert(Ident::new("tag"), tag_ty);
+					}
 					if let Some(tag_ty) = union_tag_ty
 						&& let Some(item) = native.body.get(idx)
 						&& let Some(Expr::Pattern(pat)) = item.arg("match")

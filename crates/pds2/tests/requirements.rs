@@ -72,13 +72,13 @@ const SHARED_BLOB: &str = r#"def_native(blob) {
 #[test]
 fn requirements_reach_through_aliases_and_containers() {
 	let out = rust(&pds2::registry(), &shared(SHARED_BLOB)).unwrap();
-	let required = "pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> Result<Ty> where B: Backing<'static> + crate::pds_native::SharedBacking {";
+	let required = "pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> + crate::pds_native::SharedBacking {";
 	for name in ["holder.rs", "holder_array_inline_u8.rs"] {
 		let text = file(&out, name);
 		assert!(text.contains(required), "{text}");
 		assert!(
 			text.contains(
-				"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {"
+				"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {"
 			),
 			"{text}"
 		);
@@ -87,7 +87,7 @@ fn requirements_reach_through_aliases_and_containers() {
 	let plain = file(&out, "plain.rs");
 	assert!(
 		plain.contains(
-			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> Result<Ty> where B: Backing<'static> {"
+			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {"
 		),
 		"{plain}"
 	);
@@ -106,26 +106,26 @@ fn generated_wrappers_carry_requirements() {
 	let tagged = file(&out, "tagged.rs");
 	assert!(
 		tagged.contains(&format!(
-			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> Result<Ty> {bound}"
+			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> {bound}"
 		)),
 		"{tagged}"
 	);
 	assert!(
 		tagged.contains(
-			"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {"
+			"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {"
 		),
 		"{tagged}"
 	);
 	let node = file(&out, "node.rs");
 	assert!(
 		node.contains(&format!(
-			"pub fn deserialize_guarded_bytes<B>(input: &mut Input<'static, B>) -> Result<Ty> {bound}"
+			"pub fn deserialize_guarded_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> {bound}"
 		)),
 		"{node}"
 	);
 	assert!(
 		node.contains(
-			"pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {"
+			"pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {"
 		),
 		"{node}"
 	);
@@ -166,12 +166,12 @@ fn output_requirements_bound_the_sink() {
 	let holder = file(&out, "holder.rs");
 	assert!(
 		holder.contains(
-			"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> where S: crate::pds_native::Counted + crate::pds_native::Pooled {"
+			"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Counted + crate::pds_native::Pooled {"
 		),
 		"{holder}"
 	);
 	assert!(
-		holder.contains("-> Result<Ty> where B: Backing<'static> {"),
+		holder.contains("-> super::BytesResult<Ty> where B: Backing<'static> {"),
 		"{holder}"
 	);
 }
@@ -186,7 +186,7 @@ fn a_requirement_belongs_to_its_repr() {
 	let out = rust(&pds2::registry(), &text).unwrap();
 	let holder = file(&out, "holder.rs");
 	assert!(
-		holder.contains("pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {"),
+		holder.contains("pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {"),
 		"{holder}"
 	);
 }
@@ -286,11 +286,11 @@ fn libraries_register_requirements_of_their_natives() {
 	for name in ["named.rs", "pstring_u8.rs"] {
 		let text = file(&out, name);
 		assert!(
-			text.contains("-> Result<Ty> where B: Backing<'static> + Interned {"),
+			text.contains("-> super::BytesResult<Ty> where B: Backing<'static> + Interned {"),
 			"{text}"
 		);
-		assert!(text.contains("-> Result<()> where S: Pooled {"), "{text}");
-		assert!(text.contains("Interned, Output, Pooled, Result"), "{text}");
+		assert!(text.contains("-> super::BytesResult<()> where S: Pooled {"), "{text}");
+		assert!(text.contains("Interned, ") && text.contains("Output, Pooled};"), "{text}");
 	}
 	let plain = file(&out, "plain.rs");
 	assert!(!plain.contains("Interned") && !plain.contains("Pooled"), "{plain}");
@@ -311,7 +311,7 @@ fn libraries_register_requirements_of_their_natives() {
 	let out = rust(&reg, &text).unwrap();
 	let named = file(&out, "named.rs");
 	assert!(
-		named.contains("pub fn deserialize_bytes(input: &mut Input) -> Result<Ty> {"),
+		named.contains("pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {"),
 		"{named}"
 	);
 }
@@ -371,7 +371,7 @@ fn size_requirements_reach_through_aliases_and_containers() {
 		let text = file(&out, name);
 		assert!(text.contains(required), "{text}");
 		assert!(
-			text.contains("-> Result<Ty> where B: Backing<'static> {"),
+			text.contains("-> super::BytesResult<Ty> where B: Backing<'static> {"),
 			"{text}"
 		);
 	}
@@ -399,7 +399,7 @@ fn size_requirements_reach_through_aliases_and_containers() {
 	let node = file(&out, "node.rs");
 	assert!(node.contains(required), "{node}");
 	assert!(
-		node.contains("pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> where S: crate::pds_native::Sizing {"),
+		node.contains("pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {"),
 		"{node}"
 	);
 }
@@ -410,7 +410,7 @@ fn outputs_provide_the_size_context() {
 	for name in ["holder.rs", "holder_array_inline_u8.rs"] {
 		let text = file(&out, name);
 		assert!(
-			text.contains("output: &mut Output<S>) -> Result<()> where S: crate::pds_native::Sizing {"),
+			text.contains("output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {"),
 			"{text}"
 		);
 	}
@@ -435,7 +435,7 @@ fn outputs_provide_the_size_context() {
 	);
 	let out = rust(&reg, &text).unwrap();
 	let framed = file(&out, "framed.rs");
-	assert!(framed.contains("-> Result<()> where S: Sizing {"), "{framed}");
+	assert!(framed.contains("-> super::BytesResult<()> where S: Sizing {"), "{framed}");
 	assert!(
 		framed.contains("let size = super::inner::size_of_bytes(&_0.inner, output.sink_mut());"),
 		"{framed}"

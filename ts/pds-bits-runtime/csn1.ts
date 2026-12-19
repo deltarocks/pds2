@@ -1,4 +1,4 @@
-import { PdsError } from '@deltarocks/pds-bytes-runtime';
+import { errors, PdsError } from '@deltarocks/pds-bytes-runtime';
 import type { Input, Output } from './bits.ts';
 
 export const PAD = 0x2b;
@@ -93,7 +93,7 @@ function choose_with(
 	if (missing > 0) {
 		throw input.short(missing);
 	}
-	throw new PdsError('InvalidValue');
+	throw new errors.NoArmMatched.Error();
 }
 
 export function choose(
@@ -115,7 +115,7 @@ function accepted(fn: () => number): boolean {
 		fn();
 		return true;
 	} catch (e) {
-		if (e instanceof PdsError && e.kind === 'InvalidValue') {
+		if (e instanceof errors.NoArmMatched.Error) {
 			return false;
 		}
 		throw e;

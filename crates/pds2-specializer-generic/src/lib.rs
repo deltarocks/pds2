@@ -5,12 +5,14 @@ mod constant;
 mod padded;
 mod quote;
 mod terminated;
+mod throw;
 mod ts;
 
 pub use constant::Const;
 pub use padded::Padded;
 pub use quote::Quote;
 pub use terminated::Terminated;
+pub use throw::Throw;
 
 pub fn register_terminated(reg: &mut Facets, name: &str) {
 	reg.register_asthir(name, Terminated);
@@ -43,6 +45,19 @@ fn register_facets(reg: &mut Facets) {
 	reg.set_transparent("const");
 	reg.register_asthir("quote", Quote);
 	register_terminated(reg, "terminated");
+	reg.register_asthir("throw", Throw);
+	reg.register_layout("throw", Throw);
+	reg.register_codegen::<pds2_core::specializer::RustDefault>("throw", Throw);
+	reg.register_codegen::<pds2_core::specializer::RustShared>("throw", Throw);
+	reg.register_codegen::<pds2_core::specializer::RustView>("throw", Throw);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustDefault>("throw", Throw);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustShared>("throw", Throw);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustView>("throw", Throw);
+	reg.register_codegen::<pds2_core::specializer::TsDefault>("throw", Throw);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("throw", Throw);
+	reg.register_value("throw", Throw);
+	register_encoder(reg, "throw", Throw);
+	reg.set_never("throw");
 	reg.register_asthir("padded", Padded);
 	reg.register_layout("padded", Padded);
 	reg.register_model("padded", pds2_core::specializer::model::Wrapper);

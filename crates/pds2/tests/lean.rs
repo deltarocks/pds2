@@ -127,3 +127,88 @@ fn totality_is_its_own_codec() {
 		assert!(lean.contains(expected), "{expected}\n{lean}");
 	}
 }
+
+#[test]
+fn thrown_arms_select_nothing() {
+	let throws = SCHEMA
+		.replace("HAS_RID", "./$r/rid/@tag")
+		.replace(
+			r#"import("specializer:protodef", container, union);"#,
+			r#"import("specializer:protodef", container, union);
+import("specializer:generic", throw);
+error(BadTarget) { field(target) => u8; };"#,
+		)
+		.replace(
+			"codec(selection) { def(Header); };",
+			"codec(selection) { def(Header); }; codec(totality) { def(Header); };",
+		);
+	let listed = model(&throws.replace(
+		"variant(cap, match: 1) => u8;",
+		"variant(cap, match: 1) => u8;
+				variant(two, match: 2) => throw(BadTarget(target: 2));
+				variant(three, match: 3) => throw(BadTarget(target: 3));",
+	))
+	.unwrap();
+	for expected in [
+		"inductive HeaderBodyRequestTarget where\n  | service (value : U32be)\n  | cap (value : U8)\n\n",
+		"theorem HeaderBodyRequestTarget.select_thrown : HeaderBodyRequestTarget.select 2 = Option.none /\\ HeaderBodyRequestTarget.select 3 = Option.none := by",
+		"theorem HeaderBodyRequestTarget.select_total (tag : FlagsValueRequestTarget) : HeaderBodyRequestTarget.select tag = Option.none -> tag = 2 \\/ tag = 3 := by",
+	] {
+		assert!(listed.contains(expected), "{expected}\n{listed}");
+	}
+	let rest = model(
+		r#"import("specializer:bytes", u8, u32be);
+		import("specializer:protodef", container, union);
+		import("specializer:generic", throw);
+		output(model) { repr(lean::model) { codec(selection) { def(Message); }; codec(totality) { def(Message); }; }; };
+		error(UnknownKind) { field(kind) => u8; };
+		def(Message) => container {
+			virtual_field(kind, value: ./body/@tag) => u8;
+			field(body) => union(tag: ../kind) {
+				variant(ping, match: 0) => u32be;
+				variant(pong, match: 1) => u8;
+				variant(banned, match: 3) => throw(UnknownKind(kind: 3));
+				default => throw(UnknownKind(kind: ../$tag));
+			};
+		};"#,
+	)
+	.unwrap();
+	assert!(rest.contains("theorem MessageBody.select_thrown : MessageBody.select 3 = Option.none := by"), "{rest}");
+	assert!(!rest.contains("MessageBody.select_total"), "{rest}");
+	assert!(rest.contains("theorem MessageBody.tag_injective"), "{rest}");
+	assert!(!rest.contains("Throw"), "{rest}");
+}
+
+#[test]
+fn thrown_patterns_select_nothing() {
+	let lean = model(
+		&SCHEMA
+			.replace("HAS_RID", "./$r/rid/@tag")
+			.replace(
+				r#"import("specializer:protodef", container, union);"#,
+				r#"import("specializer:protodef", container, union);
+import("specializer:generic", throw);
+error(Cancelled) {};"#,
+			)
+			.replace("variant(request, bits: 'b0)", "variant(request, bits: 'b00)")
+			.replace("field(reserved) => spare(size: 4);", "field(reserved) => spare(size: 3);")
+			.replace(
+				"variant(response, bits: 'b1)",
+				"variant(cancel, bits: 'b01) => bits_container {
+		field(reserved) => spare(size: 6);
+	};
+	variant(response, bits: 'b1)",
+			)
+			.replace(
+				"field(body) => union(tag: ../flags) {",
+				"field(body) => union(tag: ../flags) {
+		variant(cancel, match: (cancel: $f)) => throw(Cancelled);",
+			),
+	)
+	.unwrap();
+	assert!(
+		lean.contains("  match flags, v with\n  | .cancel _, _ => False\n  | .request f, .request value =>"),
+		"{lean}"
+	);
+	assert!(lean.contains("inductive HeaderBody where\n  | request (value : HeaderBodyRequest)\n  | response"), "{lean}");
+}
