@@ -2216,10 +2216,13 @@ fn emit(
 					let de_args: Vec<Tokens> = std::iter::once(quote!(input))
 						.chain((!pass.is_empty()).then_some(pass))
 						.collect();
-					let mut parts = vec![match standalone {
-						true => quote!(pub use $(&owned_items);),
-						false => quote!(pub type Ty$lt = $(meta.ty(target.target));),
-					}];
+					let mut parts = vec![
+						args_struct.clone(),
+						match standalone {
+							true => quote!(pub use $(&owned_items);),
+							false => quote!(pub type Ty$lt = $(meta.ty(target.target));),
+						},
+					];
 					let set = codec_set(meta, *id);
 					for codec in &set {
 						let meta = &meta.with_codec(*codec);
@@ -2230,7 +2233,7 @@ fn emit(
 								$(meta.serialize(target.target))(_0, output)
 							}
 
-							pub fn $(codec_suffixed("deserialize", *codec))$lt$(&io.de_generics)(input: &mut $pinput$lt) -> $presult<Ty$lt>$(&io.de_where) {
+							pub fn $(codec_suffixed("deserialize", *codec))$lt$(&io.de_generics)(input: &mut $pinput$lt$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
 								$(layout::call(meta.deserialize(target.target), de_args.clone()))
 							}
 
