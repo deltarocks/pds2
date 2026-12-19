@@ -6,6 +6,7 @@ import * as pds$Arguments from "./Arguments.ts";
 import * as pds$Blob from "./Blob.ts";
 import * as pds$BoundWords from "./BoundWords.ts";
 import * as pds$Branch from "./Branch.ts";
+import * as pds$ChoiceList from "./ChoiceList.ts";
 import * as pds$Choices from "./Choices.ts";
 import * as pds$Counted from "./Counted.ts";
 import * as pds$EndianArrays from "./EndianArrays.ts";
@@ -39,6 +40,23 @@ import * as pds$Window from "./Window.ts";
 import * as pds$Words from "./Words.ts";
 import { Input, Output } from "../pds.ts";
 import { assertEquals, assertThrows } from "@std/assert";
+
+Deno.test("alias_arguments", () => {
+	{
+		const input = new Input(new Uint8Array([0x02, 0x02, 0x00, 0x01, 0x00, 0x02]));
+		assertEquals(pds$ChoiceList.deserialize(input), { k: 2, all: [{ kind: "two", value: 1 }, { kind: "two", value: 2 }] }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ k: 2, all: [{ kind: "two", value: 1 }, { kind: "two", value: 2 }] }, { k: 2, all: [{ kind: "two", value: 1 }, { kind: "two", value: 2 }] }, "decodes");
+	{
+		const value: pds$ChoiceList.Ty = { k: 2, all: [{ kind: "two", value: 1 }, { kind: "two", value: 2 }] };
+		const output = new Output();
+		pds$ChoiceList.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0x02, 0x00, 0x01, 0x00, 0x02]), "encodes: bytes::serialized");
+		assertEquals(pds$ChoiceList.size_of(value), 6, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([2, 2, 0, 1, 0, 2]), new Uint8Array([2, 2, 0, 1, 0, 2]), "encodes");
+});
 
 Deno.test("counted", () => {
 	{

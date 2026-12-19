@@ -4,6 +4,39 @@ use crate::pds::{Input, Output};
 use std::collections::BTreeMap;
 
 #[test]
+fn alias_arguments() {
+	{
+		let bytes: [u8; 6] = [0x02, 0x02, 0x00, 0x01, 0x00, 0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::choice_list::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::ChoiceList {
+			k: 2_u8,
+			all: vec![super::Choice::Two(1_u16), super::Choice::Two(2_u16)],
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::ChoiceList {
+		k: 2_u8,
+		all: vec![super::Choice::Two(1_u16), super::Choice::Two(2_u16)],
+	}, super::ChoiceList {
+		k: 2_u8,
+		all: vec![super::Choice::Two(1_u16), super::Choice::Two(2_u16)],
+	}, "decodes");
+	{
+		let value = super::ChoiceList {
+			k: 2_u8,
+			all: vec![super::Choice::Two(1_u16), super::Choice::Two(2_u16)],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 6] = [0x02, 0x02, 0x00, 0x01, 0x00, 0x02];
+		super::choice_list::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::choice_list::size_of_bytes(&value), 6, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![2_u8, 2_u8, 0_u8, 1_u8, 0_u8, 2_u8], vec![2_u8, 2_u8, 0_u8, 1_u8, 0_u8, 2_u8], "encodes");
+}
+
+#[test]
 fn counted() {
 	{
 		let value = super::Counted {

@@ -10,6 +10,8 @@ export * as Blob from "./Blob.ts";
 export * as BoundWords from "./BoundWords.ts";
 export * as Branch from "./Branch.ts";
 export * as Choice from "./Choice.ts";
+export * as ChoiceList from "./ChoiceList.ts";
+export * as Choice_array_inline_u8 from "./Choice_array_inline_u8.ts";
 export * as Choice_array_sized_2 from "./Choice_array_sized_2.ts";
 export * as Choices from "./Choices.ts";
 export * as Closed from "./Closed.ts";

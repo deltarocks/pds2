@@ -137,6 +137,24 @@ def(Choices) {
 	field(fixed) => Choice(k: 2);
 };
 
+def(Choosers) {
+	argument(k) => u8;
+} => array(Count: u8) => Choice(k: ../$k);
+
+def(ChoiceList) {
+	export;
+} => container {
+	field(k) => u8;
+
+	field(all) => Choosers(k: ../k);
+};
+
+test(alias_arguments) {
+	val(sample) => ChoiceList(k: 2, all: [(two: 1), (two: 2)]);
+	equals(decodes, ChoiceList(deserialized(b"\x02\x02\x00\x01\x00\x02")), sample);
+	equals(encodes, bytes(serialized(sample)), b"\x02\x02\x00\x01\x00\x02");
+};
+
 def(Forward) {
 	argument(k) => u8;
 } => container {
