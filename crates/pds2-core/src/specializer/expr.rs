@@ -616,6 +616,18 @@ impl Elaborator<'_> {
 	}
 
 	pub fn typed(&self, e: Expr, ty: TypeId) -> Result<Expr> {
+		if let Expr::Compare(op, a, b, own) = e {
+			if own.is_valid() {
+				return Ok(Expr::Compare(op, a, b, own));
+			}
+			ensure!(
+				scalar_of(self.types, self.resolve(ty)) == Some(Scalar::Bool),
+				"{} gives a bool, not {}",
+				op.symbol(),
+				self.name(ty)
+			);
+			return Ok(Expr::Compare(op, a, b, ty));
+		}
 		if e.is_untyped_literal() {
 			self.build(ty, &e)
 		} else {
@@ -742,8 +754,63 @@ impl Elaborator<'_> {
 		Ok(Expr::Binary(op, Box::new(a), Box::new(b)))
 	}
 
+	fn comparison(&self, op: BinOp, a: Expr, b: Expr, ty: TypeId) -> Result<Expr> {
+		let (a, b) = (self.operand(a)?, self.operand(b)?);
+		if let (Expr::Const(x), Expr::Const(y)) = (&a, &b) {
+			let int = |v: &Value| match v {
+				Value::Signed(n) => Some(*n),
+				Value::Unsigned(n) => i128::try_from(*n).ok(),
+				_ => None,
+			};
+			let (Some(x), Some(y)) = (int(x), int(y)) else {
+				bail!("{} needs numbers, got {x:?} and {y:?}", op.symbol());
+			};
+			let result = op
+				.compare(x, y)
+				.ok_or_else(|| anyhow!("{} is not a comparison", op.symbol()))?;
+			return self.typed_comparison(Expr::Const(Value::Bool(result)), ty);
+		}
+		let operands = a
+			.ty()
+			.or_else(|| b.ty())
+			.ok_or_else(|| anyhow!("{} of untyped operands", op.symbol()))?;
+		let (a, b) = (self.typed(a, operands)?, self.typed(b, operands)?);
+		let (ta, tb) = (
+			a.ty().map(|t| self.resolve(t)),
+			b.ty().map(|t| self.resolve(t)),
+		);
+		ensure!(
+			ta == tb,
+			"{} of different types {:?} and {:?}, cast one explicitly",
+			op.symbol(),
+			ta.map(|t| self.name(t)),
+			tb.map(|t| self.name(t))
+		);
+		ensure!(
+			self.numeric(operands).is_some(),
+			"{} needs numbers, got {}",
+			op.symbol(),
+			self.name(operands)
+		);
+		self.typed_comparison(
+			Expr::Compare(op, Box::new(a), Box::new(b), TypeId::default()),
+			ty,
+		)
+	}
+
+	fn typed_comparison(&self, e: Expr, ty: TypeId) -> Result<Expr> {
+		if ty.is_valid() {
+			self.typed(e, ty)
+		} else {
+			Ok(e)
+		}
+	}
+
 	fn cast(&self, e: Expr, to: TypeId) -> Result<Expr> {
 		let e = self.operand(e)?;
+		if matches!(&e, Expr::Compare(.., ty) if !ty.is_valid()) {
+			return self.typed(e, to);
+		}
 		if e.is_untyped_literal() {
 			return self.typed(e, to);
 		}
@@ -766,6 +833,7 @@ impl Elaborator<'_> {
 	pub fn elaborate(&self, expr: Expr) -> Result<Expr> {
 		Ok(match expr {
 			Expr::Binary(op, a, b) => self.binary(op, *a, *b)?,
+			Expr::Compare(op, a, b, ty) => self.comparison(op, *a, *b, ty)?,
 			Expr::Eq(a, b) => match (*a, *b) {
 				(Expr::Const(a), Expr::Const(b)) => bail!("{a:?} compared with {b:?}"),
 				(x, Expr::Const(v)) | (Expr::Const(v), x) => {

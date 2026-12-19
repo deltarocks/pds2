@@ -14,6 +14,7 @@ use crate::{
 fn syntactic_type(e: &Expr) -> Option<TypeKind> {
 	match e {
 		Expr::Cast(_, t) | Expr::Typed(_, t) => Some((**t).clone()),
+		Expr::Binary(op, ..) if op.is_comparison() => None,
 		Expr::Binary(_, a, b) => syntactic_type(a).or_else(|| syntactic_type(b)),
 		Expr::Match(_, arms) => arms.iter().find_map(|(_, e)| syntactic_type(e)),
 		Expr::Field(_)

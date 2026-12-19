@@ -594,6 +594,7 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				let (left, right) = match op {
 					BinOp::Add | BinOp::Sub => (Prec::Sum, Prec::Product),
 					BinOp::Mul | BinOp::Div => (Prec::Product, Prec::Unary),
+					_ => unreachable!("comparison lowered as arithmetic"),
 				};
 				Ex::new(quote!($(a.at(left)) $(op.symbol()) $(b.at(right))), left)
 			};
@@ -607,6 +608,17 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				(BinOp::Div, _) => wrap(s, Ex::postfix(quote!(Math.trunc($(infix(a, b).t))))),
 				_ => wrap(s, infix(a, b)),
 			}
+		}
+		Expr::Compare(op, a, b, _) => {
+			let symbol = match op {
+				BinOp::Eq => "===",
+				BinOp::Ne => "!==",
+				op => op.symbol(),
+			};
+			Ex::new(
+				quote!($(sub(a)?.at(Prec::Shift)) $symbol $(sub(b)?.at(Prec::Shift))),
+				Prec::Equality,
+			)
 		}
 		Expr::Eq(a, b) => {
 			let scalar = |e: &Expr| {

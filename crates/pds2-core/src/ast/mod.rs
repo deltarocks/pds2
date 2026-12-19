@@ -312,10 +312,39 @@ pub enum BinOp {
 	Sub,
 	Mul,
 	Div,
+	Eq,
+	Ne,
+	Lt,
+	Le,
+	Gt,
+	Ge,
 }
 impl BinOp {
+	pub fn is_comparison(self) -> bool {
+		matches!(
+			self,
+			BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+		)
+	}
+	pub fn compare<T: PartialOrd>(self, a: T, b: T) -> Option<bool> {
+		Some(match self {
+			BinOp::Eq => a == b,
+			BinOp::Ne => a != b,
+			BinOp::Lt => a < b,
+			BinOp::Le => a <= b,
+			BinOp::Gt => a > b,
+			BinOp::Ge => a >= b,
+			BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => return None,
+		})
+	}
 	pub fn symbol(self) -> &'static str {
 		match self {
+			BinOp::Eq => "==",
+			BinOp::Ne => "!=",
+			BinOp::Lt => "<",
+			BinOp::Le => "<=",
+			BinOp::Gt => ">",
+			BinOp::Ge => ">=",
 			BinOp::Add => "+",
 			BinOp::Sub => "-",
 			BinOp::Mul => "*",
@@ -324,6 +353,7 @@ impl BinOp {
 	}
 	pub fn precedence(self) -> u8 {
 		match self {
+			BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 0,
 			BinOp::Add | BinOp::Sub => 1,
 			BinOp::Mul | BinOp::Div => 2,
 		}
@@ -334,6 +364,7 @@ impl BinOp {
 			BinOp::Sub => a.checked_sub(b),
 			BinOp::Mul => a.checked_mul(b),
 			BinOp::Div => a.checked_div(b),
+			BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => None,
 		}
 	}
 }

@@ -30,6 +30,32 @@ Integer arithmetic wraps on overflow in every generated language. Operators and
 casts are not items, so they add no `../` level: references inside an
 expression resolve where the argument is written.
 
+== Comparisons
+
+`==`, `!=`, `<`, `<=`, `>` and `>=` compare two numbers of one type and bind
+looser than arithmetic. Like a literal, the result has no type of its own and
+takes a `bool` scalar from where it is used or from a cast, so a def argument
+declared as `bool` takes it as written:
+
+[source,pds]
+----
+def(since) {
+    type(Value);
+    argument(on) => bool;
+} => union(tag: ./$on) {
+    variant(absent, match: false);
+    variant(present, match: true) => Value;
+};
+
+def(reply) => container {
+    field(minor) => u8;
+    field(times_built) => since(on: ../minor >= 29) => u64le;
+};
+----
+
+A comparison of literals is folded at compile time. A union's `tag` is a field
+reference, so a comparison reaches it through an argument, as above.
+
 == Concatenation
 
 `a .. b` joins strings of any kind and binds looser than arithmetic. Text and

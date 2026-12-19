@@ -307,6 +307,7 @@ impl<'a> Elaborator<'a> {
 				BinOp::Sub => x - y,
 				BinOp::Mul => x * y,
 				BinOp::Div => x / y,
+				_ => bail!("{} is not arithmetic", op.symbol()),
 			};
 			return self.build(ty.expect("float scalar"), &Expr::Const(Value::Float(r)));
 		}
@@ -432,6 +433,29 @@ impl<'a> Elaborator<'a> {
 			}
 			Expr::Cast(e, to) => self.cast_value(self.eval(e, scope)?, *to)?,
 			Expr::Typed(e, ty) => self.coerce(self.eval(e, scope)?, *ty)?,
+			Expr::Compare(op, a, b, ty) => {
+				let (a, b) = (self.eval(a, scope)?, self.eval(b, scope)?);
+				let result = match (int_of(&a), int_of(&b)) {
+					(Some(x), Some(y)) => op.compare(x, y),
+					_ => match (float_of(&a), float_of(&b)) {
+						(Some(x), Some(y)) => op.compare(x, y),
+						_ => bail!(
+							"{} needs numbers, got {} and {}",
+							op.symbol(),
+							describe(&a),
+							describe(&b)
+						),
+					},
+				};
+				let result = Expr::Const(Value::Bool(
+					result.ok_or_else(|| anyhow!("{} is not a comparison", op.symbol()))?,
+				));
+				if ty.is_valid() {
+					self.build(*ty, &result)?
+				} else {
+					result
+				}
+			}
 			Expr::Eq(a, b) => {
 				let (a, b) = (self.eval(a, scope)?, self.eval(b, scope)?);
 				Expr::Const(Value::Bool(const_eq(&a, &b)))

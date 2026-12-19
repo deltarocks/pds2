@@ -193,6 +193,12 @@ impl Expr {
 		match hir {
 			hir::Expr::Field(field_ref) => Expr::Field(Field::from_hir(field_ref)),
 			hir::Expr::Const(value) => Expr::Const(Value::from_hir(value)),
+			hir::Expr::Binary(op, a, b) if op.is_comparison() => Expr::Compare(
+				*op,
+				Box::new(Expr::from_hir(a)),
+				Box::new(Expr::from_hir(b)),
+				TypeId::default(),
+			),
 			hir::Expr::Binary(op, a, b) => Expr::Binary(
 				*op,
 				Box::new(Expr::from_hir(a)),
