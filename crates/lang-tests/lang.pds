@@ -2,7 +2,7 @@ import("specializer:bytes", u8, i8, u16be, u16le, i16le, i32be, u32le, i32le, u6
 import("specializer:protobuf", bytes, double, message, enum);
 import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union);
 import("specializer:minecraft_data", minecraft_data_registryEntryHolder, minecraft_data_registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
-import("specializer:generic", terminated);
+import("specializer:generic", terminated, padded_to);
 
 output() {
 	repr(rust::default) {
@@ -496,6 +496,37 @@ test(comparisons) {
 	equals(new_encodes, bytes(serialized(new)), b"\x11\x01\x02\x09\x01");
 	equals(old_decodes, Gated(deserialized(b"\x0f\x01\x02")), old);
 	equals(new_decodes, Gated(deserialized(b"\x11\x01\x02\x09\x01")), new);
+};
+
+def(Aligned) {
+	export;
+} => container {
+	field(data) => padded_to(multiple: 8) => lang_buffer(Count: u64le, Byte: u8);
+
+	field(fixed) => padded_to(octets: 4) => u16be;
+};
+
+def(Window) {
+	export;
+} => container {
+	field(text) => padded_to(octets: 4) => lang_buffer(Count: u8, Byte: u8);
+
+	field(after) => u8;
+};
+
+test(padding) {
+	val(sample) => Aligned(data: b"abc", fixed: 0x0102);
+	val(wire) => b"\x03\x00\x00\x00\x00\x00\x00\x00abc\x00\x00\x00\x00\x00\x01\x02\x00\x00";
+	equals(encodes, bytes(serialized(sample)), wire);
+	equals(decodes, Aligned(deserialized(wire)), sample);
+	val(whole) => b"\x08\x00\x00\x00\x00\x00\x00\x00abcdefgh\x01\x02\x00\x00";
+	equals(whole_decodes, Aligned(deserialized(whole)), Aligned(data: b"abcdefgh", fixed: 0x0102));
+	equals(empty_encodes, bytes(serialized(Aligned(data: b"", fixed: 1))), b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00");
+	rejects(dirty_alignment, Aligned(deserialized(b"\x03\x00\x00\x00\x00\x00\x00\x00abc\x00\x00\x01\x00\x00\x01\x02\x00\x00")), "non-zero padding");
+	rejects(dirty_tail, Aligned(deserialized(b"\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x00\x09")), "non-zero padding");
+	equals(window_decodes, Window(deserialized(b"\x02ab\x00\x07")), Window(text: b"ab", after: 7));
+	rejects(window_overrun, Window(deserialized(b"\x09abc\x07\x00\x00\x00\x00\x00\x00")));
+	rejects(short, Aligned(deserialized(b"\x03\x00\x00\x00\x00\x00\x00\x00abc\x00\x00")));
 };
 
 test(arguments) {

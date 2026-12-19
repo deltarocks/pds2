@@ -2,11 +2,13 @@ use pds2_core::specializer::{Facets, Registry};
 use pds2_specializer_bytes::register_encoder;
 
 mod constant;
+mod padded;
 mod quote;
 mod terminated;
 mod ts;
 
 pub use constant::Const;
+pub use padded::Padded;
 pub use quote::Quote;
 pub use terminated::Terminated;
 
@@ -41,6 +43,20 @@ fn register_facets(reg: &mut Facets) {
 	reg.set_transparent("const");
 	reg.register_asthir("quote", Quote);
 	register_terminated(reg, "terminated");
+	reg.register_asthir("padded", Padded);
+	reg.register_layout("padded", Padded);
+	reg.register_model("padded", pds2_core::specializer::model::Wrapper);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("padded", pds2_core::specializer::model::Wrapper);
+	reg.register_codegen::<pds2_core::specializer::RustDefault>("padded", Padded);
+	reg.register_codegen::<pds2_core::specializer::RustShared>("padded", Padded);
+	reg.register_codegen::<pds2_core::specializer::RustView>("padded", Padded);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustDefault>("padded", Padded);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustShared>("padded", Padded);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::RustView>("padded", Padded);
+	reg.register_codegen::<pds2_core::specializer::TsDefault>("padded", Padded);
+	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("padded", Padded);
+	reg.register_value("padded", Padded);
+	register_encoder(reg, "padded", Padded);
 }
 
 pub fn register(reg: &mut Registry) {

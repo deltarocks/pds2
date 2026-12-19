@@ -318,6 +318,119 @@ fn comparisons() {
 }
 
 #[test]
+fn padding() {
+	{
+		let value = super::Aligned {
+			data: vec![97_u8, 98_u8, 99_u8],
+			fixed: 258_u16,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 20] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00];
+		super::aligned::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::aligned::size_of_bytes(&value), 20, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![
+		3_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 97_u8, 98_u8, 99_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+		0_u8, 1_u8, 2_u8, 0_u8, 0_u8,
+	], vec![
+		3_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 97_u8, 98_u8, 99_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+		0_u8, 1_u8, 2_u8, 0_u8, 0_u8,
+	], "encodes");
+	{
+		let bytes: [u8; 20] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::aligned::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Aligned {
+			data: vec![97_u8, 98_u8, 99_u8],
+			fixed: 258_u16,
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Aligned {
+		data: vec![97_u8, 98_u8, 99_u8],
+		fixed: 258_u16,
+	}, super::Aligned {
+		data: vec![97_u8, 98_u8, 99_u8],
+		fixed: 258_u16,
+	}, "decodes");
+	{
+		let bytes: [u8; 20] = [0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x01, 0x02, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::aligned::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "whole_decodes: bytes::deserialized");
+		assert_eq!(value, super::Aligned {
+			data: vec![97_u8, 98_u8, 99_u8, 100_u8, 101_u8, 102_u8, 103_u8, 104_u8],
+			fixed: 258_u16,
+		}, "whole_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Aligned {
+		data: vec![97_u8, 98_u8, 99_u8, 100_u8, 101_u8, 102_u8, 103_u8, 104_u8],
+		fixed: 258_u16,
+	}, super::Aligned {
+		data: vec![97_u8, 98_u8, 99_u8, 100_u8, 101_u8, 102_u8, 103_u8, 104_u8],
+		fixed: 258_u16,
+	}, "whole_decodes");
+	{
+		let value = super::Aligned {
+			data: vec![],
+			fixed: 1_u16,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 12] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00];
+		super::aligned::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "empty_encodes: bytes::serialized");
+		assert_eq!(super::aligned::size_of_bytes(&value), 12, "empty_encodes: bytes::serialized");
+	}
+	assert_eq!(vec![
+		0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
+	], vec![
+		0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
+	], "empty_encodes");
+	{
+		let bytes: [u8; 20] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let accepted = super::aligned::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
+		assert!(!accepted, "dirty_alignment: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 12] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x09];
+		let mut input = Input::new(&bytes);
+		let accepted = super::aligned::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
+		assert!(!accepted, "dirty_tail: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 5] = [0x02, 0x61, 0x62, 0x00, 0x07];
+		let mut input = Input::new(&bytes);
+		let value = super::window::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "window_decodes: bytes::deserialized");
+		assert_eq!(value, super::Window {
+			text: vec![97_u8, 98_u8],
+			after: 7_u8,
+		}, "window_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Window {
+		text: vec![97_u8, 98_u8],
+		after: 7_u8,
+	}, super::Window {
+		text: vec![97_u8, 98_u8],
+		after: 7_u8,
+	}, "window_decodes");
+	{
+		let bytes: [u8; 11] = [0x09, 0x61, 0x62, 0x63, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let accepted = super::window::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
+		assert!(!accepted, "window_overrun: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 13] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		let accepted = super::aligned::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
+		assert!(!accepted, "short: bytes::deserialized");
+	}
+}
+
+#[test]
 fn arguments() {
 	{
 		let bytes: [u8; 12] = [0x01, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
