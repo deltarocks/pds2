@@ -72,6 +72,12 @@ def_native(protodef_buffer) {
 def_native(protodef_option) {
 	type(Value);
 	type(Present);
+	variant(inline) {
+		default;
+	};
+	variant(external) {
+		argument(present) => Present;
+	};
 };
 
 def(option) {

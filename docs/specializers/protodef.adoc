@@ -87,7 +87,8 @@ Generic native containers. Common forms:
 ----
 array(Count: varint) => u8       // length-prefixed
 array(count: ../n)   => u8       // length from named field
-option => u8                     // optional value
+option => u8                     // optional value, presence read as a bool
+option(present: ../minor >= 16) => u8   // presence given by the schema, nothing read
 buffer(Count: varint)            // raw bytes, length-prefixed
 ----
 

@@ -79,7 +79,12 @@ that parameter, and an alias binding it under the public name:
 [source,pds]
 ----
 @specializer option
-def_native(protodef_option) { type(Value); type(Present); };
+def_native(protodef_option) {
+    type(Value);
+    type(Present);
+    variant(inline) { default; };
+    variant(external) { argument(present) => Present; };
+};
 
 def(option) { type(Value); names_target; } => protodef_option(Present: bool) => Value;
 ----

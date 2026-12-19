@@ -396,8 +396,26 @@ impl OptionP {
 			quote!(_0)
 		};
 		let read = ctx.core.slot_new(&slot, ctx.deserialize_call(value_use));
-		let boolean = ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
 		let (pinput, poutput) = (&ctx.input(), &ctx.output());
+		if ctx.core.variant.as_str() == "external" {
+			let present = &ctx.core.arg("present");
+			return Ok(quote! {
+				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+					if (_0 !== null) {
+						$(ctx.core.names.serialize(value))($(&inner), output);
+					}
+				}
+
+				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+					return $(layout::ternary(quote!($present), read, quote!(null), layout::TS_TAB + "return ".len(), quote!(;)))
+				}
+
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+					return _0 !== null ? $(ctx.core.names.sized(value, quote!($(&inner)))) : 0;
+				}
+			});
+		}
+		let boolean = ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
 		Ok(quote! {
 			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(ctx.core.names.serialize(boolean))(_0 !== null, output);
