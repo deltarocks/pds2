@@ -17,7 +17,7 @@ pub fn rules(r: Rules) -> rust::Tokens {
 }
 
 pub fn error(variant: &str) -> rust::Tokens {
-	quote!($(rust::import("crate::pds", "Error"))::$variant)
+	quote!($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", variant)) {}))
 }
 
 pub fn tag(t: Tag) -> rust::Tokens {

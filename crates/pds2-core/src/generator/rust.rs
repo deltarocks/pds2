@@ -1,7 +1,7 @@
 use genco::lang::rust::import;
 use genco::prelude::*;
 use genco::quote;
-use heck::ToSnakeCase as _;
+use heck::{ToSnakeCase as _, ToUpperCamelCase as _};
 use rust::Tokens;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,6 +133,86 @@ struct RustMeta<'a> {
 	requirements: Rc<Requirements<'a, Rust>>,
 	view_requirements: Rc<Requirements<'a, Rust>>,
 	codec: Option<Rc<str>>,
+}
+
+fn codec_item_name(codec: &str, item: &str) -> String {
+	format!("{}{item}", codec.to_upper_camel_case())
+}
+
+/// the variant of a codec error holding the errors of the runtime code
+const RUNTIME_ERROR: &str = "Error";
+
+fn codec_error(codec: &str, thrown: &[(String, Tokens)], leaves: &[String]) -> Tokens {
+	let error = &codec_item_name(codec, "Error");
+	let result = &codec_item_name(codec, "Result");
+	let runtime: &Tokens = &quote!(crate::pds::Error);
+	let too_deep: &Tokens = &quote!(crate::pds::stack::TooDeep);
+	let codec_error: &Tokens = &quote!(crate::pds::CodecError);
+	let all: Vec<(String, Tokens)> = std::iter::once((RUNTIME_ERROR.to_owned(), runtime.clone()))
+		.chain(thrown.iter().cloned())
+		.collect();
+	let all = &all;
+	quote! {
+		#[derive(Debug)]
+		pub enum $error {
+			$(for (v, ty) in all join ($['\r']) => $v($ty),)
+		}
+
+		$(for (v, ty) in all join ($['\n']) =>
+			impl ::core::convert::From<$ty> for $error {
+				fn from(e: $ty) -> Self {
+					Self::$v(e)
+				}
+			}
+		)
+
+		$(for leaf in leaves join ($['\n']) =>
+			impl ::core::convert::From<crate::pds::$leaf> for $error {
+				fn from(e: crate::pds::$leaf) -> Self {
+					Self::$RUNTIME_ERROR($runtime::from(e))
+				}
+			}
+		)
+
+		impl ::core::convert::From<$too_deep> for $error {
+			fn from(_: $too_deep) -> Self {
+				Self::$RUNTIME_ERROR($runtime::from(crate::pds::TooDeep {}))
+			}
+		}
+
+		impl ::core::fmt::Display for $error {
+			fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+				match self {
+					$(for (v, _) in all join ($['\r']) => Self::$v(e) => ::core::fmt::Display::fmt(e, f),)
+				}
+			}
+		}
+
+		impl ::core::error::Error for $error {}
+
+		impl $codec_error for $error {
+			fn is_not_enough_data(&self) -> bool {
+				matches!(self, Self::$RUNTIME_ERROR(e) if $codec_error::is_not_enough_data(e))
+			}
+		}
+
+		pub type $result<T, E = $error> = ::core::result::Result<T, E>;
+	}
+}
+
+fn codec_error_crossing(outer: &str, inner: &str, thrown: &[(String, Tokens)]) -> Tokens {
+	let outer = &codec_item_name(outer, "Error");
+	let inner = &codec_item_name(inner, "Error");
+	quote! {
+		impl ::core::convert::From<$inner> for $outer {
+			fn from(e: $inner) -> Self {
+				match e {
+					$inner::$RUNTIME_ERROR(e) => Self::$RUNTIME_ERROR(e),
+					$(for (v, _) in thrown join ($['\r']) => $inner::$v(e) => Self::$v(e),)
+				}
+			}
+		}
+	}
 }
 
 fn declared_bound(bound: &str) -> Tokens {
@@ -408,11 +488,24 @@ impl<'a> RustMeta<'a> {
 			.rust_io(&repr, wire)
 			.ok_or_else(|| anyhow!("{repr} has no {} wire", wire.name()))?;
 		let bounds = self.requirements(type_id);
-		Ok(io.signature(IoRequirements {
-			input: &bounds.input,
-			output: &bounds.output,
-			size: &bounds.size,
-		}))
+		Ok(io.signature(
+			IoRequirements {
+				input: &bounds.input,
+				output: &bounds.output,
+				size: &bounds.size,
+			},
+			self.codec_item("Result"),
+		))
+	}
+	fn codec_item(&self, item: &str) -> Tokens {
+		let Some(codec) = self.codec.as_deref() else {
+			return quote!($(import("crate::pds", item)));
+		};
+		let root = Loc {
+			krate: self.layout.as_ref().map(|_| super::split::ROOT),
+			path: vec![],
+		};
+		quote!($(self.rel(&root))::$(codec_item_name(codec, item)))
 	}
 	fn name_str(&self, type_id: TypeId) -> String {
 		assert!(type_id.is_valid());
@@ -764,6 +857,12 @@ impl Names<Rust> for RustMeta<'_> {
 	fn runtime(&self, item: &str) -> Tokens {
 		quote!($(import("crate::pds", item)))
 	}
+	fn error(&self) -> Tokens {
+		self.codec_item("Error")
+	}
+	fn result(&self) -> Tokens {
+		self.codec_item("Result")
+	}
 	fn field(&self, owner: TypeId, name: &str) -> String {
 		self.members_of(owner).fields.get(name)
 	}
@@ -1045,6 +1144,15 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			Ex::postfix(layout::array("vec![", items))
 		}
 		Expr::Construct(id, _) if meta.types.is_void(*id) => Ex::postfix(quote!(())),
+		Expr::Construct(id, Construction::Record(fields))
+			if matches!(&meta.types[*id].kind, TypeKind::Native(n) if n.is_error && n.nested.is_empty()) =>
+		{
+			let fields = fields
+				.iter()
+				.map(|(name, value)| Ok(quote!($(name.as_str().to_snake_case()): $(rec(value)?))))
+				.collect::<Result<Vec<Tokens>>>()?;
+			Ex::postfix(quote!(crate::pds::$(meta.types[*id].name.item.as_str()) { $(for f in fields join (, ) => $f) }))
+		}
 		Expr::Construct(id, c) => match (scalar_of(meta.types, *id), c) {
 			(Some(s), Construction::Literal(v)) if meta.types[*id].nominal => {
 				let name = meta
@@ -1349,6 +1457,132 @@ pub fn generate(
 ) -> Result<()> {
 	let meta = RustMeta::new(input, reg, split)?;
 	let (mut extras, files) = definition_extras(&meta, reg, definitions)?;
+	let codecs: BTreeSet<&str> = meta
+		.codecs
+		.values()
+		.chain(meta.view_codecs.values())
+		.flatten()
+		.map(Ident::as_str)
+		.collect();
+	let root: Dir = (meta.layout.as_ref().map(|_| super::split::ROOT), vec![]);
+	let mut crossings: BTreeSet<(&str, &str)> = BTreeSet::new();
+	for (id, set) in meta.codecs.iter().chain(meta.view_codecs.iter()) {
+		let TypeKind::Native(native) = &input[*id].kind else {
+			continue;
+		};
+		let Some(inner) = native
+			.specializer
+			.as_ref()
+			.and_then(|(s, _)| reg.crossing_codec_of(native, s.as_str()))
+		else {
+			continue;
+		};
+		crossings.extend(
+			set.iter()
+				.map(|outer| (outer.as_str(), inner))
+				.filter(|(outer, inner)| outer != inner),
+		);
+	}
+	let mut thrown: BTreeMap<&str, BTreeSet<TypeId>> = BTreeMap::new();
+	let plans = [
+		(&meta.codecs, meta.owned.name()),
+		(&meta.view_codecs, repr_name::<RustView>()),
+	];
+	let mut throwing: Vec<(TypeId, &str)> = Vec::new();
+	for (plan, repr) in &plans {
+		for (id, set) in plan.iter() {
+			let TypeKind::Native(native) = &input[*id].kind else {
+				continue;
+			};
+			for codec in set {
+				if reg.is_never(input, *id) {
+					let error = crate::specializer::specialization_use(native, "Error")
+						.ok_or_else(|| {
+							anyhow!("{} throws no error", input[*id].name.readable_name())
+						})?
+						.target;
+					throwing.push((error, codec.as_str()));
+				}
+				for (scope, error) in &native.throws {
+					if scope.as_ref().is_none_or(|(r, c)| r.as_str() == repr && c == codec) {
+						throwing.push((*error, codec.as_str()));
+					}
+				}
+			}
+		}
+	}
+	for (error, codec) in throwing {
+		ensure!(
+			input[error].error || matches!(&input[error].kind, TypeKind::Native(n) if n.is_error),
+			"{} is thrown, declare it with `error(...)`",
+			input[error].name.readable_name()
+		);
+		ensure!(
+			meta.located(error).0 == root.0,
+			"{} is thrown, declare it outside packages: the codec errors are in the root crate",
+			input[error].name.readable_name()
+		);
+		thrown.entry(codec).or_default().insert(error);
+	}
+	loop {
+		let mut grown = false;
+		for (outer, inner) in &crossings {
+			let from: Vec<TypeId> = thrown.get(inner).into_iter().flatten().copied().collect();
+			let to = thrown.entry(outer).or_default();
+			let before = to.len();
+			to.extend(from);
+			grown |= to.len() != before;
+		}
+		if !grown {
+			break;
+		}
+	}
+	let at_root = meta.at(Loc {
+		krate: root.0,
+		path: vec![],
+	});
+	let variants = |codec: &str| -> Result<Vec<(String, Tokens)>> {
+		let mut out: Vec<(String, Tokens)> = Vec::new();
+		for id in thrown.get(codec).into_iter().flatten() {
+			let name = input[*id].name.item.as_str().to_upper_camel_case();
+			if name == RUNTIME_ERROR
+				&& matches!(&input[*id].kind, TypeKind::Native(n) if n.is_error && !n.error_generated)
+			{
+				continue;
+			}
+			ensure!(
+				name != RUNTIME_ERROR && out.iter().all(|(n, _)| *n != name),
+				"two errors of codec {codec} are named {name}"
+			);
+			out.push((name, at_root.ty(*id)));
+		}
+		Ok(out)
+	};
+	let leaves = |codec: &str| -> Vec<String> {
+		thrown
+			.get(codec)
+			.into_iter()
+			.flatten()
+			.filter_map(|id| match &input[*id].kind {
+				TypeKind::Native(n)
+					if n.is_error
+						&& !n.error_generated && input[*id].name.item.as_str() == RUNTIME_ERROR =>
+				{
+					Some(n.nested.iter().map(|leaf| input[*leaf].name.item.as_str().to_owned()))
+				}
+				_ => None,
+			})
+			.flatten()
+			.collect()
+	};
+	let mut root_extras = Vec::new();
+	for codec in codecs {
+		root_extras.push(codec_error(codec, &variants(codec)?, &leaves(codec)));
+	}
+	for (outer, inner) in crossings {
+		root_extras.push(codec_error_crossing(outer, inner, &variants(inner)?));
+	}
+	extras.entry(root).or_default().extend(root_extras);
 	let ids: Vec<TypeId> = input.0.keys().copied().collect();
 	let view_repr = repr_name::<RustView>();
 	let view = match (view, input.2.get(&Ident::new(&view_repr))) {
@@ -1801,24 +2035,49 @@ fn codec_aliases(set: &[Option<&str>]) -> Option<Tokens> {
 	})
 }
 
-fn native_aliases(meta: &RustMeta, id: TypeId) -> Tokens {
-	quote! {
-		$(for codec in codec_set(meta, id).into_iter().flatten() join($['\r']) =>
-			pub use self::{
-				deserialize as deserialize_$codec, serialize as serialize_$codec,
-				size_of as size_of_$codec,
-			};
-		)
+fn native_functions(meta: &RustMeta, id: TypeId, lt: &Tokens, args_param: &Tokens) -> Result<Tokens> {
+	let has_args = !Rust::text(args_param).is_empty();
+	let mut parts = Vec::new();
+	for codec in codec_set(meta, id).into_iter().flatten() {
+		let meta = &meta.with_codec(Some(codec));
+		let io = &meta.io(id)?;
+		let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
+		let raw = meta.reg.rust_io(&meta.repr(), meta.wire(id));
+		let any_lifetime = raw
+			.and_then(|raw| Some((raw.input(), raw.backing?)))
+			.filter(|_| meta.requirements(id).input.is_empty() && Rust::text(lt).is_empty());
+		let deserialize = match any_lifetime {
+			Some((input, backing)) => quote! {
+				pub fn deserialize_$codec<'i, B: $(import(backing.bound.0, backing.bound.1))<'i>>(input: &mut $input<'i, B>$(if has_args => , $args_param)) -> $presult<Ty> {
+					Ok(deserialize(input$(if has_args => , args))?)
+				}
+			},
+			None => quote! {
+				pub fn deserialize_$codec$lt$(&io.de_generics)(input: &mut $pinput$lt$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
+					Ok(deserialize(input$(if has_args => , args))?)
+				}
+			},
+		};
+		parts.push(quote! {
+			pub fn serialize_$codec$lt$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+				Ok(serialize(_0, output)?)
+			}
+
+			$deserialize
+
+			pub use self::size_of as size_of_$codec;
+		});
 	}
+	Ok(layout::paragraphs(parts))
 }
 
-fn native_view(meta: &RustMeta, id: TypeId) -> Tokens {
-	layout::paragraphs([
+fn native_view(meta: &RustMeta, id: TypeId, lt: &Tokens, args_param: &Tokens) -> Result<Tokens> {
+	Ok(layout::paragraphs([
 		quote! {
 			pub use $(format!("crate::pds_native::view::{}", meta.name_str(id)))::*;
 		},
-		native_aliases(meta, id),
-	])
+		native_functions(meta, id, lt, args_param)?,
+	]))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1915,7 +2174,7 @@ fn emit(
 			}
 		};
 		let def = if forward {
-			native_view(meta, *id)
+			native_view(meta, *id, lt, args_param)?
 		} else if !ty.kind.is_native() {
 			match &ty.kind {
 				TypeKind::Alias(target) if ty.nominal => {
@@ -2112,6 +2371,53 @@ fn emit(
 					parts.extend(codec_aliases(&set));
 					layout::paragraphs(parts)
 				}
+				mir::NativeType {
+					is_error: true,
+					error_generated: false,
+					..
+				} => quote!(pub type Ty = crate::pds::$(ty.name.item.as_str());),
+				mir::NativeType {
+					is_error: true,
+					nested,
+					..
+				} => {
+					declared = meta.nominal_name(*id).is_some();
+					let name = meta.nominal_name(*id).unwrap_or("Ty");
+					let members: Vec<(String, Tokens)> = nested
+						.iter()
+						.map(|member| {
+							(
+								input[*member].name.item.as_str().to_upper_camel_case(),
+								meta.ty(*member),
+							)
+						})
+						.collect();
+					let members = &members;
+					quote! {
+						#[derive(Debug)]
+						pub enum $name {
+							$(for (v, ty) in members join ($['\r']) => $v($ty),)
+						}
+
+						$(for (v, ty) in members join ($['\n']) =>
+							impl ::core::convert::From<$ty> for $name {
+								fn from(e: $ty) -> Self {
+									Self::$v(e)
+								}
+							}
+						)
+
+						impl ::core::fmt::Display for $name {
+							fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+								match self {
+									$(for (v, _) in members join ($['\r']) => Self::$v(e) => ::core::fmt::Display::fmt(e, f),)
+								}
+							}
+						}
+
+						impl ::core::error::Error for $name {}
+					}
+				}
 				_ => {
 					let import = import(
 						"crate::pds_native",
@@ -2121,7 +2427,7 @@ fn emit(
 						quote! {
 							pub use $import::*;
 						},
-						native_aliases(meta, *id),
+						native_functions(meta, *id, lt, args_param)?,
 					])
 				}
 			}

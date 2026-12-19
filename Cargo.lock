@@ -516,6 +516,7 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "genco",
+ "pds-bytes-runtime",
  "pds2-core",
  "tracing",
 ]
@@ -540,6 +541,7 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "genco",
+ "pds-bytes-runtime",
  "pds2-core",
  "pds2-specializer-bytes",
 ]

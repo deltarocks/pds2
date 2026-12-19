@@ -271,7 +271,11 @@ impl Sequence {
 		let names = ctx.core.names;
 		let a = &asn1();
 		let r = &rules(rules_of);
-		let invalid = &error("InvalidValue");
+		let missing = &match self.set {
+			true => Some(ctx.core.thrown("MissingRequiredField")?),
+			false => None,
+		};
+		let unexpected = &error("UnexpectedTag");
 		let f = |m: &Member| ctx.core.field(m.name.as_str());
 		let default_fn = |m: &Member| format!("default_{}", f(m));
 		let differs = |m: &Member| quote!($(deref_slot(ctx, m.name, quote!(_0.$(f(m))))) != $(default_fn(m))());
@@ -352,7 +356,7 @@ impl Sequence {
 					let value = match (self.set, m.presence) {
 						(false, Presence::Optional) => quote!($l),
 						(false, _) => ctx.core.slot_new(m.name, quote!($l)),
-						(true, Presence::Required) => quote!($l.ok_or($invalid)?),
+						(true, Presence::Required) => quote!($l.ok_or_else(|| $(missing.clone().expect("a set")) { field: $(quoted(m.name.as_str())).to_owned() })?),
 						(true, Presence::Optional) => quote!($l),
 						(true, Presence::Default(_)) => ctx.core.slot_new(
 							m.name,
@@ -394,7 +398,7 @@ impl Sequence {
 					$r::set_order(&mut last, tag)?;
 					match tag {
 						$(for arm in arms join($['\r']) => $arm)
-						_ => return Err($invalid),
+						_ => return Err($unexpected.into()),
 					}
 				}
 				Ok($built)
@@ -496,7 +500,10 @@ impl<C: Asn1Codec> Encoder<C> for Sequence {
 				if let Presence::Default(d) = m.presence
 					&& der && const_eq(&value, &default_value(cx.elab, m, d)?)
 				{
-					bail!("DER leaves out {:?} when it holds its default", m.name);
+					return Err(cx.elab.throw_runtime("DefaultEncoded").context(format!(
+						"DER leaves out {:?} when it holds its default",
+						m.name
+					)));
 				}
 				read.push((m.name.clone(), value));
 				Ok(())
@@ -507,7 +514,10 @@ impl<C: Asn1Codec> Encoder<C> for Sequence {
 				let at = content.position();
 				let tag = tag_after(&content, at)?;
 				if der && last.is_some_and(|l| l >= tag) {
-					bail!("byte {at}: DER orders set members by tag");
+					return Err(cx
+						.elab
+						.throw_runtime("UnsortedSet")
+						.context(format!("byte {at}: DER orders set members by tag")));
 				}
 				last = Some(tag);
 				let m = members
@@ -720,7 +730,10 @@ impl<C: Asn1Codec> Encoder<C> for SequenceOf {
 				.with_context(|| format!("item {}", items.len()))?;
 			let raw = &before[..content.position() - at];
 			if self.set && der && prev.is_some_and(|p| p > raw) {
-				bail!("byte {at}: DER orders set of items by their encoding");
+				return Err(cx
+					.elab
+					.throw_runtime("UnsortedSet")
+					.context(format!("byte {at}: DER orders set of items by their encoding")));
 			}
 			prev = Some(raw);
 			items.push(value);

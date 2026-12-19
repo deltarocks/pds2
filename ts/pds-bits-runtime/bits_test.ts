@@ -2,6 +2,7 @@ import { assert, assertEquals, assertThrows } from '@std/assert';
 import {
 	Input as BytesInput,
 	Output as BytesOutput,
+	errors,
 	PdsError,
 } from '@deltarocks/pds-bytes-runtime';
 import { cross, csn1, Input, Output } from './mod.ts';
@@ -56,11 +57,11 @@ Deno.test('shortfalls record how many bits the input needs', () => {
 	const input = new Input(new Uint8Array([0xff]));
 	input.read(3);
 	const err1 = assertThrows(() => input.read(6), PdsError);
-	assertEquals(err1.kind, 'NotEnoughData');
+	assert(err1 instanceof errors.NotEnoughData.Error);
 	assertEquals(input.needed, 9);
 	assertEquals(input.offset, 3);
 	const err2 = assertThrows(() => input.expect(40), PdsError);
-	assertEquals(err2.kind, 'NotEnoughData');
+	assert(err2 instanceof errors.NotEnoughData.Error);
 	assertEquals(input.needed, 43);
 });
 
@@ -72,7 +73,7 @@ Deno.test('taken inputs keep their absolute position', () => {
 	assertEquals(sub.position, 5);
 	assertEquals(sub.read(4), 0b1101);
 	const err = assertThrows(() => sub.read_bit(), PdsError);
-	assertEquals(err.kind, 'NotEnoughData');
+	assert(err instanceof errors.NotEnoughData.Error);
 	assertEquals(input.rest().remaining(), 7);
 	assertEquals(input.remaining(), 0);
 });
@@ -107,14 +108,14 @@ Deno.test('choose tells mismatch from shortage', () => {
 		() => csn1.choose(input, [0b1_0, 0b1_11]),
 		PdsError,
 	);
-	assertEquals(err1.kind, 'InvalidValue');
+	assert(err1 instanceof errors.NoArmMatched.Error);
 	assertEquals(input.offset, 2);
 	const short = Input.with_len(new Uint8Array([0b1100_0000]), 2);
 	const err2 = assertThrows(
 		() => csn1.choose(short, [0b1_0, 0b1_111]),
 		PdsError,
 	);
-	assertEquals(err2.kind, 'NotEnoughData');
+	assert(err2 instanceof errors.NotEnoughData.Error);
 	assertEquals(short.needed, 3);
 	assertEquals(short.offset, 0);
 });

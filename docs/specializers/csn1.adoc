@@ -91,3 +91,7 @@ def(Frame) => container {
 
 `crates/mixed-tests` mixes both kinds in one message; `just mixed` generates its
 code.
+
+The prelude declares `ValueOutOfRange`, a value that does not fit the bits of
+its type, and `FixedBitsMismatch`, bits that are not the pattern of a `fixed`,
+as `error(...)` definitions the natives list in `throws`.

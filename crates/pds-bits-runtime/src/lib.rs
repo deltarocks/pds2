@@ -41,7 +41,7 @@ impl<'i> Input<'i> {
 	}
 	pub fn short(&self, n: usize) -> Error {
 		self.needed.set(self.offset().saturating_add(n));
-		Error::NotEnoughData
+		Error::NotEnoughData(pds_bytes_runtime::NotEnoughData {})
 	}
 	pub fn expect(&self, n: usize) -> Result<()> {
 		if n > self.remaining() {
@@ -96,7 +96,8 @@ impl<'i> Input<'i> {
 	}
 	pub fn aligned(&self) -> Option<&'i [u8]> {
 		let at = self.position();
-		(at % 8 == 0).then(|| &self.data[at / 8..self.end / 8])
+		at.is_multiple_of(8)
+			.then(|| &self.data[at / 8..self.end / 8])
 	}
 }
 
@@ -184,10 +185,10 @@ mod tests {
 	fn shortfalls_record_how_many_bits_the_input_needs() {
 		let input = Input::new(&[0xff]);
 		input.read(3).unwrap();
-		assert!(matches!(input.read(6), Err(Error::NotEnoughData)));
+		assert!(matches!(input.read(6), Err(Error::NotEnoughData(pds_bytes_runtime::NotEnoughData {}))));
 		assert_eq!(input.needed(), 9);
 		assert_eq!(input.offset(), 3);
-		assert!(matches!(input.expect(40), Err(Error::NotEnoughData)));
+		assert!(matches!(input.expect(40), Err(Error::NotEnoughData(pds_bytes_runtime::NotEnoughData {}))));
 		assert_eq!(input.needed(), 43);
 	}
 
@@ -199,7 +200,7 @@ mod tests {
 		assert_eq!(input.offset(), 9);
 		assert_eq!(sub.position(), 5);
 		assert_eq!(sub.read(4).unwrap(), 0b1101);
-		assert!(matches!(sub.read_bit(), Err(Error::NotEnoughData)));
+		assert!(matches!(sub.read_bit(), Err(Error::NotEnoughData(pds_bytes_runtime::NotEnoughData {}))));
 		assert_eq!(input.rest().remaining(), 7);
 		assert_eq!(input.remaining(), 0);
 	}

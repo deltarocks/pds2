@@ -2,12 +2,13 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Leaf from "./Leaf.ts";
+import * as pds$MissingRequiredField from "./MissingRequiredField.ts";
 import * as pds$Shade from "./Shade.ts";
 import * as pds$Twig from "./Twig.ts";
 import * as pds$bytes from "./bytes.ts";
 import * as pds$double from "./double.ts";
 import * as pds$varint from "./varint.ts";
-import { Input, Output, PdsError, protobuf } from "../pds.ts";
+import { Input, Output, protobuf } from "../pds.ts";
 
 export type Ty = {
 	root: pds$Leaf.Ty;
@@ -159,7 +160,7 @@ export function deserialize_bytes(input: Input): Ty {
 	} as Ty;
 	deserialize_extend_bytes(input, out);
 	if (out.root === undefined) {
-		throw new PdsError("InvalidValue", "missing required field root");
+		throw new pds$MissingRequiredField.Error({ field: "root" });
 	}
 	return out;
 }

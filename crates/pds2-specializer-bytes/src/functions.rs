@@ -68,7 +68,9 @@ impl Function for Serialized {
 		};
 		let value = cx.elaborate(value.clone())?;
 		let roots = roots(cx, codec, value.ty())?;
-		let bytes = (roots.encode)(cx, &value).context("serialized(...)")?;
+		let bytes = (roots.encode)(cx, &value)
+			.map_err(|e| cx.runtime_failure(e))
+			.context("serialized(...)")?;
 		Ok(Some(Expr::Const(Value::Bytes(bytes))))
 	}
 	fn rust_check(
@@ -109,6 +111,7 @@ impl Function for Deserialized {
 		};
 		let roots = roots(cx, codec, Some(ty))?;
 		let (value, skipped) = (roots.decode)(cx, ty, &bytes)
+			.map_err(|e| cx.runtime_failure(e))
 			.with_context(|| format!("deserialized(...) as {}", cx.name(ty)))?;
 		if !skipped.is_empty() {
 			let list: Vec<String> = skipped

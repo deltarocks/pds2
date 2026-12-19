@@ -6,7 +6,7 @@ import * as pds$PatternFrame_body_req_extra from "./PatternFrame_body_req_extra.
 import * as pds$PatternFrame_body_req_payload from "./PatternFrame_body_req_payload.ts";
 import * as pds$PatternFrame_body_resp_status from "./PatternFrame_body_resp_status.ts";
 import * as pds$PatternMeta from "./PatternMeta.ts";
-import { equal, type Input, type Output, PdsError } from "../pds.ts";
+import { equal, errors, type Input, type Output } from "../pds.ts";
 
 export type Ty = {
 	body: pds$PatternFrame_body.Ty;
@@ -36,7 +36,7 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 			if (__m.kind === "ping") {
 				return { kind: "c" };
 			}
-			throw new PdsError("InvalidValue", "no match arm matched");
+			throw new errors.NoArmMatched.Error();
 		})(),
 		output,
 	);
@@ -68,12 +68,9 @@ export function deserialize_bytes(input: Input): Ty {
 		if (__m.kind === "ping") {
 			return { kind: "c" };
 		}
-		throw new PdsError("InvalidValue", "no match arm matched");
+		throw new errors.NoArmMatched.Error();
 	})())) {
-		throw new PdsError(
-			"InvalidValue",
-			"virtual field meta does not match its value source",
-		);
+		throw new errors.VirtualFieldMismatch.Error();
 	}
 	return { body: f_body };
 }
@@ -101,7 +98,7 @@ export function size_of_bytes(_0: Ty): number {
 		if (__m.kind === "ping") {
 			return { kind: "c" };
 		}
-		throw new PdsError("InvalidValue", "no match arm matched");
+		throw new errors.NoArmMatched.Error();
 	})()) +
 		pds$PatternFrame_body.size_of_bytes(_0.body);
 }

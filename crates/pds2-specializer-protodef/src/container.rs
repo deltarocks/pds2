@@ -537,7 +537,7 @@ impl Container {
 		let names = ctx.core.names;
 		let pinput = &ctx.input();
 		let poutput = &ctx.output();
-		let perror = &ctx.core.runtime("PdsError");
+		let perror = &ctx.core.runtime("errors");
 		let pequal = &ctx.core.runtime("equal");
 		let fname = |f: &ContainerField| ctx.core.field(f.name.as_str());
 		let assert_tag_call = |field: &ContainerField| -> js::Tokens {
@@ -577,14 +577,7 @@ impl Container {
 		});
 		let checks = fields.iter().filter_map(|f| {
 			let from = f.load_from?;
-			let message = quoted(format!(
-				"virtual field {} does not match its value source",
-				f.name.as_str()
-			));
-			let error = layout::call(
-				quote!(new $perror),
-				vec![quote!("InvalidValue"), quote!($message)],
-			);
+			let error = quote!(new $perror.VirtualFieldMismatch.Error());
 			Some(quote! {
 				if (!$pequal($(local(f.name)), $((ctx.code.read)(from, true)))) {
 					throw $error;

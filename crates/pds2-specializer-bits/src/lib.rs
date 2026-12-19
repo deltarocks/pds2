@@ -77,16 +77,16 @@ pub fn register_encoder(reg: &mut Facets, name: &str, encoder: impl Encoder + 's
 
 pub fn read(input: &Input, n: u32) -> Result<u64> {
 	let at = input.position();
-	input
-		.read(n)
-		.map_err(|_| anyhow!("bit {at}: {n} bits needed, {} left", input.remaining()))
+	input.read(n).map_err(|e| {
+		anyhow::Error::new(e).context(format!("bit {at}: {n} bits needed, {} left", input.remaining()))
+	})
 }
 
 pub fn skip(input: &Input, n: usize) -> Result<()> {
 	let at = input.position();
-	input
-		.skip(n)
-		.map_err(|_| anyhow!("bit {at}: {n} bits needed, {} left", input.remaining()))
+	input.skip(n).map_err(|e| {
+		anyhow::Error::new(e).context(format!("bit {at}: {n} bits needed, {} left", input.remaining()))
+	})
 }
 
 pub struct Encoding<'a> {

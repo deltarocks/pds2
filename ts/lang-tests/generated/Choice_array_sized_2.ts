@@ -2,8 +2,9 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$Choice from "./Choice.ts";
+import * as pds$LengthMismatch from "./LengthMismatch.ts";
 import type * as pds$u8 from "./u8.ts";
-import { type Input, type Output, PdsError } from "../pds.ts";
+import type { Input, Output } from "../pds.ts";
 
 export type Ty = Array<pds$Choice.Ty>;
 
@@ -13,7 +14,7 @@ export function virtual_size(_0: Ty): pds$u8.Ty {
 
 export function serialize_bytes(_0: Ty, output: Output): void {
 	if (_0.length !== 2) {
-		throw new PdsError("InvalidValue", "length does not match count");
+		throw new pds$LengthMismatch.Error();
 	}
 	for (const e of _0) {
 		pds$Choice.serialize_bytes(e, output);

@@ -104,6 +104,18 @@ impl TypeKind {
 					.collect(),
 				arg_virtuals: native.arg_virtuals.clone(),
 				is_void: native.is_void,
+				is_error: native.is_error,
+				nested: native
+					.nested
+					.iter()
+					.map(|t| Type::from_hir(t).target)
+					.collect(),
+				error_generated: native.error_generated,
+				throws: native
+					.throws
+					.iter()
+					.map(|(scope, t)| (scope.clone(), Type::from_hir(t).target))
+					.collect(),
 				scalar: native.scalar.clone(),
 				attrs: native.attrs.clone(),
 				requirements: native.requirements.clone(),
@@ -143,6 +155,7 @@ impl Definition {
 			mangle: hir.mangle,
 			ts_bool: hir.ts_bool.clone(),
 			nominal: hir.nominal,
+			error: hir.error,
 			reprs: hir.reprs.clone(),
 		})
 	}
@@ -296,10 +309,16 @@ pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	let mut out = HashMap::new();
 	let mut deferred = BTreeMap::new();
 	from_hir_internal(hir, &mut Vec::new(), 0, &mut out, &mut deferred)?;
-	let mut out = TypeMap(out.into_iter().collect(), deferred, hir.outputs.dirs.clone());
+	let mut out = TypeMap(
+		out.into_iter().collect(),
+		deferred,
+		hir.outputs.dirs.clone(),
+		BTreeMap::new(),
+	);
 	super::pass::specialize_arrays(&mut out, reg);
 	super::pass::resolve_types(&mut out, reg)?;
 	super::pass::elaborate(&mut out, reg)?;
 	super::domain::check(&out, reg)?;
+	out.hide_error_fields();
 	Ok(out)
 }

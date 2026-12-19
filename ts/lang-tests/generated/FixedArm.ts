@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$buffer$sized from "./buffer/sized.ts";
 import * as pds$u8 from "./u8.ts";
-import { type Input, type Output, PdsError } from "../pds.ts";
+import { errors, type Input, type Output } from "../pds.ts";
 
 export type Ty = { kind: "four"; value: Uint8Array };
 
@@ -32,7 +32,7 @@ export function deserialize_bytes(input: Input): Ty {
 			value: pds$buffer$sized.deserialize_bytes(input, 4),
 		};
 	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
+	throw new errors.NoArmMatched.Error();
 }
 
 export function size_of_bytes(_0: Ty): number {

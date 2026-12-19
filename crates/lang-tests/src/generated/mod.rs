@@ -17,10 +17,25 @@ pub mod bytes;
 pub mod choice;
 pub mod choice_array_sized_2;
 pub mod choices;
+pub mod closed;
+pub mod constructed_in_der;
 pub mod counted;
+pub mod default_encoded;
 pub mod double;
+pub mod duplicate_map_key;
+pub mod element_top_bit_set;
+pub mod empty_array;
+pub mod empty_integer;
+pub mod empty_oid;
+pub mod empty_union;
 pub mod encoded_blob;
 pub mod endian_arrays;
+pub mod error;
+pub mod even;
+pub mod evens;
+pub mod exceeds_fixed_size;
+pub mod expected_constructed;
+pub mod expected_primitive;
 pub mod f32be;
 pub mod f32be_array_inline_u8;
 pub mod f32le;
@@ -51,11 +66,33 @@ pub mod i64le;
 pub mod i8;
 pub mod i8_array_sized;
 pub mod i8_array_sized_4;
+pub mod indefinite_length;
+pub mod indefinite_primitive;
+pub mod integer_overflow;
+pub mod invalid_character;
+pub mod invalid_field_number;
+pub mod invalid_length;
+pub mod invalid_oid;
+pub mod invalid_oid_text;
+pub mod invalid_padding;
+pub mod invalid_time;
+pub mod invalid_unused_bits;
+pub mod invalid_utf8;
+pub mod invalid_wire_type;
 pub mod kind;
+pub mod kind_errors;
+pub mod kinded;
+pub mod kinded_value;
 pub mod le_scalars;
 pub mod leaf;
+pub mod length_mismatch;
+pub mod length_overflow;
 pub mod r#loop;
+pub mod malformed_end_of_contents;
 pub mod mapped;
+pub mod missing_required_field;
+pub mod named;
+pub mod named_value;
 pub mod nested;
 pub mod nested_arm;
 pub mod nested_arm_tagged;
@@ -64,6 +101,16 @@ pub mod nested_deep_inner;
 pub mod nested_elements_value;
 pub mod nested_elements_value_array_sized_2;
 pub mod nested_field;
+pub mod no_arm_matched;
+pub mod non_canonical_bool;
+pub mod non_minimal_integer;
+pub mod non_minimal_length;
+pub mod non_minimal_subidentifier;
+pub mod non_minimal_tag;
+pub mod non_scalar_tag;
+pub mod non_zero_padding_bits;
+pub mod not_enough_data;
+pub mod odd_byte;
 pub mod packed;
 pub mod partial_match;
 pub mod partial_rec;
@@ -79,22 +126,39 @@ pub mod pattern_meta_req;
 pub mod pattern_meta_resp;
 pub mod pstring_u16be;
 pub mod pstring_u8;
+pub mod rebuilt;
+pub mod rebuilt_value;
+pub mod reserved_length;
 pub mod sample_blob;
 pub mod sample_flags;
 pub mod scaled;
 pub mod shade;
 pub mod shared;
+pub mod statused;
+pub mod statused_only;
+pub mod statused_status;
+pub mod string;
 pub mod switch;
 pub mod switched;
+pub mod tag_counted;
+pub mod tag_counted_items;
+pub mod tag_mismatch;
+pub mod tag_named;
+pub mod tag_named_items;
 pub mod tagged;
 pub mod tagged_v;
 pub mod tagged_w;
 #[cfg(test)]
 mod tests;
+pub mod throw_closed;
+pub mod throw_unknown_kind;
+pub mod too_deep;
 pub mod top_bits_value;
 pub mod top_bits_value_top_bit_set_terminated_array;
+pub mod trailing_data;
 pub mod tree;
 pub mod tree_array_sized;
+pub mod truncated_subidentifier;
 pub mod twig;
 pub mod u16be;
 pub mod u16be_array_sized;
@@ -120,12 +184,19 @@ pub mod u8_array_sized_4;
 pub mod u8_option;
 pub mod u8_when;
 pub mod u8_wrapped;
+pub mod unexpected_tag;
+pub mod unknown_enum_value;
+pub mod unknown_kind;
+pub mod unsorted_set;
 pub mod varint;
+pub mod varint_too_long;
 pub mod view;
+pub mod virtual_field_mismatch;
 pub mod void;
 pub mod widened;
 pub mod window;
 pub mod window_text;
+pub mod wire_type_mismatch;
 pub mod words;
 
 pub use self::aligned::Aligned;
@@ -144,10 +215,25 @@ pub use self::bytes::Ty as Bytes;
 pub use self::choice::Choice;
 pub use self::choice_array_sized_2::Ty as ChoiceArraySized2;
 pub use self::choices::Choices;
+pub use self::closed::Closed;
+pub use self::constructed_in_der::Ty as ConstructedInDer;
 pub use self::counted::Counted;
+pub use self::default_encoded::Ty as DefaultEncoded;
 pub use self::double::Ty as Double;
+pub use self::duplicate_map_key::DuplicateMapKey;
+pub use self::element_top_bit_set::ElementTopBitSet;
+pub use self::empty_array::EmptyArray;
+pub use self::empty_integer::Ty as EmptyInteger;
+pub use self::empty_oid::Ty as EmptyOid;
+pub use self::empty_union::Ty as EmptyUnion;
 pub use self::encoded_blob::Ty as EncodedBlob;
 pub use self::endian_arrays::EndianArrays;
+pub use self::error::Ty as Error;
+pub use self::even::Ty as Even;
+pub use self::evens::Evens;
+pub use self::exceeds_fixed_size::Ty as ExceedsFixedSize;
+pub use self::expected_constructed::Ty as ExpectedConstructed;
+pub use self::expected_primitive::Ty as ExpectedPrimitive;
 pub use self::f32be::Ty as F32be;
 pub use self::f32be_array_inline_u8::Ty as F32beArrayInlineU8;
 pub use self::f32le::Ty as F32le;
@@ -178,11 +264,33 @@ pub use self::i32be_array_inline_u8::Ty as I32beArrayInlineU8;
 pub use self::i32le::Ty as I32le;
 pub use self::i32le_array_inline_u8::Ty as I32leArrayInlineU8;
 pub use self::i64le::Ty as I64le;
+pub use self::indefinite_length::Ty as IndefiniteLength;
+pub use self::indefinite_primitive::Ty as IndefinitePrimitive;
+pub use self::integer_overflow::Ty as IntegerOverflow;
+pub use self::invalid_character::Ty as InvalidCharacter;
+pub use self::invalid_field_number::Ty as InvalidFieldNumber;
+pub use self::invalid_length::Ty as InvalidLength;
+pub use self::invalid_oid::Ty as InvalidOid;
+pub use self::invalid_oid_text::Ty as InvalidOidText;
+pub use self::invalid_padding::InvalidPadding;
+pub use self::invalid_time::Ty as InvalidTime;
+pub use self::invalid_unused_bits::Ty as InvalidUnusedBits;
+pub use self::invalid_utf8::Ty as InvalidUtf8;
+pub use self::invalid_wire_type::Ty as InvalidWireType;
 pub use self::kind::Kind;
+pub use self::kind_errors::KindErrors;
+pub use self::kinded::Kinded;
+pub use self::kinded_value::KindedValue;
 pub use self::le_scalars::LeScalars;
 pub use self::leaf::Leaf;
+pub use self::length_mismatch::LengthMismatch;
+pub use self::length_overflow::LengthOverflow;
 pub use self::r#loop::Ty as Loop;
+pub use self::malformed_end_of_contents::Ty as MalformedEndOfContents;
 pub use self::mapped::Mapped;
+pub use self::missing_required_field::MissingRequiredField;
+pub use self::named::Named;
+pub use self::named_value::NamedValue;
 pub use self::nested::Nested;
 pub use self::nested_arm::NestedArm;
 pub use self::nested_arm_tagged::NestedArmTagged;
@@ -191,6 +299,16 @@ pub use self::nested_deep_inner::NestedDeepInner;
 pub use self::nested_elements_value::NestedElementsValue;
 pub use self::nested_elements_value_array_sized_2::Ty as NestedElementsValueArraySized2;
 pub use self::nested_field::NestedField;
+pub use self::no_arm_matched::Ty as NoArmMatched;
+pub use self::non_canonical_bool::Ty as NonCanonicalBool;
+pub use self::non_minimal_integer::Ty as NonMinimalInteger;
+pub use self::non_minimal_length::Ty as NonMinimalLength;
+pub use self::non_minimal_subidentifier::Ty as NonMinimalSubidentifier;
+pub use self::non_minimal_tag::Ty as NonMinimalTag;
+pub use self::non_scalar_tag::Ty as NonScalarTag;
+pub use self::non_zero_padding_bits::Ty as NonZeroPaddingBits;
+pub use self::not_enough_data::Ty as NotEnoughData;
+pub use self::odd_byte::OddByte;
 pub use self::packed::Packed;
 pub use self::partial_match::PartialMatch;
 pub use self::partial_rec::PartialRec;
@@ -206,22 +324,39 @@ pub use self::pattern_meta_req::PatternMetaReq;
 pub use self::pattern_meta_resp::PatternMetaResp;
 pub use self::pstring_u8::Ty as PstringU8;
 pub use self::pstring_u16be::Ty as PstringU16be;
+pub use self::rebuilt::Rebuilt;
+pub use self::rebuilt_value::RebuiltValue;
+pub use self::reserved_length::Ty as ReservedLength;
 pub use self::sample_blob::Ty as SampleBlob;
 pub use self::sample_flags::Ty as SampleFlags;
 pub use self::scaled::Scaled;
 pub use self::shade::Shade;
 pub use self::shared::Shared;
+pub use self::statused::Statused;
+pub use self::statused_only::StatusedOnly;
+pub use self::statused_status::StatusedStatus;
+pub use self::string::Ty as String;
 pub use self::switch::Switch;
 pub use self::switched::Switched;
+pub use self::tag_counted::TagCounted;
+pub use self::tag_counted_items::TagCountedItems;
+pub use self::tag_mismatch::Ty as TagMismatch;
+pub use self::tag_named::TagNamed;
+pub use self::tag_named_items::TagNamedItems;
 pub use self::tagged::Tagged;
 pub use self::tagged_v::TaggedV;
 pub use self::tagged_w::TaggedW;
+pub use self::throw_closed::Ty as ThrowClosed;
+pub use self::throw_unknown_kind::Ty as ThrowUnknownKind;
+pub use self::too_deep::Ty as TooDeep;
 pub use self::top_bits::Ty as TopBits;
 pub use self::top_bits_value::TopBitsValue;
 pub use self::top_bits_value_top_bit_set_terminated_array as top_bits;
 pub use self::top_bits_value_top_bit_set_terminated_array::Ty as TopBitsValueTopBitSetTerminatedArray;
+pub use self::trailing_data::Ty as TrailingData;
 pub use self::tree::Tree;
 pub use self::tree_array_sized::Ty as TreeArraySized;
+pub use self::truncated_subidentifier::Ty as TruncatedSubidentifier;
 pub use self::twig::Twig;
 pub use self::u8::Ty as U8;
 pub use self::u8_array_sized::Ty as U8ArraySized;
@@ -247,9 +382,547 @@ pub use self::u64be::Ty as U64be;
 pub use self::u64be_array_inline_u8::Ty as U64beArrayInlineU8;
 pub use self::u64le::Ty as U64le;
 pub use self::u64le_array_inline_u8::Ty as U64leArrayInlineU8;
+pub use self::unexpected_tag::Ty as UnexpectedTag;
+pub use self::unknown_enum_value::Ty as UnknownEnumValue;
+pub use self::unknown_kind::UnknownKind;
+pub use self::unsorted_set::Ty as UnsortedSet;
 pub use self::varint::Ty as Varint;
+pub use self::varint_too_long::Ty as VarintTooLong;
+pub use self::virtual_field_mismatch::Ty as VirtualFieldMismatch;
 pub use self::void::Ty as Void;
 pub use self::widened::Widened;
 pub use self::window::Window;
 pub use self::window_text::Ty as WindowText;
+pub use self::wire_type_mismatch::Ty as WireTypeMismatch;
 pub use self::words::Ty as Words;
+
+impl ::core::fmt::Display for self::Closed {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("closed")
+	}
+}
+
+impl ::core::error::Error for self::Closed {}
+
+impl ::core::fmt::Display for self::UnknownKind {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		write!(f, "unknown kind {}", &self.kind)
+	}
+}
+
+impl ::core::error::Error for self::UnknownKind {}
+
+impl ::core::fmt::Display for self::OddByte {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		write!(f, "OddByte(byte={:?})", &self.byte)
+	}
+}
+
+impl ::core::error::Error for self::OddByte {}
+
+impl ::core::fmt::Display for self::MissingRequiredField {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		write!(f, "missing required field {}", &self.field)
+	}
+}
+
+impl ::core::error::Error for self::MissingRequiredField {}
+
+impl ::core::fmt::Display for self::LengthMismatch {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("length does not match count")
+	}
+}
+
+impl ::core::error::Error for self::LengthMismatch {}
+
+impl ::core::fmt::Display for self::LengthOverflow {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("length does not fit its count")
+	}
+}
+
+impl ::core::error::Error for self::LengthOverflow {}
+
+impl ::core::fmt::Display for self::DuplicateMapKey {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("duplicate map key")
+	}
+}
+
+impl ::core::error::Error for self::DuplicateMapKey {}
+
+impl ::core::fmt::Display for self::EmptyArray {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("array is empty")
+	}
+}
+
+impl ::core::error::Error for self::EmptyArray {}
+
+impl ::core::fmt::Display for self::ElementTopBitSet {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("element starts with its top bit set")
+	}
+}
+
+impl ::core::error::Error for self::ElementTopBitSet {}
+
+impl ::core::fmt::Display for self::InvalidPadding {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("non-zero padding")
+	}
+}
+
+impl ::core::error::Error for self::InvalidPadding {}
+
+impl self::Closed {
+	pub const ERROR_ID: u32 = 0xe73eb385;
+	pub const ERROR_NAME: &'static str = "Closed";
+}
+
+impl self::UnknownKind {
+	pub const ERROR_ID: u32 = 0x5b94b9e6;
+	pub const ERROR_NAME: &'static str = "UnknownKind";
+}
+
+impl self::OddByte {
+	pub const ERROR_ID: u32 = 0x926dcb96;
+	pub const ERROR_NAME: &'static str = "OddByte";
+}
+
+impl self::KindErrors {
+	pub const ERROR_ID: u32 = 0xf65d54ee;
+	pub const ERROR_NAME: &'static str = "KindErrors";
+}
+
+impl self::MissingRequiredField {
+	pub const ERROR_ID: u32 = 0xeca0849c;
+	pub const ERROR_NAME: &'static str = "MissingRequiredField";
+}
+
+impl self::LengthMismatch {
+	pub const ERROR_ID: u32 = 0x5f169017;
+	pub const ERROR_NAME: &'static str = "LengthMismatch";
+}
+
+impl self::LengthOverflow {
+	pub const ERROR_ID: u32 = 0x619ed816;
+	pub const ERROR_NAME: &'static str = "LengthOverflow";
+}
+
+impl self::DuplicateMapKey {
+	pub const ERROR_ID: u32 = 0xb4820fab;
+	pub const ERROR_NAME: &'static str = "DuplicateMapKey";
+}
+
+impl self::EmptyArray {
+	pub const ERROR_ID: u32 = 0xc7835234;
+	pub const ERROR_NAME: &'static str = "EmptyArray";
+}
+
+impl self::ElementTopBitSet {
+	pub const ERROR_ID: u32 = 0xbaa6fd4a;
+	pub const ERROR_NAME: &'static str = "ElementTopBitSet";
+}
+
+impl self::InvalidPadding {
+	pub const ERROR_ID: u32 = 0x230bc95f;
+	pub const ERROR_NAME: &'static str = "InvalidPadding";
+}
+
+#[derive(Debug)]
+pub enum BitsError {
+	Error(crate::pds::Error),
+}
+
+impl ::core::convert::From<crate::pds::Error> for BitsError {
+	fn from(e: crate::pds::Error) -> Self {
+		Self::Error(e)
+	}
+}
+
+impl ::core::convert::From<crate::pds::stack::TooDeep> for BitsError {
+	fn from(_: crate::pds::stack::TooDeep) -> Self {
+		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
+	}
+}
+
+impl ::core::fmt::Display for BitsError {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		match self {
+			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
+		}
+	}
+}
+
+impl ::core::error::Error for BitsError {}
+
+impl crate::pds::CodecError for BitsError {
+	fn is_not_enough_data(&self) -> bool {
+		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
+	}
+}
+
+pub type BitsResult<T, E = BitsError> = ::core::result::Result<T, E>;
+
+#[derive(Debug)]
+pub enum BytesError {
+	Error(crate::pds::Error),
+	Closed(self::Closed),
+	DuplicateMapKey(self::DuplicateMapKey),
+	ElementTopBitSet(self::ElementTopBitSet),
+	EmptyArray(self::EmptyArray),
+	InvalidPadding(self::InvalidPadding),
+	LengthMismatch(self::LengthMismatch),
+	LengthOverflow(self::LengthOverflow),
+	MissingRequiredField(self::MissingRequiredField),
+	OddByte(self::OddByte),
+	UnknownKind(self::UnknownKind),
+}
+
+impl ::core::convert::From<crate::pds::Error> for BytesError {
+	fn from(e: crate::pds::Error) -> Self {
+		Self::Error(e)
+	}
+}
+
+impl ::core::convert::From<self::Closed> for BytesError {
+	fn from(e: self::Closed) -> Self {
+		Self::Closed(e)
+	}
+}
+
+impl ::core::convert::From<self::DuplicateMapKey> for BytesError {
+	fn from(e: self::DuplicateMapKey) -> Self {
+		Self::DuplicateMapKey(e)
+	}
+}
+
+impl ::core::convert::From<self::ElementTopBitSet> for BytesError {
+	fn from(e: self::ElementTopBitSet) -> Self {
+		Self::ElementTopBitSet(e)
+	}
+}
+
+impl ::core::convert::From<self::EmptyArray> for BytesError {
+	fn from(e: self::EmptyArray) -> Self {
+		Self::EmptyArray(e)
+	}
+}
+
+impl ::core::convert::From<self::InvalidPadding> for BytesError {
+	fn from(e: self::InvalidPadding) -> Self {
+		Self::InvalidPadding(e)
+	}
+}
+
+impl ::core::convert::From<self::LengthMismatch> for BytesError {
+	fn from(e: self::LengthMismatch) -> Self {
+		Self::LengthMismatch(e)
+	}
+}
+
+impl ::core::convert::From<self::LengthOverflow> for BytesError {
+	fn from(e: self::LengthOverflow) -> Self {
+		Self::LengthOverflow(e)
+	}
+}
+
+impl ::core::convert::From<self::MissingRequiredField> for BytesError {
+	fn from(e: self::MissingRequiredField) -> Self {
+		Self::MissingRequiredField(e)
+	}
+}
+
+impl ::core::convert::From<self::OddByte> for BytesError {
+	fn from(e: self::OddByte) -> Self {
+		Self::OddByte(e)
+	}
+}
+
+impl ::core::convert::From<self::UnknownKind> for BytesError {
+	fn from(e: self::UnknownKind) -> Self {
+		Self::UnknownKind(e)
+	}
+}
+
+impl ::core::convert::From<crate::pds::NotEnoughData> for BytesError {
+	fn from(e: crate::pds::NotEnoughData) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::TooDeep> for BytesError {
+	fn from(e: crate::pds::TooDeep) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::IntegerOverflow> for BytesError {
+	fn from(e: crate::pds::IntegerOverflow) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::VarintTooLong> for BytesError {
+	fn from(e: crate::pds::VarintTooLong) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidLength> for BytesError {
+	fn from(e: crate::pds::InvalidLength) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidUtf8> for BytesError {
+	fn from(e: crate::pds::InvalidUtf8) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NoArmMatched> for BytesError {
+	fn from(e: crate::pds::NoArmMatched) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::ExceedsFixedSize> for BytesError {
+	fn from(e: crate::pds::ExceedsFixedSize) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::WireTypeMismatch> for BytesError {
+	fn from(e: crate::pds::WireTypeMismatch) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidWireType> for BytesError {
+	fn from(e: crate::pds::InvalidWireType) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidFieldNumber> for BytesError {
+	fn from(e: crate::pds::InvalidFieldNumber) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::UnexpectedTag> for BytesError {
+	fn from(e: crate::pds::UnexpectedTag) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::TrailingData> for BytesError {
+	fn from(e: crate::pds::TrailingData) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::ExpectedConstructed> for BytesError {
+	fn from(e: crate::pds::ExpectedConstructed) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::ExpectedPrimitive> for BytesError {
+	fn from(e: crate::pds::ExpectedPrimitive) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonMinimalTag> for BytesError {
+	fn from(e: crate::pds::NonMinimalTag) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonMinimalLength> for BytesError {
+	fn from(e: crate::pds::NonMinimalLength) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::IndefiniteLength> for BytesError {
+	fn from(e: crate::pds::IndefiniteLength) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::ReservedLength> for BytesError {
+	fn from(e: crate::pds::ReservedLength) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::IndefinitePrimitive> for BytesError {
+	fn from(e: crate::pds::IndefinitePrimitive) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::MalformedEndOfContents> for BytesError {
+	fn from(e: crate::pds::MalformedEndOfContents) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::ConstructedInDer> for BytesError {
+	fn from(e: crate::pds::ConstructedInDer) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonCanonicalBool> for BytesError {
+	fn from(e: crate::pds::NonCanonicalBool) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::EmptyInteger> for BytesError {
+	fn from(e: crate::pds::EmptyInteger) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonMinimalInteger> for BytesError {
+	fn from(e: crate::pds::NonMinimalInteger) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidUnusedBits> for BytesError {
+	fn from(e: crate::pds::InvalidUnusedBits) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonZeroPaddingBits> for BytesError {
+	fn from(e: crate::pds::NonZeroPaddingBits) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::EmptyOid> for BytesError {
+	fn from(e: crate::pds::EmptyOid) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidOid> for BytesError {
+	fn from(e: crate::pds::InvalidOid) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidOidText> for BytesError {
+	fn from(e: crate::pds::InvalidOidText) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonMinimalSubidentifier> for BytesError {
+	fn from(e: crate::pds::NonMinimalSubidentifier) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::TruncatedSubidentifier> for BytesError {
+	fn from(e: crate::pds::TruncatedSubidentifier) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidTime> for BytesError {
+	fn from(e: crate::pds::InvalidTime) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::InvalidCharacter> for BytesError {
+	fn from(e: crate::pds::InvalidCharacter) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::UnsortedSet> for BytesError {
+	fn from(e: crate::pds::UnsortedSet) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::DefaultEncoded> for BytesError {
+	fn from(e: crate::pds::DefaultEncoded) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::UnknownEnumValue> for BytesError {
+	fn from(e: crate::pds::UnknownEnumValue) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::TagMismatch> for BytesError {
+	fn from(e: crate::pds::TagMismatch) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::VirtualFieldMismatch> for BytesError {
+	fn from(e: crate::pds::VirtualFieldMismatch) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::EmptyUnion> for BytesError {
+	fn from(e: crate::pds::EmptyUnion) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::NonScalarTag> for BytesError {
+	fn from(e: crate::pds::NonScalarTag) -> Self {
+		Self::Error(crate::pds::Error::from(e))
+	}
+}
+
+impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
+	fn from(_: crate::pds::stack::TooDeep) -> Self {
+		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
+	}
+}
+
+impl ::core::fmt::Display for BytesError {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		match self {
+			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
+			Self::Closed(e) => ::core::fmt::Display::fmt(e, f),
+			Self::DuplicateMapKey(e) => ::core::fmt::Display::fmt(e, f),
+			Self::ElementTopBitSet(e) => ::core::fmt::Display::fmt(e, f),
+			Self::EmptyArray(e) => ::core::fmt::Display::fmt(e, f),
+			Self::InvalidPadding(e) => ::core::fmt::Display::fmt(e, f),
+			Self::LengthMismatch(e) => ::core::fmt::Display::fmt(e, f),
+			Self::LengthOverflow(e) => ::core::fmt::Display::fmt(e, f),
+			Self::MissingRequiredField(e) => ::core::fmt::Display::fmt(e, f),
+			Self::OddByte(e) => ::core::fmt::Display::fmt(e, f),
+			Self::UnknownKind(e) => ::core::fmt::Display::fmt(e, f),
+		}
+	}
+}
+
+impl ::core::error::Error for BytesError {}
+
+impl crate::pds::CodecError for BytesError {
+	fn is_not_enough_data(&self) -> bool {
+		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
+	}
+}
+
+pub type BytesResult<T, E = BytesError> = ::core::result::Result<T, E>;

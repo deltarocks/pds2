@@ -75,8 +75,14 @@ def_native(sint32);
 @scalar i64
 def_native(sint64);
 
+@display("missing required field {field}")
+error(MissingRequiredField) {
+	field(field) => string;
+};
+
 @specializer message
 def_native(message) {
+	throws(MissingRequiredField);
 	body {
 		item(field) {
 			argument(number);

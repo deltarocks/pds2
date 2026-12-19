@@ -25,3 +25,30 @@ view.
 ----
 def(text) => padded_to(multiple: 8) => buffer(Count: u64le);
 ----
+
+`throw(Error(...))` is a type without values: reading it fails with the error it
+is given, a type declared with `error(...)`, see
+xref:bifrostlink.adoc#errors[Errors]. As a union arm it adds no variant to the
+union, so an arm or a `default` that throws rejects its tags with an error
+carrying what the schema puts in it:
+
+[source,pds]
+----
+@display("unknown status {status}")
+error(UnknownStatus) {
+    field(status) => u8;
+};
+
+def(Status) => union(Tag: u8) {
+    variant(built, match: 0);
+    variant(failed, match: 1) => u8;
+    default => throw(UnknownStatus(status: ../$tag));
+};
+----
+
+`../$tag` is the tag of the union the arm belongs to, see
+xref:protodef.adoc[Protodef]. The error is the positional argument of `throw`,
+short for `throw(value: ...)`.
+
+`padded_to` fails with `InvalidPadding`, an `error(...)` of this prelude, on
+a padding byte that is not zero.

@@ -2,7 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::bits::csn1::{choose, write_bits};
 use crate::pds::bits::{Input, Output, bits};
-use crate::pds::{Error, Result};
+use crate::pds::{Error, NoArmMatched};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SyntheticValueKind {
@@ -11,7 +11,7 @@ pub enum SyntheticValueKind {
 	None,
 }
 
-pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> super::BitsResult<()> {
 	match _0 {
 		Ty::Small(v) => {
 			write_bits(output, bits!("0"));
@@ -26,12 +26,12 @@ pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> super::BitsResult<Ty> {
 	Ok(match choose(input, &[bits!("0"), bits!("10"), bits!("11")])? {
 		0 => Ty::Small(super::synthetic_value_kind_small::deserialize_bits(input)?),
 		1 => Ty::Large(super::synthetic_value_kind_large::deserialize_bits(input)?),
 		2 => Ty::None,
-		_ => return Err(Error::InvalidValue),
+		_ => return Err(Error::from(NoArmMatched {}).into()),
 	})
 }
 

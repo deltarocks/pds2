@@ -123,8 +123,7 @@ impl Padded {
 		let value = value_use.target;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let perror = &ctx.core.runtime("Error");
-		let invalid = &quote!($perror::InvalidValue);
+		let invalid = &quote!($(ctx.core.thrown("InvalidPadding")?) {}.into());
 		let read_value = ctx.deserialize_call(value_use);
 		let sized = ctx.core.names.sized(value, quote!(_0));
 		let (pad, deserialize, size_of) = match padding {
@@ -133,15 +132,15 @@ impl Padded {
 				(
 					quote! {
 						if written > $octets {
-							return Err($invalid);
+							return Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "ExceedsFixedSize")) {}).into());
 						}
 						let pad = $octets - written;
 					},
 					quote! {
 						let input = &mut input.take($octets)?;
-						let v = $read_value.map_err(|e| match e {
-							$perror::NotEnoughData => $invalid,
-							e => e,
+						let v = $read_value.map_err(|e| match $(rust::import("crate::pds", "CodecError"))::is_not_enough_data(&e) {
+							true => $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "ExceedsFixedSize")) {}).into(),
+							false => e,
 						})?;
 						let pad = input.remaining();
 					},
@@ -236,7 +235,7 @@ impl Padded {
 		let value_use = ctx.core.specialization_use(VALUE).context("padded value type")?;
 		let value = value_use.target;
 		let (pinput, poutput) = (&ctx.input(), &ctx.output());
-		let perror = &ctx.core.runtime("PdsError");
+		let perror = &ctx.core.runtime("errors");
 		let sized = ctx.core.names.sized(value, quote!(_0));
 		let (pad, deserialize, size_of) = match padding {
 			Padding::To(octets) => {
@@ -244,7 +243,7 @@ impl Padded {
 				(
 					quote! {
 						if (written > $octets) {
-							throw new $perror("InvalidValue", "value is longer than its padded length");
+							throw new $perror.ExceedsFixedSize.Error();
 						}
 						const pad = $octets - written;
 					},
@@ -254,8 +253,8 @@ impl Padded {
 						try {
 							v = $(ctx.deserialize_from(value_use, quote!(sub)));
 						} catch (e) {
-							if (e instanceof $perror && e.kind === "NotEnoughData") {
-								throw new $perror("InvalidValue", "value is longer than its padded length");
+							if (e instanceof $perror.NotEnoughData.Error) {
+								throw new $perror.ExceedsFixedSize.Error();
 							}
 							throw e;
 						}
@@ -291,7 +290,7 @@ impl Padded {
 			export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
 				$deserialize
 				if (padding.some((b) => b !== 0)) {
-					throw new $perror("InvalidValue", "non-zero padding");
+					throw new $(ctx.core.names.item(ctx.core.thrown_id("InvalidPadding")?, "Error"))();
 				}
 				return v;
 			}
@@ -331,7 +330,15 @@ impl Encoder for Padded {
 		let (inner, pad) = match padding(t.native)? {
 			Padding::To(octets) => {
 				let mut sub = input.sub(octets)?;
-				(cx.decode_use(value, &t.scope(), &mut sub)?, sub.rest())
+				let inner = cx.decode_use(value, &t.scope(), &mut sub).map_err(|e| {
+					match e.root_cause().downcast_ref::<pds_bytes_runtime::Error>() {
+						Some(pds_bytes_runtime::Error::NotEnoughData(_)) => {
+							cx.elab.throw_runtime("ExceedsFixedSize").context(format!("{e:#}"))
+						}
+						_ => e,
+					}
+				})?;
+				(inner, sub.rest())
 			}
 			Padding::Multiple(of) => {
 				let start = input.offset();
@@ -340,7 +347,9 @@ impl Encoder for Padded {
 				(inner, input.take(read.next_multiple_of(of) - read)?)
 			}
 		};
-		ensure!(pad.iter().all(|b| *b == 0), "byte {at}: non-zero padding {pad:?}");
+		if pad.iter().any(|b| *b != 0) {
+			return Err(cx.elab.throw(t.native, "InvalidPadding", vec![]).context(format!("byte {at}")));
+		}
 		Ok(Construction::Wrap(Box::new(inner)))
 	}
 }

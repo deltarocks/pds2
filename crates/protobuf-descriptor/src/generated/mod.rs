@@ -6,6 +6,7 @@ pub mod double;
 pub mod google;
 pub mod int32;
 pub mod int64;
+pub mod missing_required_field;
 pub mod string;
 pub mod uint64;
 
@@ -14,5 +15,62 @@ pub use self::bytes::Ty as Bytes;
 pub use self::double::Ty as Double;
 pub use self::int32::Ty as Int32;
 pub use self::int64::Ty as Int64;
+pub use self::missing_required_field::MissingRequiredField;
 pub use self::string::Ty as String;
 pub use self::uint64::Ty as Uint64;
+
+impl ::core::fmt::Display for self::MissingRequiredField {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		write!(f, "missing required field {}", &self.field)
+	}
+}
+
+impl ::core::error::Error for self::MissingRequiredField {}
+
+impl self::MissingRequiredField {
+	pub const ERROR_ID: u32 = 0xeca0849c;
+	pub const ERROR_NAME: &'static str = "MissingRequiredField";
+}
+
+#[derive(Debug)]
+pub enum BytesError {
+	Error(crate::pds::Error),
+	MissingRequiredField(self::MissingRequiredField),
+}
+
+impl ::core::convert::From<crate::pds::Error> for BytesError {
+	fn from(e: crate::pds::Error) -> Self {
+		Self::Error(e)
+	}
+}
+
+impl ::core::convert::From<self::MissingRequiredField> for BytesError {
+	fn from(e: self::MissingRequiredField) -> Self {
+		Self::MissingRequiredField(e)
+	}
+}
+
+impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
+	fn from(_: crate::pds::stack::TooDeep) -> Self {
+		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
+	}
+}
+
+impl ::core::fmt::Display for BytesError {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		match self {
+			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
+			Self::MissingRequiredField(e) => ::core::fmt::Display::fmt(e, f),
+		}
+	}
+}
+
+impl ::core::error::Error for BytesError {}
+
+impl crate::pds::CodecError for BytesError {
+	fn is_not_enough_data(&self) -> bool {
+		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
+	}
+}
+
+pub type BytesResult<T, E = BytesError> = ::core::result::Result<T, E>;

@@ -8,10 +8,10 @@ and encoders into a `Registry` as one or more named libraries:
 |===
 | Crate | Provides
 
-| `pds2-specializer-bytes` | the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, the `serialized`, `deserialized` functions, and the `bytes` include parser
+| `pds2-specializer-bytes` | the `error` definition, the byte `Encoder` other libraries implement, scalar encodings `be`, `le`, `varint`, `varint64`, `zigzag`, `raw`, the `serialized`, `deserialized` functions, and the `bytes` include parser
 | `pds2-specializer-bits` | the bit `Encoder` other libraries implement, and bit `serialized`, `deserialized` functions
 | `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
-| `pds2-specializer-generic` | `terminated`, `padded_to`, the constants of `const(name) => value`, and `test` with the `quote` native its deferred values use
+| `pds2-specializer-generic` | `terminated`, `padded_to`, `throw`, the constants of `const(name) => value`, and `test` with the `quote` native its deferred values use
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
 | `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
@@ -61,7 +61,7 @@ of a prelude that the schema doesn't reach are left out.
 
 | `specializer:bytes` | `void`; `u8`, `i8`, `bool`; big endian `u16be` to `u64be`, `i16be` to `i64be`, `f32be`, `f64be`; little endian `u16le` to `u64le`, `i16le` to `i64le`, `f32le`, `f64le`; `varint` (`i32`), `varlong` (`i64`), `varu32`, `varu64`, `vari32`, `vari64` as LEB128; the functions `serialized`, `deserialized`
 | `specializer:bits` | the functions `serialized`, `deserialized` for bits
-| `specializer:generic` | `terminated`, `padded_to`
+| `specializer:generic` | `terminated`, `padded_to`, `throw`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
 | `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`
 | `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`
@@ -130,3 +130,27 @@ which for a package written with `--module` is that module.
 `fn` can't be taken. `Definition::generate_typescript` adds files to the
 TypeScript output; `service` and `test` use it, other definitions refuse
 TypeScript. `test` itself is a custom definition of the `generic` library.
+
+== Errors of the runtime
+
+`pds-bytes-runtime/errors.pds` declares what the runtime code fails with:
+`NotEnoughData`, `VarintTooLong`, the ASN.1 rules and so on, nested in the
+parent `Error` its functions return. `just runtime-errors` generates their
+types into the runtime and their import library, which the prelude of
+`specializer:bytes` includes, so a schema imports them like any item:
+`import("specializer:bytes", NotEnoughData)`. The natives of that prelude list
+`Error` in `throws`, and a codec error holds it as its `Error` variant,
+`BytesError::Error(pds::Error::NotEnoughData(..))`, converting from `Error`
+and from each of its nested errors.
+
+Compile-time evaluation throws these errors as values wherever the runtime
+code would fail with them, so `rejects(name, value, NotEnoughData)` compares
+the error at compile time and in the generated tests.
+
+An error of the runtime has fields where every raiser computes the same value:
+`TrailingData(remaining: 2)`, `UnknownEnumValue(value: 5)`. The import
+library carries them as `field` lines of the `def_native`, and a type that
+only such fields name is built into values, with no code generated for it.
+`NotEnoughData` has none: generated Rust checks the smallest size of a whole
+container or array ahead of reading it, so the amount that is missing differs
+between Rust, TypeScript and compile-time evaluation; `Input::needed` reports it.

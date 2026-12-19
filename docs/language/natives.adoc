@@ -70,6 +70,10 @@ def(packet) => container {
 };
 ----
 
+A use-site may write the argument named `value` without its name, when it is
+the only positional argument and not the name of an overload:
+`throw(UnknownStatus(status: 3))` is `throw(value: UnknownStatus(status: 3))`.
+
 == `void`
 
 The empty type. `is_void;` marks a type that

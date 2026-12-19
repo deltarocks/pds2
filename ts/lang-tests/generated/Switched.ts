@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$Switch from "./Switch.ts";
 import * as pds$u8 from "./u8.ts";
-import { equal, type Input, type Output, PdsError } from "../pds.ts";
+import { equal, errors, type Input, type Output } from "../pds.ts";
 
 export type Ty = {
 	state: pds$Switch.Ty;
@@ -20,7 +20,7 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 			if (__m === false) {
 				return 0;
 			}
-			throw new PdsError("InvalidValue", "no match arm matched");
+			throw new errors.NoArmMatched.Error();
 		})(),
 		output,
 	);
@@ -37,12 +37,9 @@ export function deserialize_bytes(input: Input): Ty {
 		if (__m === false) {
 			return 0;
 		}
-		throw new PdsError("InvalidValue", "no match arm matched");
+		throw new errors.NoArmMatched.Error();
 	})())) {
-		throw new PdsError(
-			"InvalidValue",
-			"virtual field level does not match its value source",
-		);
+		throw new errors.VirtualFieldMismatch.Error();
 	}
 	return { state: f_state };
 }
@@ -57,7 +54,7 @@ export function size_of_bytes(_0: Ty): number {
 			if (__m === false) {
 				return 0;
 			}
-			throw new PdsError("InvalidValue", "no match arm matched");
+			throw new errors.NoArmMatched.Error();
 		})());
 }
 

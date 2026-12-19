@@ -176,12 +176,16 @@ pub struct Traced {
 	pub args: Vec<Expr>,
 	pub ty: Option<TypeId>,
 	pub result: std::result::Result<Expr, String>,
+	pub thrown: Option<Expr>,
 }
+
 
 pub struct Elaborator<'a> {
 	pub types: &'a TypeMap,
 	pub reg: &'a Registry,
 	pub trace: Option<&'a RefCell<Vec<Traced>>>,
+	/// the error the last `throw` read was given
+	pub thrown: RefCell<Option<Expr>>,
 }
 
 impl<'a> Elaborator<'a> {
@@ -190,7 +194,76 @@ impl<'a> Elaborator<'a> {
 			types,
 			reg,
 			trace: None,
+			thrown: RefCell::new(None),
 		}
+	}
+
+	/// the failure of a native with an error of its `throws`, built from `fields`
+	pub fn throw(
+		&self,
+		native: &mir::NativeType,
+		error: &str,
+		fields: Vec<(Ident, Expr)>,
+	) -> anyhow::Error {
+		let Some((_, id)) = native
+			.throws
+			.iter()
+			.find(|(_, id)| self.types[*id].name.item.as_str() == error)
+		else {
+			return anyhow!("fails with {error}, which its native does not list in `throws`");
+		};
+		match self.build(*id, &Expr::Record(fields)) {
+			Ok(value) => {
+				let text = format!("thrown {}{}", self.name(*id), crate::mir::test::shown(self, &value));
+				*self.thrown.borrow_mut() = Some(value);
+				anyhow!(text)
+			}
+			Err(e) => e.context(format!("building {error}")),
+		}
+	}
+
+	/// the failure of the runtime code with its error `name`, thrown as a value when the
+	/// schema has that error
+	pub fn throw_runtime(&self, name: &str) -> anyhow::Error {
+		self.throw_runtime_with(name, vec![])
+	}
+
+	pub fn throw_runtime_with(&self, name: &str, fields: Vec<(&str, mir::Value)>) -> anyhow::Error {
+		let fields = fields
+			.into_iter()
+			.map(|(n, v)| (Ident::new(n), Expr::Const(v)))
+			.collect();
+		let found = self.types.0.iter().find(|(_, def)| {
+			def.name.item.as_str() == name
+				&& matches!(&def.kind, mir::TypeKind::Native(n) if n.is_error && n.nested.is_empty())
+		});
+		if let Some((id, _)) = found
+			&& let Ok(value) = self.build(*id, &Expr::Record(fields))
+		{
+			*self.thrown.borrow_mut() = Some(value);
+			return anyhow!("thrown {name}");
+		}
+		anyhow!("fails with {name}")
+	}
+
+	/// a failure of compile-time evaluation that the runtime code reported: thrown as
+	/// the value of its error
+	pub fn runtime_failure(&self, e: anyhow::Error) -> anyhow::Error {
+		let Some(runtime) = e.root_cause().downcast_ref::<pds_bytes_runtime::Error>() else {
+			return e;
+		};
+		let debug = format!("{runtime:?}");
+		let name = debug.split('(').next().unwrap_or_default().to_owned();
+		let fields = match runtime {
+			pds_bytes_runtime::Error::TrailingData(e) => {
+				vec![("remaining", mir::Value::Unsigned(u128::from(e.remaining)))]
+			}
+			pds_bytes_runtime::Error::UnknownEnumValue(e) => {
+				vec![("value", mir::Value::Signed(i128::from(e.value)))]
+			}
+			_ => vec![],
+		};
+		self.throw_runtime_with(&name, fields).context(format!("{e:#}"))
 	}
 
 	fn traced(
@@ -205,12 +278,14 @@ impl<'a> Elaborator<'a> {
 			Ok(None) => return,
 			Err(e) => Err(format!("{e:#}")),
 		};
+		let thrown = self.thrown.borrow_mut().take().filter(|_| result.is_err());
 		if let Some(trace) = self.trace {
 			trace.borrow_mut().push(Traced {
 				callee: callee.clone(),
 				args: args.to_vec(),
 				ty,
 				result,
+				thrown,
 			});
 		}
 	}
@@ -374,7 +449,8 @@ impl Elaborator<'_> {
 		let TypeKind::Native(n) = &self.types[id].kind else {
 			bail!("{} has no variants", self.name(id));
 		};
-		n.fields
+		let found = n
+			.fields
 			.iter()
 			.find(|(f, _)| sanitize(f.as_str()) == sanitize(name.as_str()))
 			.map(|(f, t)| (f.clone(), t.target))
@@ -384,7 +460,13 @@ impl Elaborator<'_> {
 					"{} has no variant {name:?}, expected one of {known:?}",
 					self.name(id)
 				)
-			})
+			})?;
+		ensure!(
+			!self.reg.is_never(self.types, found.1),
+			"variant {name:?} of {} throws, it has no value",
+			self.name(id)
+		);
+		Ok(found)
 	}
 
 	fn elaborate_record_pat(
@@ -475,6 +557,34 @@ impl Elaborator<'_> {
 				v => bail!("{} can't be written as {}", self.name(id), describe(v)),
 			};
 			return Ok(Expr::Construct(self.types.nominal(ty).unwrap_or(id), literal));
+		} else if matches!(&self.types[id].kind, mir::TypeKind::Native(n) if n.is_error && n.nested.is_empty())
+		{
+			let mir::TypeKind::Native(native) = &self.types[id].kind else {
+				unreachable!("matched above");
+			};
+			let Expr::Record(given) = value else {
+				bail!(
+					"{} is written as a record `(field: value, ...)`, got {}",
+					self.name(id),
+					describe(value)
+				);
+			};
+			for (name, _) in given {
+				ensure!(
+					native.fields.iter().any(|(n, _)| n == name),
+					"{} has no field {name:?}",
+					self.name(id)
+				);
+			}
+			let mut fields = Vec::new();
+			for (name, ty) in &native.fields {
+				let (_, value) = given
+					.iter()
+					.find(|(n, _)| n == name)
+					.ok_or_else(|| anyhow!("{} needs field {name:?}", self.name(id)))?;
+				fields.push((name.clone(), self.coerce(value.clone(), ty.target)?));
+			}
+			Construction::Record(fields)
 		} else {
 			let (native, model) = self
 				.native(id)
@@ -498,6 +608,16 @@ impl Elaborator<'_> {
 					Expr::Const(Value::Float(short))
 				}
 				(Some(_), Construction::Literal(v)) => Expr::Const(v.clone()),
+				(_, Construction::Record(fields))
+					if matches!(&self.types[*id].kind, mir::TypeKind::Native(n) if n.is_error) =>
+				{
+					Expr::Record(
+						fields
+							.iter()
+							.map(|(n, e)| Ok((n.clone(), self.literal(e)?)))
+							.collect::<Result<_>>()?,
+					)
+				}
 				_ => {
 					let (native, model) = self
 						.native(*id)
@@ -690,7 +810,10 @@ impl Elaborator<'_> {
 				let TypeKind::Native(n) = &self.types[unwrapped].kind else {
 					unreachable!();
 				};
-				for (v, _) in &n.fields {
+				for (v, ty) in &n.fields {
+					if self.reg.is_never(self.types, ty.target) {
+						continue;
+					}
 					let covered = out_arms.iter().any(|(p, _)| match p {
 						mir::Pattern::Variant { variant, .. } => variant == v,
 						mir::Pattern::At(_, _, inner) => {

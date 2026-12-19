@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, ensure};
 use pds_bytes_runtime::asn1::{self, Tag};
 use pds_bytes_runtime::{Input as Rt, Output};
 use pds2_specializer_bytes::Input;
@@ -6,11 +6,14 @@ use pds2_specializer_bytes::Input;
 use crate::tags::{Own, Tags, show};
 
 pub fn rt<T>(at: usize, r: pds_bytes_runtime::Result<T>) -> Result<T> {
-	r.map_err(|e| anyhow!("byte {at}: {e}"))
+	r.map_err(|e| {
+		let text = format!("byte {at}: {e}");
+		anyhow::Error::new(e).context(text)
+	})
 }
 
 pub fn written(f: impl FnOnce(&mut Output) -> pds_bytes_runtime::Result<()>) -> Result<Vec<u8>> {
-	asn1::encoded(f).map_err(|e| anyhow!("{e}"))
+	asn1::encoded(f).map_err(anyhow::Error::new)
 }
 
 pub fn put(out: &mut Vec<u8>, own: Own, content: &[u8]) {
@@ -91,11 +94,15 @@ pub fn starts(input: &Input, tags: &Tags) -> Result<bool> {
 }
 
 pub fn done(input: &Input, name: &str) -> Result<()> {
-	ensure!(
-		input.remaining() == 0,
-		"byte {}: {} bytes are left in {name}",
-		input.position(),
-		input.remaining()
-	);
+	if input.remaining() != 0 {
+		let trailing = pds_bytes_runtime::Error::from(pds_bytes_runtime::TrailingData {
+			remaining: input.remaining() as u64,
+		});
+		return Err(anyhow::Error::new(trailing).context(format!(
+			"byte {}: {} bytes are left in {name}",
+			input.position(),
+			input.remaining()
+		)));
+	}
 	Ok(())
 }

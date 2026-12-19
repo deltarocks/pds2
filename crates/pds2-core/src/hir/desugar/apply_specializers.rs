@@ -36,6 +36,7 @@ struct Template {
 	param_types: BTreeMap<Ident, TypeKind>,
 	scalar: Option<Ident>,
 	attrs: BTreeMap<Ident, Vec<Ident>>,
+	throws: Vec<(Option<(Ident, Ident)>, TypeKind)>,
 }
 
 fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
@@ -50,6 +51,7 @@ fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
 					accepts_body: Some(decl),
 					scalar,
 					attrs,
+					throws,
 					..
 				}) = &t.kind
 				{
@@ -63,6 +65,7 @@ fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
 							param_types: t.param_types.clone(),
 							scalar: scalar.clone(),
 							attrs: attrs.clone(),
+							throws: throws.clone(),
 						},
 					);
 				}
@@ -91,6 +94,7 @@ impl Visitor for Apply<'_> {
 			param_types,
 			scalar,
 			attrs,
+			throws,
 		}) = self.spec.get(&id)
 		else {
 			return Ok(());
@@ -164,6 +168,10 @@ impl Visitor for Apply<'_> {
 			arg_types,
 			arg_virtuals,
 			is_void: false,
+			is_error: false,
+			nested: vec![],
+			error_generated: false,
+			throws: throws.clone(),
 			scalar: scalar.clone(),
 			attrs: attrs.clone(),
 			requirements: BTreeMap::new(),

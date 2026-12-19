@@ -2,21 +2,21 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::bits::csn1::write_padding_to;
 use crate::pds::bits::{Input, Output};
-use crate::pds::{Error, Result};
+use crate::pds::{Error, ExceedsFixedSize};
 
 pub type Ty = super::RestOctetsValue;
 
-pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> super::BitsResult<()> {
 	let end = output.len() + 32;
 	super::rest_octets_value::serialize_bits(_0, output)?;
 	if output.len() > end {
-		return Err(Error::InvalidValue);
+		return Err(Error::from(ExceedsFixedSize {}).into());
 	}
 	write_padding_to(output, end);
 	Ok(())
 }
 
-pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> super::BitsResult<Ty> {
 	let input = &mut input.take(32)?;
 	super::rest_octets_value::deserialize_bits(input)
 }

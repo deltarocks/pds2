@@ -33,9 +33,19 @@ def_native(union) {
 	};
 };
 
+@display("length does not match count")
+error(LengthMismatch) {};
+
+@display("length does not fit its count")
+error(LengthOverflow) {};
+
+@display("duplicate map key")
+error(DuplicateMapKey) {};
+
 @specializer array
 def_native(array) {
 	type(Value);
+	throws(LengthMismatch, LengthOverflow);
 	variant(inline) {
 		type(Count);
 	};
@@ -48,6 +58,7 @@ def_native(array) {
 @specializer buffer
 def_native(protodef_buffer) {
 	type(Byte);
+	throws(LengthMismatch, LengthOverflow);
 	variant(inline) {
 		type(Count);
 	};
@@ -72,6 +83,7 @@ def(option) {
 def_native(protodef_pstring) {
 	type(Count);
 	type(Byte);
+	throws(LengthOverflow);
 };
 
 def(pstring) {
@@ -111,6 +123,7 @@ def_native(map) {
 	type(Count);
 	type(Key);
 	type(Value);
+	throws(LengthOverflow, DuplicateMapKey);
 };
 
 def(buffer) {

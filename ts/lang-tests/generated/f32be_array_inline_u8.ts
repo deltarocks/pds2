@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$f32be from "./f32be.ts";
 import * as pds$u8 from "./u8.ts";
-import { type Input, type Output, PdsError, swap32 } from "../pds.ts";
+import { errors, type Input, type Output, swap32 } from "../pds.ts";
 
 export type Ty = Float32Array;
 
@@ -17,7 +17,7 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 export function deserialize_bytes(input: Input): Ty {
 	const count = Number(pds$u8.deserialize_bytes(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
-		throw new PdsError("InvalidValue", "invalid length");
+		throw new errors.InvalidLength.Error();
 	}
 	const bytes = input.copy_bytes(count * 4);
 	swap32(bytes.buffer);

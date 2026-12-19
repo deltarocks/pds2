@@ -2,7 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::bits::csn1::{choose_lh, write_lh};
 use crate::pds::bits::{Input, Output, bits};
-use crate::pds::{Error, Result};
+use crate::pds::{Error, NoArmMatched};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LhFlag {
@@ -10,7 +10,7 @@ pub enum LhFlag {
 	H,
 }
 
-pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> super::BitsResult<()> {
 	match _0 {
 		Ty::L => write_lh(output, bits!("0")),
 		Ty::H => write_lh(output, bits!("1")),
@@ -18,11 +18,11 @@ pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> super::BitsResult<Ty> {
 	Ok(match choose_lh(input, &[bits!("0"), bits!("1")])? {
 		0 => Ty::L,
 		1 => Ty::H,
-		_ => return Err(Error::InvalidValue),
+		_ => return Err(Error::from(NoArmMatched {}).into()),
 	})
 }
 

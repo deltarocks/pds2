@@ -78,7 +78,7 @@ pub mod pds_varu32 {
 		Ok(())
 	}
 	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
-		u32::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)
+		u32::try_from(read_varint(input)?).map_err(|_| Error::IntegerOverflow(crate::IntegerOverflow {}))
 	}
 	pub fn size_of(_0: &Ty) -> usize {
 		varint_size(u64::from(*_0))
@@ -114,7 +114,7 @@ pub mod pds_vari32 {
 		Ok(())
 	}
 	pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
-		let v = u32::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)?;
+		let v = u32::try_from(read_varint(input)?).map_err(|_| Error::IntegerOverflow(crate::IntegerOverflow {}))?;
 		Ok(((v >> 1) as i32) ^ -((v & 1) as i32))
 	}
 	pub fn size_of(_0: &Ty) -> usize {

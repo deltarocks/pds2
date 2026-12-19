@@ -48,7 +48,10 @@ fn definitions_emit_consts_includes_and_imports() {
 	]);
 	let program =
 		parse_program(&ModuleSpec::File("root.pds".to_owned()), None, &files, &reg).unwrap();
-	assert_eq!(program.definitions.len(), 1);
+	assert_eq!(
+		program.definitions.iter().filter(|u| u.definition.as_str() != "error").count(),
+		1
+	);
 	let types = mir::from_hir(&program.ns, &reg).unwrap();
 	let names: Vec<String> = types.0.values().map(|d| d.name.readable_name()).collect();
 	for name in ["answer", "Wrapped", "Extra"] {

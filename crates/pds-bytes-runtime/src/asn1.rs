@@ -71,13 +71,13 @@ pub fn read_identifier(input: &Input) -> Result<(Tag, bool)> {
 	let mut number = u32::from(first & 0x1f);
 	if number == 0x1f {
 		if input.peek()? == 0x80 {
-			return Err(Error::InvalidValue);
+			return Err(Error::NonMinimalTag(crate::NonMinimalTag {}));
 		}
 		number = 0;
 		loop {
 			let b = input.read()?;
 			if number > u32::MAX >> 7 {
-				return Err(Error::TooLargeInteger);
+				return Err(Error::IntegerOverflow(crate::IntegerOverflow {}));
 			}
 			number = (number << 7) | u32::from(b & 0x7f);
 			if b & 0x80 == 0 {
@@ -85,7 +85,7 @@ pub fn read_identifier(input: &Input) -> Result<(Tag, bool)> {
 			}
 		}
 		if number < 31 {
-			return Err(Error::InvalidValue);
+			return Err(Error::NonMinimalTag(crate::NonMinimalTag {}));
 		}
 	}
 	Ok((Tag { class, number }, constructed))
@@ -95,24 +95,24 @@ fn read_len(input: &Input, der: bool) -> Result<Option<usize>> {
 	let first = input.read()?;
 	match first {
 		0..0x80 => return Ok(Some(usize::from(first))),
-		0x80 if der => return Err(Error::InvalidValue),
+		0x80 if der => return Err(Error::IndefiniteLength(crate::IndefiniteLength {})),
 		0x80 => return Ok(None),
-		0xff => return Err(Error::InvalidValue),
+		0xff => return Err(Error::ReservedLength(crate::ReservedLength {})),
 		_ => {}
 	}
 	let mut len = 0usize;
 	for i in 0..first & 0x7f {
 		let b = input.read()?;
 		if der && i == 0 && b == 0 {
-			return Err(Error::InvalidValue);
+			return Err(Error::NonMinimalLength(crate::NonMinimalLength {}));
 		}
 		if len > usize::MAX >> 8 {
-			return Err(Error::TooLargeInteger);
+			return Err(Error::InvalidLength(crate::InvalidLength {}));
 		}
 		len = (len << 8) | usize::from(b);
 	}
 	if der && len < 0x80 {
-		return Err(Error::InvalidValue);
+		return Err(Error::NonMinimalLength(crate::NonMinimalLength {}));
 	}
 	Ok(Some(len))
 }
@@ -126,7 +126,7 @@ fn indefinite_len(input: &Input) -> Result<usize> {
 		let len = read_len(input, false)?;
 		if tag == EOC {
 			if constructed || len != Some(0) {
-				return Err(Error::InvalidValue);
+				return Err(Error::MalformedEndOfContents(crate::MalformedEndOfContents {}));
 			}
 			if depth == 0 {
 				input.rewind(start);
@@ -142,10 +142,10 @@ fn indefinite_len(input: &Input) -> Result<usize> {
 			None if constructed => {
 				depth += 1;
 				if depth > MAX_DEPTH {
-					return Err(Error::TooDeep);
+					return Err(Error::TooDeep(crate::TooDeep {}));
 				}
 			}
-			None => return Err(Error::InvalidValue),
+			None => return Err(Error::IndefinitePrimitive(crate::IndefinitePrimitive {})),
 		}
 	}
 }
@@ -159,7 +159,7 @@ fn content<'i>(input: &Input<'i>, constructed: bool, der: bool) -> Result<Input<
 			input.u8_slice(2)?;
 			Ok(content)
 		}
-		None => Err(Error::InvalidValue),
+		None => Err(Error::IndefinitePrimitive(crate::IndefinitePrimitive {})),
 	}
 }
 
@@ -184,28 +184,30 @@ pub fn peek_in(input: &Input, tags: &[Tag]) -> Result<bool> {
 pub fn done(input: &Input) -> Result<()> {
 	match input.remaining() {
 		0 => Ok(()),
-		_ => Err(Error::InvalidValue),
+		remaining => Err(Error::TrailingData(crate::TrailingData {
+			remaining: remaining as u64,
+		})),
 	}
 }
 
 pub fn constructed(constructed: bool) -> Result<()> {
 	match constructed {
 		true => Ok(()),
-		false => Err(Error::InvalidValue),
+		false => Err(Error::ExpectedConstructed(crate::ExpectedConstructed {})),
 	}
 }
 
 pub fn primitive(constructed: bool) -> Result<()> {
 	match constructed {
 		false => Ok(()),
-		true => Err(Error::InvalidValue),
+		true => Err(Error::ExpectedPrimitive(crate::ExpectedPrimitive {})),
 	}
 }
 
 pub fn tlv_with<'i>(input: &Input<'i>, tag: Tag, der: bool) -> Result<(bool, Input<'i>)> {
 	let (got, constructed) = read_identifier(input)?;
 	if got != tag {
-		return Err(Error::InvalidValue);
+		return Err(Error::UnexpectedTag(crate::UnexpectedTag {}));
 	}
 	Ok((constructed, content(input, constructed, der)?))
 }
@@ -221,7 +223,7 @@ pub fn raw_with<'i>(input: &Input<'i>, der: bool) -> Result<&'i [u8]> {
 
 fn validate(input: &Input, der: bool, depth: usize) -> Result<()> {
 	if depth > MAX_DEPTH {
-		return Err(Error::TooDeep);
+		return Err(Error::TooDeep(crate::TooDeep {}));
 	}
 	while input.remaining() > 0 {
 		let (_, constructed) = read_identifier(input)?;
@@ -271,7 +273,7 @@ pub fn write_header<S>(output: &mut Output<S>, identifier: &[u8], len: usize) {
 	output.write(&bytes[skip..]);
 }
 
-pub fn encoded(f: impl FnOnce(&mut Output) -> Result<()>) -> Result<Vec<u8>> {
+pub fn encoded<E>(f: impl FnOnce(&mut Output) -> Result<(), E>) -> Result<Vec<u8>, E> {
 	let mut out = Output::new();
 	f(&mut out)?;
 	Ok(out.into_inner())
@@ -282,7 +284,7 @@ pub fn boolean_with(input: &Input, constructed: bool, der: bool) -> Result<bool>
 	let [b] = input.exact::<1>()?;
 	done(input)?;
 	if der && b != 0 && b != 0xff {
-		return Err(Error::InvalidValue);
+		return Err(Error::NonCanonicalBool(crate::NonCanonicalBool {}));
 	}
 	Ok(b != 0)
 }
@@ -293,9 +295,9 @@ pub fn write_boolean<S>(output: &mut Output<S>, v: bool) {
 
 fn minimal(bytes: &[u8]) -> Result<()> {
 	match bytes {
-		[] => Err(Error::InvalidValue),
-		[0, b, ..] if b & 0x80 == 0 => Err(Error::InvalidValue),
-		[0xff, b, ..] if b & 0x80 != 0 => Err(Error::InvalidValue),
+		[] => Err(Error::EmptyInteger(crate::EmptyInteger {})),
+		[0, b, ..] if b & 0x80 == 0 => Err(Error::NonMinimalInteger(crate::NonMinimalInteger {})),
+		[0xff, b, ..] if b & 0x80 != 0 => Err(Error::NonMinimalInteger(crate::NonMinimalInteger {})),
 		_ => Ok(()),
 	}
 }
@@ -305,7 +307,7 @@ pub fn integer(input: &Input, constructed: bool) -> Result<i128> {
 	let bytes = input.rest();
 	minimal(bytes)?;
 	if bytes.len() > 16 {
-		return Err(Error::TooLargeInteger);
+		return Err(Error::IntegerOverflow(crate::IntegerOverflow {}));
 	}
 	let fill = if bytes[0] & 0x80 != 0 { 0xff } else { 0 };
 	let mut buf = [fill; 16];
@@ -348,7 +350,7 @@ fn segments(
 	each: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
 	if depth > MAX_DEPTH {
-		return Err(Error::TooDeep);
+		return Err(Error::TooDeep(crate::TooDeep {}));
 	}
 	while input.remaining() > 0 {
 		let (constructed, segment) = tlv_with(input, tag, false)?;
@@ -365,7 +367,7 @@ pub fn octets_with(input: &Input, constructed: bool, der: bool) -> Result<Vec<u8
 		return Ok(input.rest().to_vec());
 	}
 	if der {
-		return Err(Error::InvalidValue);
+		return Err(Error::ConstructedInDer(crate::ConstructedInDer {}));
 	}
 	let mut out = Vec::new();
 	segments(input, OCTET_STRING, 0, &mut |s| {
@@ -376,16 +378,16 @@ pub fn octets_with(input: &Input, constructed: bool, der: bool) -> Result<Vec<u8
 }
 
 fn bit_segment(content: &[u8], der: bool) -> Result<BitVec> {
-	let (&unused, bytes) = content.split_first().ok_or(Error::InvalidValue)?;
+	let (&unused, bytes) = content.split_first().ok_or(Error::InvalidUnusedBits(crate::InvalidUnusedBits {}))?;
 	if unused > 7 || (bytes.is_empty() && unused != 0) {
-		return Err(Error::InvalidValue);
+		return Err(Error::InvalidUnusedBits(crate::InvalidUnusedBits {}));
 	}
 	let mut bytes = bytes.to_vec();
 	if let Some(last) = bytes.last_mut()
 		&& *last & low(unused) != 0
 	{
 		if der {
-			return Err(Error::InvalidValue);
+			return Err(Error::NonZeroPaddingBits(crate::NonZeroPaddingBits {}));
 		}
 		*last &= !low(unused);
 	}
@@ -397,12 +399,12 @@ pub fn bit_string_with(input: &Input, constructed: bool, der: bool) -> Result<Bi
 		return bit_segment(input.rest(), der);
 	}
 	if der {
-		return Err(Error::InvalidValue);
+		return Err(Error::ConstructedInDer(crate::ConstructedInDer {}));
 	}
 	let mut out = BitVec::default();
 	segments(input, BIT_STRING, 0, &mut |s| {
 		if out.unused != 0 {
-			return Err(Error::InvalidValue);
+			return Err(Error::InvalidUnusedBits(crate::InvalidUnusedBits {}));
 		}
 		let s = bit_segment(s, false)?;
 		out.bytes.extend_from_slice(&s.bytes);
@@ -423,17 +425,17 @@ pub fn write_bit_string<S>(output: &mut Output<S>, v: &BitVec) {
 
 fn subidentifiers(bytes: &[u8]) -> Result<Vec<u128>> {
 	if bytes.is_empty() {
-		return Err(Error::InvalidValue);
+		return Err(Error::EmptyOid(crate::EmptyOid {}));
 	}
 	let mut out = Vec::new();
 	let mut acc = 0u128;
 	let mut fresh = true;
 	for &b in bytes {
 		if fresh && b == 0x80 {
-			return Err(Error::InvalidValue);
+			return Err(Error::NonMinimalSubidentifier(crate::NonMinimalSubidentifier {}));
 		}
 		if acc >> 121 != 0 {
-			return Err(Error::TooLargeInteger);
+			return Err(Error::IntegerOverflow(crate::IntegerOverflow {}));
 		}
 		acc = (acc << 7) | u128::from(b & 0x7f);
 		fresh = b & 0x80 == 0;
@@ -444,7 +446,7 @@ fn subidentifiers(bytes: &[u8]) -> Result<Vec<u128>> {
 	}
 	match fresh {
 		true => Ok(out),
-		false => Err(Error::InvalidValue),
+		false => Err(Error::TruncatedSubidentifier(crate::TruncatedSubidentifier {})),
 	}
 }
 
@@ -464,8 +466,8 @@ fn arcs(s: &str) -> Result<Vec<u128>> {
 			let canonical = a == "0" || (!a.is_empty() && !a.starts_with('0'));
 			let digits = a.bytes().all(|b| b.is_ascii_digit());
 			match canonical && digits {
-				true => a.parse().map_err(|_| Error::TooLargeInteger),
-				false => Err(Error::InvalidValue),
+				true => a.parse().map_err(|_| Error::IntegerOverflow(crate::IntegerOverflow {})),
+				false => Err(Error::InvalidOidText(crate::InvalidOidText {})),
 			}
 		})
 		.collect()
@@ -479,7 +481,7 @@ impl Oid {
 		match arcs.as_slice() {
 			[0 | 1, 0..40, ..] => Ok(Oid(arcs)),
 			[2, b, ..] if b.checked_add(80).is_some() => Ok(Oid(arcs)),
-			_ => Err(Error::InvalidValue),
+			_ => Err(Error::InvalidOid(crate::InvalidOid {})),
 		}
 	}
 	pub fn arcs(&self) -> &[u128] {
@@ -518,7 +520,7 @@ pub struct RelativeOid(Vec<u128>);
 impl RelativeOid {
 	pub fn new(arcs: Vec<u128>) -> Result<RelativeOid> {
 		match arcs.is_empty() {
-			true => Err(Error::InvalidValue),
+			true => Err(Error::EmptyOid(crate::EmptyOid {})),
 			false => Ok(RelativeOid(arcs)),
 		}
 	}
@@ -706,7 +708,7 @@ fn two(b: &[u8], at: usize) -> Option<u8> {
 fn checked<T: std::fmt::Display>(v: T, valid: fn(&str, bool) -> bool) -> Result<T> {
 	match valid(&v.to_string(), true) {
 		true => Ok(v),
-		false => Err(Error::InvalidValue),
+		false => Err(Error::InvalidTime(crate::InvalidTime {})),
 	}
 }
 
@@ -736,10 +738,10 @@ impl UtcTime {
 	}
 	fn read(s: &str, der: bool) -> Result<UtcTime> {
 		if !is_utc_time(s, der) {
-			return Err(Error::InvalidValue);
+			return Err(Error::InvalidTime(crate::InvalidTime {}));
 		}
-		let (body, zone) = split_zone(s.as_bytes()).ok_or(Error::InvalidValue)?;
-		let n = |at| two(body, at).ok_or(Error::InvalidValue);
+		let (body, zone) = split_zone(s.as_bytes()).ok_or(Error::InvalidTime(crate::InvalidTime {}))?;
+		let n = |at| two(body, at).ok_or(Error::InvalidTime(crate::InvalidTime {}));
 		Ok(UtcTime {
 			year: n(0)?,
 			month: n(2)?,
@@ -836,14 +838,14 @@ impl GeneralizedTime {
 	}
 	fn read(s: &str, der: bool) -> Result<GeneralizedTime> {
 		if !is_generalized_time(s, der) {
-			return Err(Error::InvalidValue);
+			return Err(Error::InvalidTime(crate::InvalidTime {}));
 		}
-		let (body, zone) = split_zone(s.as_bytes()).ok_or(Error::InvalidValue)?;
+		let (body, zone) = split_zone(s.as_bytes()).ok_or(Error::InvalidTime(crate::InvalidTime {}))?;
 		let (main, fraction) = match body.iter().position(|c| matches!(c, b'.' | b',')) {
 			Some(at) => (&body[..at], Some(&s[at + 1..body.len()])),
 			None => (body, None),
 		};
-		let n = |at| two(main, at).ok_or(Error::InvalidValue);
+		let n = |at| two(main, at).ok_or(Error::InvalidTime(crate::InvalidTime {}));
 		let part = |at| match main.len() > at {
 			true => n(at).map(Some),
 			false => Ok(None),
@@ -851,7 +853,7 @@ impl GeneralizedTime {
 		Ok(GeneralizedTime {
 			year: digits(&main[..4])
 				.and_then(|y| u16::try_from(y).ok())
-				.ok_or(Error::InvalidValue)?,
+				.ok_or(Error::InvalidTime(crate::InvalidTime {}))?,
 			month: n(4)?,
 			day: n(6)?,
 			hour: n(8)?,
@@ -919,12 +921,12 @@ impl TryFrom<&str> for GeneralizedTime {
 }
 
 fn time_text(input: &Input, constructed: bool, der: bool) -> Result<String> {
-	String::from_utf8(octets_with(input, constructed, der)?).map_err(|_| Error::InvalidValue)
+	String::from_utf8(octets_with(input, constructed, der)?).map_err(|_| Error::InvalidUtf8(crate::InvalidUtf8 {}))
 }
 
 fn write_time<S>(output: &mut Output<S>, s: &str, valid: bool) -> Result<()> {
 	if !valid {
-		return Err(Error::InvalidValue);
+		return Err(Error::InvalidTime(crate::InvalidTime {}));
 	}
 	output.write(s.as_bytes());
 	Ok(())
@@ -996,7 +998,7 @@ pub fn string_with(input: &Input, constructed: bool, kind: Kind, der: bool) -> R
 		Kind::Universal => units(&bytes, 4),
 		_ => String::from_utf8(bytes).ok(),
 	};
-	s.filter(|s| valid(s, kind)).ok_or(Error::InvalidValue)
+	s.filter(|s| valid(s, kind)).ok_or(Error::InvalidCharacter(crate::InvalidCharacter {}))
 }
 
 pub fn string_size(v: &str, kind: Kind) -> usize {
@@ -1009,7 +1011,7 @@ pub fn string_size(v: &str, kind: Kind) -> usize {
 
 pub fn write_string<S>(output: &mut Output<S>, v: &str, kind: Kind) -> Result<()> {
 	if !valid(v, kind) {
-		return Err(Error::InvalidValue);
+		return Err(Error::InvalidCharacter(crate::InvalidCharacter {}));
 	}
 	match kind {
 		Kind::Bmp => v
@@ -1039,7 +1041,7 @@ pub fn write_set_with<S>(output: &mut Output<S>, mut parts: Vec<Vec<u8>>, der: b
 
 pub fn set_order_with(last: &mut Option<Tag>, tag: Tag, der: bool) -> Result<()> {
 	if der && last.is_some_and(|l| l >= tag) {
-		return Err(Error::InvalidValue);
+		return Err(Error::UnsortedSet(crate::UnsortedSet {}));
 	}
 	*last = Some(tag);
 	Ok(())
@@ -1052,7 +1054,7 @@ pub fn set_of_item_with<'i>(
 ) -> Result<&'i [u8]> {
 	let item = raw_with(input, der)?;
 	if der && prev.is_some_and(|p| p > item) {
-		return Err(Error::InvalidValue);
+		return Err(Error::UnsortedSet(crate::UnsortedSet {}));
 	}
 	*prev = Some(item);
 	Ok(item)
@@ -1060,7 +1062,7 @@ pub fn set_of_item_with<'i>(
 
 pub fn default_encoded_with(der: bool) -> Result<()> {
 	match der {
-		true => Err(Error::InvalidValue),
+		true => Err(Error::DefaultEncoded(crate::DefaultEncoded {})),
 		false => Ok(()),
 	}
 }

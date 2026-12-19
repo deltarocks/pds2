@@ -559,6 +559,7 @@ impl Type {
 		let mut mangle = false;
 		let mut ts_bool: Option<Ident> = None;
 		let mut nominal = false;
+		let mut error = false;
 		let reprs: BTreeMap<Ident, Vec<Ident>> = BTreeMap::new();
 		let mut derives = Vec::new();
 		for stmt in block.statements {
@@ -601,6 +602,11 @@ impl Type {
 					ensure!(ts_bool.is_none(), "ts_bool set twice");
 					ts_bool = Some(item.args.arg(0, "variant standing for true")?);
 					item.args.verify_unused()?;
+				}
+				"error" => {
+					ensure!(items.is_empty(), "error has no items");
+					item.args.verify_unused()?;
+					error = true;
 				}
 				"nominal" => {
 					ensure!(items.is_empty(), "nominal has no items");
@@ -656,9 +662,27 @@ impl Type {
 			mangle,
 			ts_bool,
 			nominal,
+			error,
 			reprs,
 		})
 	}
+}
+
+fn thrown(item: &Item) -> Result<Vec<TypeKind>> {
+	ensure!(
+		item.args.named_names().next().is_none()
+			&& item.block.statements.is_empty()
+			&& !item.args.positional().is_empty(),
+		"throws lists errors: `throws(Error, ...);`"
+	);
+	item.args
+		.positional()
+		.iter()
+		.map(|v| match v {
+			Value::Item(error) => TypeKind::from_ast(error.clone(), vec![]),
+			_ => bail!("throws lists errors: `throws(Error, ...);`"),
+		})
+		.collect()
 }
 
 impl TypeKind {
@@ -685,6 +709,17 @@ impl TypeKind {
 		} else {
 			None
 		};
+		if variant.is_none() && matches!(value.args.positional(), [Value::Item(_)]) {
+			let positional: Value = value.args.arg(0, "value")?;
+			let lowered = match positional {
+				Value::Item(named) if named.args.is_empty() && named.block.statements.is_empty() => {
+					let ty = TypeKind::from_ast(named, vec![])?;
+					Expr::Cast(Box::new(Expr::Record(vec![])), Box::new(ty))
+				}
+				positional => arg_value(positional)?,
+			};
+			args.push((Ident::new("value"), lowered));
+		}
 		// We don't have reference resolved at this phase, so verify_unused check will only reject unused unnamed arguments
 		for name in value.args.named_names() {
 			if name.is_type_arg() {
@@ -905,8 +940,10 @@ impl Namespace {
 						Type(Ident, Option<TypeKind>),
 						Body(BodyDecl),
 						IsVoid,
+						IsError(Vec<TypeKind>, bool),
 						IsDefaultVariant,
-						Requirements(Ident, Vec<(Ident, super::Requirements)>),
+						Requirements(Ident, Vec<(Ident, super::Requirements, Vec<TypeKind>)>),
+						Throws(Vec<TypeKind>),
 
 						Variant(Ident, Vec<NativeStmt>),
 					}
@@ -947,6 +984,31 @@ impl Namespace {
 									item.args.verify_unused()?;
 									Self::IsVoid
 								}
+								"error" => {
+									ensure!(items.is_empty(), "error has no items");
+									item.args.verify_unused()?;
+									let mut nested = Vec::new();
+									let mut generated = false;
+									for stmt in item.block.statements {
+										let (_attrs, entry, entry_items) = stmt.pop_item()?;
+										ensure!(entry_items.is_empty(), "an error block lists `nested(Error);`");
+										match entry.name.simple_name().as_ref().map(|n| n.as_str()) {
+											Some("nested") => match entry.args.positional() {
+												[Value::Item(error)] => {
+													nested.push(TypeKind::from_ast(error.clone(), vec![])?)
+												}
+												_ => bail!("an error block lists `nested(Error);`"),
+											},
+											Some("generated") => generated = true,
+											_ => bail!("an error block lists `nested(Error);`"),
+										}
+									}
+									Self::IsError(nested, generated)
+								}
+								"throws" => {
+									ensure!(items.is_empty(), "throws has no items");
+									Self::Throws(thrown(&item)?)
+								}
 								"repr" => {
 									ensure!(items.is_empty(), "repr has no items");
 									let repr = repr_name(&item)?;
@@ -962,9 +1024,15 @@ impl Namespace {
 										let codec: Ident = entry.args.arg(0, "codec name")?;
 										entry.args.verify_unused()?;
 										let mut requirements = super::Requirements::default();
+										let mut throws = Vec::new();
 										for stmt in entry.block.statements {
 											let (_attrs, bound, bound_items) = stmt.pop_item()?;
 											let direction = bound.name.simple_name();
+											if direction.as_ref().is_some_and(|n| n.as_str() == "throws") {
+												ensure!(bound_items.is_empty(), "throws has no items");
+												throws.extend(thrown(&bound)?);
+												continue;
+											}
 											let list = match direction.as_ref().map(|n| n.as_str()) {
 												Some("input") => &mut requirements.input,
 												Some("output") => &mut requirements.output,
@@ -985,7 +1053,7 @@ impl Namespace {
 												),
 											}
 										}
-										codecs.push((codec, requirements));
+										codecs.push((codec, requirements, throws));
 									}
 									Self::Requirements(repr, codecs)
 								}
@@ -1054,8 +1122,12 @@ impl Namespace {
 						types: BTreeMap<Ident, Option<TypeKind>>,
 						accepts_body: Option<BodyDecl>,
 						is_void: bool,
+						is_error: bool,
+						nested: Vec<TypeKind>,
+						error_generated: bool,
 						is_default_variant: bool,
 						requirements: BTreeMap<(Ident, Ident), super::Requirements>,
+						throws: Vec<(Option<(Ident, Ident)>, TypeKind)>,
 					}
 					impl NativeParts {
 						fn extend(&mut self, from: &Self) -> Result<()> {
@@ -1076,6 +1148,10 @@ impl Namespace {
 								self.accepts_body = Some(decl.clone());
 							}
 							self.is_void |= from.is_void;
+							self.is_error |= from.is_error;
+							self.nested.extend(from.nested.iter().cloned());
+							self.error_generated |= from.error_generated;
+							self.throws.extend(from.throws.iter().cloned());
 							for (key, requirements) in &from.requirements {
 								let own = self.requirements.entry(key.clone()).or_default();
 								own.input.extend(requirements.input.iter().cloned());
@@ -1129,6 +1205,10 @@ impl Namespace {
 									arg_types: vec![],
 									arg_virtuals: vec![],
 									is_void: self.is_void,
+									is_error: self.is_error,
+									nested: self.nested,
+									error_generated: self.error_generated,
+									throws: self.throws,
 									scalar,
 									attrs,
 									requirements: self.requirements,
@@ -1143,6 +1223,7 @@ impl Namespace {
 								mangle: false,
 								ts_bool: None,
 								nominal: false,
+								error: false,
 								reprs: BTreeMap::new(),
 							}
 						}
@@ -1174,9 +1255,22 @@ impl Namespace {
 									parts.accepts_body = Some(decl);
 								}
 								NativeStmt::IsVoid => parts.is_void = true,
+								NativeStmt::IsError(nested, generated) => {
+									parts.is_error = true;
+									parts.nested.extend(nested);
+									parts.error_generated |= generated;
+								}
 								NativeStmt::IsDefaultVariant => parts.is_default_variant = true,
+								NativeStmt::Throws(errors) => {
+									parts.throws.extend(errors.into_iter().map(|e| (None, e)))
+								}
 								NativeStmt::Requirements(repr, codecs) => {
-									for (codec, requirements) in codecs {
+									for (codec, requirements, throws) in codecs {
+										parts.throws.extend(
+											throws
+												.into_iter()
+												.map(|e| (Some((repr.clone(), codec.clone())), e)),
+										);
 										let own = parts
 											.requirements
 											.entry((repr.clone(), codec))

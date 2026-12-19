@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$f64le from "./f64le.ts";
 import * as pds$u8 from "./u8.ts";
-import { type Input, type Output, PdsError } from "../pds.ts";
+import { errors, type Input, type Output } from "../pds.ts";
 
 export type Ty = Float64Array;
 
@@ -17,7 +17,7 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 export function deserialize_bytes(input: Input): Ty {
 	const count = Number(pds$u8.deserialize_bytes(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
-		throw new PdsError("InvalidValue", "invalid length");
+		throw new errors.InvalidLength.Error();
 	}
 	return new Float64Array(input.copy_bytes(count * 8).buffer);
 }

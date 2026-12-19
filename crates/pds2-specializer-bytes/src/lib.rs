@@ -5,6 +5,7 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::{Target, Val, bits_of, float_of, int_of, width, wrap};
 use pds2_core::specializer::{Facets, Registry, Scalar};
 
+pub mod error;
 mod encoding;
 mod functions;
 mod input;
@@ -260,10 +261,18 @@ impl pds2_core::specializer::Parser for BytesFile {
 }
 
 pub fn register(reg: &mut Registry) {
+	reg.register_definition("error", error::ErrorDef);
 	reg.register_parser("bytes", BytesFile);
 	let library = reg.library("bytes");
 	library
-		.set_prelude(include_str!("../prelude.pds"))
+		.set_prelude(Box::leak(
+			format!(
+				"{}\n{}",
+				include_str!("../prelude.pds"),
+				pds_bytes_runtime::ERRORS_IMPORT
+			)
+			.into_boxed_str(),
+		))
 		.set_wire(pds2_core::specializer::Wire::Bytes)
 		.register_function("serialized", Serialized)
 		.register_function("deserialized", Deserialized);

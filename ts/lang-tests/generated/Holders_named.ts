@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$pstring_u8 from "./pstring_u8.ts";
 import * as pds$varint from "./varint.ts";
-import { type Input, type Output, PdsError } from "../pds.ts";
+import { errors, type Input, type Output } from "../pds.ts";
 
 export type Ty =
 	| { kind: "named"; value: string }
@@ -31,7 +31,7 @@ export function deserialize_bytes(input: Input): Ty {
 	}
 	const count = n - 1;
 	if (count < 0 || count > input.remaining()) {
-		throw new PdsError("InvalidValue", "invalid id set length");
+		throw new errors.InvalidLength.Error();
 	}
 	const ids = new Int32Array(count);
 	for (let i = 0; i < count; i++) {

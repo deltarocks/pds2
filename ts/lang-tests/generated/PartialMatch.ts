@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$PartialRec from "./PartialRec.ts";
 import * as pds$u8 from "./u8.ts";
-import { equal, type Input, type Output, PdsError } from "../pds.ts";
+import { equal, errors, type Input, type Output } from "../pds.ts";
 
 export type Ty = {
 	rec: pds$PartialRec.Ty;
@@ -25,7 +25,7 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 			{
 				return 0;
 			}
-			throw new PdsError("InvalidValue", "no match arm matched");
+			throw new errors.NoArmMatched.Error();
 		})(),
 		output,
 	);
@@ -47,12 +47,9 @@ export function deserialize_bytes(input: Input): Ty {
 		{
 			return 0;
 		}
-		throw new PdsError("InvalidValue", "no match arm matched");
+		throw new errors.NoArmMatched.Error();
 	})())) {
-		throw new PdsError(
-			"InvalidValue",
-			"virtual field derived does not match its value source",
-		);
+		throw new errors.VirtualFieldMismatch.Error();
 	}
 	return { rec: f_rec };
 }
@@ -72,7 +69,7 @@ export function size_of_bytes(_0: Ty): number {
 			{
 				return 0;
 			}
-			throw new PdsError("InvalidValue", "no match arm matched");
+			throw new errors.NoArmMatched.Error();
 		})());
 }
 

@@ -2,14 +2,10 @@ if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) {
 	throw new Error('pds-bytes-runtime requires a little-endian platform');
 }
 
-export type ErrorKind = 'NotEnoughData' | 'TooLargeInteger' | 'InvalidValue';
-
-export class PdsError extends Error {
-	constructor(readonly kind: ErrorKind, detail?: string) {
-		super(detail ? `${kind}: ${detail}` : kind);
-		this.name = 'PdsError';
-	}
-}
+export * from './error.ts';
+export * from './errors/mod.ts';
+export * as errors from './errors/mod.ts';
+import * as errors from './errors/mod.ts';
 
 export class Input {
 	#data: Uint8Array;
@@ -37,7 +33,7 @@ export class Input {
 	expect(n: number): void {
 		if (n > this.remaining()) {
 			this.#needed = this.#offset + n;
-			throw new PdsError('NotEnoughData');
+			throw new errors.NotEnoughData.Error();
 		}
 	}
 
@@ -49,7 +45,7 @@ export class Input {
 	peek(): number {
 		if (this.#offset >= this.#data.length) {
 			this.#needed = this.#offset + 1;
-			throw new PdsError('NotEnoughData');
+			throw new errors.NotEnoughData.Error();
 		}
 		const byte = this.#data[this.#offset];
 		return this.#offset === this.#maskAt ? byte & this.#mask : byte;
@@ -211,7 +207,7 @@ export function utf8_decode(bytes: Uint8Array): string {
 	try {
 		return decoder.decode(bytes);
 	} catch {
-		throw new PdsError('InvalidValue', 'invalid utf-8');
+		throw new errors.InvalidUtf8.Error();
 	}
 }
 
@@ -440,7 +436,7 @@ function readVaru32(input: Input): number {
 	}
 	b = input.read();
 	if (b >= 0x10) {
-		throw new PdsError('TooLargeInteger');
+		throw new errors.IntegerOverflow.Error();
 	}
 	return (out | (b << 28)) >>> 0;
 }
@@ -484,7 +480,7 @@ function readVaru64(input: Input): bigint {
 			return BigInt.asUintN(64, out);
 		}
 	}
-	throw new PdsError('TooLargeInteger');
+	throw new errors.VarintTooLong.Error();
 }
 
 function writeVaru64(output: Output, value: bigint): void {

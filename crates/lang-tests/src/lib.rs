@@ -18,7 +18,8 @@ pub mod pds {
 #[cfg(test)]
 mod tests {
 	use crate::generated;
-	use crate::pds::{Input, Output, Result};
+	use crate::generated::BytesResult as Result;
+	use crate::pds::{Input, Output};
 
 	fn roundtrip<T>(
 		de: fn(&mut Input) -> Result<T>,
@@ -61,16 +62,76 @@ mod tests {
 	}
 
 	#[test]
+	fn thrown_errors_carry_their_fields() {
+		use crate::generated::{BytesError, UnknownKind, kinded};
+		let thrown = |bytes: &[u8]| match kinded::deserialize(&mut Input::new(bytes)) {
+			Err(BytesError::UnknownKind(e)) => e,
+			other => panic!("{other:?}"),
+		};
+		assert_eq!(thrown(&[7, 5]), UnknownKind { kind: 7 });
+		assert_eq!(thrown(&[3, 5]), UnknownKind { kind: 3 });
+		use crate::generated::statused;
+		let status = |bytes: &[u8]| match statused::deserialize(&mut Input::new(bytes)) {
+			Err(BytesError::UnknownKind(e)) => e.kind,
+			other => panic!("{other:?}"),
+		};
+		assert_eq!((status(&[9]), status(&[0]), status(&[1, 5])), (9, 100, 200));
+		assert_eq!(
+			BytesError::from(UnknownKind { kind: 7 }).to_string(),
+			"unknown kind 7"
+		);
+	}
+
+	#[test]
+	fn parent_errors_are_one_of_their_nested_errors() {
+		use crate::generated::{KindErrors, OddByte, UnknownKind};
+		let odd: KindErrors = OddByte { byte: 5 }.into();
+		assert!(matches!(odd, KindErrors::OddByte(OddByte { byte: 5 })));
+		let unknown = KindErrors::from(UnknownKind { kind: 7 });
+		assert_eq!(unknown.to_string(), "unknown kind 7");
+	}
+
+	#[test]
+	fn natives_throw_what_they_declare() {
+		use crate::generated::{BytesError, evens};
+		let read = |bytes: &[u8]| evens::deserialize(&mut Input::new(bytes));
+		assert_eq!(read(&[4]).unwrap().first, 4);
+		assert!(matches!(read(&[5]), Err(BytesError::OddByte(e)) if e.byte == 5));
+		assert!(matches!(read(&[]), Err(BytesError::Error(crate::pds::Error::NotEnoughData(_)))));
+	}
+
+	#[test]
 	fn recursion_fails_cleanly_past_stack_budget() {
-		use crate::pds::{Error, stack};
+		use crate::generated::BytesError as Error;
+		use crate::pds::stack;
 		use generated::tree as t;
 		let mut deep = vec![1u8; 1 << 20];
 		deep.push(0);
 		let r = stack::budget(256 << 10, || t::deserialize(&mut Input::new(&deep)));
-		assert!(matches!(r, Err(Error::TooDeep)));
+		assert!(matches!(r, Err(Error::Error(crate::pds::Error::TooDeep(_)))));
 		let shallow = [1, 1, 1, 0];
 		let r = stack::budget(256 << 10, || t::deserialize(&mut Input::new(&shallow)));
 		assert!(r.is_ok());
+	}
+
+	#[test]
+	fn views_throw_like_owned_values() {
+		use generated::view::{named, named_value::NamedValue};
+		use generated::{BytesError, UnknownKind};
+		let bytes = [1, 2, b'h', b'i'];
+		let parsed = named::deserialize(&mut Input::new(&bytes)).unwrap();
+		let NamedValue::Text(text) = parsed.value else {
+			panic!("expected text");
+		};
+		assert!(bytes.as_ptr_range().contains(&text.as_ptr()));
+		let owned = generated::named::deserialize(&mut Input::new(&bytes)).unwrap();
+		assert_eq!(named::view(&owned), parsed);
+		for (bytes, kind) in [([9, 0], 9), ([3, 0], 3)] {
+			match named::deserialize(&mut Input::new(&bytes)) {
+				Err(BytesError::UnknownKind(e)) => assert_eq!(e, UnknownKind { kind }),
+				other => panic!("expected a thrown error, got {other:?}"),
+			}
+		}
 	}
 
 	#[test]

@@ -4,7 +4,7 @@
 import * as pds$PatternFrame_body_req from "./PatternFrame_body_req.ts";
 import * as pds$PatternFrame_body_resp from "./PatternFrame_body_resp.ts";
 import type * as pds$PatternMeta from "./PatternMeta.ts";
-import { equal, type Input, type Output, PdsError } from "../pds.ts";
+import { equal, errors, type Input, type Output } from "../pds.ts";
 
 export type Ty =
 	| { kind: "req"; value: pds$PatternFrame_body_req.Ty }
@@ -25,10 +25,7 @@ export function assert_tag(_0: Ty, __tag: pds$PatternMeta.Ty): void {
 			break;
 	}
 	if (!ok) {
-		throw new PdsError(
-			"InvalidValue",
-			"union variant does not match its external tag",
-		);
+		throw new errors.TagMismatch.Error();
 	}
 }
 
@@ -64,7 +61,7 @@ export function deserialize_bytes(input: Input, a_meta: pds$PatternMeta.Ty): Ty 
 	if (equal(__tag, { kind: "c" })) {
 		return { kind: "ping" };
 	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
+	throw new errors.NoArmMatched.Error();
 }
 
 export function size_of_bytes(_0: Ty): number {

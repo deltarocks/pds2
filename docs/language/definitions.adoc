@@ -145,6 +145,12 @@ codecs are what is proved about a root:
 * `totality`: `select_total`, every tag selects an arm, and `tag_injective`,
   two arms never share a tag.
 
+An arm that is a `throw` holds no value: the inductive type has no constructor
+for it and `select` picks no arm for its tag, which `select_thrown` states.
+With such arms `select_total` reads "a tag that selects no arm is one of the
+thrown ones", and a `default` that throws leaves nothing to state, so it is
+left out.
+
 `lean Model.lean` checks them with no other dependencies, and fails on a
 `value` that disagrees with the `match` of the union it feeds.
 
@@ -158,6 +164,15 @@ output(model) {
     };
 };
 ----
+
+The functions of a codec fail with the error of that codec, generated at the
+root of the output next to its `Result` alias and named after the codec:
+`BytesError` and `BytesResult`, `DerError` and `DerResult`. It has the
+errors of the runtime and a variant for every `error(...)` a `throw` of the
+codec's types can throw, converts from each of them and from the runtime
+`Error`, and implements the runtime's `CodecError`, which tells an input that
+ended early from other failures. A codec whose types cross into another
+codec converts from that codec's error too.
 
 A root is exported, and the functions of its codecs are generated for it
 and for every type its encoding goes through. Each codec has functions of its
@@ -204,6 +219,40 @@ def_native(restBuffer) {
     };
 };
 ----
+
+`throws(Error, ...);` in a `def_native` lists the `error(...)` types its
+functions fail with. They become variants of the error of every codec that
+reaches the native, which converts from each of them, so the runtime code of
+the native returns the codec's `Result` and builds its errors with `.into()`.
+Written in a `codec` of a `repr` block instead, the list belongs to that
+codec of that representation only:
+
+[source,pds]
+----
+error(OddByte) {
+    field(byte) => u8;
+};
+
+def_native(even) {
+    throws(OddByte);
+};
+
+def_native(strict) {
+    repr(rust::default) {
+        codec(der) {
+            throws(OddByte);
+        };
+    };
+};
+----
+
+`error(...)` puts `error;` in the block of the `def` it lowers to, which is what
+marks a type as thrown. A thrown error may also be a `def_native` with `error;` in its block, a type
+of the runtime code without codec functions: a library prelude lists the error
+of its runtime this way, as `specializer:bifrostlink` does with `LinkError`.
+
+The functions of a native without a specializer may also return the runtime
+`Result`: the generated functions of the type convert it.
 
 The declared type may be a type parameter. A use-site that doesn't bind it takes
 it from the argument's value when that value has a written type, i.e. contains

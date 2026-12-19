@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$u16be from "./u16be.ts";
 import * as pds$u8 from "./u8.ts";
-import { type Input, type Output, PdsError } from "../pds.ts";
+import { errors, type Input, type Output } from "../pds.ts";
 
 export type Ty =
 	| { kind: "one"; value: pds$u8.Ty }
@@ -20,10 +20,7 @@ export function assert_tag(_0: Ty, __tag: pds$u8.Ty): void {
 			break;
 	}
 	if (!ok) {
-		throw new PdsError(
-			"InvalidValue",
-			"union variant does not match its external tag",
-		);
+		throw new errors.TagMismatch.Error();
 	}
 }
 
@@ -46,7 +43,7 @@ export function deserialize_bytes(input: Input, a_k: pds$u8.Ty): Ty {
 	if (__tag === 2) {
 		return { kind: "two", value: pds$u16be.deserialize_bytes(input) };
 	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
+	throw new errors.NoArmMatched.Error();
 }
 
 export function size_of_bytes(_0: Ty): number {

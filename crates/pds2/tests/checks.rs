@@ -53,7 +53,10 @@ fn checks_run_at_compile_time() {
 		};"#,
 	)
 	.unwrap();
-	assert_eq!(compiled.1.len(), 1);
+	assert_eq!(
+		compiled.1.iter().filter(|u| u.definition.as_str() == "test").count(),
+		1
+	);
 	let tests = &generate(&compiled).0[&PathBuf::from("tests.rs")];
 	assert!(tests.contains("fn ns_pairs()"), "{tests}");
 	let e = err(r#"test(pairs) {
@@ -142,9 +145,29 @@ fn rejects_needs_a_failing_codec_call() {
 		generate(&compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01"))); };"#).unwrap());
 	let tests = &rust[&PathBuf::from("tests.rs")];
 	assert!(
-		tests.contains("deserialize_bytes(&mut input).is_ok() && input.remaining() == 0"),
+		tests.contains("thrown(super::pair::deserialize_bytes(&mut input), crate::pds::NotEnoughData {"),
 		"{tests}"
 	);
 	let tests = &ts[&PathBuf::from("tests.test.ts")];
 	assert!(tests.contains("assertThrows(() =>"), "{tests}");
+}
+
+#[test]
+fn a_thrown_arm_has_no_value_to_match() {
+	let e = err(r#"import("specializer:bytes", u8);
+		import("specializer:protodef", container, union);
+		import("specializer:generic", throw);
+		output() { repr(rust::default) { codec(bytes) { def(Rebuilt); }; }; };
+		error(Closed) {};
+		def(Rebuilt) => container {
+			virtual_field(kind, value: match(./value) {
+				(byte: $v) => 1;
+				(banned: $v) => 3;
+			}) => u8;
+			field(value) => union(tag: ../kind) {
+				variant(byte, match: 1) => u8;
+				variant(banned, match: 3) => throw(Closed);
+			};
+		};"#);
+	assert!(e.contains("variant banned of Rebuilt_value throws, it has no value"), "{e}");
 }

@@ -16,14 +16,20 @@ import * as pds$Gated from "./Gated.ts";
 import type * as pds$Handle from "./Handle.ts";
 import * as pds$Handled from "./Handled.ts";
 import * as pds$Holders from "./Holders.ts";
+import * as pds$Kinded from "./Kinded.ts";
 import * as pds$LeScalars from "./LeScalars.ts";
 import * as pds$Loop from "./Loop.ts";
 import * as pds$Mapped from "./Mapped.ts";
+import * as pds$Named from "./Named.ts";
 import * as pds$Packed from "./Packed.ts";
 import * as pds$PartialMatch from "./PartialMatch.ts";
 import * as pds$PatternFrame from "./PatternFrame.ts";
+import * as pds$Rebuilt from "./Rebuilt.ts";
 import * as pds$Scaled from "./Scaled.ts";
+import * as pds$Statused from "./Statused.ts";
 import * as pds$Switched from "./Switched.ts";
+import * as pds$TagCounted from "./TagCounted.ts";
+import * as pds$TagNamed from "./TagNamed.ts";
 import * as pds$Tagged from "./Tagged.ts";
 import type * as pds$TopBits_Value from "./TopBits_Value.ts";
 import * as pds$TopBits_Value_topBitSetTerminatedArray from "./TopBits_Value_topBitSetTerminatedArray.ts";
@@ -64,17 +70,13 @@ Deno.test("counted", () => {
 	assertEquals({ data: new Uint8Array([7, 8]) }, { data: new Uint8Array([7, 8]) }, "sample");
 	{
 		const input = new Input(new Uint8Array([0x05, 0x07]));
-		assertThrows(() => {
-			pds$Counted.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "short: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Counted.deserialize(input), "short: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "short: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x00]));
-		assertThrows(() => {
-			pds$Counted.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "no_length: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Counted.deserialize(input), "no_length: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "no_length: bytes::deserialized");
 	}
 });
 
@@ -305,17 +307,13 @@ Deno.test("padding", () => {
 	assertEquals(new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]), new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]), "empty_encodes");
 	{
 		const input = new Input(new Uint8Array([0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00]));
-		assertThrows(() => {
-			pds$Aligned.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "dirty_alignment: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Aligned.deserialize(input), "dirty_alignment: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "dirty_alignment: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x09]));
-		assertThrows(() => {
-			pds$Aligned.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "dirty_tail: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Aligned.deserialize(input), "dirty_tail: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "dirty_tail: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x02, 0x61, 0x62, 0x00, 0x07]));
@@ -325,17 +323,130 @@ Deno.test("padding", () => {
 	assertEquals({ text: new Uint8Array([97, 98]), after: 7 }, { text: new Uint8Array([97, 98]), after: 7 }, "window_decodes");
 	{
 		const input = new Input(new Uint8Array([0x09, 0x61, 0x62, 0x63, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]));
-		assertThrows(() => {
-			pds$Window.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "window_overrun: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Window.deserialize(input), "window_overrun: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "window_overrun: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00]));
-		assertThrows(() => {
-			pds$Aligned.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "short: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Aligned.deserialize(input), "short: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "short: bytes::deserialized");
+	}
+});
+
+Deno.test("match_skips_thrown_arms", () => {
+	{
+		const value: pds$Rebuilt.Ty = { value: { kind: "word", value: 258 } };
+		const output = new Output();
+		pds$Rebuilt.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0x01, 0x02]), "encodes: bytes::serialized");
+		assertEquals(pds$Rebuilt.size_of(value), 3, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([2, 1, 2]), new Uint8Array([2, 1, 2]), "encodes");
+	{
+		const input = new Input(new Uint8Array([0x02, 0x01, 0x02]));
+		assertEquals(pds$Rebuilt.deserialize(input), { value: { kind: "word", value: 258 } }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ value: { kind: "word", value: 258 } }, { value: { kind: "word", value: 258 } }, "decodes");
+	{
+		const input = new Input(new Uint8Array([0x03]));
+		const thrown = assertThrows(() => pds$Rebuilt.deserialize(input), "banned: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "banned: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x09]));
+		const thrown = assertThrows(() => pds$Rebuilt.deserialize(input), "unknown: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 9 }, "unknown: bytes::deserialized");
+	}
+});
+
+Deno.test("tag_binding", () => {
+	{
+		const input = new Input(new Uint8Array([0x02, 0x01, 0x07, 0x08]));
+		assertEquals(pds$TagNamed.deserialize(input), {
+			tag: 2,
+			kind: 1,
+			items: { kind: "counted", value: new Uint8Array([7, 8]) },
+		}, "field_named_tag: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "field_named_tag: bytes::deserialized");
+	}
+	assertEquals({
+		tag: 2,
+		kind: 1,
+		items: { kind: "counted", value: new Uint8Array([7, 8]) },
+	}, {
+		tag: 2,
+		kind: 1,
+		items: { kind: "counted", value: new Uint8Array([7, 8]) },
+	}, "field_named_tag");
+	{
+		const value: pds$TagCounted.Ty = { items: { kind: "pair", value: new Uint8Array([7, 8]) } };
+		const output = new Output();
+		pds$TagCounted.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0x07, 0x08]), "counts_an_arm: bytes::serialized");
+		assertEquals(pds$TagCounted.size_of(value), 3, "counts_an_arm: bytes::serialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x02, 0x07, 0x08]));
+		assertEquals(pds$TagCounted.deserialize(input), { items: { kind: "pair", value: new Uint8Array([7, 8]) } }, "counts_an_arm: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "counts_an_arm: bytes::deserialized");
+	}
+	assertEquals({ items: { kind: "pair", value: new Uint8Array([7, 8]) } }, { items: { kind: "pair", value: new Uint8Array([7, 8]) } }, "counts_an_arm");
+	{
+		const input = new Input(new Uint8Array([0x02, 0x07, 0x08]));
+		assertEquals(pds$TagCounted.deserialize(input), { items: { kind: "pair", value: new Uint8Array([7, 8]) } }, "arm_decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "arm_decodes: bytes::deserialized");
+	}
+	assertEquals({ items: { kind: "pair", value: new Uint8Array([7, 8]) } }, { items: { kind: "pair", value: new Uint8Array([7, 8]) } }, "arm_decodes");
+	{
+		const input = new Input(new Uint8Array([0x09]));
+		const thrown = assertThrows(() => pds$Statused.deserialize(input), "inline_tag: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 9 }, "inline_tag: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x00]));
+		const thrown = assertThrows(() => pds$Statused.deserialize(input), "external_tag: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 100 }, "external_tag: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x01, 0x05]));
+		const thrown = assertThrows(() => pds$Statused.deserialize(input), "constant: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 200 }, "constant: bytes::deserialized");
+	}
+});
+
+Deno.test("throws", () => {
+	{
+		const input = new Input(new Uint8Array([0x01, 0x02, 0x68, 0x69]));
+		assertEquals(pds$Named.deserialize(input), { kind: 1, value: { kind: "text", value: "hi" } }, "named: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "named: bytes::deserialized");
+	}
+	assertEquals({ kind: 1, value: { kind: "text", value: "hi" } }, { kind: 1, value: { kind: "text", value: "hi" } }, "named");
+	{
+		const input = new Input(new Uint8Array([0x09]));
+		const thrown = assertThrows(() => pds$Named.deserialize(input), "unnamed: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 9 }, "unnamed: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x02, 0x01, 0x02]));
+		assertEquals(pds$Kinded.deserialize(input), { kind: 2, value: { kind: "word", value: 258 } }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ kind: 2, value: { kind: "word", value: 258 } }, { kind: 2, value: { kind: "word", value: 258 } }, "decodes");
+	{
+		const input = new Input(new Uint8Array([0x07, 0x05]));
+		const thrown = assertThrows(() => pds$Kinded.deserialize(input), "unknown: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 7 }, "unknown: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x04]));
+		const thrown = assertThrows(() => pds$Kinded.deserialize(input), "closed: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "closed: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x03, 0x05]));
+		const thrown = assertThrows(() => pds$Kinded.deserialize(input), "banned: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { kind: 3 }, "banned: bytes::deserialized");
 	}
 });
 
@@ -493,10 +604,8 @@ Deno.test("arguments", () => {
 	assertEquals(new Uint8Array([1, 5, 6, 7, 3, 9, 10, 11, 12, 13, 14]), new Uint8Array([1, 5, 6, 7, 3, 9, 10, 11, 12, 13, 14]), "default_arm");
 	{
 		const input = new Input(new Uint8Array([0x03, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e]));
-		assertThrows(() => {
-			pds$Arguments.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "unknown_tag: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Arguments.deserialize(input), "unknown_tag: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "unknown_tag: bytes::deserialized");
 	}
 });
 
@@ -646,10 +755,8 @@ Deno.test("tagged", () => {
 	assertEquals(new Uint8Array([2, 9, 5, 1, 6]), new Uint8Array([2, 9, 5, 1, 6]), "default_w");
 	{
 		const input = new Input(new Uint8Array([0x08, 0x00]));
-		assertThrows(() => {
-			pds$Tagged.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "unknown_kind: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Tagged.deserialize(input), "unknown_kind: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "unknown_kind: bytes::deserialized");
 	}
 });
 
@@ -774,10 +881,8 @@ Deno.test("mapped", () => {
 	assertEquals({ entries: new Map([["a", 1], ["bc", 513]]) }, { entries: new Map([["a", 1], ["bc", 513]]) }, "decodes");
 	{
 		const input = new Input(new Uint8Array([0x02, 0x01, 0x61, 0x00, 0x01, 0x01, 0x61, 0x00, 0x02]));
-		assertThrows(() => {
-			pds$Mapped.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "duplicate_keys: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Mapped.deserialize(input), "duplicate_keys: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "duplicate_keys: bytes::deserialized");
 	}
 });
 
@@ -1315,10 +1420,8 @@ Deno.test("endian_arrays", () => {
 	}, "empty");
 	{
 		const input = new Input(new Uint8Array([0x02, 0xff, 0x7f, 0x01, 0x02, 0xab]));
-		assertThrows(() => {
-			pds$EndianArrays.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "short_be16: bytes::deserialized");
+		const thrown = assertThrows(() => pds$EndianArrays.deserialize(input), "short_be16: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "short_be16: bytes::deserialized");
 	}
 });
 
@@ -1381,10 +1484,8 @@ Deno.test("fixed_arrays", () => {
 	assertEquals(new Uint8Array([1, 2, 3, 4, 255, 0, 127, 128, 1, 2, 3, 4, 171, 205, 2, 1, 4, 3, 6, 5, 205, 171, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 52, 18]), new Uint8Array([1, 2, 3, 4, 255, 0, 127, 128, 1, 2, 3, 4, 171, 205, 2, 1, 4, 3, 6, 5, 205, 171, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 52, 18]), "wire");
 	{
 		const input = new Input(new Uint8Array([0x01, 0x02, 0x03]));
-		assertThrows(() => {
-			pds$FixedArrays.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "short: bytes::deserialized");
+		const thrown = assertThrows(() => pds$FixedArrays.deserialize(input), "short: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "short: bytes::deserialized");
 	}
 });
 

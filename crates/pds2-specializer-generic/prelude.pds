@@ -13,9 +13,13 @@ def_native(terminated) {
 	body;
 };
 
+@display("non-zero padding")
+error(InvalidPadding) {};
+
 @specializer padded
 def_native(padded_to) {
 	type(Value);
+	throws(InvalidPadding);
 	variant(octets) {
 		argument(octets);
 	};
@@ -23,6 +27,12 @@ def_native(padded_to) {
 		argument(multiple);
 	};
 	body;
+};
+
+@specializer throw
+def_native(throw) {
+	type(Error);
+	argument(value) => Error;
 };
 
 @specializer quote

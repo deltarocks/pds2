@@ -84,6 +84,14 @@ pub trait Definition {
 		uses: &[&DefinitionUse],
 		ctx: &DefinitionRustCtx,
 	) -> Result<Vec<ExtraModule>>;
+	fn import_library(
+		&self,
+		_uses: &[&DefinitionUse],
+		_all: &[DefinitionUse],
+		_types: &mir::TypeMap,
+	) -> Result<String> {
+		Ok(String::new())
+	}
 	fn generate_typescript(
 		&self,
 		_uses: &[&DefinitionUse],
@@ -225,6 +233,21 @@ pub fn check(types: &mir::TypeMap, uses: &[DefinitionUse], reg: &Registry) -> Re
 			.check(&group, uses, types, reg)?;
 	}
 	Ok(())
+}
+
+/// the schema text declaring what `uses` define as natives of the code generated
+/// for them, for other schemas to import
+pub fn import_library(types: &mir::TypeMap, uses: &[DefinitionUse], reg: &Registry) -> Result<String> {
+	let mut out = String::new();
+	for (name, group) in group(uses) {
+		out.push_str(
+			&reg.definition(name)
+				.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
+				.import_library(&group, uses, types)
+				.with_context(|| format!("declaring `{name}` definitions"))?,
+		);
+	}
+	Ok(out)
 }
 
 pub fn generate_typescript(

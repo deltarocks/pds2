@@ -38,7 +38,7 @@ fn choose_with(input: &Input, patterns: &[BitSlice], lh: bool) -> Result<usize> 
 	if missing > 0 {
 		Err(input.short(missing))
 	} else {
-		Err(Error::InvalidValue)
+		Err(Error::NoArmMatched(pds_bytes_runtime::NoArmMatched {}))
 	}
 }
 
@@ -53,7 +53,7 @@ pub fn choose_lh(input: &Input, patterns: &[BitSlice]) -> Result<usize> {
 fn accepted(chosen: Result<usize>) -> Result<bool> {
 	match chosen {
 		Ok(_) => Ok(true),
-		Err(Error::InvalidValue) => Ok(false),
+		Err(Error::NoArmMatched(pds_bytes_runtime::NoArmMatched {})) => Ok(false),
 		Err(e) => Err(e),
 	}
 }
@@ -144,13 +144,13 @@ mod tests {
 		assert_eq!(input.offset(), 2);
 		assert!(matches!(
 			choose(&input, &[crate::bits!("0"), crate::bits!("11")]),
-			Err(Error::InvalidValue)
+			Err(Error::NoArmMatched(pds_bytes_runtime::NoArmMatched {}))
 		));
 		assert_eq!(input.offset(), 2);
 		let input = Input::with_len(&[0b1100_0000], 2);
 		assert!(matches!(
 			choose(&input, &[crate::bits!("0"), crate::bits!("111")]),
-			Err(Error::NotEnoughData)
+			Err(Error::NotEnoughData(pds_bytes_runtime::NotEnoughData {}))
 		));
 		assert_eq!(input.needed(), 3);
 		assert_eq!(input.offset(), 0);

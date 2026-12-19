@@ -51,6 +51,10 @@ value. When the value can't construct the tag's type (a union tag whose arm for
 that value carries data), the tag is cast to its own `@tag` and compared there.
 A value that fits neither is a compile error.
 
+The type of an arm sees the tag of its union as `../$tag`, whether the tag is
+read inline or taken from `tag`, and passes it on like any reference:
+`default => throw(UnknownStatus(status: ../$tag))`.
+
 [source,pds]
 ----
 field(scaling) => union(Tag: varint) {
@@ -111,3 +115,15 @@ def(playerActions) => bitflags {
     flag(initialize_chat);
 } => u8;
 ----
+
+== Errors
+
+The prelude declares the errors its natives fail with, each an `error(...)`
+to import and to match on: `LengthMismatch` (a sized `array` or `buffer`
+whose length is not its `count`), `LengthOverflow` (a length that does not
+fit the type counting it) and `DuplicateMapKey`. The natives list them in
+`throws`, so they are variants of the codec errors that reach them.
+
+A `def_native` a schema declares for one of these specializers lists the same
+errors, imported from `specializer:protodef`; without them generating it
+fails, naming the error to add.

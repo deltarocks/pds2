@@ -235,6 +235,14 @@ pub struct NativeType {
 	pub arg_virtuals: Vec<Ident>,
 	/// `is_void;` in the def_native block: the type carries no data.
 	pub is_void: bool,
+	/// `error;` in the def_native block: a type of the runtime code that is thrown
+	pub is_error: bool,
+	/// `nested(..);` in the `error` block: the errors this one is one of
+	pub nested: Vec<TypeKind>,
+	/// `generated;` in the `error` block: the type is declared by the generated code
+	pub error_generated: bool,
+	/// `throws(..);` in the def_native block, or in a codec of one of its reprs
+	pub throws: Vec<(Option<(Ident, Ident)>, TypeKind)>,
 	pub scalar: Option<Ident>,
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
 	pub requirements: BTreeMap<(Ident, Ident), Requirements>,
@@ -285,6 +293,16 @@ impl Traverse for NativeType {
 			visitor.enter(n);
 			t.traverse(visitor, skip, reg)
 				.with_context(|| format!("argument {n:?} type"))?;
+			visitor.leave();
+		}
+		for t in self.nested.iter_mut() {
+			visitor.enter(&Ident::new("nested"));
+			t.traverse(visitor, skip, reg).context("nested")?;
+			visitor.leave();
+		}
+		for (_, t) in self.throws.iter_mut() {
+			visitor.enter(&Ident::new("throws"));
+			t.traverse(visitor, skip, reg).context("throws")?;
 			visitor.leave();
 		}
 		for f in self.body.iter_mut() {
@@ -702,6 +720,8 @@ pub struct Type {
 	pub mangle: bool,
 	pub ts_bool: Option<Ident>,
 	pub nominal: bool,
+	/// `error;` in the def block: the type is thrown
+	pub error: bool,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
 }
 impl Traverse for Type {
@@ -776,6 +796,7 @@ impl Type {
 			mangle: false,
 			ts_bool: None,
 			nominal: false,
+			error: false,
 			reprs: BTreeMap::new(),
 		}
 	}

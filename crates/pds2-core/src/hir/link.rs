@@ -427,6 +427,12 @@ impl Linker<'_> {
 				{
 					self.type_kind(t, scope)?;
 				}
+				for (_, t) in n.throws.iter_mut() {
+					self.type_kind(t, scope)?;
+				}
+				for t in n.nested.iter_mut() {
+					self.type_kind(t, scope)?;
+				}
 				for (_, e) in n.ref_args.iter_mut() {
 					self.expr(e, scope)?;
 				}
@@ -755,6 +761,12 @@ fn resolved_refs(t: &TypeKind, out: &mut Vec<TypeId>) {
 				.chain(&n.specialization)
 				.chain(&n.arg_types)
 			{
+				resolved_refs(t, out);
+			}
+			for (_, t) in &n.throws {
+				resolved_refs(t, out);
+			}
+			for t in &n.nested {
 				resolved_refs(t, out);
 			}
 			for (_, e) in &n.ref_args {

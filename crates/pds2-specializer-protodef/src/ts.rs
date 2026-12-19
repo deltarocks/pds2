@@ -20,15 +20,15 @@ use crate::natives::{
 	map_pairs,
 };
 
-fn check_count_js(ctx: &Ctx) -> Tokens {
-	let perror = &pds(ctx.core.names, "PdsError");
-	quote! {
+fn check_count_js(ctx: &Ctx) -> Result<Tokens> {
+	let mismatch = &ctx.core.names.item(ctx.core.thrown_id("LengthMismatch")?, "Error");
+	Ok(quote! {
 		export function check_count(_0: Ty, count: number | bigint): void {
 			if (Number(count) !== _0.length) {
-				throw $(layout::call(quote!(new $perror), vec![quote!("InvalidValue"), quote!("length does not match count")]));
+				throw new $mismatch();
 			}
 		}
-	}
+	})
 }
 
 impl StructCodegen<JavaScript, TsDefault> for MapP {
@@ -86,7 +86,6 @@ impl MapP {
 		let (key, value) = (key_use.target, value_use.target);
 		let count = ctx.core.specialization("Count").context("map count type")?;
 		let (pinput, poutput) = (&ctx.input(), &ctx.output());
-		let perror = &pds(ctx.core.names, "PdsError");
 		Ok(quote! {
 			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
 				$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(_0.size)), quote!(output)]));
@@ -102,7 +101,7 @@ impl MapP {
 				for (let i = 0; i < count; i++) {
 					const k = $(ctx.deserialize_call(key_use));
 					if (out.has(k)) {
-						throw new $perror("InvalidValue", "duplicate map key");
+						throw new $(ctx.core.names.item(ctx.core.thrown_id("DuplicateMapKey")?, "Error"))();
 					}
 					out.set(k, $(ctx.deserialize_call(value_use)));
 				}
@@ -168,7 +167,7 @@ impl Array {
 				if count_const.is_some() {
 					quote!()
 				} else {
-					check_count_js(ctx)
+					check_count_js(ctx)?
 				}
 			}
 			v => bail!("unknown array overload: {v:?}"),
@@ -298,10 +297,10 @@ impl Array {
 				};
 				let ser_check = match count_const {
 					Some(n) => {
-						let perror = &pds(ctx.core.names, "PdsError");
+						let mismatch = &ctx.core.names.item(ctx.core.thrown_id("LengthMismatch")?, "Error");
 						quote! {
 							if (_0.length !== $(n.to_string())) {
-								throw $(layout::call(quote!(new $perror), vec![quote!("InvalidValue"), quote!("length does not match count")]));
+								throw new $mismatch();
 							}
 						}
 					}
@@ -458,7 +457,7 @@ impl Buffer {
 				ctx.core.specialization("Count").context("buffer count type")?;
 				quote!()
 			}
-			"sized" => check_count_js(ctx),
+			"sized" => check_count_js(ctx)?,
 			v => bail!("unknown buffer overload: {v:?}"),
 		};
 		let virtual_size = match ctx.core.virtual_field("size") {

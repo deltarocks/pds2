@@ -3,7 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$u8 from "./u8.ts";
 import * as pds$u8_array_sized from "./u8_array_sized.ts";
-import { equal, type Input, type Output, PdsError } from "../pds.ts";
+import { equal, errors, type Input, type Output } from "../pds.ts";
 
 export type Ty = {
 	data: Uint8Array;
@@ -21,10 +21,7 @@ export function deserialize_bytes(input: Input): Ty {
 	const f_len = pds$u8.deserialize_bytes(input);
 	const f_data = pds$u8_array_sized.deserialize_bytes(input, (f_len - 1) & 0xff);
 	if (!equal(f_len, (pds$u8_array_sized.virtual_size(f_data) + 1) & 0xff)) {
-		throw new PdsError(
-			"InvalidValue",
-			"virtual field len does not match its value source",
-		);
+		throw new errors.VirtualFieldMismatch.Error();
 	}
 	return { data: f_data };
 }

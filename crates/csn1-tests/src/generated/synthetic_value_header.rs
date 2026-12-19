@@ -2,20 +2,19 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::bits::csn1::{accept, write_bits};
 use crate::pds::bits::{Input, Output, bits};
-use crate::pds::{Error, Result};
 
 pub type Ty = ();
 
-pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> super::BitsResult<()> {
 	write_bits(output, bits!("101"));
 	Ok(())
 }
 
-pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> super::BitsResult<Ty> {
 	if accept(input, bits!("101"))? {
 		Ok(())
 	} else {
-		Err(Error::InvalidValue)
+		Err(super::FixedBitsMismatch {}.into())
 	}
 }
 

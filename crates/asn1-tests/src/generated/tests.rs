@@ -62,8 +62,13 @@ fn pick() {
 	{
 		let bytes: [u8; 6] = [0xa1, 0x04, 0x80, 0x01, 0x78, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::pick::deserialize_guarded_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "trailing_in_explicit: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::pick::deserialize_guarded_der(&mut input), crate::pds::TrailingData { remaining: 1_u64 }), "trailing_in_explicit: bytes::deserialized");
 	}
 }
 
@@ -290,62 +295,112 @@ fn der_rejects_what_ber_accepts() {
 	{
 		let bytes: [u8; 3] = [0x01, 0x01, 0x01];
 		let mut input = Input::new(&bytes);
-		let accepted = super::boolean::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "boolean_not_ff: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::boolean::deserialize_der(&mut input), crate::pds::NonCanonicalBool { }), "boolean_not_ff: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 4] = [0x04, 0x81, 0x01, 0x61];
 		let mut input = Input::new(&bytes);
-		let accepted = super::octet_string::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "long_length: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::octet_string::deserialize_der(&mut input), crate::pds::NonMinimalLength { }), "long_length: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 12] = [0x24, 0x80, 0x04, 0x01, 0x61, 0x24, 0x03, 0x04, 0x01, 0x62, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::octet_string::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "constructed_octets: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::octet_string::deserialize_der(&mut input), crate::pds::IndefiniteLength { }), "constructed_octets: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 4] = [0x03, 0x02, 0x01, 0xa1];
 		let mut input = Input::new(&bytes);
-		let accepted = super::bit_string::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "unused_bits_set: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::bit_string::deserialize_der(&mut input), crate::pds::NonZeroPaddingBits { }), "unused_bits_set: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 10] = [0x23, 0x08, 0x03, 0x02, 0x00, 0xf0, 0x03, 0x02, 0x04, 0xa0];
 		let mut input = Input::new(&bytes);
-		let accepted = super::bit_string::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "constructed_bits: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::bit_string::deserialize_der(&mut input), crate::pds::ConstructedInDer { }), "constructed_bits: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 13] = [0x17, 0x0b, 0x32, 0x35, 0x30, 0x31, 0x30, 0x32, 0x30, 0x33, 0x30, 0x34, 0x5a];
 		let mut input = Input::new(&bytes);
-		let accepted = super::utc_time::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "time_without_seconds: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::utc_time::deserialize_der(&mut input), crate::pds::InvalidTime { }), "time_without_seconds: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 7] = [0x30, 0x80, 0x06, 0x01, 0x2a, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::x509::algorithm_identifier::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "indefinite_sequence: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::x509::algorithm_identifier::deserialize_der(&mut input), crate::pds::IndefiniteLength { }), "indefinite_sequence: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 11] = [0x30, 0x09, 0x06, 0x01, 0x2a, 0x01, 0x01, 0x00, 0x04, 0x01, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::x509::extension::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "default_written: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::x509::extension::deserialize_der(&mut input), crate::pds::DefaultEncoded { }), "default_written: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 9] = [0x31, 0x07, 0x83, 0x02, 0x01, 0xa0, 0x80, 0x01, 0x05];
 		let mut input = Input::new(&bytes);
-		let accepted = super::record::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "set_out_of_order: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::record::deserialize_der(&mut input), crate::pds::UnsortedSet { }), "set_out_of_order: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 16] = [0x31, 0x0e, 0x30, 0x05, 0x06, 0x01, 0x2b, 0x05, 0x00, 0x30, 0x05, 0x06, 0x01, 0x2a, 0x05, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::x509::relative_distinguished_name::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "set_of_out_of_order: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::x509::relative_distinguished_name::deserialize_der(&mut input), crate::pds::UnsortedSet { }), "set_of_out_of_order: bytes::deserialized");
 	}
 }
 
@@ -592,8 +647,13 @@ fn der_decodes() {
 	{
 		let bytes: [u8; 4] = [0x02, 0x02, 0x00, 0x01];
 		let mut input = Input::new(&bytes);
-		let accepted = super::integer::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "integer_not_minimal: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::integer::deserialize_der(&mut input), crate::pds::NonMinimalInteger { }), "integer_not_minimal: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 5] = [0x30, 0x03, 0x06, 0x01, 0x2a];
@@ -615,8 +675,24 @@ fn der_decodes() {
 	{
 		let bytes: [u8; 9] = [0x30, 0x07, 0x06, 0x01, 0x2a, 0x05, 0x00, 0x05, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::x509::algorithm_identifier::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "trailing_element: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::x509::algorithm_identifier::deserialize_der(&mut input), crate::pds::TrailingData { remaining: 2_u64 }), "trailing_element: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 3] = [0x0a, 0x01, 0x05];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::color::deserialize_der(&mut input), crate::pds::UnknownEnumValue { value: 5_i64 }), "unknown_color: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 11] = [0x30, 0x09, 0x06, 0x01, 0x2a, 0x01, 0x01, 0xff, 0x04, 0x01, 0x00];
@@ -641,8 +717,13 @@ fn der_decodes() {
 	{
 		let bytes: [u8; 11] = [0x31, 0x0a, 0x80, 0x01, 0x05, 0x80, 0x01, 0x06, 0x83, 0x01, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::record::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "repeated_set_member: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::record::deserialize_der(&mut input), crate::pds::NotEnoughData { }), "repeated_set_member: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 16] = [0x31, 0x0e, 0x30, 0x05, 0x06, 0x01, 0x2a, 0x05, 0x00, 0x30, 0x05, 0x06, 0x01, 0x2b, 0x05, 0x00];
@@ -686,23 +767,46 @@ fn invalid_values() {
 	{
 		let value = String::from("a@b");
 		let mut output = Output::new();
-		assert!(super::printable_string::serialize_der(&value, &mut output).is_err(), "printable_at_sign: bytes::serialized");
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::printable_string::serialize_der(&value, &mut output), crate::pds::InvalidCharacter { }), "printable_at_sign: bytes::serialized");
 	}
 	{
 		let value = vec![0_u8, 1_u8];
 		let mut output = Output::new();
-		assert!(super::big_integer::serialize_der(&value, &mut output).is_err(), "big_integer_padded: bytes::serialized");
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::big_integer::serialize_der(&value, &mut output), crate::pds::NonMinimalInteger { }), "big_integer_padded: bytes::serialized");
 	}
 	{
 		let value = vec![5_u8, 1_u8];
 		let mut output = Output::new();
-		assert!(super::any::serialize_der(&value, &mut output).is_err(), "any_truncated: bytes::serialized");
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::any::serialize_der(&value, &mut output), crate::pds::NotEnoughData { }), "any_truncated: bytes::serialized");
 	}
 	{
 		let bytes: [u8; 4] = [0x02, 0x02, 0x01, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::int8::deserialize_der(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "int8_overflow: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::int8::deserialize_der(&mut input), crate::pds::IntegerOverflow { }), "int8_overflow: bytes::deserialized");
 	}
 }
 

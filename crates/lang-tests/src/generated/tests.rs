@@ -57,14 +57,24 @@ fn counted() {
 	{
 		let bytes: [u8; 2] = [0x05, 0x07];
 		let mut input = Input::new(&bytes);
-		let accepted = super::counted::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "short: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::counted::deserialize_bytes(&mut input), crate::pds::NotEnoughData { }), "short: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 1] = [0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::counted::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "no_length: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::counted::deserialize_bytes(&mut input), crate::pds::NotEnoughData { }), "no_length: bytes::deserialized");
 	}
 }
 
@@ -390,14 +400,24 @@ fn padding() {
 	{
 		let bytes: [u8; 20] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::aligned::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "dirty_alignment: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::aligned::deserialize_bytes(&mut input), super::InvalidPadding {}), "dirty_alignment: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 12] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x09];
 		let mut input = Input::new(&bytes);
-		let accepted = super::aligned::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "dirty_tail: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::aligned::deserialize_bytes(&mut input), super::InvalidPadding {}), "dirty_tail: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 5] = [0x02, 0x61, 0x62, 0x00, 0x07];
@@ -419,14 +439,252 @@ fn padding() {
 	{
 		let bytes: [u8; 11] = [0x09, 0x61, 0x62, 0x63, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::window::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "window_overrun: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::window::deserialize_bytes(&mut input), crate::pds::ExceedsFixedSize { }), "window_overrun: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 13] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::aligned::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "short: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::aligned::deserialize_bytes(&mut input), crate::pds::NotEnoughData { }), "short: bytes::deserialized");
+	}
+}
+
+#[test]
+fn match_skips_thrown_arms() {
+	{
+		let value = super::Rebuilt {
+			value: super::RebuiltValue::Word(258_u16),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 3] = [0x02, 0x01, 0x02];
+		super::rebuilt::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::rebuilt::size_of_bytes(&value), 3, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![2_u8, 1_u8, 2_u8], vec![2_u8, 1_u8, 2_u8], "encodes");
+	{
+		let bytes: [u8; 3] = [0x02, 0x01, 0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::rebuilt::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Rebuilt {
+			value: super::RebuiltValue::Word(258_u16),
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Rebuilt {
+		value: super::RebuiltValue::Word(258_u16),
+	}, super::Rebuilt {
+		value: super::RebuiltValue::Word(258_u16),
+	}, "decodes");
+	{
+		let bytes: [u8; 1] = [0x03];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::rebuilt::deserialize_bytes(&mut input), super::Closed {}), "banned: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 1] = [0x09];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::rebuilt::deserialize_bytes(&mut input), super::UnknownKind { kind: 9_u8 }), "unknown: bytes::deserialized");
+	}
+}
+
+#[test]
+fn tag_binding() {
+	{
+		let bytes: [u8; 4] = [0x02, 0x01, 0x07, 0x08];
+		let mut input = Input::new(&bytes);
+		let value = super::tag_named::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "field_named_tag: bytes::deserialized");
+		assert_eq!(value, super::TagNamed {
+			tag: 2_u8,
+			kind: 1_u8,
+			items: super::TagNamedItems::Counted(vec![7_u8, 8_u8]),
+		}, "field_named_tag: bytes::deserialized");
+	}
+	assert_eq!(super::TagNamed {
+		tag: 2_u8,
+		kind: 1_u8,
+		items: super::TagNamedItems::Counted(vec![7_u8, 8_u8]),
+	}, super::TagNamed {
+		tag: 2_u8,
+		kind: 1_u8,
+		items: super::TagNamedItems::Counted(vec![7_u8, 8_u8]),
+	}, "field_named_tag");
+	{
+		let value = super::TagCounted {
+			items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+		};
+		let mut output = Output::new();
+		let expected: [u8; 3] = [0x02, 0x07, 0x08];
+		super::tag_counted::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "counts_an_arm: bytes::serialized");
+		assert_eq!(super::tag_counted::size_of_bytes(&value), 3, "counts_an_arm: bytes::serialized");
+	}
+	{
+		let bytes: [u8; 3] = [0x02, 0x07, 0x08];
+		let mut input = Input::new(&bytes);
+		let value = super::tag_counted::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "counts_an_arm: bytes::deserialized");
+		assert_eq!(value, super::TagCounted {
+			items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+		}, "counts_an_arm: bytes::deserialized");
+	}
+	assert_eq!(super::TagCounted {
+		items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+	}, super::TagCounted {
+		items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+	}, "counts_an_arm");
+	{
+		let bytes: [u8; 3] = [0x02, 0x07, 0x08];
+		let mut input = Input::new(&bytes);
+		let value = super::tag_counted::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "arm_decodes: bytes::deserialized");
+		assert_eq!(value, super::TagCounted {
+			items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+		}, "arm_decodes: bytes::deserialized");
+	}
+	assert_eq!(super::TagCounted {
+		items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+	}, super::TagCounted {
+		items: super::TagCountedItems::Pair(vec![7_u8, 8_u8]),
+	}, "arm_decodes");
+	{
+		let bytes: [u8; 1] = [0x09];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::statused::deserialize_bytes(&mut input), super::UnknownKind { kind: 9_u8 }), "inline_tag: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 1] = [0x00];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::statused::deserialize_bytes(&mut input), super::UnknownKind { kind: 100_u8 }), "external_tag: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 2] = [0x01, 0x05];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::statused::deserialize_bytes(&mut input), super::UnknownKind { kind: 200_u8 }), "constant: bytes::deserialized");
+	}
+}
+
+#[test]
+fn throws() {
+	{
+		let bytes: [u8; 4] = [0x01, 0x02, 0x68, 0x69];
+		let mut input = Input::new(&bytes);
+		let value = super::named::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "named: bytes::deserialized");
+		assert_eq!(value, super::Named {
+			kind: 1_u8,
+			value: super::NamedValue::Text(String::from("hi")),
+		}, "named: bytes::deserialized");
+	}
+	assert_eq!(super::Named {
+		kind: 1_u8,
+		value: super::NamedValue::Text(String::from("hi")),
+	}, super::Named {
+		kind: 1_u8,
+		value: super::NamedValue::Text(String::from("hi")),
+	}, "named");
+	{
+		let bytes: [u8; 1] = [0x09];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::named::deserialize_bytes(&mut input), super::UnknownKind { kind: 9_u8 }), "unnamed: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 3] = [0x02, 0x01, 0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::kinded::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Kinded {
+			kind: 2_u8,
+			value: super::KindedValue::Word(258_u16),
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Kinded {
+		kind: 2_u8,
+		value: super::KindedValue::Word(258_u16),
+	}, super::Kinded {
+		kind: 2_u8,
+		value: super::KindedValue::Word(258_u16),
+	}, "decodes");
+	{
+		let bytes: [u8; 2] = [0x07, 0x05];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::kinded::deserialize_bytes(&mut input), super::UnknownKind { kind: 7_u8 }), "unknown: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 1] = [0x04];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::kinded::deserialize_bytes(&mut input), super::Closed {}), "closed: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 2] = [0x03, 0x05];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::kinded::deserialize_bytes(&mut input), super::UnknownKind { kind: 3_u8 }), "banned: bytes::deserialized");
 	}
 }
 
@@ -729,8 +987,13 @@ fn arguments() {
 	{
 		let bytes: [u8; 12] = [0x03, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
 		let mut input = Input::new(&bytes);
-		let accepted = super::arguments::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "unknown_tag: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::arguments::deserialize_bytes(&mut input), crate::pds::NoArmMatched { }), "unknown_tag: bytes::deserialized");
 	}
 }
 
@@ -954,8 +1217,13 @@ fn tagged() {
 	{
 		let bytes: [u8; 2] = [0x08, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::tagged::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "unknown_kind: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::tagged::deserialize_bytes(&mut input), crate::pds::NoArmMatched { }), "unknown_kind: bytes::deserialized");
 	}
 }
 
@@ -1143,8 +1411,13 @@ fn mapped() {
 	{
 		let bytes: [u8; 9] = [0x02, 0x01, 0x61, 0x00, 0x01, 0x01, 0x61, 0x00, 0x02];
 		let mut input = Input::new(&bytes);
-		let accepted = super::mapped::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "duplicate_keys: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::mapped::deserialize_bytes(&mut input), super::DuplicateMapKey {}), "duplicate_keys: bytes::deserialized");
 	}
 }
 
@@ -1960,8 +2233,13 @@ fn endian_arrays() {
 	{
 		let bytes: [u8; 6] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab];
 		let mut input = Input::new(&bytes);
-		let accepted = super::endian_arrays::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "short_be16: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::endian_arrays::deserialize_bytes(&mut input), crate::pds::NotEnoughData { }), "short_be16: bytes::deserialized");
 	}
 }
 
@@ -2038,8 +2316,13 @@ fn fixed_arrays() {
 	{
 		let bytes: [u8; 3] = [0x01, 0x02, 0x03];
 		let mut input = Input::new(&bytes);
-		let accepted = super::fixed_arrays::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "short: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::fixed_arrays::deserialize_bytes(&mut input), crate::pds::NotEnoughData { }), "short: bytes::deserialized");
 	}
 }
 

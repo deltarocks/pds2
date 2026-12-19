@@ -694,8 +694,7 @@ impl Message {
 		let pb = |f: &str| rust::import("crate::pds::protobuf", f);
 		let pinput = &rust::import("crate::pds", "Input");
 		let poutput = &rust::import("crate::pds", "Output");
-		let presult = &rust::import("crate::pds", "Result");
-		let perror = &rust::import("crate::pds", "Error");
+		let presult = &ctx.core.names.result();
 		let group_ty = |g: &str| ctx.core.member_type(g);
 		let group_field = |g: &str| ctx.core.field(g);
 		let has_args = !ctx.core.params.is_empty();
@@ -994,8 +993,12 @@ impl Message {
 				$(sig(quote!(fn $(ctx.func("deserialize_into"))), vec![quote!(out: &mut Ty), quote!(check: bool)], quote!(()))) {
 					let mut seen = [false; $(required.len().to_string())];
 					$body
-					if check && seen.contains(&false) {
-						return Err($perror::InvalidValue);
+					if check && let Some(missing) = seen.iter().position(|seen| !seen) {
+						const REQUIRED: [&str; $(required.len().to_string())] = [$(for i in &required join (, ) => $(quoted(fields[*i].name.as_str())))];
+						return Err($(ctx.core.thrown("MissingRequiredField")?) {
+							field: REQUIRED[missing].to_owned(),
+						}
+						.into());
 					}
 					Ok(())
 				}
@@ -1280,7 +1283,6 @@ impl Message {
 		let pb = &ctx.core.runtime("protobuf");
 		let pinput = &ctx.input();
 		let poutput = &ctx.output();
-		let perror = &ctx.core.runtime("PdsError");
 		let zero_lit = |i: usize| -> Result<js::Tokens> {
 			(ctx.core.lower)(&zero(ctx.core.elab, fields[i].ty.target)?, false)
 		};
@@ -1610,14 +1612,9 @@ impl Message {
 			)
 			.chain([quote!(out)])
 			.collect();
+		let missing = ctx.core.names.item(ctx.core.thrown_id("MissingRequiredField")?, "Error");
 		let checks = required.iter().map(|(raw, fname)| {
-			let error = layout::call(
-				quote!(new $perror),
-				vec![
-					quote!("InvalidValue"),
-					quote!($(quoted(format!("missing required field {raw}")))),
-				],
-			);
+			let error = quote!(new $(&missing)({ field: $(quoted(*raw)) }));
 			quote! {
 				if (out.$fname === undefined) {
 					throw $error;

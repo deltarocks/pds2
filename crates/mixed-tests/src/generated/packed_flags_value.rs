@@ -2,7 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::bits::csn1::{choose, write_bits};
 use crate::pds::bits::{Input, Output, bits};
-use crate::pds::{Error, Result};
+use crate::pds::{Error, NoArmMatched};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PackedFlagsValue {
@@ -10,7 +10,7 @@ pub enum PackedFlagsValue {
 	Resp(super::PackedFlagsValueResp),
 }
 
-pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_bits(_0: &Ty, output: &mut Output) -> super::BitsResult<()> {
 	match _0 {
 		Ty::Req(v) => {
 			write_bits(output, bits!("0"));
@@ -24,11 +24,11 @@ pub fn serialize_bits(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize_bits(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_bits(input: &mut Input) -> super::BitsResult<Ty> {
 	Ok(match choose(input, &[bits!("0"), bits!("1")])? {
 		0 => Ty::Req(super::packed_flags_value_req::deserialize_bits(input)?),
 		1 => Ty::Resp(super::packed_flags_value_resp::deserialize_bits(input)?),
-		_ => return Err(Error::InvalidValue),
+		_ => return Err(Error::from(NoArmMatched {}).into()),
 	})
 }
 

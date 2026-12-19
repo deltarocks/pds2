@@ -33,19 +33,23 @@ fn field_members(native: &mir::NativeType) -> Members {
 
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade, UpgradeCtx};
 
-fn invalid() -> rust::Tokens {
-	quote!(.map_err(|_| $(rust::import("crate::pds", "Error"))::InvalidValue))
+fn invalid(error: &str) -> rust::Tokens {
+	quote!(.map_err(|_| $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", error)) {})))
 }
 
-fn write_count(ctx: &RustCx, count: TypeId) -> rust::Tokens {
-	let len = quote!(&_0.len().try_into()$(invalid())?);
-	quote!($(layout::call(ctx.core.names.serialize(count), vec![len, quote!(output)]))?;)
+fn overflow(ctx: &RustCx) -> Result<rust::Tokens> {
+	Ok(quote!(.map_err(|_| $(ctx.core.thrown("LengthOverflow")?) {})))
+}
+
+fn write_count(ctx: &RustCx, count: TypeId) -> Result<rust::Tokens> {
+	let len = quote!(&_0.len().try_into()$(overflow(ctx)?)?);
+	Ok(quote!($(layout::call(ctx.core.names.serialize(count), vec![len, quote!(output)]))?;))
 }
 
 fn read_count(ctx: &RustCx, count: TypeId) -> rust::Tokens {
 	let chain = layout::chain_at(
 		quote!($(ctx.core.names.deserialize(count))(input)?),
-		vec![quote!(.try_into()), quote!($(invalid())?)],
+		vec![quote!(.try_into()), quote!($(invalid("InvalidLength"))?)],
 		quote!(;),
 		layout::TAB + "let count: usize = ".len(),
 	);
@@ -53,7 +57,7 @@ fn read_count(ctx: &RustCx, count: TypeId) -> rust::Tokens {
 }
 
 fn arg_count() -> rust::Tokens {
-	quote!(let count: usize = (*args.count).try_into()$(invalid())?;)
+	quote!(let count: usize = (*args.count).try_into()$(invalid("InvalidLength"))?;)
 }
 
 fn count_size(ctx: &RustCx, count: TypeId) -> rust::Tokens {
@@ -64,13 +68,13 @@ fn count_size(ctx: &RustCx, count: TypeId) -> rust::Tokens {
 	layout::call(ctx.core.names.size_of(count), args)
 }
 
-fn check_size(ctx: &RustCx) -> rust::Tokens {
-	match ctx.core.virtual_field("size") {
+fn check_size(ctx: &RustCx) -> Result<rust::Tokens> {
+	Ok(match ctx.core.virtual_field("size") {
 		Some(virt) if (ctx.code.virtual_used)("size") => {
-			quote!(let _: $(ctx.core.names.ty(virt)) = _0.len().try_into()$(invalid())?;)
+			quote!(let _: $(ctx.core.names.ty(virt)) = _0.len().try_into()$(overflow(ctx)?)?;)
 		}
 		_ => quote!(),
-	}
+	})
 }
 
 fn virtual_size(ctx: &RustCx) -> rust::Tokens {
@@ -759,7 +763,7 @@ impl Array {
 				if count_const.is_some() {
 					quote!()
 				} else {
-					check_count_rust(ctx)
+					check_count_rust(ctx)?
 				}
 			}
 			v => bail!("unknown array overload: {v:?}"),
@@ -809,15 +813,15 @@ impl Array {
 		let raw_u8 = fixed.is_some_and(|f| f.scalar == Scalar::U8);
 		let read_items = &match count_const {
 			Some(n) => match (bytes, fixed) {
-				(Some("i8"), _) => quote!(input.i8_array()),
-				(Some(_), _) => quote!(input.u8_array()),
+				(Some("i8"), _) => quote!(Ok(input.i8_array()?)),
+				(Some(_), _) => quote!(Ok(input.u8_array()?)),
 				(None, Some(f)) if n > MAX_STACK_ARRAY => match f.endian {
-					Endian::Be => quote!(input.read_be_boxed_array()),
-					Endian::Le => quote!(input.read_le_boxed_array()),
+					Endian::Be => quote!(Ok(input.read_be_boxed_array()?)),
+					Endian::Le => quote!(Ok(input.read_le_boxed_array()?)),
 				},
 				(None, Some(f)) => match f.endian {
-					Endian::Be => quote!(input.read_be_array()),
-					Endian::Le => quote!(input.read_le_array()),
+					Endian::Be => quote!(Ok(input.read_be_array()?)),
+					Endian::Le => quote!(Ok(input.read_le_array()?)),
 				},
 				(None, None) if n == 0 => quote!(Ok([])),
 				(None, None) if n > MAX_STACK_ARRAY => {
@@ -851,11 +855,11 @@ impl Array {
 					m => Some(quote!(input.expect(count.saturating_mul($(m.to_string())))?;)),
 				};
 				match (bytes, fixed) {
-					(Some("i8"), _) => quote!(input.i8_slice(count)),
-					(Some(_), _) => quote!(input.u8_slice(count)),
+					(Some("i8"), _) => quote!(Ok(input.i8_slice(count)?)),
+					(Some(_), _) => quote!(Ok(input.u8_slice(count)?)),
 					(None, Some(f)) => match f.endian {
-						Endian::Be => quote!(input.read_be_vec(count)),
-						Endian::Le => quote!(input.read_le_vec(count)),
+						Endian::Be => quote!(Ok(input.read_be_vec(count)?)),
+						Endian::Le => quote!(Ok(input.read_le_vec(count)?)),
 					},
 					(None, None) => quote! {
 						$expect
@@ -885,7 +889,7 @@ impl Array {
 		};
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let check_size = &check_size(ctx);
+		let check_size = &check_size(ctx)?;
 		let de_params = &ctx.de_params(quote!(input: &mut $(ctx.input())));
 
 		Ok(match ctx.core.variant.as_str() {
@@ -907,7 +911,7 @@ impl Array {
 				quote! {
 					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
-						$(write_count(ctx, count))
+						$(write_count(ctx, count)?)
 						$write_items
 						Ok(())
 					}
@@ -1176,10 +1180,9 @@ impl MapP {
 		};
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let perror = &rust::import("crate::pds", "Error");
 		Ok(quote! {
 			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-				$(write_count(ctx, count))
+				$(write_count(ctx, count)?)
 				for (k, v) in _0.iter() {
 					$(ctx.core.names.serialize(key))(k, output)?;
 					$(ctx.core.names.serialize(value))(v, output)?;
@@ -1195,7 +1198,7 @@ impl MapP {
 					let k = $(ctx.deserialize_call(key_use))?;
 					let v = $(ctx.deserialize_call(value_use))?;
 					if out.insert(k, v).is_some() {
-						return Err($perror::InvalidValue);
+						return Err($(ctx.core.thrown("DuplicateMapKey")?) {}.into());
 					}
 				}
 				Ok(out)
@@ -1269,11 +1272,12 @@ impl Encoder for MapP {
 				let k = cx
 					.decode_use(key, &scope, input)
 					.with_context(|| format!("entry {i} key"))?;
-				ensure!(
-					!keys.iter().any(|seen| const_eq(seen, &k)),
-					"entry {i} repeats key {}",
-					describe(&k)
-				);
+				if keys.iter().any(|seen| const_eq(seen, &k)) {
+					return Err(cx
+						.elab
+						.throw(t.native, "DuplicateMapKey", vec![])
+						.context(format!("entry {i} repeats key {}", describe(&k))));
+				}
 				keys.push(k.clone());
 				let v = cx
 					.decode_use(value, &scope, input)
@@ -1313,23 +1317,23 @@ pub fn is_constant(e: &Expr) -> bool {
 	constant
 }
 
-fn check_count_rust(ctx: &RustCx) -> rust::Tokens {
-	let presult = rust::import("crate::pds", "Result");
-	let perror = &rust::import("crate::pds", "Error");
+fn check_count_rust(ctx: &RustCx) -> Result<rust::Tokens> {
+	let mismatch = &ctx.core.thrown("LengthMismatch")?;
+	let presult = ctx.core.names.result();
 	let count = ctx
 		.core
 		.params
 		.iter()
 		.find(|(n, _)| n.as_str() == "count")
 		.map_or_else(|| quote!(usize), |(_, id)| param_ty(ctx, *id));
-	quote! {
+	Ok(quote! {
 		pub fn check_count$(ctx.lt())(_0: &$(ctx.this()), count: &$count) -> $presult<()> {
 			if usize::try_from(*count).ok() != Some(_0.len()) {
-				return Err($perror::InvalidValue);
+				return Err($mismatch {}.into());
 			}
 			Ok(())
 		}
-	}
+	})
 }
 
 pub struct Buffer;
@@ -1394,7 +1398,7 @@ impl Buffer {
 				ctx.core.specialization("Count").context("buffer count type")?;
 				quote!()
 			}
-			"sized" => check_count_rust(ctx),
+			"sized" => check_count_rust(ctx)?,
 			v => bail!("unknown buffer overload: {v:?}"),
 		};
 		Ok(quote! {
@@ -1419,10 +1423,10 @@ impl Buffer {
 		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let check_size = check_size(ctx);
+		let check_size = check_size(ctx)?;
 		let de_params = &ctx.de_params(quote!(input: &mut $(ctx.input())));
 		let read_bytes = if ctx.view {
-			quote!(input.u8_slice(count))
+			quote!(Ok(input.u8_slice(count)?))
 		} else {
 			quote!(Ok(input.u8_slice(count)?.to_vec()))
 		};
@@ -1435,7 +1439,7 @@ impl Buffer {
 				let count = ctx.core.specialization("Count").context("buffer count type")?;
 				quote! {
 					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-						$(write_count(ctx, count))
+						$(write_count(ctx, count)?)
 						$write_bytes
 						Ok(())
 					}
@@ -1735,16 +1739,15 @@ impl PString {
 		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
 		let (pinput, poutput, presult) = ctx.io();
 		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
-		let perror = &rust::import("crate::pds", "Error");
 		if ctx.view {
 			let utf8 = layout::chain(
 				quote!(std::str::from_utf8(input.u8_slice(count)?)),
-				vec![quote!(.map_err(|_| $perror::InvalidValue))],
+				vec![quote!(.map_err(|_| $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "InvalidUtf8")) {}).into()))],
 				quote!(),
 			);
 			return Ok(quote! {
 				pub fn $(ctx.func("serialize"))<'i>$(ctx.ser_generics())(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-					$(write_count(ctx, count))
+					$(write_count(ctx, count)?)
 					output.write(_0.as_bytes());
 					Ok(())
 				}
@@ -1761,14 +1764,14 @@ impl PString {
 		}
 		Ok(quote! {
 			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-				$(write_count(ctx, count))
+				$(write_count(ctx, count)?)
 				output.write(_0.as_bytes());
 				Ok(())
 			}
 
 			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
 				$(read_count(ctx, count))
-				String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| $perror::InvalidValue)
+				String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "InvalidUtf8")) {}).into())
 			}
 
 			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {

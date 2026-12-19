@@ -52,6 +52,9 @@ def(entry) {
 };
 ----
 
+Inside the type of a union arm, `$tag` at the level of the union is the tag
+that selected the arm: `../$tag` written in the arm's own arguments.
+
 A reference may not climb above its def, a `$name` must end at the def's top
 level, and an item's own arguments start at the item itself, so
 `array(count: ./n)` points at the array, not at its container; each is a

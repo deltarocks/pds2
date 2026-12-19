@@ -14,7 +14,7 @@ pub fn read_varint<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<u64> {
 			return Ok(out);
 		}
 	}
-	Err(Error::TooLargeInteger)
+	Err(Error::VarintTooLong(crate::VarintTooLong {}))
 }
 
 pub fn write_varint<S>(output: &mut Output<S>, mut v: u64) {
@@ -35,7 +35,7 @@ pub fn varint_size(v: u64) -> usize {
 
 pub fn read_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<(u32, u8)> {
 	let key = read_varint(input)?;
-	let number = u32::try_from(key >> 3).map_err(|_| Error::InvalidValue)?;
+	let number = u32::try_from(key >> 3).map_err(|_| Error::InvalidFieldNumber(crate::InvalidFieldNumber {}))?;
 	Ok((number, (key & 7) as u8))
 }
 
@@ -51,12 +51,12 @@ pub fn expect(wire: u8, expected: u8) -> Result<()> {
 	if wire == expected {
 		Ok(())
 	} else {
-		Err(Error::InvalidValue)
+		Err(Error::WireTypeMismatch(crate::WireTypeMismatch {}))
 	}
 }
 
 pub fn len<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Input<'i, B>> {
-	let n = usize::try_from(read_varint(input)?).map_err(|_| Error::TooLargeInteger)?;
+	let n = usize::try_from(read_varint(input)?).map_err(|_| Error::InvalidLength(crate::InvalidLength {}))?;
 	input.take(n)
 }
 
@@ -82,7 +82,7 @@ pub fn skip<'i, B: Backing<'i>>(input: &Input<'i, B>, wire: u8) -> Result<()> {
 		I32 => {
 			input.take(4)?;
 		}
-		_ => return Err(Error::InvalidValue),
+		_ => return Err(Error::InvalidWireType(crate::InvalidWireType {})),
 	}
 	Ok(())
 }
@@ -166,7 +166,7 @@ pub mod natives {
 		use super::*;
 		pub type Ty = String;
 		pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
-			String::from_utf8(rest(input)?).map_err(|_| Error::InvalidValue)
+			String::from_utf8(rest(input)?).map_err(|_| Error::InvalidUtf8(crate::InvalidUtf8 {}))
 		}
 		pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 			output.write(_0.as_bytes());
@@ -197,7 +197,7 @@ pub mod natives {
 			use crate::{Error, Input, Output, Result};
 			pub type Ty<'i> = &'i str;
 			pub fn deserialize<'i>(input: &mut Input<'i>) -> Result<Ty<'i>> {
-				std::str::from_utf8(input.rest()).map_err(|_| Error::InvalidValue)
+				std::str::from_utf8(input.rest()).map_err(|_| Error::InvalidUtf8(crate::InvalidUtf8 {}))
 			}
 			pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
 				output.write(_0.as_bytes());

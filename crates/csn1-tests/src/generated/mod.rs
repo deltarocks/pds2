@@ -2,6 +2,9 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 pub mod bit;
 pub mod bit_lh;
+pub mod fixed_bits_mismatch;
+pub mod length_mismatch;
+pub mod length_overflow;
 pub mod lh_flag;
 pub mod rr;
 pub mod synthetic;
@@ -18,10 +21,14 @@ pub mod synthetic_value_n;
 pub mod synthetic_value_reserved;
 #[cfg(test)]
 mod tests;
+pub mod value_out_of_range;
 pub mod void;
 
 pub use self::bit::Ty as Bit;
 pub use self::bit_lh::Ty as BitLh;
+pub use self::fixed_bits_mismatch::FixedBitsMismatch;
+pub use self::length_mismatch::LengthMismatch;
+pub use self::length_overflow::LengthOverflow;
 pub use self::lh_flag::LhFlag;
 pub use self::synthetic::Ty as Synthetic;
 pub use self::synthetic_value::SyntheticValue;
@@ -35,4 +42,159 @@ pub use self::synthetic_value_kind_large::Ty as SyntheticValueKindLarge;
 pub use self::synthetic_value_kind_small::Ty as SyntheticValueKindSmall;
 pub use self::synthetic_value_n::Ty as SyntheticValueN;
 pub use self::synthetic_value_reserved::Ty as SyntheticValueReserved;
+pub use self::value_out_of_range::ValueOutOfRange;
 pub use self::void::Ty as Void;
+
+impl ::core::fmt::Display for self::ValueOutOfRange {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("value does not fit its bits")
+	}
+}
+
+impl ::core::error::Error for self::ValueOutOfRange {}
+
+impl ::core::fmt::Display for self::FixedBitsMismatch {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("fixed bits do not match")
+	}
+}
+
+impl ::core::error::Error for self::FixedBitsMismatch {}
+
+impl ::core::fmt::Display for self::LengthMismatch {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("length does not match count")
+	}
+}
+
+impl ::core::error::Error for self::LengthMismatch {}
+
+impl ::core::fmt::Display for self::LengthOverflow {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("length does not fit its count")
+	}
+}
+
+impl ::core::error::Error for self::LengthOverflow {}
+
+impl self::ValueOutOfRange {
+	pub const ERROR_ID: u32 = 0x3b6dd4f2;
+	pub const ERROR_NAME: &'static str = "ValueOutOfRange";
+}
+
+impl self::FixedBitsMismatch {
+	pub const ERROR_ID: u32 = 0xed82851f;
+	pub const ERROR_NAME: &'static str = "FixedBitsMismatch";
+}
+
+impl self::LengthMismatch {
+	pub const ERROR_ID: u32 = 0x5f169017;
+	pub const ERROR_NAME: &'static str = "LengthMismatch";
+}
+
+impl self::LengthOverflow {
+	pub const ERROR_ID: u32 = 0x619ed816;
+	pub const ERROR_NAME: &'static str = "LengthOverflow";
+}
+
+#[derive(Debug)]
+pub enum BitsError {
+	Error(crate::pds::Error),
+	FixedBitsMismatch(self::FixedBitsMismatch),
+	LengthMismatch(self::LengthMismatch),
+	LengthOverflow(self::LengthOverflow),
+	ValueOutOfRange(self::ValueOutOfRange),
+}
+
+impl ::core::convert::From<crate::pds::Error> for BitsError {
+	fn from(e: crate::pds::Error) -> Self {
+		Self::Error(e)
+	}
+}
+
+impl ::core::convert::From<self::FixedBitsMismatch> for BitsError {
+	fn from(e: self::FixedBitsMismatch) -> Self {
+		Self::FixedBitsMismatch(e)
+	}
+}
+
+impl ::core::convert::From<self::LengthMismatch> for BitsError {
+	fn from(e: self::LengthMismatch) -> Self {
+		Self::LengthMismatch(e)
+	}
+}
+
+impl ::core::convert::From<self::LengthOverflow> for BitsError {
+	fn from(e: self::LengthOverflow) -> Self {
+		Self::LengthOverflow(e)
+	}
+}
+
+impl ::core::convert::From<self::ValueOutOfRange> for BitsError {
+	fn from(e: self::ValueOutOfRange) -> Self {
+		Self::ValueOutOfRange(e)
+	}
+}
+
+impl ::core::convert::From<crate::pds::stack::TooDeep> for BitsError {
+	fn from(_: crate::pds::stack::TooDeep) -> Self {
+		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
+	}
+}
+
+impl ::core::fmt::Display for BitsError {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		match self {
+			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
+			Self::FixedBitsMismatch(e) => ::core::fmt::Display::fmt(e, f),
+			Self::LengthMismatch(e) => ::core::fmt::Display::fmt(e, f),
+			Self::LengthOverflow(e) => ::core::fmt::Display::fmt(e, f),
+			Self::ValueOutOfRange(e) => ::core::fmt::Display::fmt(e, f),
+		}
+	}
+}
+
+impl ::core::error::Error for BitsError {}
+
+impl crate::pds::CodecError for BitsError {
+	fn is_not_enough_data(&self) -> bool {
+		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
+	}
+}
+
+pub type BitsResult<T, E = BitsError> = ::core::result::Result<T, E>;
+
+#[derive(Debug)]
+pub enum BytesError {
+	Error(crate::pds::Error),
+}
+
+impl ::core::convert::From<crate::pds::Error> for BytesError {
+	fn from(e: crate::pds::Error) -> Self {
+		Self::Error(e)
+	}
+}
+
+impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
+	fn from(_: crate::pds::stack::TooDeep) -> Self {
+		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
+	}
+}
+
+impl ::core::fmt::Display for BytesError {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		match self {
+			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
+		}
+	}
+}
+
+impl ::core::error::Error for BytesError {}
+
+impl crate::pds::CodecError for BytesError {
+	fn is_not_enough_data(&self) -> bool {
+		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
+	}
+}
+
+pub type BytesResult<T, E = BytesError> = ::core::result::Result<T, E>;

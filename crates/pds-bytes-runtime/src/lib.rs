@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::mem::{ManuallyDrop, MaybeUninit, align_of, size_of};
 use std::ptr::{self, copy_nonoverlapping};
-use std::{fmt, result, slice};
+use std::{result, slice};
 
 pub mod asn1;
 pub mod bitstring;
@@ -114,7 +114,7 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 	}
 	pub fn short(&self, n: usize) -> Error {
 		self.needed.set(self.offset().saturating_add(n));
-		Error::NotEnoughData
+		Error::NotEnoughData(crate::NotEnoughData {})
 	}
 	pub fn expect(&self, n: usize) -> Result<()> {
 		if n > self.remaining() {
@@ -391,30 +391,29 @@ impl<S> Output<S> {
 	}
 }
 
-#[derive(Debug)]
-pub enum Error {
-	NotEnoughData,
-	TooLargeInteger,
-	InvalidValue,
-	TooDeep,
+mod pds_native {
+	pub use crate::natives::*;
 }
-impl fmt::Display for Error {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Error::NotEnoughData => "not enough data",
-			Error::TooLargeInteger => "integer too large",
-			Error::InvalidValue => "invalid value",
-			Error::TooDeep => "nesting too deep",
-		})
-	}
-}
-impl std::error::Error for Error {}
+pub mod errors;
+pub use errors::*;
+
+/// the errors of this crate as natives, for the prelude of the bytes library
+pub const ERRORS_IMPORT: &str = include_str!("../errors.import.pds");
 impl From<stack::TooDeep> for Error {
 	fn from(_: stack::TooDeep) -> Self {
-		Error::TooDeep
+		Error::TooDeep(crate::TooDeep {})
 	}
 }
 pub type Result<T, E = Error> = result::Result<T, E>;
+
+pub trait CodecError: From<Error> {
+	fn is_not_enough_data(&self) -> bool;
+}
+impl CodecError for Error {
+	fn is_not_enough_data(&self) -> bool {
+		matches!(self, Error::NotEnoughData(_))
+	}
+}
 
 #[cfg(test)]
 mod tests {
@@ -424,15 +423,15 @@ mod tests {
 	fn shortfalls_record_how_many_bytes_the_input_needs() {
 		let input = Input::new(&[1, 2, 3]);
 		input.read().unwrap();
-		assert!(matches!(input.u8_slice(10), Err(Error::NotEnoughData)));
+		assert!(matches!(input.u8_slice(10), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
 		assert_eq!(input.needed(), 11);
 		input.u8_slice(2).unwrap();
-		assert!(matches!(input.peek(), Err(Error::NotEnoughData)));
+		assert!(matches!(input.peek(), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
 		assert_eq!(input.needed(), 4);
 		let input = Input::new(&[0; 8]);
 		input.read().unwrap();
 		input.expect(7).unwrap();
-		assert!(matches!(input.expect(3 * 4), Err(Error::NotEnoughData)));
+		assert!(matches!(input.expect(3 * 4), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
 		assert_eq!(input.needed(), 13);
 		assert_eq!(input.offset(), 1);
 	}
@@ -442,7 +441,7 @@ mod tests {
 		let input = Input::new(&[0x81, 0x02, 0x03]);
 		input.mask_next(0x7f);
 		assert_eq!(input.exact::<2>().unwrap(), [0x01, 0x02]);
-		assert!(matches!(input.exact::<2>(), Err(Error::NotEnoughData)));
+		assert!(matches!(input.exact::<2>(), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
 		assert_eq!(input.needed(), 4);
 		assert_eq!(input.exact::<1>().unwrap(), [0x03]);
 	}
@@ -573,21 +572,21 @@ mod tests {
 		let input = Input::new(&[1, 2, 3]);
 		assert!(matches!(
 			input.read_be_vec::<u16>(2),
-			Err(Error::NotEnoughData)
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
 		));
 		assert_eq!(input.needed(), 4);
 		assert_eq!(input.offset(), 0);
 
 		assert!(matches!(
 			input.read_be_array::<u16, 2>(),
-			Err(Error::NotEnoughData)
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
 		));
 		assert_eq!(input.needed(), 4);
 		assert_eq!(input.offset(), 0);
 
 		assert!(matches!(
 			input.read_le_vec::<u64>(usize::MAX),
-			Err(Error::NotEnoughData)
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
 		));
 		assert_eq!(input.needed(), usize::MAX);
 	}
@@ -655,12 +654,12 @@ mod tests {
 		let err = try_array::<Track<'_>, Error, 4>(|| {
 			i += 1;
 			if i == 3 {
-				Err(Error::NotEnoughData)
+				Err(Error::NotEnoughData(crate::NotEnoughData {}))
 			} else {
 				Ok(Track(&drops))
 			}
 		});
-		assert!(matches!(err, Err(Error::NotEnoughData)));
+		assert!(matches!(err, Err(Error::NotEnoughData(crate::NotEnoughData {}))));
 		assert_eq!(drops.get(), 2);
 
 		let ok = try_array::<usize, Error, 3>({

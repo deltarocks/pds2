@@ -2,7 +2,7 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import * as pds$u16be from "./u16be.ts";
-import { type Input, type Output, PdsError, utf8_decode, utf8_encode } from "../pds.ts";
+import { errors, type Input, type Output, utf8_decode, utf8_encode } from "../pds.ts";
 
 export type Ty = string;
 
@@ -15,7 +15,7 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 export function deserialize_bytes(input: Input): Ty {
 	const count = Number(pds$u16be.deserialize_bytes(input));
 	if (!Number.isSafeInteger(count) || count < 0) {
-		throw new PdsError("InvalidValue", "invalid length");
+		throw new errors.InvalidLength.Error();
 	}
 	return utf8_decode(input.read_bytes(count));
 }

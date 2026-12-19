@@ -1,12 +1,13 @@
-import("specializer:bytes", u8, i8, u16be, u16le, i16le, i32be, u32le, i32le, u64be, u64le, i64le, f32be, f32le, f64be, f64le, bool, void, serialized, deserialized);
+import("specializer:bytes", NotEnoughData, NoArmMatched, ExceedsFixedSize, u8, i8, u16be, u16le, i16le, i32be, u32le, i32le, u64be, u64le, i64le, f32be, f32le, f64be, f64le, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes, double, message, enum);
-import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union);
+import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union, DuplicateMapKey, LengthMismatch, LengthOverflow);
 import("specializer:minecraft_data", minecraft_data_registryEntryHolder, minecraft_data_registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
-import("specializer:generic", terminated, padded_to);
+import("specializer:generic", terminated, padded_to, throw, InvalidPadding);
 
 output() {
 	repr(rust::default) {
 		codec(bytes) {
+			def(Evens);
 			def(Tree);
 			def(sample_flags);
 			def(Blob);
@@ -35,6 +36,7 @@ output(view) {
 			def(FixedArrays);
 			def(BigFixedArrays);
 			def(Shared);
+			def(Named);
 		};
 	};
 };
@@ -53,6 +55,7 @@ def(registryEntryHolderSet) {
 @specializer protodef::buffer
 def_native(lang_buffer) {
 	type(Byte);
+	throws(LengthMismatch, LengthOverflow);
 	variant(inline) {
 		type(Count);
 	};
@@ -69,6 +72,7 @@ def(buffer) {
 @specializer protodef::array
 def_native(array) {
 	type(Value);
+	throws(LengthMismatch, LengthOverflow);
 
 	variant(inline) {
 		type(Count);
@@ -438,7 +442,7 @@ test(counted) {
 	equals(encodes, bytes(serialized(sample)), b"\x03\x07\x08");
 	equals(decodes, Counted(deserialized(b"\x03\x07\x08")), sample);
 	roundtrips(sample, sample);
-	rejects(short, Counted(deserialized(b"\x05\x07")));
+	rejects(short, Counted(deserialized(b"\x05\x07")), NotEnoughData);
 	rejects(no_length, Counted(deserialized(b"\x00")));
 };
 
@@ -522,11 +526,159 @@ test(padding) {
 	val(whole) => b"\x08\x00\x00\x00\x00\x00\x00\x00abcdefgh\x01\x02\x00\x00";
 	equals(whole_decodes, Aligned(deserialized(whole)), Aligned(data: b"abcdefgh", fixed: 0x0102));
 	equals(empty_encodes, bytes(serialized(Aligned(data: b"", fixed: 1))), b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00");
-	rejects(dirty_alignment, Aligned(deserialized(b"\x03\x00\x00\x00\x00\x00\x00\x00abc\x00\x00\x01\x00\x00\x01\x02\x00\x00")), "non-zero padding");
-	rejects(dirty_tail, Aligned(deserialized(b"\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x00\x09")), "non-zero padding");
+	rejects(dirty_alignment, Aligned(deserialized(b"\x03\x00\x00\x00\x00\x00\x00\x00abc\x00\x00\x01\x00\x00\x01\x02\x00\x00")), InvalidPadding);
+	rejects(dirty_tail, Aligned(deserialized(b"\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x00\x09")), InvalidPadding);
 	equals(window_decodes, Window(deserialized(b"\x02ab\x00\x07")), Window(text: b"ab", after: 7));
-	rejects(window_overrun, Window(deserialized(b"\x09abc\x07\x00\x00\x00\x00\x00\x00")));
+	rejects(window_overrun, Window(deserialized(b"\x09abc\x07\x00\x00\x00\x00\x00\x00")), ExceedsFixedSize);
 	rejects(short, Aligned(deserialized(b"\x03\x00\x00\x00\x00\x00\x00\x00abc\x00\x00")));
+};
+
+@display("closed")
+error(Closed) {};
+
+@display("unknown kind {kind}")
+error(UnknownKind) {
+	field(kind) => u8;
+};
+
+def(Kinded) {
+	export;
+} => container {
+	field(kind) => u8;
+
+	field(value) => union(tag: ../kind) {
+		variant(byte, match: 1) => u8;
+
+		variant(word, match: 2) => u16be;
+
+		variant(banned, match: 3) => throw(UnknownKind(kind: 3));
+
+		variant(closed, match: 4) => throw(Closed);
+
+		default => throw(UnknownKind(kind: ../../kind));
+	};
+};
+
+def(Rebuilt) {
+	export;
+} => container {
+	virtual_field(kind, value: match(./value) {
+		(byte: $v) => 1;
+		(word: $v) => 2;
+	}) => u8;
+
+	field(value) => union(tag: ../kind) {
+		variant(byte, match: 1) => u8;
+
+		variant(banned, match: 3) => throw(Closed);
+
+		variant(word, match: 2) => u16be;
+
+		default => throw(UnknownKind(kind: ../$tag));
+	};
+};
+
+test(match_skips_thrown_arms) {
+	val(sample) => Rebuilt(value: (word: 0x0102));
+	equals(encodes, bytes(serialized(sample)), b"\x02\x01\x02");
+	equals(decodes, Rebuilt(deserialized(b"\x02\x01\x02")), sample);
+	rejects(banned, Rebuilt(deserialized(b"\x03")), Closed);
+	rejects(unknown, Rebuilt(deserialized(b"\x09")), UnknownKind(kind: 9));
+};
+
+def(Statused) {
+	export;
+} => container {
+	field(status) => union(Tag: u8) {
+		variant(built, match: 0);
+
+		variant(failed, match: 1) => u8;
+
+		default => throw(UnknownKind(kind: ../$tag));
+	};
+
+	field(only) => union(tag: ../status/@tag) {
+		variant(zero, match: 0) => throw(UnknownKind(kind: ../$tag + 100));
+
+		default => throw(UnknownKind(kind: 200));
+	};
+};
+
+def(TagNamed) {
+	export;
+} => container {
+	field(tag) => u8;
+
+	field(kind) => u8;
+
+	field(items) => union(tag: ../kind) {
+		variant(counted, match: 1) => array(count: ../../tag) => u8;
+	};
+};
+
+def(TagCounted) {
+	export;
+} => container {
+	field(items) => union(Tag: u8) {
+		variant(none, match: 0);
+
+		variant(pair, match: 2) => array(count: ../$tag) => u8;
+	};
+};
+
+test(tag_binding) {
+	equals(field_named_tag, TagNamed(deserialized(b"\x02\x01\x07\x08")), TagNamed(tag: 2, kind: 1, items: (counted: [7, 8])));
+	roundtrips(counts_an_arm, TagCounted(items: (pair: [7, 8])));
+	equals(arm_decodes, TagCounted(deserialized(b"\x02\x07\x08")), TagCounted(items: (pair: [7, 8])));
+	rejects(inline_tag, Statused(deserialized(b"\x09")), UnknownKind(kind: 9));
+	rejects(external_tag, Statused(deserialized(b"\x00")), UnknownKind(kind: 100));
+	rejects(constant, Statused(deserialized(b"\x01\x05")), (kind: 200));
+	rejects(named, Statused(deserialized(b"\x01\x05")), "thrown UnknownKind(kind: 200)");
+};
+
+error(OddByte) {
+	field(byte) => u8;
+};
+
+error(KindErrors) {
+	nested(UnknownKind);
+	nested(OddByte);
+};
+
+@scalar u8
+def_native(even) {
+	throws(OddByte);
+};
+
+def(Evens) {
+	export;
+} => container {
+	field(first) => even;
+};
+
+def(Named) {
+	export;
+} => container {
+	field(kind) => u8;
+
+	field(value) => union(tag: ../kind) {
+		variant(text, match: 1) => pstring(Count: u8);
+
+		variant(raw, match: 2) => buffer(Count: u8);
+
+		variant(banned, match: 3) => throw(UnknownKind(kind: 3));
+
+		default => throw(UnknownKind(kind: ../../kind));
+	};
+};
+
+test(throws) {
+	equals(named, Named(deserialized(b"\x01\x02hi")), Named(kind: 1, value: (text: "hi")));
+	rejects(unnamed, Named(deserialized(b"\x09")), UnknownKind(kind: 9));
+	equals(decodes, Kinded(deserialized(b"\x02\x01\x02")), Kinded(kind: 2, value: (word: 0x0102)));
+	rejects(unknown, Kinded(deserialized(b"\x07\x05")), UnknownKind(kind: 7));
+	rejects(closed, Kinded(deserialized(b"\x04")), Closed);
+	rejects(banned, Kinded(deserialized(b"\x03\x05")), UnknownKind(kind: 3));
 };
 
 test(arguments) {
@@ -568,7 +720,7 @@ test(arguments) {
 		bytes(serialized(Arguments(deserialized(b"\x01\x05\x06\x07\x03\x09\x0a\x0b\x0c\x0d\x0e")))),
 		b"\x01\x05\x06\x07\x03\x09\x0a\x0b\x0c\x0d\x0e",
 	);
-	rejects(unknown_tag, Arguments(deserialized(b"\x03\x05\x06\x07\x00\x08\x09\x0a\x0b\x0c\x0d\x0e")));
+	rejects(unknown_tag, Arguments(deserialized(b"\x03\x05\x06\x07\x00\x08\x09\x0a\x0b\x0c\x0d\x0e")), NoArmMatched);
 };
 
 test(tree) {
@@ -586,7 +738,7 @@ test(tagged) {
 	equals(default_decodes, Tagged(deserialized(b"\x07\x00")), fallback);
 	equals(unit_arm, bytes(serialized(Tagged(deserialized(b"\x01\x00")))), b"\x01\x00");
 	equals(default_w, bytes(serialized(Tagged(deserialized(b"\x02\x09\x05\x01\x06")))), b"\x02\x09\x05\x01\x06");
-	rejects(unknown_kind, Tagged(deserialized(b"\x08\x00")));
+	rejects(unknown_kind, Tagged(deserialized(b"\x08\x00")), NoArmMatched);
 };
 
 test(packed) {
@@ -611,7 +763,7 @@ test(mapped) {
 	val(sample) => Mapped(entries: [(key: "a", value: 1), (key: "bc", value: 513)]);
 	roundtrips(sample, sample);
 	equals(decodes, Mapped(deserialized(b"\x02\x01a\x00\x01\x02bc\x02\x01")), sample);
-	rejects(duplicate_keys, Mapped(deserialized(b"\x02\x01a\x00\x01\x01a\x00\x02")));
+	rejects(duplicate_keys, Mapped(deserialized(b"\x02\x01a\x00\x01\x01a\x00\x02")), DuplicateMapKey);
 };
 
 test(holders) {
@@ -795,7 +947,7 @@ test(endian_arrays) {
 		lef64: [],
 	);
 	roundtrips(empty, empty);
-	rejects(short_be16, EndianArrays(deserialized(b"\x02\xff\x7f\x01\x02\xab")));
+	rejects(short_be16, EndianArrays(deserialized(b"\x02\xff\x7f\x01\x02\xab")), NotEnoughData);
 };
 
 test(fixed_arrays) {

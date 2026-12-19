@@ -4,7 +4,7 @@
 import * as pds$PatternMeta_req from "./PatternMeta_req.ts";
 import * as pds$PatternMeta_resp from "./PatternMeta_resp.ts";
 import * as pds$u8 from "./u8.ts";
-import { type Input, type Output, PdsError } from "../pds.ts";
+import { errors, type Input, type Output } from "../pds.ts";
 
 export type Ty =
 	| { kind: "a"; value: pds$PatternMeta_req.Ty }
@@ -47,7 +47,7 @@ export function deserialize_bytes(input: Input): Ty {
 	if (__tag === 2) {
 		return { kind: "c" };
 	}
-	throw new PdsError("InvalidValue", "no union arm matches the tag");
+	throw new errors.NoArmMatched.Error();
 }
 
 export function size_of_bytes(_0: Ty): number {

@@ -74,6 +74,10 @@ fn check_expr(
 	}
 }
 
+fn arm_tag(f: &BodyField) -> Option<Ident> {
+	matches!(f.kind.as_str(), "variant" | "default").then(|| Ident::new("tag"))
+}
+
 fn check_body(
 	body: &[BodyField],
 	depth: usize,
@@ -85,10 +89,11 @@ fn check_body(
 				.with_context(|| format!("body item argument {n:?}"))?;
 		}
 		if let Some(t) = &f.ty {
-			let bs = match f.args.get(&Ident::new("match")) {
+			let mut bs = match f.args.get(&Ident::new("match")) {
 				Some(Expr::Pattern(p)) => p.bindings(),
 				_ => Vec::new(),
 			};
+			bs.extend(arm_tag(f));
 			let pushed = !bs.is_empty();
 			if pushed {
 				bindings.push((depth, bs));
@@ -111,7 +116,7 @@ fn check_nested(
 	bindings: &mut Vec<(usize, Vec<Ident>)>,
 ) -> Result<()> {
 	for (idx, (n, t)) in items.iter().enumerate() {
-		let bs = body
+		let mut bs = body
 			.and_then(|b| b.get(idx))
 			.and_then(|bf| bf.args.get(&Ident::new("match")))
 			.and_then(|e| match e {
@@ -119,6 +124,7 @@ fn check_nested(
 				_ => None,
 			})
 			.unwrap_or_default();
+		bs.extend(body.and_then(|b| b.get(idx)).and_then(arm_tag));
 		let pushed = !bs.is_empty();
 		if pushed {
 			bindings.push((depth, bs));

@@ -26,6 +26,13 @@ the result with `deserialized` and holds when that gives the value back.
 `deserialized` call; `rejects(name, value, "text")` also needs the error to
 contain `text`. A value that fails for another reason, like an unknown field, is
 an error of the check itself.
+`rejects(name, value, Error(...))` needs the failure to be that error thrown by
+a `throw`; written without its type, `(field: value)`, it takes the type of
+the thrown error, and an error without fields is written by its name alone,
+`rejects(name, value, InvalidPadding)`. The generated tests compare what the generated `deserialize`
+fails with to the thrown error whenever there is one.
+The errors of the runtime are thrown the same way, `rejects(name, value,
+NotEnoughData)`.
 
 A failing check fails compilation, naming the test, the check and both values:
 

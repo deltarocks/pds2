@@ -2,7 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::asn1::der;
 use crate::pds::stack;
-use crate::pds::{Input, Output, Result, asn1};
+use crate::pds::{Input, Output, asn1};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
@@ -10,12 +10,12 @@ pub struct Tree {
 	pub child: Option<Box<super::Tree>>,
 }
 
-pub fn serialize_der(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
 	asn1::write_header(output, &[0x30], content_size_der(_0));
 	serialize_content_der(_0, output)
 }
 
-pub fn deserialize_der(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
 	let (constructed, mut content) = der::tlv(input, asn1::Tag { class: asn1::Class::Universal, number: 16 })?;
 	let v = deserialize_content_der(&mut content, constructed)?;
 	asn1::done(&content)?;
@@ -26,7 +26,7 @@ pub fn size_of_der(_0: &Ty) -> usize {
 	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
 	super::integer::serialize_der(&_0.leaf, output)?;
 	if let Some(v) = &_0.child {
 		super::tree_child::serialize_der(v, output)?;
@@ -34,7 +34,7 @@ pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> Result<()> {
 	Ok(())
 }
 
-pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> Result<Ty> {
+pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> super::DerResult<Ty> {
 	asn1::constructed(constructed)?;
 	let f_leaf = super::integer::deserialize_der(input)?;
 	let f_child = match asn1::peek_in(input, &[asn1::Tag { class: asn1::Class::Context, number: 0 }])? {
@@ -63,12 +63,12 @@ pub use self::{
 
 pub type Ty = Tree;
 
-pub fn serialize_guarded_der(_0: &Ty, output: &mut Output) -> Result<()> {
+pub fn serialize_guarded_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
 	stack::check()?;
 	serialize_der(_0, output)
 }
 
-pub fn deserialize_guarded_der(input: &mut Input) -> Result<Ty> {
+pub fn deserialize_guarded_der(input: &mut Input) -> super::DerResult<Ty> {
 	stack::check()?;
 	deserialize_der(input)
 }
