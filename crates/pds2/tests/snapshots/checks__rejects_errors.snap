@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/checks.rs
+expression: "format_errors(&[(\"accepted\",\nr#\"test(t) { rejects(fine, Pair(deserialized(b\"\\x01\\x00\\x02\"))); };\"#,),\n(\"fails_before_codec\", \"test(t) { rejects(typo, Pair(a: 1, c: 2)); };\"),\n(\"wrong_message\",\nr#\"test(t) { rejects(other, Pair(deserialized(b\"\\x01\")), \"nope\"); };\"#,),])"
+---
+[accepted]
+test(t) rejects(fine): (a: 1, b: 2) is accepted
+
+[fails_before_codec]
+test(t) rejects(typo): fails before any serialized or deserialized: Pair has no stored field c
+
+[wrong_message]
+test(t) rejects(other): fails with "deserialized(...) as Pair: byte 1: 2 bytes needed, 0 left: not enough data: thrown NotEnoughData", not "nope"

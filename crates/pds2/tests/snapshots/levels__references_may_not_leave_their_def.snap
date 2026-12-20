@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/levels.rs
+expression: report
+---
+[field up 2]
+checking reference levels: in T: d: argument count: ../../n goes up 2 levels, its item is only 1 deep in the def
+
+[arg up 2]
+checking reference levels: in T: a: argument tag: ../../$k goes up 2 levels, its item is only 1 deep in the def
+
+[arg up 3]
+checking reference levels: in T: a: type Value: argument k: ../../../$k goes up 3 levels, its item is only 2 deep in the def

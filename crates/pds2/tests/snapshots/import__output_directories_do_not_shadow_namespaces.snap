@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "format!(\"{e:#}\")"
+---
+output "view" is the directory of view, name one of them differently

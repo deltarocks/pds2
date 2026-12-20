@@ -1,0 +1,15 @@
+---
+source: crates/pds2/tests/ts_bool.rs
+expression: report
+---
+[variants with values]
+in root::S: ts_bool needs a union of two variants without values
+
+[third variant]
+in root::S: ts_bool needs a union of two variants without values
+
+[unknown variant name]
+in root::S: ts_bool names yes, which is not a variant
+
+[other native]
+in root::S: ts_bool needs a union of two variants without values

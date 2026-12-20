@@ -1,0 +1,35 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: decoded
+---
+root::google::protobuf::FileDescriptorSet(
+	file: [
+		(
+			name: "a.proto",
+			package: "pkg",
+			message_type: [
+				(
+					name: "M",
+					field: [
+						(name: "id", number: 1, label: LABEL_OPTIONAL, type: TYPE_INT32, oneof_index: -1),
+						(name: "tags", number: 2, label: LABEL_REPEATED, type: 99, default_value: "é\t"),
+					],
+					options: (deprecated: true),
+					reserved_name: ["a", "b"],
+				),
+			],
+			options: (
+				java_package: "x",
+				uninterpreted_option: [
+					(
+						name: [(name_part: "p", is_extension: false)],
+						positive_int_value: 18446744073709551615,
+						negative_int_value: -5,
+						double_value: 0.1,
+						string_value: b"\x00\xff",
+					),
+				],
+			),
+		),
+	],
+)

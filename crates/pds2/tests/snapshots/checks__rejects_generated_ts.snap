@@ -1,0 +1,15 @@
+---
+source: crates/pds2/tests/checks.rs
+expression: "ts[&PathBuf::from(\"tests.test.ts\")]"
+---
+import * as pds$Pair from "./Pair.ts";
+import { Input } from "../pds.ts";
+import { assertEquals, assertThrows } from "@std/assert";
+
+Deno.test("t", () => {
+	{
+		const input = new Input(new Uint8Array([0x01]));
+		const thrown = assertThrows(() => pds$Pair.deserialize(input), "short: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "short: bytes::deserialized");
+	}
+});

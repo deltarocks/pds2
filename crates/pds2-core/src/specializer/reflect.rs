@@ -3,8 +3,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 
-use super::eval::{Val, int_of};
-use super::expr::{Elaborator, describe};
+use super::expr::Elaborator;
 use super::{LowerCx, specialization_use};
 use crate::ast::Ident;
 use crate::generator::layout;
@@ -36,25 +35,6 @@ pub fn variant_of(c: &Construction) -> Result<(&Ident, &[Expr])> {
 	}
 }
 
-pub fn count_arg(v: &Val, len: usize) -> Result<()> {
-	let count = v.args.get(&Ident::new("count")).or_else(|| {
-		v.native
-			.ref_args
-			.iter()
-			.find(|(n, _)| n.as_str() == "count")
-			.map(|(_, e)| e)
-	});
-	if let Some(count) = count {
-		let n =
-			int_of(count).ok_or_else(|| anyhow!("count {} is not a number", describe(count)))?;
-		ensure!(
-			n == len as i128,
-			"{len} items, but the count argument says {n}"
-		);
-	}
-	Ok(())
-}
-
 pub fn bytes_of(c: &Construction) -> Result<&[u8]> {
 	match c {
 		Construction::Literal(Value::Bytes(b)) => Ok(b),
@@ -68,10 +48,6 @@ pub fn native_variant(native: &mir::NativeType) -> &str {
 		.specializer
 		.as_ref()
 		.map_or("default", |(_, variant)| variant.as_str())
-}
-
-pub fn variant_name<'v>(v: &'v Val) -> &'v str {
-	native_variant(v.native)
 }
 
 pub fn record_fields(

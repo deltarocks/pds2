@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: e
+---
+root.pds: def(one): `serialized(...)` with 1 values is not a declared or imported function, import it from specializer:bits or specializer:bytes

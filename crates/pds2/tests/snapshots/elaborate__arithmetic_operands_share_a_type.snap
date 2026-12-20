@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/elaborate.rs
+expression: err
+---
+in root::T: + of different types Some("u8") and Some("u16"), cast one explicitly

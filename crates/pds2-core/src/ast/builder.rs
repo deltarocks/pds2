@@ -116,7 +116,7 @@ impl Statement {
 			})
 			.collect();
 		Statement {
-			attributes: [(Ident::new("implied"), Vec::new())].into(),
+			attributes: [(Ident::new("implied"), vec![Value::new_simple_item("yes")])].into(),
 			items: vec![Value::Item(
 				Item::simple_builder("output")
 					.block(Block {

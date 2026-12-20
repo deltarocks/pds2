@@ -1,18 +1,22 @@
-use anyhow::{Result, anyhow, bail};
+use anyhow::Result;
+#[cfg(not(prefer_ir))]
 use genco::lang::{Rust, rust};
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
 
+use pds2_core::ast::Ident;
+use pds2_core::codec::{CodecError, CodecIr, CodecLowering, IrExpr, LoweringCx, SizeCx};
 use pds2_core::hir::TypeId;
+#[cfg(not(prefer_ir))]
 use pds2_core::lang::{JavaScript, js};
-use pds2_core::mir::{self, Construction, Expr};
-use pds2_core::specializer::eval::{Target, Val};
-use pds2_core::specializer::expr::{Elaborator, ValueModel};
+use pds2_core::mir;
 use pds2_core::specializer::reflect::use_of;
+use pds2_core::specializer::AstHir;
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::{
-	AstHir, CodecCx, FunctionCodegen, Names, NativeLayout, RustCx, RustRepr, RustWireCodec, SlotVisitor,
-	StructCodegen, TsCx, TsDefault, TsWireCodec,
+	CodecCx, FunctionCodegen, RustCx, RustRepr, RustWireCodec, TsCx, TsDefault, TsWireCodec,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 pub struct Throw;
 
@@ -22,41 +26,24 @@ fn error_type(native: &mir::NativeType) -> Result<TypeId> {
 
 impl AstHir for Throw {}
 
-impl NativeLayout for Throw {
-	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
-}
-
-impl ValueModel for Throw {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		_native: &mir::NativeType,
-		_value: &Expr,
-	) -> Result<Construction> {
-		bail!("{} has no values", cx.name(id))
+impl StructLowering for Throw {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if env.types.is_some() {
+			error_type(env.native)?;
+		}
+		Ok(StructIr::alias(Type::never()))
 	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Throw {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		_names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		Some(quote!(::core::convert::Infallible))
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		error_type(ctx.core.native)?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
+pds2_core::delegate_layout_ir!(Throw);
+pds2_core::delegate_value_model_ir!(Throw);
+pds2_core::delegate_lean_struct_ir!(Throw);
+pds2_core::delegate_rust_struct_ir!(Throw);
+pds2_core::delegate_ts_struct_ir!(Throw);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Throw);
 
-			pub type Ty = ::core::convert::Infallible;
-		})
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Throw {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		let ctx = &ctx.of_codec::<C, R>();
@@ -79,25 +66,10 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Throw {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Throw {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		_names: &dyn Names<JavaScript>,
-	) -> Option<js::Tokens> {
-		Some(quote!(never))
-	}
-	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		error_type(ctx.core.native)?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Throw);
 
-			export type Ty = never;
-		})
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Throw {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		let ctx = &ctx.of_codec::<C>();
@@ -120,26 +92,19 @@ impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Throw {
 	}
 }
 
-impl Encoder for Throw {
-	fn min_size(&self, _cx: &Encoding, _id: TypeId, _native: &mir::NativeType) -> usize {
+impl CodecLowering for Throw {
+	fn min_size(&self, _cx: &SizeCx, _id: TypeId, _native: &mir::NativeType) -> usize {
 		0
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, _out: &mut Vec<u8>) -> Result<()> {
-		bail!("{} has no values", cx.name(v.id))
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, _input: &mut Input) -> Result<Construction> {
-		let value = t
-			.args
-			.iter()
-			.find(|(n, _)| n.as_str() == "value")
-			.map(|(_, e)| e)
-			.ok_or_else(|| anyhow!("{} takes the error it throws", cx.name(t.id)))?;
-		let text = format!(
-			"{}{}",
-			cx.name(error_type(t.native)?),
-			pds2_core::mir::test::shown(cx.elab, value)
-		);
-		*cx.elab.thrown.borrow_mut() = Some(value.clone());
-		bail!("thrown {text}")
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let err_ty = error_type(cx.native)?;
+		let mut enc = cx.block();
+		enc.fail(CodecError::message(format!("{} has no values", cx.name(cx.id))));
+		let mut dec = cx.block();
+		dec.fail(CodecError::thrown_value(
+			err_ty,
+			IrExpr::Param(Ident::new("value")),
+		));
+		Ok(cx.ir(enc.finish_unit(), dec.finish_unit()))
 	}
 }

@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/asn1.rs
+expression: "format_errors(&[(\"same_tag\",\nr#\"def(Bad) => set { field(a) => integer; optional(b) => integer; };\n\t\t\tconst(bad) => Bad(deserialized(b\"\\x31\\x03\\x02\\x01\\x00\"));\"#,),\n(\"untagged_any\",\nr#\"def(Bad) => set { field(a) => any; };\n\t\t\tconst(bad) => Bad(deserialized(b\"\\x31\\x02\\x05\\x00\"));\"#,),])"
+---
+[same_tag]
+in root::bad: deserialized(...) as Bad: a ([UNIVERSAL 2]) and b ([UNIVERSAL 2]) can't be told apart by their tags
+
+[untagged_any]
+in root::bad: deserialized(...) as Bad: set member a has no tag to tell it apart by

@@ -6,31 +6,37 @@ use pds2_core::mir::{Construction, Expr, Value};
 use pds2_core::specializer::expr::{Elaborator, Traced, describe};
 use pds2_core::specializer::{CheckCx, Function, check};
 
-use crate::{Bytes, CodecRoots};
+use crate::Bytes;
 use pds2_core::specializer::WireCodec;
 
-fn roots<'a>(
+fn codec_for<'a>(
 	cx: &'a Elaborator,
 	codec: Option<String>,
 	ty: Option<TypeId>,
-) -> Result<&'a CodecRoots> {
+) -> Result<&'static str> {
 	let name = match (codec, ty) {
 		(Some(codec), _) => codec,
 		(None, Some(ty)) => default_codec(cx, ty)?,
 		(None, None) => Bytes::NAME.to_owned(),
 	};
 	cx.reg
-		.codec_roots::<CodecRoots>(&name)
+		.codec_name(&name)
+		.filter(|c| cx.reg.codec_wire(c) == pds2_core::specializer::Wire::Bytes)
 		.with_context(|| format!("no codec {name:?} encodes bytes"))
 }
 
 fn default_codec(cx: &Elaborator, ty: TypeId) -> Result<String> {
+	let is_bytes_codec = |codec: &str| {
+		cx.reg
+			.codec_name(codec)
+			.is_some_and(|c| cx.reg.codec_wire(c) == pds2_core::specializer::Wire::Bytes)
+	};
 	let mut declared: Vec<&str> = cx.types()[ty]
 		.reprs
 		.values()
 		.flatten()
 		.map(|codec| codec.as_str())
-		.filter(|codec| cx.reg.codec_roots::<CodecRoots>(codec).is_some())
+		.filter(|codec| is_bytes_codec(codec))
 		.collect();
 	declared.sort_unstable();
 	declared.dedup();
@@ -51,7 +57,7 @@ fn default_codec(cx: &Elaborator, ty: TypeId) -> Result<String> {
 			cx.reg
 				.encoder_codecs_of(native, name.as_str())
 				.into_iter()
-				.find(|codec| cx.reg.codec_roots::<CodecRoots>(codec).is_some())
+				.find(|codec| is_bytes_codec(codec))
 		})
 		.unwrap_or(Bytes::NAME)
 		.to_owned())
@@ -67,8 +73,9 @@ impl Function for Serialized {
 			_ => bail!("`serialized(value)` takes one value and an optional codec"),
 		};
 		let value = cx.elaborate(value.clone())?;
-		let roots = roots(cx, codec, value.ty())?;
-		let bytes = (roots.encode)(cx, &value)
+		let codec = codec_for(cx, codec, value.ty())?;
+		let bytes = pds2_core::codec::CodecRuntime::new(cx)
+			.encode_root(codec, &value)
 			.map_err(|e| cx.runtime_failure(e))
 			.context("serialized(...)")?;
 		Ok(Some(Expr::Const(Value::Bytes(bytes))))
@@ -109,8 +116,9 @@ impl Function for Deserialized {
 			}
 			e => bail!("deserialized(...) takes bytes, got {}", describe(&e)),
 		};
-		let roots = roots(cx, codec, Some(ty))?;
-		let (value, skipped) = (roots.decode)(cx, ty, &bytes)
+		let codec = codec_for(cx, codec, Some(ty))?;
+		let (value, skipped) = pds2_core::codec::CodecRuntime::new(cx)
+			.decode_root(codec, ty, &bytes)
 			.map_err(|e| cx.runtime_failure(e))
 			.with_context(|| format!("deserialized(...) as {}", cx.name(ty)))?;
 		if !skipped.is_empty() {

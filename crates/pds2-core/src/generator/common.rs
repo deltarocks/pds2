@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -6,6 +7,53 @@ use crate::ast::{FieldRefSegment, Ident};
 use crate::hir::TypeId;
 use crate::mir::{self, Expr, TypeKind, TypeMap};
 use crate::specializer::{Scalar, expr::Elaborator};
+
+#[derive(Default)]
+pub struct Inlining(RefCell<BTreeSet<TypeId>>);
+
+impl Inlining {
+	pub fn try_inline<T>(&self, id: TypeId, f: impl FnOnce() -> Option<T>) -> Option<T> {
+		if !self.0.borrow_mut().insert(id) {
+			return None;
+		}
+		let result = f();
+		self.0.borrow_mut().remove(&id);
+		result
+	}
+}
+
+pub fn resolve_alias(types: &TypeMap, mut id: TypeId) -> TypeId {
+	while id.is_valid()
+		&& let TypeKind::Alias(t) = &types[id].kind
+	{
+		id = t.target;
+	}
+	id
+}
+
+pub fn raw_names(types: &TypeMap) -> BTreeMap<TypeId, String> {
+	types
+		.0
+		.iter()
+		.map(|(id, ty)| (*id, ty.name.readable_name()))
+		.collect()
+}
+
+pub fn validate_exprs<T>(
+	types: &TypeMap,
+	ids: impl IntoIterator<Item = TypeId>,
+	mut lower: impl FnMut(&Expr) -> Result<T>,
+) -> Result<()> {
+	for id in ids {
+		let def = &types[id];
+		for e in def.exprs() {
+			if !matches!(e, Expr::Field(_) | Expr::Const(_) | Expr::Pattern(_)) {
+				lower(e).with_context(|| format!("in {:?}", def.name))?;
+			}
+		}
+	}
+	Ok(())
+}
 
 /// Sanitize an arbitrary string (`minecraft:foo`) into an identifier, mirroring the
 /// upgrade-side variant naming.
@@ -128,41 +176,63 @@ pub fn virtuals_used(input: &TypeMap) -> HashSet<(TypeId, Ident)> {
 	out
 }
 
-pub type Codecs = BTreeMap<TypeId, Vec<Ident>>;
+#[derive(Default)]
+pub struct Codecs(BTreeMap<TypeId, Vec<Ident>>);
+
+impl Codecs {
+	pub fn get(&self, id: TypeId) -> &[Ident] {
+		self.0.get(&id).map_or(&[], Vec::as_slice)
+	}
+	pub fn contains(&self, id: TypeId) -> bool {
+		self.0.contains_key(&id)
+	}
+	/// Returns `preferred` if `id` implements it, otherwise `id`'s first codec.
+	pub fn codec_for(&self, id: TypeId, preferred: Option<&str>) -> Option<&str> {
+		let set = self.0.get(&id)?;
+		preferred
+			.and_then(|c| set.iter().find(|s| s.as_str() == c))
+			.or(set.first())
+			.map(Ident::as_str)
+	}
+	pub fn iter(&self) -> impl Iterator<Item = (&TypeId, &Vec<Ident>)> {
+		self.0.iter()
+	}
+	pub fn values(&self) -> impl Iterator<Item = &Vec<Ident>> {
+		self.0.values()
+	}
+}
 
 pub fn supported_codecs<R: crate::specializer::Repr>(
 	input: &TypeMap,
 	reg: &crate::specializer::Registry,
-	mut id: TypeId,
+	id: TypeId,
 ) -> Vec<&'static str> {
-	loop {
-		match &input[id].kind {
-			TypeKind::Alias(t) => id = t.target,
-			TypeKind::Native(n) if n.is_void => {
-				return reg.all_wire_codecs::<R>();
-			}
-			TypeKind::Native(n) if n.specializer.is_none() => {
-				let wire = crate::mir::domain::wire(input, reg, id)
-					.unwrap_or(crate::specializer::Wire::Bytes);
-				return reg.wire_codecs::<R>(wire);
-			}
-			TypeKind::Native(n) => {
-				return reg.functions_as::<R>(n).iter().map(|(c, _)| *c).collect();
-			}
+	let id = resolve_alias(input, id);
+	match &input[id].kind {
+		TypeKind::Alias(_) => unreachable!("resolve_alias stopped at alias"),
+		TypeKind::Native(n) if n.is_void => reg.all_wire_codecs::<R>(),
+		TypeKind::Native(n) if n.specializer.is_none() => {
+			let wire = crate::mir::domain::wire(input, reg, id)
+				.unwrap_or(crate::specializer::Wire::Bytes);
+			reg.wire_codecs::<R>(wire)
 		}
+		TypeKind::Native(n) => reg.functions_as::<R>(n).iter().map(|(c, _)| *c).collect(),
 	}
 }
 
-fn unsupported<R: crate::specializer::Repr>(input: &TypeMap, reg: &crate::specializer::Registry, mut id: TypeId) -> bool {
-	loop {
-		match &input[id].kind {
-			TypeKind::Alias(t) => id = t.target,
-			TypeKind::Native(n) => {
-				return !n.is_void
-					&& n.specializer.is_some()
-					&& reg.codegen_as::<R>(n).is_some()
-					&& reg.any_functions(n);
-			}
+fn unsupported<R: crate::specializer::Repr>(
+	input: &TypeMap,
+	reg: &crate::specializer::Registry,
+	id: TypeId,
+) -> bool {
+	let id = resolve_alias(input, id);
+	match &input[id].kind {
+		TypeKind::Alias(_) => false,
+		TypeKind::Native(n) => {
+			!n.is_void
+				&& n.specializer.is_some()
+				&& reg.codegen_as::<R>(n).is_some()
+				&& reg.any_functions(n)
 		}
 	}
 }
@@ -194,7 +264,7 @@ pub fn codecs<R: crate::specializer::Repr>(
 			roots.push((id, codec));
 		}
 	}
-	let mut out = Codecs::new();
+	let mut out: BTreeMap<TypeId, Vec<Ident>> = BTreeMap::new();
 	let mut seen = BTreeSet::new();
 	for (root, codec) in &roots {
 		let mut queue = vec![(*root, codec.clone())];
@@ -263,7 +333,7 @@ pub fn codecs<R: crate::specializer::Repr>(
 			set.sort_by_key(|c| supported.iter().position(|s| *s == c.as_str()));
 		}
 	}
-	Ok(out)
+	Ok(Codecs(out))
 }
 
 fn checked_types(input: &TypeMap) -> Vec<(TypeId, Option<String>)> {
@@ -296,10 +366,7 @@ pub fn check_nominals(input: &TypeMap) -> Result<()> {
 			let TypeKind::Alias(target) = &def.kind else {
 				bail!("nominal on {:?}, which is not an alias", def.name);
 			};
-			let mut leaf = target.target;
-			while let TypeKind::Alias(t) = &input[leaf].kind {
-				leaf = t.target;
-			}
+			let leaf = resolve_alias(input, target.target);
 			let plain = match &input[leaf].kind {
 				TypeKind::Native(n) => {
 					n.specializer.is_none()
@@ -342,4 +409,530 @@ pub fn scalar_of(input: &TypeMap, id: TypeId) -> Option<Scalar> {
 		TypeKind::Native(n) => n.scalar.as_ref().and_then(|s| Scalar::parse(s.as_str())),
 		TypeKind::Alias(t) => scalar_of(input, t.target),
 	}
+}
+
+pub fn resolved_scalar_of(
+	input: &TypeMap,
+	reg: &crate::specializer::Registry,
+	mut id: TypeId,
+) -> Option<Scalar> {
+	let mut seen = BTreeSet::new();
+	while seen.insert(id) {
+		match resolve_data_shape(input, reg, id) {
+			crate::specializer::DataShape::Scalar(s) => return Some(s),
+			crate::specializer::DataShape::Transparent(inner) => id = inner,
+			_ => return None,
+		}
+	}
+	None
+}
+
+pub fn resolve_data_shape(
+	input: &TypeMap,
+	reg: &crate::specializer::Registry,
+	id: TypeId,
+) -> crate::specializer::DataShape {
+	use crate::specializer::DataShape;
+	if !id.is_valid() {
+		return DataShape::Unit;
+	}
+	let resolved = resolve_alias(input, id);
+	if input.is_void(resolved) {
+		return DataShape::Unit;
+	}
+	if reg.is_never(input, resolved) {
+		return DataShape::Never;
+	}
+	let TypeKind::Native(n) = &input[resolved].kind else {
+		return DataShape::Unit;
+	};
+	if let Some((spec, _)) = &n.specializer {
+		if let Some(layout) = reg.layout_in(n.library.as_ref().map(Ident::as_str), spec.as_str()) {
+			let shape = layout.data_shape(input, reg, resolved, n);
+			if !matches!(shape, DataShape::Auto) {
+				return shape;
+			}
+		}
+		if let Some(lowering) =
+			reg.struct_lowering_in(n.library.as_ref().map(Ident::as_str), spec.as_str())
+			&& let Ok(ir) = lowering.lower_struct(&crate::struct_ir::StructEnv::full(
+				input, reg, resolved, n,
+			))
+		{
+			return crate::struct_ir::struct_ir_to_data_shape(&ir, None);
+		}
+	}
+	if let Some(s) = scalar_of(input, resolved) {
+		return DataShape::Scalar(s);
+	}
+	if let Some((spec, _)) = &n.specializer
+		&& reg.is_transparent_of(n, spec.as_str())
+		&& let Some(inner) = crate::specializer::specialization_use(n, crate::specializer::VALUE)
+	{
+		return DataShape::Transparent(inner.target);
+	}
+	if !n.fields.is_empty() {
+		return DataShape::Record {
+			fields: n.fields.iter().map(|(k, t)| (k.clone(), t.target)).collect(),
+		};
+	}
+	DataShape::Unit
+}
+
+pub fn expr_uses_param(
+	expr: &crate::codec::IrExpr,
+	param_vars: &BTreeSet<crate::codec::VarId>,
+) -> bool {
+	struct Finder<'a> {
+		param_vars: &'a BTreeSet<crate::codec::VarId>,
+		found: bool,
+	}
+	impl crate::codec::IrVisitor for Finder<'_> {
+		fn visit_expr(&mut self, expr: &crate::codec::IrExpr) {
+			if self.found {
+				return;
+			}
+			match expr {
+				crate::codec::IrExpr::Param(_) => {
+					self.found = true;
+				}
+				crate::codec::IrExpr::Var(v) if self.param_vars.contains(v) => {
+					self.found = true;
+				}
+				_ => crate::codec::walk_expr(self, expr),
+			}
+		}
+	}
+	let mut f = Finder {
+		param_vars,
+		found: false,
+	};
+	expr.accept(&mut f);
+	f.found
+}
+
+pub fn collect_pattern_vars(pat: &crate::codec::IrPattern, out: &mut BTreeSet<crate::codec::VarId>) {
+	use crate::codec::IrPattern;
+	match pat {
+		IrPattern::Wildcard | IrPattern::Const(_) | IrPattern::Lit(_) | IrPattern::None => {}
+		IrPattern::Bind(v, _) => {
+			out.insert(*v);
+		}
+		IrPattern::At(v, _, inner) => {
+			out.insert(*v);
+			collect_pattern_vars(inner, out);
+		}
+		IrPattern::Wrap(inner) | IrPattern::Some(inner) => collect_pattern_vars(inner, out),
+		IrPattern::Variant { payloads, .. } => {
+			for p in payloads {
+				collect_pattern_vars(p, out);
+			}
+		}
+		IrPattern::Record { fields } => {
+			for (_, p) in fields {
+				collect_pattern_vars(p, out);
+			}
+		}
+	}
+}
+
+pub fn block_is_fail(blk: &crate::codec::Block) -> bool {
+	blk.stmts
+		.iter()
+		.any(|s| matches!(s, crate::codec::Stmt::Do(crate::codec::Op::Fail(_))))
+}
+
+pub fn block_diverges(blk: &crate::codec::Block) -> bool {
+	use crate::codec::{Op, Stmt};
+	let Some(last) = blk.stmts.last() else {
+		return false;
+	};
+	match last {
+		Stmt::Do(Op::Fail(_)) | Stmt::Break(_) | Stmt::Continue => true,
+		Stmt::Do(Op::If {
+			then_blk, else_blk, ..
+		}) => block_diverges(then_blk) && block_diverges(else_blk),
+		Stmt::Do(Op::Match { arms, .. }) => {
+			!arms.is_empty() && arms.iter().all(|(_, b)| block_diverges(b))
+		}
+		_ => false,
+	}
+}
+
+pub fn repeat_decode_min_size(
+	elab: &Elaborator,
+	codec: &'static str,
+	body: &crate::codec::Block,
+) -> usize {
+	use crate::codec::{CodecRuntime, Op, Stmt};
+	let rt = CodecRuntime::new(elab);
+	let mut total = 0usize;
+	for stmt in &body.stmts {
+		let op = match stmt {
+			Stmt::Let { op, .. } | Stmt::Do(op) => op,
+			_ => continue,
+		};
+		match op {
+			Op::CallDecode { ty, codec: c, .. } if *c == codec => {
+				total = total.saturating_add(rt.min_size(codec, *ty));
+			}
+			Op::WithContext { body: inner, .. } => {
+				total = total.saturating_add(repeat_decode_min_size(elab, codec, inner));
+			}
+			_ => {}
+		}
+	}
+	total
+}
+
+/// Collect variables whose byte contents (not just length) are inspected in `root`,
+/// so `Mode::Size` captures real bytes for those `CaptureEncode(Bytes)` bindings
+/// (e.g. protobuf implicit scalar zero-checks including `-0.0`).
+pub fn collect_byte_inspected_vars(root: &crate::codec::Block) -> BTreeSet<crate::codec::VarId> {
+	use crate::codec::{IrExpr, IrVisitor, VarId, walk_expr};
+	struct Finder(BTreeSet<VarId>);
+	impl Finder {
+		fn mark(&mut self, e: &IrExpr) {
+			match e {
+				IrExpr::Var(v) => {
+					self.0.insert(*v);
+				}
+				IrExpr::AsBytes(inner) => self.mark(inner),
+				_ => {}
+			}
+		}
+	}
+	impl IrVisitor for Finder {
+		fn visit_expr(&mut self, expr: &IrExpr) {
+			match expr {
+				IrExpr::AnyNonZero(b)
+				| IrExpr::AnyMaskedNonZero { bytes: b, .. }
+				| IrExpr::StartsWith { bytes: b, .. } => self.mark(b),
+				IrExpr::BytesCmp { lhs, rhs, .. } => {
+					self.mark(lhs);
+					self.mark(rhs);
+				}
+				_ => {}
+			}
+			walk_expr(self, expr);
+		}
+	}
+	let mut f = Finder(BTreeSet::new());
+	root.accept(&mut f);
+	f.0
+}
+
+pub fn var_used_in_expr(var: crate::codec::VarId, expr: &crate::codec::IrExpr) -> bool {
+	use crate::codec::{IrExpr, IrVisitor, VarId, walk_expr};
+	struct Finder {
+		target: VarId,
+		found: bool,
+	}
+	impl IrVisitor for Finder {
+		fn visit_expr(&mut self, expr: &IrExpr) {
+			if self.found {
+				return;
+			}
+			if matches!(expr, IrExpr::Var(v) if *v == self.target) {
+				self.found = true;
+				return;
+			}
+			walk_expr(self, expr);
+		}
+	}
+	let mut f = Finder {
+		target: var,
+		found: false,
+	};
+	expr.accept(&mut f);
+	f.found
+}
+
+pub fn var_used_in_stmts_or_expr(
+	var: crate::codec::VarId,
+	stmts: &[crate::codec::Stmt],
+	ret: &crate::codec::IrExpr,
+) -> bool {
+	use crate::codec::{IrExpr, IrVisitor, VarId, walk_expr};
+	struct Finder {
+		target: VarId,
+		found: bool,
+	}
+	impl IrVisitor for Finder {
+		fn visit_expr(&mut self, expr: &IrExpr) {
+			if self.found {
+				return;
+			}
+			if matches!(expr, IrExpr::Var(v) if *v == self.target) {
+				self.found = true;
+				return;
+			}
+			walk_expr(self, expr);
+		}
+	}
+	let mut f = Finder {
+		target: var,
+		found: false,
+	};
+	for s in stmts {
+		f.visit_stmt(s);
+		if f.found {
+			return true;
+		}
+	}
+	ret.accept(&mut f);
+	f.found
+}
+
+/// Like `var_used_in_stmts_or_expr`, but ignores operands that `Mode::Size` does not emit
+/// (`Op::Guard`, `Op::Fail`, `Op::WriteFixed.val`, `Op::WriteBits.val`, `Op::CallEncode.args`).
+pub fn var_used_in_size_stmts(
+	var: crate::codec::VarId,
+	stmts: &[crate::codec::Stmt],
+	ret: &crate::codec::IrExpr,
+) -> bool {
+	use crate::codec::{IrExpr, IrVisitor, Op, VarId, walk_expr, walk_op};
+	struct Finder {
+		target: VarId,
+		found: bool,
+		in_real_encode: bool,
+	}
+	impl IrVisitor for Finder {
+		fn visit_op(&mut self, op: &Op) {
+			if self.found {
+				return;
+			}
+			if self.in_real_encode {
+				walk_op(self, op);
+				return;
+			}
+			match op {
+				Op::Guard { .. } | Op::Fail(_) | Op::WriteFixed { .. } => {}
+				Op::WriteBits { count, .. } => self.visit_expr(count),
+				Op::CallEncode { val, .. } => self.visit_expr(val),
+				Op::CaptureEncode {
+					wire: crate::specializer::Wire::Bytes,
+					body,
+				} => {
+					let prev = self.in_real_encode;
+					self.in_real_encode = true;
+					self.visit_block(body);
+					self.in_real_encode = prev;
+				}
+				_ => walk_op(self, op),
+			}
+		}
+		fn visit_expr(&mut self, expr: &IrExpr) {
+			if self.found {
+				return;
+			}
+			if matches!(expr, IrExpr::Var(v) if *v == self.target) {
+				self.found = true;
+				return;
+			}
+			walk_expr(self, expr);
+		}
+	}
+	let mut f = Finder {
+		target: var,
+		found: false,
+		in_real_encode: false,
+	};
+	for s in stmts {
+		f.visit_stmt(s);
+		if f.found {
+			return true;
+		}
+	}
+	ret.accept(&mut f);
+	f.found
+}
+
+/// Match `Stmt::Do(Op::CallEncode { ty, codec, val, args })` where `args` is empty and
+/// `val` (unwrapping `Number` / `Coerce`) is `IrExpr::Len(IrExpr::Var(buf_var))`.
+pub fn match_len_encode_stmt(
+	stmt: &crate::codec::Stmt,
+	buf_var: crate::codec::VarId,
+) -> Option<(TypeId, &'static str)> {
+	use crate::codec::{IrExpr, Op, Stmt};
+	let Stmt::Do(Op::CallEncode {
+		ty,
+		codec,
+		val,
+		args,
+	}) = stmt
+	else {
+		return None;
+	};
+	if !args.is_empty() {
+		return None;
+	}
+	let mut cur = val;
+	loop {
+		match cur {
+			IrExpr::Number { val: inner, .. } | IrExpr::Coerce { val: inner, .. } => cur = inner,
+			IrExpr::Len(inner) if matches!(inner.as_ref(), IrExpr::Var(v) if *v == buf_var) => {
+				return Some((*ty, *codec));
+			}
+			_ => return None,
+		}
+	}
+}
+
+pub fn negate_cmp(op: crate::codec::CmpOp) -> crate::codec::CmpOp {
+	use crate::codec::CmpOp;
+	match op {
+		CmpOp::Eq => CmpOp::Ne,
+		CmpOp::Ne => CmpOp::Eq,
+		CmpOp::Lt => CmpOp::Ge,
+		CmpOp::Le => CmpOp::Gt,
+		CmpOp::Gt => CmpOp::Le,
+		CmpOp::Ge => CmpOp::Lt,
+	}
+}
+
+fn matching_quote(bytes: &[u8], start: usize) -> Option<usize> {
+	let mut i = start + 1;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'\\' => i += 2,
+			b'"' => return Some(i),
+			_ => i += 1,
+		}
+	}
+	None
+}
+
+fn matching_close(bytes: &[u8], start: usize) -> Option<usize> {
+	let (open, close) = match bytes[start] {
+		b'(' => (b'(', b')'),
+		b'[' => (b'[', b']'),
+		b'{' => (b'{', b'}'),
+		_ => return None,
+	};
+	let mut depth = 0usize;
+	let mut i = start;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'"' => {
+				i = matching_quote(bytes, i)? + 1;
+				continue;
+			}
+			c if c == open => depth += 1,
+			c if c == close => {
+				depth -= 1;
+				if depth == 0 {
+					return Some(i);
+				}
+			}
+			_ => {}
+		}
+		i += 1;
+	}
+	None
+}
+
+/// True if `s` is a single primary/postfix expression that never needs outer parentheses
+/// in postfix (`.foo()`), cast (`as T`), unary (`&x`/`*x`/`!x`), or binary (`x op y`) position.
+pub fn is_atomic_expr(s: &str, rust: bool) -> bool {
+	let s = s.trim();
+	if s.is_empty() {
+		return false;
+	}
+	let bytes = s.as_bytes();
+	if matches!(bytes[0], b'(' | b'{' | b'[') && matching_close(bytes, 0) == Some(bytes.len() - 1) {
+		return true;
+	}
+	if bytes[0] == b'"' && matching_quote(bytes, 0) == Some(bytes.len() - 1) {
+		return true;
+	}
+	let mut i = 0;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'(' | b'[' | b'{' => {
+				let Some(close) = matching_close(bytes, i) else {
+					return false;
+				};
+				i = close + 1;
+			}
+			b'"' => {
+				let Some(close) = matching_quote(bytes, i) else {
+					return false;
+				};
+				i = close + 1;
+			}
+			b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$' => {
+				i += 1;
+			}
+			b'.' => {
+				if bytes.get(i + 1) == Some(&b'.') {
+					return false;
+				}
+				i += 1;
+			}
+			b':' if rust => {
+				if bytes.get(i + 1) == Some(&b':') {
+					i += 2;
+				} else {
+					return false;
+				}
+			}
+			b'?' if rust => {
+				i += 1;
+			}
+			b'!' if rust => {
+				if i > 0 && matches!(bytes.get(i + 1), Some(b'(' | b'[' | b'{')) {
+					i += 1;
+				} else {
+					return false;
+				}
+			}
+			_ => return false,
+		}
+	}
+	true
+}
+
+/// True if `s` needs no outer parens as a binary/comparison operand (atomic, or unary `*atom` in Rust).
+pub fn is_bin_operand(s: &str, rust: bool) -> bool {
+	let s = s.trim();
+	if is_atomic_expr(s, rust) {
+		return true;
+	}
+	if rust && let Some(rest) = s.strip_prefix('*') {
+		return is_atomic_expr(rest, true);
+	}
+	false
+}
+
+/// True if `expr` can be negated cleanly without wrapping in `!(...)`.
+pub fn can_negate_cleanly(expr: &crate::codec::ir::IrExpr) -> bool {
+	use crate::codec::ir::IrExpr;
+	match expr {
+		IrExpr::Not(_) | IrExpr::IntCmp { .. } | IrExpr::IsSome(_) => true,
+		IrExpr::And(a, b) => can_negate_cleanly(a) && can_negate_cleanly(b),
+		_ => false,
+	}
+}
+
+/// True if `expr` binds tighter than `&&` / `||` in both Rust and JS, needing no outer parens inside a logical op.
+pub fn is_logic_operand(expr: &crate::codec::ir::IrExpr) -> bool {
+	use crate::codec::ir::IrExpr;
+	matches!(
+		expr,
+		IrExpr::IntCmp { .. }
+			| IrExpr::FloatCmp { .. }
+			| IrExpr::Eq(..)
+			| IrExpr::BytesCmp { .. }
+			| IrExpr::Not(_)
+			| IrExpr::IsSome(_)
+			| IrExpr::AnyNonZero(_)
+			| IrExpr::AnyMaskedNonZero { .. }
+			| IrExpr::StartsWith { .. }
+			| IrExpr::ListContains { .. }
+			| IrExpr::Var(_)
+			| IrExpr::Const(_)
+			| IrExpr::RecordField { .. }
+			| IrExpr::TupleGet { .. }
+	)
 }

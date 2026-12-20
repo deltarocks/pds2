@@ -1,10 +1,11 @@
-use pds_bytes_runtime::{BitVec, NibbleVec};
 pub mod domain;
 mod expr;
 mod from_hir;
 pub mod test;
+mod value;
 pub use expr::{Callee, Construction, Expr, Pattern};
 pub use from_hir::from_hir;
+pub use value::{ConstKind, ConstVal, Value};
 use std::{cell::Cell, collections::BTreeMap, ops::Index};
 mod pass;
 
@@ -107,62 +108,6 @@ pub enum TypeKind {
 impl TypeKind {
 	pub fn is_native(&self) -> bool {
 		matches!(self, TypeKind::Native(_))
-	}
-}
-
-#[derive(Debug, Clone)]
-pub enum Value {
-	Unsigned(u128),
-	Signed(i128),
-	Float(f64),
-	Bool(bool),
-	String(String),
-	Bytes(Vec<u8>),
-	Bits(BitVec),
-	Nibbles(NibbleVec),
-	UnionDescriminator(Ident),
-}
-
-impl Value {
-	pub fn bits(&self) -> Option<BitVec> {
-		match self {
-			Value::Bits(b) => Some(b.clone()),
-			Value::Nibbles(n) => Some(BitVec::from(n)),
-			Value::Bytes(b) => Some(BitVec::from_bytes(b.clone())),
-			_ => None,
-		}
-	}
-
-	pub fn nibbles(&self) -> Option<NibbleVec> {
-		match self {
-			Value::Nibbles(n) => Some(n.clone()),
-			v => v.bits()?.to_nibbles(),
-		}
-	}
-
-	pub fn bytes(&self) -> Option<Vec<u8>> {
-		match self {
-			Value::Bytes(b) => Some(b.clone()),
-			Value::String(s) => Some(s.as_bytes().to_vec()),
-			v => v.bits()?.to_bytes(),
-		}
-	}
-
-	pub fn concat(items: &[Value]) -> Option<Value> {
-		use pds_bytes_runtime::bitstring::{Joined, Piece, join};
-		let pieces = items
-			.iter()
-			.map(|v| match v {
-				Value::String(s) => Some(Piece::Text(s.clone())),
-				v => v.bits().map(Piece::Bits),
-			})
-			.collect::<Option<Vec<_>>>()?;
-		Some(match join(pieces) {
-			Joined::Text(s) => Value::String(s),
-			Joined::Bytes(b) => Value::Bytes(b),
-			Joined::Nibbles(n) => Value::Nibbles(n),
-			Joined::Bits(b) => Value::Bits(b),
-		})
 	}
 }
 

@@ -5,31 +5,32 @@ use genco::lang::{Rust, rust};
 use genco::prelude::*;
 
 use pds2_core::ast::{self, Ident, Statement};
+use pds2_core::codec::builder::{
+	bool_, in_range, int, int_bin, int_cmp, int_range, not,
+};
+use pds2_core::codec::{
+	CodecError, CodecIr, CodecLowering, CodecRuntime, CmpOp, ConstructKind, IntBinOp, IrConst,
+	IrExpr, IrPattern, IrType, LoweringCx, MirScope, Op, SizeCx,
+};
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Args, Target, Val, const_eq, int_of};
+use pds2_core::specializer::eval::int_of;
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
-use pds2_core::specializer::reflect::{
-	self, bytes_of, count_arg, list_of, record_fields, record_of, use_of, variant_name,
-};
+use pds2_core::specializer::reflect::{self, record_of, use_of};
 use pds2_core::specializer::{
-	CodecCx, AstHir, BoxCost, Embed, FunctionCodegen, LowerCx, Members, Names, StructCodegen, NativeLayout,
-	Projection, Scalar, SlotVisitor, VALUE, ViewPolicy, byte_scalar, construct_vec,
-	into_view_vec, list_items, list_value, param_ty, specialization_use, vec_of_value,
-	view_vec, visit_fields, visit_specialization, RustRepr, RustCx, RustCodecCx, RustWireCodec,
+	AstHir, BoxCost, CodecCx, Embed, EncodeCheck, FunctionCodegen, Projection, Registry,
+	RustCodecCx, RustCx, RustWireCodec, Scalar, TsCx, VALUE, ViewPolicy, byte_scalar, param_ty,
+	specialization_use,
 };
-use pds2_specializer_bytes::reflect::{
-	decode_bytes, decode_count, decode_items, encode_bytes, encode_items,
-};
-use pds2_specializer_bytes::{Encoder, Encoding, Endian, Input, fixed_numeric};
-
-fn field_members(native: &mir::NativeType) -> Members {
-	Members {
-		fields: native.fields.iter().map(|(n, _)| n.clone()).collect(),
-		..Default::default()
-	}
-}
+#[cfg(prefer_ir)]
+use pds2_core::specializer::{RustDefault, RustShared, RustView};
+#[cfg(not(prefer_ir))]
+use pds2_core::specializer::RustRepr;
+use pds2_core::specializer::ts::int_as;
+use pds2_core::lang::js;
+use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
+use pds2_specializer_bytes::{Endian, fixed_numeric};
 
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade, UpgradeCtx};
 
@@ -86,6 +87,50 @@ fn virtual_size(ctx: &RustCx) -> rust::Tokens {
 		},
 		None => quote!(),
 	}
+}
+
+fn check_count_ts(ctx: &TsCx) -> Result<js::Tokens> {
+	let mismatch = &ctx.core.names.item(ctx.core.thrown_id("LengthMismatch")?, "Error");
+	Ok(quote! {
+		export function check_count(_0: Ty, count: number | bigint): void {
+			if (Number(count) !== _0.length) {
+				throw new $mismatch();
+			}
+		}
+	})
+}
+
+fn virtual_size_ts(ctx: &TsCx) -> js::Tokens {
+	match ctx.core.virtual_field("size") {
+		Some(virt) => quote! {
+			export function virtual_size(_0: Ty): $(ctx.core.names.ty(virt)) {
+				return $(int_as(ctx.core.names, virt, quote!(_0.length)));
+			}
+		},
+		None => quote!(),
+	}
+}
+
+fn lower_virtual_size(
+	cx: &LoweringCx,
+	base: IrExpr,
+	id: TypeId,
+	native: &mir::NativeType,
+	name: &Ident,
+) -> Result<IrExpr> {
+	ensure!(
+		name.as_str() == "size",
+		"{} has no virtual field {name:?}",
+		cx.name(id)
+	);
+	let len = IrExpr::Len(Box::new(base));
+	if let Some((_, ty)) = native.virtual_fields.iter().find(|(n, _)| n == name) {
+		return Ok(IrExpr::Coerce {
+			val: Box::new(len),
+			ty: ty.target,
+		});
+	}
+	Ok(len)
 }
 
 /// Packed named integers, MSB-first. Each field projects to the smallest native int
@@ -183,62 +228,47 @@ impl AstHir for Bitfield {
 	}
 }
 
-impl NativeLayout for Bitfield {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_fields(native, Embed::Fixed, v);
-	}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		field_members(native)
-	}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for Bitfield {
-	fn nominal(&self) -> bool {
+impl StructLowering for Bitfield {
+	fn is_nominal(&self) -> bool {
 		true
 	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		reflect::construct_struct(cx, id, c)
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if env.types.is_some() {
+			let entries = bitfield_entries(&env.native.body)?;
+			let total: u32 = entries.iter().map(|e| e.size).sum();
+			ensure!(
+				total.is_multiple_of(8),
+				"bitfield does not pack into whole bytes: {total} bits"
+			);
+			env.check_helper("U8", Scalar::U8)?;
+		}
+		let fields = env
+			.native
+			.fields
+			.iter()
+			.map(|(n, ty)| Field::named(n.clone(), Type::ref_fixed(ty.target, Some(n.clone()))))
+			.collect();
+		Ok(StructIr::nominal(Type::product(fields)))
 	}
 }
 
+pds2_core::delegate_layout_ir!(Bitfield);
+pds2_core::delegate_value_model_ir!(Bitfield);
+pds2_core::delegate_lean_struct_ir!(Bitfield);
+pds2_core::delegate_rust_struct_ir!(Bitfield);
+pds2_core::delegate_ts_struct_ir!(Bitfield);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Bitfield);
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Bitfield {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Bitfield {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let entries = bitfield_entries(&ctx.core.native.body)?;
-		let total: u32 = entries.iter().map(|e| e.size).sum();
-		ensure!(
-			total.is_multiple_of(8),
-			"bitfield does not pack into whole bytes: {total} bits"
-		);
-		ctx.core.helper("U8", pds2_core::specializer::Scalar::U8)?;
-		let fname = |e: &BitfieldEntry| ctx.core.field(e.name.as_str());
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			$(ctx.derive())
-			pub struct $(ctx.nominal()) $(layout::block(
-				entries
-					.iter()
-					.zip(ctx.core.native.fields.iter())
-					.map(|(e, (_, ty))| quote!(pub $(fname(e)): $(ctx.core.names.ty(ty.target)),))
-					.collect(),
-			))
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let entries = bitfield_entries(&ctx.core.native.body)?;
 		let total: u32 = entries.iter().map(|e| e.size).sum();
@@ -409,67 +439,78 @@ impl AstHir for Bitflags {
 	}
 }
 
-impl NativeLayout for Bitflags {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_fields(native, Embed::Fixed, v);
-	}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		field_members(native)
-	}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for Bitflags {
-	fn nominal(&self) -> bool {
+impl StructLowering for Bitflags {
+	fn is_nominal(&self) -> bool {
 		true
 	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		reflect::construct_struct(cx, id, c)
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if env.types.is_some() {
+			use_of(env.native, VALUE)?;
+		}
+		let fields = env
+			.native
+			.fields
+			.iter()
+			.map(|(n, ty)| Field::named(n.clone(), Type::ref_fixed(ty.target, Some(n.clone()))))
+			.collect();
+		Ok(StructIr::nominal(Type::product(fields)))
 	}
 }
 
+#[cfg(not(prefer_ir))]
+fn bitflags_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let bit = |i: usize| format!("{:#x}", 1u64 << i);
+	Ok(vec![quote! {
+		fn pack(_0: &Ty) -> u64 {
+			let mut acc: u64 = 0;
+			$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
+				if _0.$(ctx.core.field(name.as_str())) {
+					acc |= $(bit(i));
+				}
+			)
+			acc
+		}
+	}])
+}
+
+#[cfg(not(prefer_ir))]
+fn bitflags_ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
+	let bit = |i: usize| format!("{:#x}n", 1u64 << i);
+	Ok(vec![quote! {
+		function pack(_0: Ty): bigint {
+			let acc = 0n;
+			$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
+				if (_0.$(name.as_str())) {
+					acc |= $(bit(i));
+				}
+			)
+			return acc;
+		}
+	}])
+}
+
+pds2_core::delegate_layout_ir!(Bitflags);
+pds2_core::delegate_lean_struct_ir!(Bitflags);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_struct_ir!(Bitflags);
+#[cfg(not(prefer_ir))]
+pds2_core::delegate_rust_struct_ir!(Bitflags, extra: bitflags_rust_extra);
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_struct_ir!(Bitflags);
+#[cfg(not(prefer_ir))]
+pds2_core::delegate_ts_struct_ir!(Bitflags, extra: bitflags_ts_extra);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Bitflags);
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Bitflags {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Bitflags {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		ctx.core.specialization("Value")?;
-		// flag bit i = 1 << i, in declaration order
-		let bit = |i: usize| format!("{:#x}", 1u64 << i);
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			$(ctx.derive())
-			pub struct $(ctx.nominal()) $(layout::block(
-				ctx.core.native
-					.fields
-					.iter()
-					.map(|(name, ty)| quote!(pub $(ctx.core.field(name.as_str())): $(ctx.core.names.ty(ty.target)),))
-					.collect(),
-			))
-
-			fn pack(_0: &Ty) -> u64 {
-				let mut acc: u64 = 0;
-				$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
-					if _0.$(ctx.core.field(name.as_str())) {
-						acc |= $(bit(i));
-					}
-				)
-				acc
-			}
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let value = ctx.core.specialization("Value")?;
 		let bit = |i: usize| format!("{:#x}", 1u64 << i);
@@ -567,15 +608,91 @@ pub fn const_count(native: &mir::NativeType) -> Option<usize> {
 
 pub struct Array;
 
-impl NativeLayout for Array {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		let embed = match const_count(native) {
-			Some(n) if (1..=MAX_STACK_ARRAY).contains(&n) => Embed::Fixed,
-			_ => Embed::Indirect,
-		};
-		visit_specialization(native, VALUE, embed, v);
+fn array_check(
+	_types: &mir::TypeMap,
+	_reg: &Registry,
+	_id: TypeId,
+	native: &mir::NativeType,
+) -> Option<EncodeCheck> {
+	(const_count(native).is_none() && reflect::native_variant(native) == "sized").then(|| {
+		EncodeCheck::CheckCount {
+			arg: Ident::new("count"),
+		}
+	})
+}
+
+fn array_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let mut items = Vec::new();
+	if const_count(ctx.core.native).is_none() && ctx.core.variant.as_str() == "sized" {
+		items.push(check_count_rust(ctx)?);
+	}
+	let vsize = virtual_size(ctx);
+	if !vsize.is_empty() {
+		items.push(vsize);
+	}
+	Ok(items)
+}
+
+fn array_ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
+	let mut items = Vec::new();
+	if const_count(ctx.core.native).is_none() && ctx.core.variant.as_str() == "sized" {
+		items.push(check_count_ts(ctx)?);
+	}
+	let vsize = virtual_size_ts(ctx);
+	if !vsize.is_empty() {
+		items.push(vsize);
+	}
+	Ok(items)
+}
+
+impl StructLowering for Array {
+	fn view_policy(&self) -> ViewPolicy {
+		ViewPolicy::Composite
+	}
+	fn view_borrows_bytes(&self) -> bool {
+		true
+	}
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let elem = specialization_use(env.native, VALUE)
+			.ok_or_else(|| anyhow!("array element type"))?
+			.target;
+		let variant = reflect::native_variant(env.native);
+		if env.types.is_some() {
+			match variant {
+				"inline" => {
+					specialization_use(env.native, "Count")
+						.ok_or_else(|| anyhow!("array count type"))?;
+				}
+				"sized" => {}
+				v => bail!("unknown array overload: {v:?}"),
+			}
+		}
+		if let Some(len) = const_count(env.native) {
+			let embed = if (1..=MAX_STACK_ARRAY).contains(&len) {
+				Embed::Fixed
+			} else {
+				Embed::Indirect
+			};
+			return Ok(StructIr::alias(Type::array(
+				Type::Ref {
+					id: elem,
+					slot: Some(Ident::new(VALUE)),
+					embed,
+				},
+				len,
+			)));
+		}
+		Ok(StructIr::alias(Type::seq(Type::ref_indirect(
+			elem,
+			Some(Ident::new(VALUE)),
+		))))
 	}
 }
+
+pds2_core::delegate_layout_ir!(Array, check: array_check);
+pds2_core::delegate_lean_struct_ir!(Array);
+pds2_core::delegate_rust_struct_ir!(Array, extra: array_rust_extra);
+pds2_core::delegate_ts_struct_ir!(Array, extra: array_ts_extra);
 
 impl ValueModel for Array {
 	fn construct(
@@ -583,106 +700,34 @@ impl ValueModel for Array {
 		cx: &Elaborator,
 		id: TypeId,
 		native: &mir::NativeType,
-		value: &mir::Expr,
-	) -> Result<mir::Construction> {
-		let c = list_value(cx, id, native, value)?;
-		if let Some(n) = const_count(native) {
-			let len = list_of(&c)?.len();
-			ensure!(
-				len == n,
-				"{} needs {n} items, got {len}",
-				cx.name(id)
-			);
-		}
-		Ok(c)
+		value: &Expr,
+	) -> Result<Construction> {
+		pds2_core::struct_ir::value::construct_with(self, cx, id, native, value)
 	}
-	fn virtual_field(&self, cx: &Elaborator, v: &Val, name: &Ident) -> Result<Expr> {
-		let (_, ty) = v
-			.native
-			.virtual_fields
-			.iter()
-			.find(|(n, _)| n == name)
-			.ok_or_else(|| anyhow!("{} has no virtual field {name:?}", cx.name(v.id)))?;
-		ensure!(
-			name.as_str() == "size",
-			"unknown array virtual field {name:?}"
-		);
-		cx.number(ty.target, list_of(v.c)?.len() as i128)
+	fn lower_virtual_field(
+		&self,
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		name: &Ident,
+		_scope: &MirScope,
+	) -> Result<IrExpr> {
+		lower_virtual_size(cx, base, id, native, name)
 	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Array {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		let value = specialization_use(native, VALUE)?.target;
-		let elem = names.ty(value);
-		Some(match const_count(native) {
-			Some(n) if n > MAX_STACK_ARRAY => quote!(Box<[$elem; $(n.to_string())]>),
-			Some(n) => quote!([$elem; $(n.to_string())]),
-			None => quote!(Vec<$elem>),
-		})
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		_id: TypeId,
-		native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		match const_count(native) {
-			Some(n) => {
-				let arr = layout::array("[", list_items(cx, c)?);
-				if n > MAX_STACK_ARRAY {
-					Ok(quote!(Box::new($arr)))
-				} else {
-					Ok(arr)
-				}
-			}
-			None => construct_vec(cx, c),
-		}
-	}
-	fn view_policy(&self) -> ViewPolicy {
-		ViewPolicy::Composite
-	}
-	fn view_borrows(&self, types: &mir::TypeMap, native: &mir::NativeType) -> bool {
-		specialization_use(native, VALUE).is_some_and(|v| byte_scalar(types, v.target).is_some())
-	}
-	fn view_take(&self, native: &mir::NativeType) -> bool {
-		const_count(native).is_none()
-	}
-	fn view_heap(&self, native: &mir::NativeType) -> bool {
-		const_count(native).is_none()
-	}
-	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
-		let value = ctx.core.specialization("Value").context("array element type")?;
-		let n = const_count(ctx.core.native);
-		Ok(Some(match (byte_scalar(ctx.core.types, value), n) {
-			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => ctx.into_view_fn(quote!(_0.as_ref())),
-			(Some(_), Some(_)) => ctx.into_view_fn(quote!(&*_0)),
-			(Some(_), None) => ctx.into_view_fn(quote!(_0.as_slice())),
-			(None, Some(0)) => ctx.into_view_fn(quote!([])),
-			(None, Some(n)) if n > MAX_STACK_ARRAY => ctx.into_view_fn(quote! {
-				let mut out = Vec::with_capacity($(n.to_string()));
-				for e in _0.iter_mut() {
-					out.push($(ctx.core.names.into_view_fn(value))(e));
-				}
-				out.into_boxed_slice().try_into().ok().expect("exact length")
-			}),
-			(None, Some(_)) => ctx.into_view_fn(quote! {
-				_0.each_mut().map(|e| $(ctx.core.names.into_view_fn(value))(e))
-			}),
-			(None, None) => into_view_vec(ctx, value),
-		}))
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Array, RustDefault, RustShared);
+
+#[cfg(prefer_ir)]
+impl<C: RustWireCodec<RustView>> FunctionCodegen<Rust, C, RustView> for Array {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, RustView>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Array {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
@@ -690,107 +735,6 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Array {
 }
 
 impl Array {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let value_use = ctx
-			.core
-			.specialization_use("Value")
-			.context("array element type")?;
-		let value = value_use.target;
-		let count_const = const_count(ctx.core.native);
-		let bytes = byte_scalar(ctx.core.types, value).filter(|_| ctx.view);
-		let ty = match (bytes, count_const) {
-			(Some(b), Some(n)) => quote!(&'i [$b; $(n.to_string())]),
-			(Some(b), None) => quote!(&'i [$b]),
-			(None, Some(n)) if n > MAX_STACK_ARRAY => {
-				quote!(Box<[$(ctx.core.names.ty(value)); $(n.to_string())]>)
-			}
-			(None, Some(n)) => quote!([$(ctx.core.names.ty(value)); $(n.to_string())]),
-			(None, None) => vec_of_value(ctx.core.native, ctx.core.names).context("array type")?,
-		};
-		let lt = &ctx.lt();
-		let this = &ctx.this();
-		let adapter = match (bytes, count_const) {
-			(Some(_), Some(n)) if n > MAX_STACK_ARRAY => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_ref()
-				}
-			},
-			(Some(_), Some(_)) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0
-				}
-			},
-			(Some(_), None) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_slice()
-				}
-			},
-			(None, Some(0)) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					[]
-				}
-			},
-			(None, Some(n)) if n > MAX_STACK_ARRAY => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					let mut out = Vec::with_capacity($(n.to_string()));
-					for e in _0.iter() {
-						out.push($(ctx.core.names.view_fn(value))(e));
-					}
-					out.into_boxed_slice().try_into().ok().expect("exact length")
-				}
-			},
-			(None, Some(_)) => quote! {
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					::core::array::from_fn(|i| $(ctx.core.names.view_fn(value))(&_0[i]))
-				}
-			},
-			(None, None) => view_vec(ctx, value),
-		};
-		let virt = ctx.core.virtual_field("size");
-
-		let check_count = match ctx.core.variant.as_str() {
-			"inline" => {
-				ctx.core.specialization("Count").context("array count type")?;
-				quote!()
-			}
-			"sized" => {
-				if count_const.is_none() {
-					ensure!(
-						!ctx.core.params.is_empty(),
-						"array::sized needs a `count` argument"
-					);
-				}
-				if count_const.is_some() {
-					quote!()
-				} else {
-					check_count_rust(ctx)?
-				}
-			}
-			v => bail!("unknown array overload: {v:?}"),
-		};
-
-		// the runtime length, referencable as `@size` (e.g. by a virtual length field)
-		let virtual_size = match virt {
-			Some(virt) => quote! {
-				pub fn virtual_size$lt(_0: &$this) -> $(ctx.core.names.ty(virt)) {
-					_0.len().try_into().unwrap_or_default()
-				}
-			},
-			None => rust::Tokens::new(),
-		};
-
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type $this = $ty;
-
-			$check_count
-
-			$virtual_size
-
-			$(if ctx.converts => $adapter)
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let value_use = ctx
 			.core
@@ -807,7 +751,7 @@ impl Array {
 			true => None,
 		};
 		let min = match bit_sized {
-			false => <Encoding>::new(ctx.core.elab).min_size(value),
+			false => CodecRuntime::new(ctx.core.elab).min_size("bytes", value),
 			true => 0,
 		};
 		let raw_u8 = fixed.is_some_and(|f| f.scalar == Scalar::U8);
@@ -1038,133 +982,41 @@ pub struct MapP;
 
 pub const KEY: &str = "Key";
 
-pub fn map_pairs(c: &Construction) -> Result<Vec<(&Expr, &Expr)>> {
-	list_of(c)?
-		.iter()
-		.map(|e| match e {
-			Expr::List(pair) if pair.len() == 2 => Ok((&pair[0], &pair[1])),
-			e => bail!("map entry is a key-value pair, got {e:?}"),
-		})
-		.collect()
-}
-
-impl NativeLayout for MapP {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_specialization(native, KEY, Embed::Indirect, v);
-		visit_specialization(native, VALUE, Embed::Indirect, v);
+impl StructLowering for MapP {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let key = specialization_use(env.native, KEY)
+			.ok_or_else(|| anyhow!("map key type"))?
+			.target;
+		let value = specialization_use(env.native, VALUE)
+			.ok_or_else(|| anyhow!("map value type"))?
+			.target;
+		if env.types.is_some() {
+			specialization_use(env.native, "Count").ok_or_else(|| anyhow!("map count type"))?;
+		}
+		Ok(StructIr::alias(Type::map(
+			Type::ref_indirect(key, Some(Ident::new(KEY))),
+			Type::ref_indirect(value, Some(Ident::new(VALUE))),
+		)))
 	}
 }
 
-impl ValueModel for MapP {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &mir::Expr,
-	) -> Result<mir::Construction> {
-		let mir::Expr::List(entries) = value else {
-			bail!(
-				"{} is written as a list `[(key: ..., value: ...), ...]`",
-				cx.name(id)
-			);
-		};
-		let key = use_of(native, KEY)?.target;
-		let value = use_of(native, VALUE)?.target;
-		let entries = entries
-			.iter()
-			.enumerate()
-			.map(|(i, e)| {
-				let mir::Expr::Record(fields) = e else {
-					bail!("entry {i} is written as `(key: ..., value: ...)`");
-				};
-				let field = |name: &str| {
-					fields
-						.iter()
-						.find(|(n, _)| n.as_str() == name)
-						.map(|(_, e)| e.clone())
-						.ok_or_else(|| anyhow!("entry {i} needs {name:?}"))
-				};
-				ensure!(fields.len() == 2, "entry {i} has only `key` and `value`");
-				Ok(mir::Expr::List(vec![
-					cx.coerce(field("key")?, key)
-						.with_context(|| format!("entry {i} key"))?,
-					cx.coerce(field("value")?, value)
-						.with_context(|| format!("entry {i} value"))?,
-				]))
-			})
-			.collect::<Result<_>>()?;
-		Ok(mir::Construction::List(entries))
-	}
-}
+pds2_core::delegate_layout_ir!(MapP);
+pds2_core::delegate_value_model_ir!(MapP);
+pds2_core::delegate_lean_struct_ir!(MapP);
+pds2_core::delegate_rust_struct_ir!(MapP);
+pds2_core::delegate_ts_struct_ir!(MapP);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(MapP);
 
-impl<R: RustRepr> StructCodegen<Rust, R> for MapP {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		let key = specialization_use(native, KEY)?.target;
-		let value = specialization_use(native, VALUE)?.target;
-		Some(
-			quote!($(rust::import("std::collections", "BTreeMap"))<$(names.ty(key)), $(names.ty(value))>),
-		)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		let pairs = map_pairs(c)?
-			.into_iter()
-			.map(|(k, v)| {
-				Ok(layout::delimited(
-					"(",
-					vec![(cx.lower)(k)?, (cx.lower)(v)?],
-					")",
-					60,
-				))
-			})
-			.collect::<Result<Vec<_>>>()?;
-		Ok(layout::call(
-			quote!($(rust::import("std::collections", "BTreeMap"))::from),
-			vec![layout::array("[", pairs)],
-		))
-	}
-	fn view_take(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn view_heap(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for MapP {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl MapP {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		ctx.core.specialization_use(KEY).context("map key type")?;
-		ctx.core.specialization_use(VALUE).context("map value type")?;
-		ctx.core.specialization("Count").context("map count type")?;
-		let ty = StructCodegen::<Rust, pds2_core::specializer::RustDefault>::inline_ty(self, ctx.core.id, ctx.core.native, ctx.core.names)
-			.context("map type")?;
-		let this = &ctx.this();
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type $this = $ty;
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let key_use = ctx.core.specialization_use(KEY).context("map key type")?;
 		let value_use = ctx.core.specialization_use(VALUE).context("map value type")?;
@@ -1172,8 +1024,8 @@ impl MapP {
 		let count = ctx.core.specialization("Count").context("map count type")?;
 		let lt = &ctx.lt();
 		let this = &ctx.this();
-		let enc = <Encoding>::new(ctx.core.elab);
-		let expect = match enc.min_size(key) + enc.min_size(value) {
+		let rt = CodecRuntime::new(ctx.core.elab);
+		let expect = match rt.min_size("bytes", key) + rt.min_size("bytes", value) {
 			0 => None,
 			1 => Some(quote!(input.expect(count)?;)),
 			n => Some(quote!(input.expect(count.saturating_mul($(n.to_string())))?;)),
@@ -1235,60 +1087,7 @@ impl AstHir for MapP {
 	}
 }
 
-impl Encoder for MapP {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
-		counted_min_size(cx, native)
-	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let pairs = map_pairs(v.c)?;
-		let count = use_of(v.native, "Count")?;
-		let n = cx.number(count.target, pairs.len() as i128)?;
-		let scope = v.scope();
-		cx.encode_use(count, &n, &scope, out).context("count")?;
-		let (key, value) = (use_of(v.native, KEY)?, use_of(v.native, VALUE)?);
-		let mut seen = Vec::new();
-		for (i, (k, e)) in pairs.into_iter().enumerate() {
-			let mut kb = Vec::new();
-			cx.encode_use(key, k, &scope, &mut kb)
-				.with_context(|| format!("entry {i} key"))?;
-			ensure!(!seen.contains(&kb), "entry {i} repeats key {}", describe(k));
-			out.extend_from_slice(&kb);
-			seen.push(kb);
-			cx.encode_use(value, e, &scope, out)
-				.with_context(|| format!("entry {i} value"))?;
-		}
-		Ok(())
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let scope = t.scope();
-		let n = cx
-			.decode_use(use_of(t.native, "Count")?, &scope, input)
-			.context("count")?;
-		let n = cx.count(&n).context("count")?;
-		let (key, value) = (use_of(t.native, KEY)?, use_of(t.native, VALUE)?);
-		let mut keys: Vec<Expr> = Vec::new();
-		let entries = (0..n)
-			.map(|i| {
-				let k = cx
-					.decode_use(key, &scope, input)
-					.with_context(|| format!("entry {i} key"))?;
-				if keys.iter().any(|seen| const_eq(seen, &k)) {
-					return Err(cx
-						.elab
-						.throw(t.native, "DuplicateMapKey", vec![])
-						.context(format!("entry {i} repeats key {}", describe(&k))));
-				}
-				keys.push(k.clone());
-				let v = cx
-					.decode_use(value, &scope, input)
-					.with_context(|| format!("entry {i} value"))?;
-				Ok(Expr::List(vec![k, v]))
-			})
-			.collect::<Result<_>>()?;
-		Ok(Construction::List(entries))
-	}
-}
-
+#[cfg(not(prefer_ir))]
 pub fn sized_count<'a>(types: &mir::TypeMap, ty: &'a mir::Type) -> Option<&'a Expr> {
 	let mir::TypeKind::Native(n) = &types.0.get(&ty.target)?.kind else {
 		return None;
@@ -1307,6 +1106,7 @@ pub fn sized_count<'a>(types: &mir::TypeMap, ty: &'a mir::Type) -> Option<&'a Ex
 		.map(|(_, e)| e)
 }
 
+#[cfg(not(prefer_ir))]
 pub fn is_constant(e: &Expr) -> bool {
 	let mut constant = true;
 	e.walk(&mut |e| {
@@ -1336,47 +1136,100 @@ fn check_count_rust(ctx: &RustCx) -> Result<rust::Tokens> {
 	})
 }
 
+fn buffer_check(
+	_types: &mir::TypeMap,
+	_reg: &Registry,
+	_id: TypeId,
+	native: &mir::NativeType,
+) -> Option<EncodeCheck> {
+	(reflect::native_variant(native) == "sized").then(|| EncodeCheck::CheckCount {
+		arg: Ident::new("count"),
+	})
+}
+
+fn buffer_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let mut items = Vec::new();
+	if ctx.core.variant.as_str() == "sized" {
+		items.push(check_count_rust(ctx)?);
+	}
+	let vsize = virtual_size(ctx);
+	if !vsize.is_empty() {
+		items.push(vsize);
+	}
+	Ok(items)
+}
+
+fn buffer_ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
+	let mut items = Vec::new();
+	if ctx.core.variant.as_str() == "sized" {
+		items.push(check_count_ts(ctx)?);
+	}
+	let vsize = virtual_size_ts(ctx);
+	if !vsize.is_empty() {
+		items.push(vsize);
+	}
+	Ok(items)
+}
+
 pub struct Buffer;
 
-impl NativeLayout for Buffer {
-	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
+impl StructLowering for Buffer {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let variant = reflect::native_variant(env.native);
+		if env.types.is_some() {
+			env.check_helper("Byte", Scalar::U8)?;
+			match variant {
+				"inline" => {
+					specialization_use(env.native, "Count")
+						.ok_or_else(|| anyhow!("buffer count type"))?;
+				}
+				"sized" => {}
+				v => bail!("unknown buffer overload: {v:?}"),
+			}
+		}
+		Ok(StructIr::alias(Type::bytes()))
+	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Buffer {
+pds2_core::delegate_layout_ir!(Buffer, check: buffer_check);
+pds2_core::delegate_lean_struct_ir!(Buffer);
+pds2_core::delegate_rust_struct_ir!(Buffer, extra: buffer_rust_extra);
+pds2_core::delegate_ts_struct_ir!(Buffer, extra: buffer_ts_extra);
+
+impl ValueModel for Buffer {
 	fn construct(
 		&self,
-		_cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		reflect::construct_bytes_rust(c)
+		cx: &Elaborator,
+		id: TypeId,
+		native: &mir::NativeType,
+		value: &Expr,
+	) -> Result<Construction> {
+		pds2_core::struct_ir::value::construct_with(self, cx, id, native, value)
 	}
-	fn inline_ty(
+	fn lower_virtual_field(
 		&self,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		_names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		Some(quote!(Vec<u8>))
-	}
-	fn view_borrows(&self, _types: &mir::TypeMap, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn view_take(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn view_heap(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
-		Ok(Some(ctx.into_view_fn(quote!(_0.as_slice()))))
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		name: &Ident,
+		_scope: &MirScope,
+	) -> Result<IrExpr> {
+		lower_virtual_size(cx, base, id, native, name)
 	}
 }
 
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Buffer, RustDefault, RustShared);
+
+#[cfg(prefer_ir)]
+impl<C: RustWireCodec<RustView>> FunctionCodegen<Rust, C, RustView> for Buffer {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, RustView>())
+	}
+}
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Buffer {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
@@ -1384,39 +1237,6 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Buffer {
 }
 
 impl Buffer {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let ty = if ctx.view {
-			quote!(&'i [u8])
-		} else {
-			StructCodegen::<Rust, pds2_core::specializer::RustDefault>::inline_ty(self, ctx.core.id, ctx.core.native, ctx.core.names)
-				.context("buffer type")?
-		};
-		let this = &ctx.this();
-		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
-		let check_count = match ctx.core.variant.as_str() {
-			"inline" => {
-				ctx.core.specialization("Count").context("buffer count type")?;
-				quote!()
-			}
-			"sized" => check_count_rust(ctx)?,
-			v => bail!("unknown buffer overload: {v:?}"),
-		};
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type $this = $ty;
-
-			$check_count
-
-			$(virtual_size(ctx))
-
-			$(if ctx.converts =>
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_slice()
-				}
-			)
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let lt = &ctx.lt();
 		let this = &ctx.this();
@@ -1506,86 +1326,40 @@ impl Upgrade for Buffer {
 
 pub struct OptionP;
 
-impl NativeLayout for OptionP {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_specialization(native, VALUE, Embed::Boxable(BoxCost::Low), v);
-	}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for OptionP {
-	fn inline_ty(
-		&self,
-		id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		let value = specialization_use(native, VALUE)?.target;
-		Some(quote!(Option<$(names.slot_ty(id, &Ident::new(VALUE), value))>))
-	}
+impl StructLowering for OptionP {
 	fn view_policy(&self) -> ViewPolicy {
 		ViewPolicy::Composite
 	}
-	fn view_take(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
-		let value = ctx.core.specialization("Value").context("option value type")?;
-		let inner = ctx.core.slot_new(
-			&Ident::new(VALUE),
-			quote!($(ctx.core.names.into_view_fn(value))(v)),
-		);
-		Ok(Some(ctx.into_view_fn(quote!(_0.as_mut().map(|v| $inner)))))
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		let mir::Construction::Wrap(inner) = c else {
-			return Ok(quote!(None));
-		};
-		let value = cx
-			.names
-			.slot_new(id, &Ident::new(VALUE), (cx.lower)(inner)?);
-		Ok(quote!(Some($value)))
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let value = specialization_use(env.native, VALUE)
+			.ok_or_else(|| anyhow!("option value type"))?
+			.target;
+		env.check_helper("Present", Scalar::Bool)?;
+		Ok(StructIr::alias(Type::option(Type::ref_boxable(
+			value,
+			Ident::new(VALUE),
+			BoxCost::Low,
+		))))
 	}
 }
 
+pds2_core::delegate_layout_ir!(OptionP);
+pds2_core::delegate_value_model_ir!(OptionP);
+pds2_core::delegate_lean_struct_ir!(OptionP);
+pds2_core::delegate_rust_struct_ir!(OptionP);
+pds2_core::delegate_ts_struct_ir!(OptionP);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(OptionP);
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for OptionP {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl OptionP {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let value_use = ctx
-			.core
-			.specialization_use("Value")
-			.context("option value type")?;
-		let value = value_use.target;
-		let value_slot = Ident::new(VALUE);
-		let ty = quote!(Option<$(ctx.core.slot_ty(&value_slot, value))>);
-		ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
-		let this = &ctx.this();
-		let view_value = ctx.core.slot_new(&value_slot, quote!($(ctx.core.names.view_fn(value))(v)));
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type $this = $ty;
-
-			$(if ctx.converts =>
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_ref().map(|v| $view_value)
-				}
-			)
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let value_use = ctx
 			.core
@@ -1653,27 +1427,6 @@ impl OptionP {
 	}
 }
 
-impl ValueModel for OptionP {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		_id: TypeId,
-		native: &mir::NativeType,
-		value: &mir::Expr,
-	) -> Result<mir::Construction> {
-		if matches!(value, mir::Expr::Const(mir::Value::UnionDescriminator(n)) if n.as_str() == "none")
-		{
-			return Ok(mir::Construction::Variant(Ident::new("none"), vec![]));
-		}
-		let inner = specialization_use(native, VALUE)
-			.ok_or_else(|| anyhow!("option without a value type"))?
-			.target;
-		Ok(mir::Construction::Wrap(Box::new(
-			cx.coerce(value.clone(), inner)?,
-		)))
-	}
-}
-
 impl Upgrade for OptionP {
 	fn name(&self) -> String {
 		"option".to_owned()
@@ -1692,45 +1445,33 @@ impl Upgrade for OptionP {
 
 pub struct PString;
 
-impl NativeLayout for PString {
-	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for PString {
-	fn construct(
-		&self,
-		_cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		Ok(quote!(String::from($(quoted(reflect::string_of(c)?)))))
-	}
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		_names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		Some(quote!(String))
-	}
-	fn view_borrows(&self, _types: &mir::TypeMap, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn view_take(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn view_heap(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
-		Ok(Some(ctx.into_view_fn(quote!(_0.as_str()))))
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+impl StructLowering for PString {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if env.types.is_some() {
+			specialization_use(env.native, "Count")
+				.ok_or_else(|| anyhow!("pstring count type"))?;
+			env.check_helper("Byte", Scalar::U8)?;
+		}
+		Ok(StructIr::alias(Type::string()))
 	}
 }
 
+pds2_core::delegate_layout_ir!(PString);
+pds2_core::delegate_value_model_ir!(PString);
+pds2_core::delegate_lean_struct_ir!(PString);
+pds2_core::delegate_rust_struct_ir!(PString);
+pds2_core::delegate_ts_struct_ir!(PString);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(PString, RustDefault, RustShared);
+
+#[cfg(prefer_ir)]
+impl<C: RustWireCodec<RustView>> FunctionCodegen<Rust, C, RustView> for PString {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		self.codec_functions(&ctx.of_codec::<C, RustView>())
+	}
+}
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for PString {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
@@ -1738,28 +1479,6 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for PString {
 }
 
 impl PString {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		ctx.core.specialization("Count").context("pstring count type")?;
-		let ty = StructCodegen::<Rust, pds2_core::specializer::RustDefault>::inline_ty(self, ctx.core.id, ctx.core.native, ctx.core.names)
-			.context("pstring type")?;
-		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
-		if ctx.view {
-			return Ok(quote! {
-				$((ctx.code.args_struct)())
-
-				pub type Ty<'i> = &'i str;
-
-				pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
-					_0.as_str()
-				}
-			});
-		}
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type Ty = $ty;
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let count = ctx.core.specialization("Count").context("pstring count type")?;
 		let _ = ctx.core.helper("Byte", pds2_core::specializer::Scalar::U8)?;
@@ -1823,178 +1542,6 @@ impl Upgrade for PString {
 	}
 }
 
-fn counted_min_size(cx: &Encoding, native: &mir::NativeType) -> usize {
-	match native.specializer.as_ref().map(|(_, v)| v.as_str()) {
-		Some("sized") => 0,
-		_ => specialization_use(native, "Count").map_or(0, |c| cx.min_size(c.target)),
-	}
-}
-
-impl Encoder for OptionP {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
-		if pds2_core::specializer::reflect::native_variant(native) == "external" {
-			return 0;
-		}
-		specialization_use(native, "Present").map_or(0, |p| cx.min_size(p.target))
-	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let present = matches!(v.c, Construction::Wrap(_));
-		if variant_name(v) != "external" {
-			let boolean = use_of(v.native, "Present")?.target;
-			cx.encode(
-				&cx.elab.build(boolean, &Expr::Const(Value::Bool(present)))?,
-				&Args::new(),
-				out,
-			)?;
-		}
-		if let Construction::Wrap(inner) = v.c {
-			cx.encode_use(use_of(v.native, VALUE)?, inner, &v.scope(), out)?;
-		}
-		Ok(())
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let present = match pds2_core::specializer::reflect::native_variant(t.native) {
-			"external" => {
-				let given = t
-					.args
-					.get(&Ident::new("present"))
-					.or_else(|| {
-						t.native
-							.ref_args
-							.iter()
-							.find(|(n, _)| n.as_str() == "present")
-							.map(|(_, e)| e)
-					})
-					.ok_or_else(|| anyhow!("{} has no present argument", cx.name(t.id)))?;
-				cx.eval(given, &t.scope()).context("present")?
-			}
-			_ => cx.decode(use_of(t.native, "Present")?.target, &Args::new(), input)?,
-		};
-		Ok(match int_of(&present) {
-			Some(0) => Construction::Variant(Ident::new("none"), vec![]),
-			Some(_) => Construction::Wrap(Box::new(cx.decode_use(
-				use_of(t.native, VALUE)?,
-				&t.scope(),
-				input,
-			)?)),
-			None => bail!("option presence {} is not a bool", describe(&present)),
-		})
-	}
-}
-
-impl Encoder for Array {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
-		if let Some(n) = const_count(native) {
-			return specialization_use(native, VALUE)
-				.map_or(0, |v| n.saturating_mul(cx.min_size(v.target)));
-		}
-		counted_min_size(cx, native)
-	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let items = list_of(v.c)?;
-		if variant_name(v) == "inline" {
-			let count = use_of(v.native, "Count")?;
-			let n = cx.number(count.target, items.len() as i128)?;
-			cx.encode_use(count, &n, &v.scope(), out).context("count")?;
-		} else {
-			count_arg(v, items.len())?;
-		}
-		encode_items(cx, v, items, out)
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let n = decode_count(cx, t, input)?;
-		Ok(Construction::List(decode_items(cx, t, n, input)?))
-	}
-}
-
-impl ValueModel for Bitfield {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		record_fields(cx, id, &native.fields, value)
-	}
-}
-
-impl Encoder for Bitfield {
-	fn min_size(&self, _cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
-		bitfield_entries(&native.body)
-			.map_or(0, |e| (e.iter().map(|e| e.size).sum::<u32>() / 8) as usize)
-	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let entries = bitfield_entries(&v.native.body)?;
-		let given = record_of(v.c)?;
-		let total: u32 = entries.iter().map(|e| e.size).sum();
-		ensure!(
-			total.is_multiple_of(8),
-			"bitfield does not pack into whole bytes: {total} bits"
-		);
-		let mut acc: u128 = 0;
-		for e in &entries {
-			let (_, value) = given
-				.iter()
-				.find(|(n, _)| *n == e.name)
-				.ok_or_else(|| anyhow!("bitfield value lacks {:?}", e.name))?;
-			let n = int_of(value).ok_or_else(|| anyhow!("{:?} is not a number", e.name))?;
-			let range = if e.signed {
-				-(1i128 << (e.size - 1))..=(1i128 << (e.size - 1)) - 1
-			} else {
-				0..=(1i128 << e.size) - 1
-			};
-			ensure!(
-				range.contains(&n),
-				"{:?} = {n} does not fit {} bits",
-				e.name,
-				e.size
-			);
-			acc = (acc << e.size) | ((n as u128) & ((1u128 << e.size) - 1));
-		}
-		let bytes: Vec<u8> = (0..total / 8)
-			.rev()
-			.map(|i| (acc >> (i * 8)) as u8)
-			.collect();
-		encode_bytes(cx, use_of(v.native, "U8")?.target, &bytes, out)
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let entries = bitfield_entries(&t.native.body)?;
-		let total: u32 = entries.iter().map(|e| e.size).sum();
-		ensure!(
-			total.is_multiple_of(8),
-			"bitfield does not pack into whole bytes: {total} bits"
-		);
-		let acc = decode_bytes(
-			cx,
-			use_of(t.native, "U8")?.target,
-			(total / 8) as usize,
-			input,
-		)?
-		.into_iter()
-		.fold(0u128, |acc, b| (acc << 8) | u128::from(b));
-		let mut shift = total;
-		let mut fields = Vec::new();
-		for e in &entries {
-			shift -= e.size;
-			let raw = ((acc >> shift) & ((1u128 << e.size) - 1)) as i128;
-			let n = if e.signed && raw >> (e.size - 1) == 1 {
-				raw - (1i128 << e.size)
-			} else {
-				raw
-			};
-			let (_, ty) = t
-				.native
-				.fields
-				.iter()
-				.find(|(f, _)| *f == e.name)
-				.ok_or_else(|| anyhow!("bitfield lacks field {:?}", e.name))?;
-			fields.push((e.name.clone(), cx.number(ty.target, n)?));
-		}
-		Ok(Construction::Record(fields))
-	}
-}
-
 impl ValueModel for Bitflags {
 	fn construct(
 		&self,
@@ -2048,150 +1595,652 @@ impl ValueModel for Bitflags {
 	}
 }
 
-impl Encoder for Bitflags {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+fn lower_count_arg(cx: &LoweringCx, scope: &MirScope) -> Result<IrExpr> {
+	if let Some((_, e)) = cx
+		.native
+		.ref_args
+		.iter()
+		.find(|(n, _)| n.as_str() == "count")
+	{
+		return Ok(IrExpr::AsInt(Box::new(cx.lower_mir(e, scope)?)));
+	}
+	if cx.types[cx.id]
+		.params
+		.iter()
+		.any(|(n, _)| n.as_str() == "count")
+	{
+		return Ok(IrExpr::AsInt(Box::new(IrExpr::Param(Ident::new("count")))));
+	}
+	bail!("{} has no count argument", cx.name(cx.id))
+}
+
+fn counted_min_size_ir(cx: &SizeCx, native: &mir::NativeType) -> usize {
+	match native.specializer.as_ref().map(|(_, v)| v.as_str()) {
+		Some("sized") => 0,
+		_ => specialization_use(native, "Count").map_or(0, |c| cx.min_size(c.target)),
+	}
+}
+
+impl CodecLowering for OptionP {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
+		if pds2_core::specializer::reflect::native_variant(native) == "external" {
+			return 0;
+		}
+		specialization_use(native, "Present").map_or(0, |p| cx.min_size(p.target))
+	}
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let value = cx.specialization_use(VALUE)?;
+		let external = cx.variant() == "external";
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let mut some_blk = enc.sub();
+		let inner_v = cx.fresh_var();
+		if !external {
+			let present_ty = cx.specialization_use("Present")?.target;
+			cx.encode_type(
+				&mut some_blk,
+				present_ty,
+				IrExpr::BoolVal {
+					ty: present_ty,
+					val: Box::new(bool_(true)),
+				},
+			)?;
+		}
+		cx.encode_use(&mut some_blk, value, IrExpr::Var(inner_v), &enc_scope)?;
+		let mut none_blk = enc.sub();
+		if !external {
+			let present_ty = cx.specialization_use("Present")?.target;
+			cx.encode_type(
+				&mut none_blk,
+				present_ty,
+				IrExpr::BoolVal {
+					ty: present_ty,
+					val: Box::new(bool_(false)),
+				},
+			)?;
+		}
+		enc.do_(Op::Match {
+			scrutinee: IrExpr::SelfVal,
+			arms: vec![
+				(
+					IrPattern::Wrap(Box::new(IrPattern::Bind(inner_v, IrType::Pds(value.target)))),
+					some_blk.finish_unit(),
+				),
+				(IrPattern::Wildcard, none_blk.finish_unit()),
+			],
+		});
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let present = if external {
+			let e = if let Some((_, expr)) = cx
+				.native
+				.ref_args
+				.iter()
+				.find(|(n, _)| n.as_str() == "present")
+			{
+				cx.lower_mir(expr, &dec_scope)?
+			} else if cx.types[cx.id]
+				.params
+				.iter()
+				.any(|(n, _)| n.as_str() == "present")
+			{
+				IrExpr::Param(Ident::new("present"))
+			} else {
+				bail!("{} has no present argument", cx.name(cx.id));
+			};
+			dec.let_val("present", IrType::Bool, IrExpr::AsBool(Box::new(e)))
+		} else {
+			let present_ty = cx.specialization_use("Present")?.target;
+			let raw = cx.decode_type(&mut dec, "present_raw", present_ty)?;
+			dec.let_val("present", IrType::Bool, IrExpr::AsBool(Box::new(raw)))
+		};
+		let mut then_blk = dec.sub();
+		let inner = cx.decode_use(&mut then_blk, "inner", value, &dec_scope)?;
+		let some_val = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::Wrap(Box::new(inner)),
+		};
+		let none_val = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::Variant(Ident::new("none"), vec![]),
+		};
+		let ret = dec.let_(
+			"opt",
+			IrType::Pds(cx.id),
+			Op::If {
+				cond: present,
+				then_blk: then_blk.finish(some_val),
+				else_blk: pds2_core::codec::Block::ret(none_val),
+			},
+		);
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
+	}
+}
+
+impl CodecLowering for Array {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
+		if let Some(n) = const_count(native) {
+			return specialization_use(native, VALUE)
+				.map_or(0, |v| n.saturating_mul(cx.min_size(v.target)));
+		}
+		counted_min_size_ir(cx, native)
+	}
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let value = cx.specialization_use(VALUE)?;
+		let inline = cx.variant() == "inline";
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let items = enc.let_val(
+			"items",
+			IrType::List(Box::new(IrType::Pds(value.target))),
+			IrExpr::AsList(Box::new(IrExpr::SelfVal)),
+		);
+		let len = enc.let_val("len", IrType::INT, IrExpr::Len(Box::new(items.clone())));
+		if inline {
+			let count = cx.specialization_use("Count")?;
+			cx.encode_use(
+				&mut enc,
+				count,
+				IrExpr::Number {
+					ty: count.target,
+					val: Box::new(len),
+				},
+				&enc_scope,
+			)
+			.context("count")?;
+		} else {
+			let expected = lower_count_arg(cx, &enc_scope)?;
+			let err = match cx.thrown_id("LengthMismatch") {
+				Ok(ty) => CodecError::Thrown {
+					ty,
+					value: None,
+					context: Some(format!(
+						"{} item count disagrees with its count argument",
+						cx.name(cx.id)
+					)),
+				},
+				Err(_) => CodecError::runtime_ctx(
+					"InvalidLength",
+					format!(
+						"{} item count disagrees with its count argument",
+						cx.name(cx.id)
+					),
+				),
+			};
+			enc.guard(int_cmp(CmpOp::Eq, len, expected), err);
+		}
+		enc.for_each(items, "item", IrType::Pds(value.target), |b, item, _| {
+			cx.encode_use(b, value, item, &enc_scope)
+		})?;
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let count_val = if inline {
+			let count = cx.specialization_use("Count")?;
+			let c = cx.decode_use(&mut dec, "count", count, &dec_scope)?;
+			dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(c)))
+		} else {
+			let c = lower_count_arg(cx, &dec_scope)?;
+			dec.let_val("n", IrType::INT, c)
+		};
+		dec.guard(
+			int_cmp(CmpOp::Ge, count_val.clone(), int(0)),
+			CodecError::runtime_ctx("InvalidLength", "count is negative"),
+		);
+		let out_items = dec.let_mut(
+			"items",
+			IrType::List(Box::new(IrType::Pds(value.target))),
+			IrExpr::Const(IrConst::EmptyList(IrType::Pds(value.target))),
+		);
+		dec.repeat(count_val, |b, _| {
+			let item = cx.decode_use(b, "item", value, &dec_scope)?;
+			b.assign(
+				out_items,
+				IrExpr::ListPush {
+					list: Box::new(IrExpr::Var(out_items)),
+					item: Box::new(item),
+				},
+			);
+			Ok(())
+		})?;
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::ListExpr(Box::new(IrExpr::Var(out_items))),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
+	}
+}
+
+impl CodecLowering for MapP {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
+		counted_min_size_ir(cx, native)
+	}
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let count = cx.specialization_use("Count")?;
+		let key = cx.specialization_use(KEY)?;
+		let value = cx.specialization_use(VALUE)?;
+		let dup_err = cx.thrown_id("DuplicateMapKey")?;
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let pairs = enc.let_val(
+			"pairs",
+			IrType::List(Box::new(IrType::Pds(TypeId::default()))),
+			IrExpr::AsList(Box::new(IrExpr::SelfVal)),
+		);
+		let len = enc.let_val("len", IrType::INT, IrExpr::Len(Box::new(pairs.clone())));
+		cx.encode_use(
+			&mut enc,
+			count,
+			IrExpr::Number {
+				ty: count.target,
+				val: Box::new(len),
+			},
+			&enc_scope,
+		)?;
+		let seen = enc.let_mut(
+			"seen",
+			IrType::List(Box::new(IrType::Bytes)),
+			IrExpr::Const(IrConst::EmptyList(IrType::Bytes)),
+		);
+		let pair_ty = IrType::Tuple(vec![IrType::Pds(key.target), IrType::Pds(value.target)]);
+		enc.for_each(
+			pairs,
+			"pair",
+			pair_ty.clone(),
+			|b, pair, _| {
+				let k = IrExpr::TupleGet {
+					tuple: Box::new(pair.clone()),
+					index: 0,
+				};
+				let v = IrExpr::TupleGet {
+					tuple: Box::new(pair),
+					index: 1,
+				};
+				let mut kb_blk = b.sub();
+				cx.encode_use(&mut kb_blk, key, k, &enc_scope)?;
+				let kb = b.let_(
+					"kb",
+					IrType::Bytes,
+					Op::CaptureEncode {
+						wire: pds2_core::specializer::Wire::Bytes,
+						body: kb_blk.finish_unit(),
+					},
+				);
+				b.guard(
+					not(IrExpr::ListContains {
+						list: Box::new(IrExpr::Var(seen)),
+						item: Box::new(kb.clone()),
+					}),
+					CodecError::Thrown {
+						ty: dup_err,
+						value: None,
+						context: Some("duplicate map key".into()),
+					},
+				);
+				b.assign(
+					seen,
+					IrExpr::ListPush {
+						list: Box::new(IrExpr::Var(seen)),
+						item: Box::new(kb.clone()),
+					},
+				);
+				b.do_(Op::WriteBytes(kb));
+				cx.encode_use(b, value, v, &enc_scope)?;
+				Ok(())
+			},
+		)?;
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let n_raw = cx.decode_use(&mut dec, "count", count, &dec_scope)?;
+		let n = dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(n_raw)));
+		dec.guard(
+			int_cmp(CmpOp::Ge, n.clone(), int(0)),
+			CodecError::runtime_ctx("InvalidLength", "count is negative"),
+		);
+		let keys = dec.let_mut(
+			"keys",
+			IrType::List(Box::new(IrType::Pds(key.target))),
+			IrExpr::Const(IrConst::EmptyList(IrType::Pds(key.target))),
+		);
+		let entries = dec.let_mut(
+			"entries",
+			IrType::List(Box::new(pair_ty.clone())),
+			IrExpr::Const(IrConst::EmptyList(pair_ty)),
+		);
+		dec.repeat(n, |b, _| {
+			let k = cx.decode_use(b, "k", key, &dec_scope)?;
+			b.guard(
+				not(IrExpr::ListContains {
+					list: Box::new(IrExpr::Var(keys)),
+					item: Box::new(k.clone()),
+				}),
+				CodecError::thrown_unit(dup_err),
+			);
+			b.assign(
+				keys,
+				IrExpr::ListPush {
+					list: Box::new(IrExpr::Var(keys)),
+					item: Box::new(k.clone()),
+				},
+			);
+			let v = cx.decode_use(b, "v", value, &dec_scope)?;
+			let entry = IrExpr::Tuple(vec![k, v]);
+			b.assign(
+				entries,
+				IrExpr::ListPush {
+					list: Box::new(IrExpr::Var(entries)),
+					item: Box::new(entry),
+				},
+			);
+			Ok(())
+		})?;
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::ListExpr(Box::new(IrExpr::Var(entries))),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
+	}
+}
+
+impl CodecLowering for Bitfield {
+	fn min_size(&self, _cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
+		bitfield_entries(&native.body)
+			.map_or(0, |e| (e.iter().map(|e| e.size).sum::<u32>() / 8) as usize)
+	}
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let entries = bitfield_entries(&cx.native.body)?;
+		let total: u32 = entries.iter().map(|e| e.size).sum();
+		ensure!(
+			total.is_multiple_of(8),
+			"bitfield does not pack into whole bytes: {total} bits"
+		);
+
+		let mut enc = cx.block();
+		let mut bits_blk = enc.sub();
+		for e in &entries {
+			let val = bits_blk.let_val(
+				e.name.as_str(),
+				IrType::INT,
+				IrExpr::AsInt(Box::new(IrExpr::RecordField {
+					base: Box::new(IrExpr::SelfVal),
+					field: e.name.clone(),
+				})),
+			);
+			let (lo, hi) = int_range(e.size, e.signed);
+			bits_blk.guard(
+				in_range(val.clone(), lo, hi),
+				CodecError::runtime_ctx(
+					"IntegerOverflow",
+					format!("{:?} does not fit {} bits", e.name, e.size),
+				),
+			);
+			bits_blk.do_(Op::WriteBits {
+				val,
+				count: int(i128::from(e.size)),
+			});
+		}
+		let packed = enc.let_(
+			"packed",
+			IrType::Bits,
+			Op::CaptureEncode {
+				wire: pds2_core::specializer::Wire::Bits,
+				body: bits_blk.finish_unit(),
+			},
+		);
+		enc.do_(Op::WriteBytes(IrExpr::BitsToBytes(Box::new(packed))));
+
+		let mut dec = cx.block();
+		let raw = dec.let_(
+			"raw",
+			IrType::Bytes,
+			Op::ReadBytes(int(i128::from(total / 8))),
+		);
+		let mut read_blk = dec.sub();
+		let mut fields = Vec::with_capacity(entries.len());
+		for e in &entries {
+			let (_, ty) = cx
+				.native
+				.fields
+				.iter()
+				.find(|(f, _)| *f == e.name)
+				.ok_or_else(|| anyhow!("bitfield lacks field {:?}", e.name))?;
+			let raw_bits = read_blk.let_(
+				e.name.as_str(),
+				IrType::INT,
+				Op::ReadBits(int(i128::from(e.size))),
+			);
+			let n = if e.signed {
+				IrExpr::SignExtend {
+					val: Box::new(raw_bits),
+					bits: e.size,
+				}
+			} else {
+				raw_bits
+			};
+			fields.push((
+				e.name.clone(),
+				IrExpr::Number {
+					ty: ty.target,
+					val: Box::new(n),
+				},
+			));
+		}
+		let built = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::Record(fields),
+		};
+		let decoded = dec.let_(
+			"decoded",
+			IrType::Tuple(vec![IrType::Pds(cx.id), IrType::INT]),
+			Op::DecodeFrom {
+				wire: pds2_core::specializer::Wire::Bits,
+				buf: IrExpr::BytesToBits(Box::new(raw)),
+				body: read_blk.finish(built),
+			},
+		);
+		let ret = IrExpr::TupleGet {
+			tuple: Box::new(decoded),
+			index: 0,
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
+	}
+}
+
+impl CodecLowering for Bitflags {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target))
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let mut acc: i128 = 0;
-		for (i, (n, _)) in v.native.fields.iter().enumerate() {
-			let (_, flag) = record_of(v.c)?
-				.iter()
-				.find(|(f, _)| f == n)
-				.ok_or_else(|| anyhow!("bitflags value lacks {n:?}"))?;
-			if int_of(flag) == Some(1) {
-				acc |= 1 << i;
-			}
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let value = cx.specialization_use(VALUE)?;
+		let flags = &cx.native.fields;
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let acc_range = pds2_core::codec::value_range(cx.types, cx.reg, value.target)
+			.unwrap_or(pds2_core::codec::IntRange::U64);
+		let acc = enc.let_mut("acc", IrType::int(acc_range), int(0));
+		for (i, (n, _)) in flags.iter().enumerate() {
+			let on = IrExpr::AsBool(Box::new(IrExpr::RecordField {
+				base: Box::new(IrExpr::SelfVal),
+				field: n.clone(),
+			}));
+			enc.if_then(on, |b| {
+				b.assign(acc, int_bin(IntBinOp::BitOr, IrExpr::Var(acc), int(1i128 << i)));
+				Ok(())
+			})?;
 		}
-		let value = use_of(v.native, VALUE)?;
-		cx.encode_use(value, &cx.number(value.target, acc)?, &v.scope(), out)
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let value = cx.decode_use(use_of(t.native, VALUE)?, &t.scope(), input)?;
-		let n = int_of(&value).ok_or_else(|| anyhow!("{} is not a number", describe(&value)))?;
-		let flags = &t.native.fields;
-		ensure!(
-			n >> flags.len() == 0,
-			"bitflags {n:#x} set bits beyond its {} flags",
-			flags.len()
+		cx.encode_use(
+			&mut enc,
+			value,
+			IrExpr::Number {
+				ty: value.target,
+				val: Box::new(IrExpr::Var(acc)),
+			},
+			&enc_scope,
+		)?;
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let raw = cx.decode_use(&mut dec, "raw", value, &dec_scope)?;
+		let n = dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(raw)));
+		dec.guard(
+			int_cmp(
+				CmpOp::Eq,
+				int_bin(IntBinOp::Shr, n.clone(), int(flags.len() as i128)),
+				int(0),
+			),
+			CodecError::runtime_ctx(
+				"IntegerOverflow",
+				format!("bitflags set bits beyond its {} flags", flags.len()),
+			),
 		);
 		let fields = flags
 			.iter()
 			.enumerate()
 			.map(|(i, (name, ty))| {
-				let on = cx
-					.elab
-					.build(ty.target, &Expr::Const(Value::Bool(n >> i & 1 == 1)))?;
-				Ok((name.clone(), on))
+				let bit = int_cmp(
+					CmpOp::Eq,
+					int_bin(
+						IntBinOp::BitAnd,
+						int_bin(IntBinOp::Shr, n.clone(), int(i as i128)),
+						int(1),
+					),
+					int(1),
+				);
+				(
+					name.clone(),
+					IrExpr::BoolVal {
+						ty: ty.target,
+						val: Box::new(bit),
+					},
+				)
 			})
-			.collect::<Result<_>>()?;
-		Ok(Construction::Record(fields))
+			.collect();
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::Record(fields),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }
 
-impl ValueModel for Buffer {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		_native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		match value {
-			Expr::Const(v) if let Some(b) = v.bytes() => Ok(Construction::Literal(Value::Bytes(b))),
-			v => bail!(
-				"{} is written as bytes `b\"...\"`, got {}",
-				cx.name(id),
-				describe(v)
-			),
-		}
+impl CodecLowering for Buffer {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
+		counted_min_size_ir(cx, native)
 	}
-	fn virtual_field(&self, cx: &Elaborator, v: &Val, name: &Ident) -> Result<Expr> {
-		let (_, ty) = v
-			.native
-			.virtual_fields
-			.iter()
-			.find(|(n, _)| n == name)
-			.ok_or_else(|| anyhow!("{} has no virtual field {name:?}", cx.name(v.id)))?;
-		ensure!(
-			name.as_str() == "size",
-			"unknown buffer virtual field {name:?}"
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let inline = cx.variant() == "inline";
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let bytes = enc.let_val(
+			"bytes",
+			IrType::Bytes,
+			IrExpr::AsBytes(Box::new(IrExpr::SelfVal)),
 		);
-		cx.number(ty.target, bytes_of(v.c)?.len() as i128)
-	}
-}
-
-impl Encoder for Buffer {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
-		counted_min_size(cx, native)
-	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let bytes = bytes_of(v.c)?;
-		if variant_name(v) == "inline" {
-			let count = use_of(v.native, "Count")?;
-			let n = cx.number(count.target, bytes.len() as i128)?;
-			cx.encode_use(count, &n, &v.scope(), out).context("count")?;
+		let len = enc.let_val("len", IrType::INT, IrExpr::Len(Box::new(bytes.clone())));
+		if inline {
+			let count = cx.specialization_use("Count")?;
+			cx.encode_use(
+				&mut enc,
+				count,
+				IrExpr::Number {
+					ty: count.target,
+					val: Box::new(len),
+				},
+				&enc_scope,
+			)?;
 		} else {
-			count_arg(v, bytes.len())?;
+			let expected = lower_count_arg(cx, &enc_scope)?;
+			let err = match cx.thrown_id("LengthMismatch") {
+				Ok(ty) => CodecError::Thrown {
+					ty,
+					value: None,
+					context: Some(format!(
+						"{} byte length disagrees with its count argument",
+						cx.name(cx.id)
+					)),
+				},
+				Err(_) => CodecError::runtime_ctx(
+					"InvalidLength",
+					format!(
+						"{} byte length disagrees with its count argument",
+						cx.name(cx.id)
+					),
+				),
+			};
+			enc.guard(int_cmp(CmpOp::Eq, len, expected), err);
 		}
-		encode_bytes(cx, use_of(v.native, "Byte")?.target, bytes, out)
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let n = decode_count(cx, t, input)?;
-		Ok(Construction::Literal(Value::Bytes(decode_bytes(
-			cx,
-			use_of(t.native, "Byte")?.target,
-			n,
-			input,
-		)?)))
+		enc.do_(Op::WriteBytes(bytes));
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let n = if inline {
+			let count = cx.specialization_use("Count")?;
+			let c = cx.decode_use(&mut dec, "count", count, &dec_scope)?;
+			dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(c)))
+		} else {
+			let c = lower_count_arg(cx, &dec_scope)?;
+			dec.let_val("n", IrType::INT, c)
+		};
+		dec.guard(
+			int_cmp(CmpOp::Ge, n.clone(), int(0)),
+			CodecError::runtime_ctx("InvalidLength", "count is negative"),
+		);
+		let data = dec.let_("data", IrType::Bytes, Op::ReadBytes(n));
+		let ret = IrExpr::BytesVal {
+			ty: cx.id,
+			val: Box::new(data),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }
 
-impl ValueModel for PString {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		_native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		match value {
-			Expr::Const(Value::String(s)) => Ok(Construction::Literal(Value::String(s.clone()))),
-			Expr::Const(Value::UnionDescriminator(s)) => {
-				Ok(Construction::Literal(Value::String(s.as_str().to_owned())))
-			}
-			v => bail!(
-				"{} is written as a string, got {}",
-				cx.name(id),
-				describe(v)
-			),
-		}
+impl CodecLowering for PString {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
+		counted_min_size_ir(cx, native)
 	}
-}
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let count = cx.specialization_use("Count")?;
 
-impl Encoder for PString {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
-		counted_min_size(cx, native)
-	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let bytes = bytes_of(v.c)?;
-		let count = use_of(v.native, "Count")?;
-		let n = cx.number(count.target, bytes.len() as i128)?;
-		cx.encode_use(count, &n, &v.scope(), out)
-			.context("length")?;
-		encode_bytes(cx, use_of(v.native, "Byte")?.target, bytes, out)
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let count = use_of(t.native, "Count")?;
-		let n = cx.decode_use(count, &t.scope(), input).context("length")?;
-		let bytes = decode_bytes(
-			cx,
-			use_of(t.native, "Byte")?.target,
-			cx.count(&n).context("length")?,
-			input,
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let bytes = enc.let_val(
+			"bytes",
+			IrType::Bytes,
+			IrExpr::Utf8Encode(Box::new(IrExpr::AsString(Box::new(IrExpr::SelfVal)))),
+		);
+		let len = enc.let_val("len", IrType::INT, IrExpr::Len(Box::new(bytes.clone())));
+		cx.encode_use(
+			&mut enc,
+			count,
+			IrExpr::Number {
+				ty: count.target,
+				val: Box::new(len),
+			},
+			&enc_scope,
 		)?;
-		let s =
-			String::from_utf8(bytes).map_err(|e| anyhow!("{} is not UTF-8: {e}", cx.name(t.id)))?;
-		Ok(Construction::Literal(Value::String(s)))
+		enc.do_(Op::WriteBytes(bytes));
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let n_raw = cx.decode_use(&mut dec, "length", count, &dec_scope)?;
+		let n = dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(n_raw)));
+		dec.guard(
+			int_cmp(CmpOp::Ge, n.clone(), int(0)),
+			CodecError::runtime_ctx("InvalidLength", "length is negative"),
+		);
+		let data = dec.let_("data", IrType::Bytes, Op::ReadBytes(n));
+		let s = dec.let_("s", IrType::String, Op::Utf8Decode(data));
+		let ret = IrExpr::StringVal {
+			ty: cx.id,
+			val: Box::new(s),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

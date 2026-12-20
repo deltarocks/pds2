@@ -1,0 +1,20 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "snapshot_files(&out, &[\"ns/foo.rs\", \"ns/foo_nested.rs\"])"
+---
+=== ns/foo.rs ===
+#[derive(Debug, Clone, PartialEq)]
+pub struct Foo {
+	pub a: super::super::U8,
+}
+
+pub type Ty = Foo;
+
+=== ns/foo_nested.rs ===
+#[derive(Debug, Clone, PartialEq)]
+pub struct FooNested {
+	pub b: super::super::U8,
+	pub c: super::super::U8,
+}
+
+pub type Ty = FooNested;

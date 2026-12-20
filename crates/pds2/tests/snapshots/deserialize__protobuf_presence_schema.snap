@@ -1,0 +1,101 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: schema
+---
+import(
+	"specializer:protobuf",
+	double,
+	float,
+	int64,
+	uint64,
+	int32,
+	fixed64,
+	fixed32,
+	bool,
+	string,
+	bytes,
+	uint32,
+	sfixed32,
+	sfixed64,
+	sint32,
+	sint64,
+	message,
+	enum,
+);
+
+namespace(ed) {
+	@implied yes
+	output {
+		repr(rust::default) {
+			codec(bytes) {
+				def(Ed);
+			};
+		};
+
+		repr(ts::default) {
+			codec(bytes) {
+				def(Ed);
+			};
+		};
+	};
+
+	def(Ed) => message {
+		implicit(i, number: 1) => root::int32;
+
+		optional(e, number: 2) => root::int32;
+
+		field(r, number: 3) => root::int32;
+	};
+};
+
+namespace(p2) {
+	@implied yes
+	output {
+		repr(rust::default) {
+			codec(bytes) {
+				def(Old);
+			};
+		};
+
+		repr(ts::default) {
+			codec(bytes) {
+				def(Old);
+			};
+		};
+	};
+
+	def(Old) => message {
+		field(id, number: 1) => root::int32;
+
+		optional(note, number: 2) => root::string;
+	};
+};
+
+namespace(p3) {
+	@implied yes
+	output {
+		repr(rust::default) {
+			codec(bytes) {
+				def(New);
+			};
+		};
+
+		repr(ts::default) {
+			codec(bytes) {
+				def(New);
+			};
+		};
+	};
+
+	def(New) => message {
+		implicit(n, number: 1) => root::int32;
+
+		optional(kept, number: 2) => root::int32;
+
+		optional(old, number: 3) => root::p2::Old;
+
+		oneof(a, number: 4, group: "choice") => root::string;
+
+		implicit(d, number: 5) => root::double;
+	};
+};

@@ -1,18 +1,25 @@
-use anyhow::{Result, anyhow, bail, ensure};
-use genco::lang::{Rust, rust};
+use anyhow::{Result, anyhow, ensure};
+#[cfg(not(prefer_ir))]
+use genco::lang::Rust;
+use genco::lang::rust;
 use genco::prelude::*;
-use pds2_core::lang::{JavaScript, js};
+#[cfg(not(prefer_ir))]
+use pds2_core::lang::JavaScript;
+use pds2_core::lang::js;
 
 use pds2_core::ast::Ident;
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
-use pds2_core::mir::{self, Construction, Expr};
-use pds2_core::specializer::eval::{Target, Val};
-use pds2_core::specializer::expr::{Elaborator, ValueModel};
-use pds2_core::specializer::{
-	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, StructCodegen, TsCx, NativeCx, NativeLayout,
-	SlotVisitor, VALUE, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx, TsDefault, TsWireCodec,
+use pds2_core::codec::{
+	CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, MirScope, SizeCx,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::mir;
+use pds2_core::specializer::{AstHir, NativeCx, RustCx, TsCx, VALUE};
+#[cfg(not(prefer_ir))]
+use pds2_core::specializer::{
+	CodecCx, FunctionCodegen, RustCodecCx, RustRepr, RustWireCodec, TsCodecCx, TsDefault,
+	TsWireCodec,
+};
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 pub struct Const;
 
@@ -31,46 +38,63 @@ fn value_of<'c, L: Lang>(core: &NativeCx<'c, L>) -> Result<(&'c mir::Type, Token
 	Ok((value_use, (core.lower)(value, false)?))
 }
 
-fn inner(c: &Construction) -> Result<&Expr> {
-	match c {
-		Construction::Wrap(e) => Ok(e),
-		c => bail!("const is constructed from its value, got {c:?}"),
-	}
+fn rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let (_, built) = value_of(&ctx.core)?;
+	Ok(vec![quote! {
+		pub fn value() -> Ty {
+			$built
+		}
+	}])
 }
 
-impl ValueModel for Const {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		_id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		let ty = pds2_core::specializer::specialization_use(native, VALUE)
+fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
+	let (_, built) = value_of(&ctx.core)?;
+	Ok(vec![quote! {
+		export function value(): Ty {
+			return $built;
+		}
+	}])
+}
+
+impl StructLowering for Const {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let inner = pds2_core::specializer::specialization_use(env.native, VALUE)
 			.ok_or_else(|| anyhow!("const needs its `Value` type"))?
 			.target;
-		Ok(Construction::Wrap(Box::new(cx.coerce(value.clone(), ty)?)))
+		Ok(
+			StructIr::alias(Type::ref_indirect(inner, Some(Ident::new(VALUE))))
+				.with_inline(false),
+		)
 	}
 }
 
-impl Encoder for Const {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+pds2_core::delegate_layout_ir!(Const);
+pds2_core::delegate_value_model_ir!(Const);
+pds2_core::delegate_lean_struct_ir!(Const);
+pds2_core::delegate_rust_struct_ir!(Const, extra: rust_extra);
+pds2_core::delegate_ts_struct_ir!(Const, extra: ts_extra);
+
+impl CodecLowering for Const {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		pds2_core::specializer::specialization_use(native, VALUE)
 			.map_or(0, |v| cx.min_size(v.target))
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let value_use = pds2_core::specializer::specialization_use(v.native, VALUE)
-			.ok_or_else(|| anyhow!("const needs its `Value` type"))?;
-		cx.encode_use(value_use, inner(v.c)?, &v.scope(), out)
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let value_use = pds2_core::specializer::specialization_use(t.native, VALUE)
-			.ok_or_else(|| anyhow!("const needs its `Value` type"))?;
-		Ok(Construction::Wrap(Box::new(cx.decode_use(
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let value_use = cx.specialization_use(VALUE)?;
+		let mut enc = cx.block();
+		cx.encode_use(
+			&mut enc,
 			value_use,
-			&t.scope(),
-			input,
-		)?)))
+			IrExpr::Unwrap(Box::new(IrExpr::SelfVal)),
+			&MirScope::for_self(cx.id),
+		)?;
+		let mut dec = cx.block();
+		let inner = cx.decode_use(&mut dec, "inner", value_use, &MirScope::empty())?;
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::Wrap(Box::new(inner)),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }
 
@@ -85,27 +109,8 @@ impl AstHir for Const {
 	}
 }
 
-impl NativeLayout for Const {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		pds2_core::specializer::visit_specialization(native, VALUE, Embed::Indirect, v);
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl Const {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let (value_use, built) = value_of(&ctx.core)?;
-		let ty = value_use.target;
-		let names = ctx.core.names;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type Ty = $(names.ty(ty));
-
-			pub fn value() -> Ty {
-				$built
-			}
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let (value_use, _) = value_of(&ctx.core)?;
 		let ty = value_use.target;
@@ -128,48 +133,28 @@ impl Const {
 	}
 }
 
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Const);
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Const {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Const {
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		(cx.lower)(inner(c)?)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Const);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Const {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Const {
-	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		let (value_use, built) = value_of(&ctx.core)?;
-		let ty = value_use.target;
-		let names = ctx.core.names;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = $(names.ty(ty));
-
-			export function value(): Ty {
-				return $built;
-			}
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		let (value_use, _) = value_of(&ctx.core)?;
 		let ty = value_use.target;
@@ -189,20 +174,5 @@ impl Const {
 				return $(names.sized(ty, quote!(_0)));
 			}
 		})
-	}
-}
-
-impl StructCodegen<JavaScript, TsDefault> for Const {
-	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		self.ts_declaration(ctx)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<js::Tokens> {
-		(cx.lower)(inner(c)?)
 	}
 }

@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/elaborate.rs
+expression: errors
+---
+[untyped]
+in root::c: a record needs a type, write it as `Type(...)`
+
+[no_encoding]
+in root::c: serialized(...): u8 has no encoding, declare it with `@encoding <name>`

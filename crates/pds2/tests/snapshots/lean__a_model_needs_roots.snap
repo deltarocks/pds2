@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "format!(\"{e:#}\")"
+---
+no type is a root of `repr(lean::model)`, name them in an output block

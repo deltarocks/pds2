@@ -532,12 +532,6 @@ mod tests {
 
 	const NATIVES: &str = "@scalar u8 @encoding bytes::be def_native(u8);\n@scalar u16 @encoding bytes::be def_native(u16);\n@specializer protodef::container def_native(container) { body { item(field) { argument(name); type(Value); }; }; };\n";
 
-	fn aliased(out: &str, home: &str, item: &str) -> bool {
-		out.contains(&format!(
-			"def({item}) {{\n\t\texport;\n\t}}\n\t=> root::{home}::{item};"
-		))
-	}
-
 	fn package(name: &str, leaf: &str) -> String {
 		format!(
 			"package({name}) {{\n{NATIVES}def(a) => container {{ field(x) => {leaf}; }};\ndef(b) => container {{ field(y) => a; }};\ndef(c) => u8;\n}};\n"
@@ -552,17 +546,7 @@ mod tests {
 			package("p2", "u8")
 		);
 		let out = format(&deduplicate(parse(&schema).unwrap()).unwrap());
-		assert!(
-			aliased(&out, "p1", "a") && aliased(&out, "p1", "b") && aliased(&out, "p1", "c"),
-			"{out}"
-		);
-		assert!(out.contains("field(y) => root::p1::a;"), "{out}");
-		assert_eq!(out.matches("def_native(u8)").count(), 1, "{out}");
-		assert!(
-			out.find("def_native(u8)") < out.find("package(p1)"),
-			"{out}"
-		);
-		assert!(!out.contains("deduplicate"), "{out}");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -573,12 +557,7 @@ mod tests {
 			package("p2", "u16")
 		);
 		let out = format(&deduplicate(parse(&schema).unwrap()).unwrap());
-		assert!(
-			!aliased(&out, "p1", "a") && !aliased(&out, "p1", "b"),
-			"{out}"
-		);
-		assert!(aliased(&out, "p1", "c"), "{out}");
-		assert!(out.contains("field(y) => root::p2::a;"), "{out}");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -594,17 +573,14 @@ mod tests {
 			cyclic("p2", "u16")
 		);
 		let out = format(&deduplicate(parse(&schema).unwrap()).unwrap());
-		assert!(!out.contains("export;"), "{out}");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
 	fn differing_natives_are_rejected() {
 		let schema = "@!deduplicate true\npackage(p1) { @scalar u8 def_native(n); };\npackage(p2) { @scalar u16 def_native(n); };\n";
 		let err = format!("{:#}", deduplicate(parse(schema).unwrap()).unwrap_err());
-		assert!(
-			err.contains("native n differs between packages p1 and p2"),
-			"{err}"
-		);
+		insta::assert_snapshot!(err);
 	}
 
 	#[test]

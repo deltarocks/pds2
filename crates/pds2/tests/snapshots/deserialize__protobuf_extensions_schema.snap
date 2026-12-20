@@ -1,0 +1,70 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: schema
+---
+import(
+	"specializer:protobuf",
+	double,
+	float,
+	int64,
+	uint64,
+	int32,
+	fixed64,
+	fixed32,
+	bool,
+	string,
+	bytes,
+	uint32,
+	sfixed32,
+	sfixed64,
+	sint32,
+	sint64,
+	message,
+	enum,
+);
+
+namespace(a) {
+	@implied yes
+	output {
+		repr(rust::default) {
+			codec(bytes) {
+				def(Opts);
+			};
+		};
+
+		repr(ts::default) {
+			codec(bytes) {
+				def(Opts);
+			};
+		};
+	};
+
+	def(Opts) => message {
+		optional(x, number: 1) => root::int32;
+
+		optional(b_tag, number: 100) => root::b::Tag;
+
+		repeated(b_Holder_nested, number: 101) => root::string;
+	};
+};
+
+namespace(b) {
+	@implied yes
+	output {
+		repr(rust::default) {
+			codec(bytes) {
+				def(Tag);
+			};
+		};
+
+		repr(ts::default) {
+			codec(bytes) {
+				def(Tag);
+			};
+		};
+	};
+
+	def(Tag) => message {
+		optional(v, number: 1) => root::bool;
+	};
+};

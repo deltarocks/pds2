@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/checks.rs
+expression: e
+---
+in root::Rebuilt: body item virtual_field argument value: variant banned of Rebuilt_value throws, it has no value

@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/aliases.rs
+expression: report
+---
+[duplicate argument]
+forwarding aliases: def(Msg): reference body field: <BFS ref> Reference { ty: Path(root::three), variant: None, args: [(count, Const(Number(4)))], types: {}, body: [] }: three sets argument count already
+
+[ambiguous overload]
+resolving paths: item Msg: overload of root::protodef_buffer: ambiguous native overload: variants inline and sized both match

@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: e
+---
+in root::c: bytes::deserialized(...) needs a type, write it as `Type(...)`

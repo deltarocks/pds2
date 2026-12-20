@@ -1,22 +1,29 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+#[cfg(not(prefer_ir))]
 use genco::Tokens;
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::lang::{JavaScript, js};
 
 use pds2_core::ast::Ident;
+use pds2_core::codec::builder::{int, int_bin, int_cmp, not};
+use pds2_core::codec::{
+	Block, CodecError, CodecIr, CodecLowering, CmpOp, ConstructKind, IntBinOp, IrConst, IrExpr,
+	IrPattern, IrType, LoweringCx, MirScope, Op,
+};
 use pds2_core::generator::common::scalar_of;
 use pds2_core::generator::layout::{self, Layout};
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap, Value};
-use pds2_core::specializer::eval::{Target, Val};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
+#[cfg(not(prefer_ir))]
+use pds2_core::specializer::{RustCodecCx, TsCodecCx};
 use pds2_core::specializer::{
-	AstHir, BoxCost, CodecCx, Embed, FunctionCodegen, LowerCx, Members, StructCodegen,
-	TsCx, NativeLayout, Scalar, SlotVisitor, RustRepr, RustCx, RustCodecCx, RustWireCodec,
-	TsCodecCx, TsDefault, TsWireCodec,
+	AstHir, BoxCost, CodecCx, DataShape, FunctionCodegen, LowerCx, Registry, RustCx, RustRepr,
+	RustWireCodec, Scalar, SparseFieldKind, SparseFieldShape, StructCodegen, TsCx, TsDefault,
+	TsWireCodec,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input, write_varint};
+use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
 pub struct Message;
 
@@ -129,14 +136,7 @@ pub fn zero(elab: &Elaborator, id: TypeId) -> Result<Expr> {
 	elab.build(id, &Expr::Const(value))
 }
 
-fn is_zero(wire: Wire, payload: &[u8]) -> bool {
-	match wire {
-		Wire::Varint => payload.iter().all(|b| b & 0x7f == 0),
-		Wire::I32 | Wire::I64 => payload.iter().all(|b| *b == 0),
-		Wire::Len => payload.is_empty(),
-	}
-}
-
+#[cfg(not(prefer_ir))]
 fn reaches_required(types: &TypeMap, msg: TypeId, visited: &mut Vec<TypeId>) -> bool {
 	if visited.contains(&msg) {
 		return false;
@@ -204,34 +204,157 @@ impl AstHir for Message {
 	}
 }
 
-impl NativeLayout for Message {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		for f in view(native).into_iter().flatten() {
-			let embed = match f.label {
-				Label::Repeated => Embed::Indirect,
-				_ => Embed::Boxable(BoxCost::Low),
-			};
-			v.slot(f.name, f.ty.target, embed);
-		}
-	}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		let mut out = Members::default();
-		for f in view(native).into_iter().flatten() {
-			match f.label {
-				Label::Oneof(g) => {
-					out.variants.push(f.name.clone());
-					let g = Ident::new(g);
-					if !out.types.contains(&g) {
-						out.fields.push(g.clone());
-						out.types.push(g);
-					}
+fn message_data_shape(
+	types: &mir::TypeMap,
+	_reg: &Registry,
+	_id: TypeId,
+	native: &mir::NativeType,
+) -> DataShape {
+	let Some(fields) = view(native) else {
+		return DataShape::Auto;
+	};
+	let shapes = fields
+		.into_iter()
+		.map(|f| {
+			let kind = match f.label {
+				Label::Required => SparseFieldKind::Required,
+				Label::Implicit => {
+					let default_variant = match zero_of(types, f.ty.target).ok() {
+						Some(Zero::Enum(eid)) => match &types[eid].kind {
+							TypeKind::Native(en) => crate::enumeration::view(en).and_then(|ev| {
+								ev.values
+									.iter()
+									.find(|(_, n)| *n == 0)
+									.map(|(name, _)| (*name).clone())
+							}),
+							_ => None,
+						},
+						_ => None,
+					};
+					SparseFieldKind::Implicit { default_variant }
 				}
-				_ => out.fields.push(f.name.clone()),
+				Label::Optional => SparseFieldKind::Optional,
+				Label::Repeated => SparseFieldKind::Repeated,
+				Label::Oneof(g) => SparseFieldKind::Oneof {
+					group: Ident::new(g),
+				},
+			};
+			SparseFieldShape {
+				name: f.name.clone(),
+				ty: f.ty.target,
+				kind,
+			}
+		})
+		.collect();
+	DataShape::SparseRecord { fields: shapes }
+}
+
+fn construct_rust(
+	cx: &LowerCx<Rust>,
+	id: TypeId,
+	native: &mir::NativeType,
+	c: &Construction,
+) -> Result<rust::Tokens> {
+	let fields = view(native).ok_or_else(|| anyhow!("malformed message"))?;
+	let mut parts = Vec::new();
+	for (f, e) in entries(&fields, c)? {
+		let value = (cx.lower)(e)?;
+		let field = cx.names.field(id, f.name.as_str());
+		parts.push(match f.label {
+			Label::Required | Label::Implicit => {
+				layout::field(&field, cx.names.slot_new(id, f.name, value))
+			}
+			Label::Optional => layout::field(
+				&field,
+				quote!(Some($(cx.names.slot_new(id, f.name, value)))),
+			),
+			Label::Repeated => layout::field(&field, value),
+			Label::Oneof(g) => {
+				let member = cx.names.slot_new(id, f.name, value);
+				let group = cx.names.item(id, &cx.names.member_type(id, g));
+				let variant = cx.names.variant(id, f.name.as_str());
+				layout::field(
+					&cx.names.field(id, g),
+					quote!(Some($group::$variant($member))),
+				)
+			}
+		});
+	}
+	Ok(with_base(cx.names.ty(id), parts))
+}
+
+impl StructLowering for Message {
+	fn is_nominal(&self) -> bool {
+		true
+	}
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let fields = view(env.native).ok_or_else(|| anyhow!("malformed message"))?;
+		if let Some(types) = env.types {
+			plan(types, env.native)?;
+		}
+		let mut groups: Vec<(&str, Vec<Variant>)> = Vec::new();
+		for f in &fields {
+			if let Label::Oneof(g) = f.label {
+				let var = Variant::with_payload(
+					f.name.clone(),
+					Type::ref_boxable(f.ty.target, f.name.clone(), BoxCost::Low),
+				);
+				match groups.iter_mut().find(|(n, _)| *n == g) {
+					Some((_, vs)) => vs.push(var),
+					None => groups.push((g, vec![var])),
+				}
 			}
 		}
-		out
+		let mut seen_groups: Vec<&str> = Vec::new();
+		let mut out = Vec::new();
+		for f in &fields {
+			match f.label {
+				Label::Required | Label::Implicit => {
+					out.push(Field::named(
+						f.name.clone(),
+						Type::ref_boxable(f.ty.target, f.name.clone(), BoxCost::Low),
+					));
+				}
+				Label::Optional => {
+					out.push(Field::named(
+						f.name.clone(),
+						Type::option(Type::ref_boxable(f.ty.target, f.name.clone(), BoxCost::Low)),
+					));
+				}
+				Label::Repeated => {
+					out.push(Field::named(
+						f.name.clone(),
+						Type::seq(Type::ref_indirect(f.ty.target, Some(f.name.clone()))),
+					));
+				}
+				Label::Oneof(g) => {
+					if seen_groups.contains(&g) {
+						continue;
+					}
+					seen_groups.push(g);
+					let variants = groups
+						.iter()
+						.find(|(n, _)| *n == g)
+						.map(|(_, vs)| vs.clone())
+						.unwrap_or_default();
+					let gid = Ident::new(g);
+					out.push(Field::named(
+						gid.clone(),
+						Type::option(Type::Sum {
+							name: Some(gid),
+							variants,
+							repr: SumRepr::Tagged,
+						}),
+					));
+				}
+			}
+		}
+		Ok(StructIr::nominal(Type::product(out)).with_derive_default(true))
 	}
 }
+
+pds2_core::delegate_layout_ir!(Message, data_shape: message_data_shape);
+pds2_core::delegate_rust_struct_ir!(Message, construct: construct_rust, extra: |_| Ok(Vec::new()));
 
 impl ValueModel for Message {
 	fn construct(
@@ -296,235 +419,565 @@ impl ValueModel for Message {
 	}
 }
 
-impl Encoder for Message {
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let Plan {
-			fields,
-			wires,
-			by_number,
-			..
-		} = plan(cx.types(), v.native)?;
-		let given = entries(&fields, v.c)?;
-		let scope = v.scope();
-		let key = |out: &mut Vec<u8>, number: u32, wire: u8| {
-			write_varint(out, (u64::from(number) << 3) | u64::from(wire))
-		};
-		let framed = |out: &mut Vec<u8>, ty: &mir::Type, value: &Expr| -> Result<()> {
-			let mut buf = Vec::new();
-			cx.encode_use(ty, value, &scope, &mut buf)?;
-			write_varint(out, buf.len() as u64);
-			out.extend(buf);
-			Ok(())
-		};
-		for &i in &by_number {
-			let f = &fields[i];
-			let Some((_, value)) = given.iter().find(|(g, _)| g.name == f.name) else {
-				ensure!(
-					!matches!(f.label, Label::Required),
-					"required field {:?} is not set",
-					f.name
-				);
-				continue;
-			};
-			let wire = wires[i];
-			let field = || format!("field {:?}", f.name);
-			match f.label {
-				Label::Repeated => {
-					let Expr::List(items) = value else {
-						bail!("repeated field {:?} is not a list", f.name);
-					};
-					if wire == Wire::Len {
-						for item in items {
-							key(out, f.number, Wire::Len as u8);
-							framed(out, f.ty, item).with_context(field)?;
-						}
-					} else if !items.is_empty() {
-						let mut buf = Vec::new();
-						for item in items {
-							cx.encode_use(f.ty, item, &scope, &mut buf)
-								.with_context(field)?;
-						}
-						key(out, f.number, Wire::Len as u8);
-						write_varint(out, buf.len() as u64);
-						out.extend(buf);
-					}
-				}
-				Label::Implicit => {
-					let mut buf = Vec::new();
-					cx.encode_use(f.ty, value, &scope, &mut buf)
-						.with_context(field)?;
-					if is_zero(wire, &buf) {
-						continue;
-					}
-					key(out, f.number, wire as u8);
-					if wire == Wire::Len {
-						write_varint(out, buf.len() as u64);
-					}
-					out.extend(buf);
-				}
-				Label::Required | Label::Optional | Label::Oneof(_) => {
-					key(out, f.number, wire as u8);
-					if wire == Wire::Len {
-						framed(out, f.ty, value).with_context(field)?;
-					} else {
-						cx.encode_use(f.ty, value, &scope, out)
-							.with_context(field)?;
-					}
-				}
-			}
-		}
-		Ok(())
+fn ir_is_zero(wire: Wire, payload: IrExpr) -> IrExpr {
+	match wire {
+		Wire::Varint => not(IrExpr::AnyMaskedNonZero {
+			bytes: Box::new(payload),
+			mask: 0x7f,
+		}),
+		Wire::I32 | Wire::I64 => not(IrExpr::AnyNonZero(Box::new(payload))),
+		Wire::Len => int_cmp(CmpOp::Eq, IrExpr::Len(Box::new(payload)), int(0)),
 	}
+}
 
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
+fn ir_key(number: u32, wire: u8) -> IrExpr {
+	int(((u64::from(number) << 3) | u64::from(wire)) as i128)
+}
+
+fn encode_key<'a, 'b>(
+	cx: &'b LoweringCx<'a>,
+	b: &mut pds2_core::codec::BlockBuilder<'b, 'a>,
+	key_use: &mir::Type,
+	number: u32,
+	wire: u8,
+	scope: &MirScope,
+) -> Result<()> {
+	cx.encode_use(
+		b,
+		key_use,
+		IrExpr::Number {
+			ty: key_use.target,
+			val: Box::new(ir_key(number, wire)),
+		},
+		scope,
+	)
+}
+
+fn encode_len<'a, 'b>(
+	cx: &'b LoweringCx<'a>,
+	b: &mut pds2_core::codec::BlockBuilder<'b, 'a>,
+	len_use: &mir::Type,
+	len: IrExpr,
+	scope: &MirScope,
+) -> Result<()> {
+	cx.encode_use(
+		b,
+		len_use,
+		IrExpr::Number {
+			ty: len_use.target,
+			val: Box::new(len),
+		},
+		scope,
+	)
+}
+
+impl CodecLowering for Message {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let Plan {
 			fields,
 			wires,
 			groups,
+			by_number,
 			..
-		} = plan(cx.types(), t.native)?;
-		let scope = t.scope();
-		let mut single: Vec<Option<Expr>> = vec![None; fields.len()];
-		let mut repeated: Vec<Vec<Expr>> = vec![vec![]; fields.len()];
-		let mut merged: Vec<Option<(usize, Vec<u8>)>> = vec![None; fields.len()];
+		} = plan(cx.types, cx.native)?;
+		let key_use = cx.specialization_use("Key")?;
+		let len_use = cx.specialization_use("Len")?;
+		let varint_use = cx.specialization_use("Varint")?;
+
+		// Encode
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		for &i in &by_number {
+			let f = &fields[i];
+			let wire = wires[i];
+			let opt = IrExpr::OptRecordField {
+				base: Box::new(IrExpr::SelfVal),
+				field: f.name.clone(),
+			};
+			let val_var = cx.fresh_var();
+			let mut present_blk = enc.sub();
+			match f.label {
+				Label::Repeated => {
+					let items = present_blk.let_val(
+						"items",
+						IrType::List(Box::new(IrType::Pds(f.ty.target))),
+						IrExpr::AsList(Box::new(IrExpr::Var(val_var))),
+					);
+					if wire == Wire::Len {
+						present_blk.for_each(
+							items,
+							"item",
+							IrType::Pds(f.ty.target),
+							|b, item, _| {
+								encode_key(cx, b, key_use, f.number, Wire::Len as u8, &enc_scope)?;
+								let mut cap = b.sub();
+								cx.encode_use(&mut cap, f.ty, item, &enc_scope)?;
+								let buf = b.let_(
+									"buf",
+									IrType::Bytes,
+									Op::CaptureEncode {
+										wire: pds2_core::specializer::Wire::Bytes,
+										body: cap.finish_unit(),
+									},
+								);
+								encode_len(cx, b, len_use, IrExpr::Len(Box::new(buf.clone())), &enc_scope)?;
+								b.do_(Op::WriteBytes(buf));
+								Ok(())
+							},
+						)?;
+					} else {
+						present_blk.if_then(
+							int_cmp(CmpOp::Gt, IrExpr::Len(Box::new(items.clone())), int(0)),
+							|b| {
+								let mut cap = b.sub();
+								cap.for_each(
+									items,
+									"item",
+									IrType::Pds(f.ty.target),
+									|ib, item, _| cx.encode_use(ib, f.ty, item, &enc_scope),
+								)?;
+								let buf = b.let_(
+									"buf",
+									IrType::Bytes,
+									Op::CaptureEncode {
+										wire: pds2_core::specializer::Wire::Bytes,
+										body: cap.finish_unit(),
+									},
+								);
+								encode_key(cx, b, key_use, f.number, Wire::Len as u8, &enc_scope)?;
+								encode_len(cx, b, len_use, IrExpr::Len(Box::new(buf.clone())), &enc_scope)?;
+								b.do_(Op::WriteBytes(buf));
+								Ok(())
+							},
+						)?;
+					}
+				}
+				Label::Implicit => {
+					let mut cap = present_blk.sub();
+					cx.encode_use(&mut cap, f.ty, IrExpr::Var(val_var), &enc_scope)?;
+					let buf = present_blk.let_(
+						"buf",
+						IrType::Bytes,
+						Op::CaptureEncode {
+							wire: pds2_core::specializer::Wire::Bytes,
+							body: cap.finish_unit(),
+						},
+					);
+					present_blk.if_then(not(ir_is_zero(wire, buf.clone())), |b| {
+						encode_key(cx, b, key_use, f.number, wire as u8, &enc_scope)?;
+						if wire == Wire::Len {
+							encode_len(cx, b, len_use, IrExpr::Len(Box::new(buf.clone())), &enc_scope)?;
+						}
+						b.do_(Op::WriteBytes(buf));
+						Ok(())
+					})?;
+				}
+				Label::Required | Label::Optional | Label::Oneof(_) => {
+					encode_key(cx, &mut present_blk, key_use, f.number, wire as u8, &enc_scope)?;
+					if wire == Wire::Len {
+						let mut cap = present_blk.sub();
+						cx.encode_use(&mut cap, f.ty, IrExpr::Var(val_var), &enc_scope)?;
+						let buf = present_blk.let_(
+							"buf",
+							IrType::Bytes,
+							Op::CaptureEncode {
+								wire: pds2_core::specializer::Wire::Bytes,
+								body: cap.finish_unit(),
+							},
+						);
+						encode_len(cx, &mut present_blk, len_use, IrExpr::Len(Box::new(buf.clone())), &enc_scope)?;
+						present_blk.do_(Op::WriteBytes(buf));
+					} else {
+						cx.encode_use(&mut present_blk, f.ty, IrExpr::Var(val_var), &enc_scope)?;
+					}
+				}
+			}
+			let mut absent_blk = enc.sub();
+			if matches!(f.label, Label::Required) {
+				absent_blk.fail(CodecError::message(format!(
+					"required field {:?} is not set",
+					f.name
+				)));
+			}
+			let bind_ty = match f.label {
+				Label::Repeated => IrType::List(Box::new(IrType::Pds(f.ty.target))),
+				_ => IrType::Pds(f.ty.target),
+			};
+			enc.do_(Op::Match {
+				scrutinee: opt,
+				arms: vec![
+					(
+						IrPattern::Some(Box::new(IrPattern::Bind(val_var, bind_ty))),
+						present_blk.finish_unit(),
+					),
+					(IrPattern::None, absent_blk.finish_unit()),
+				],
+			});
+		}
+
+		// Decode
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
 		let mergeable: Vec<bool> = fields
 			.iter()
 			.map(|f| {
-				!matches!(f.label, Label::Repeated) && embedded_message(cx.types(), f.ty).is_some()
+				!matches!(f.label, Label::Repeated) && embedded_message(cx.types, f.ty).is_some()
 			})
 			.collect();
-		while input.remaining() > 0 {
-			let at = input.position();
-			let key = input.varint()?;
-			let (number, wire) = (key >> 3, (key & 7) as u8);
-			let Some(i) = fields.iter().position(|f| u64::from(f.number) == number) else {
-				skip(input, wire).with_context(|| format!("byte {at}: unknown field {number}"))?;
-				cx.skip(format!("unknown field {number} of {}", cx.name(t.id)));
-				continue;
-			};
-			let f = &fields[i];
-			let field = || format!("field {:?}", f.name);
-			if matches!(f.label, Label::Repeated)
-				&& wire == Wire::Len as u8
-				&& wires[i] != Wire::Len
-			{
-				let mut packed = frame(input)?;
-				while packed.remaining() > 0 {
-					let item = cx
-						.decode_use(f.ty, &scope, &mut packed)
-						.with_context(field)?;
-					repeated[i].push(item);
-				}
-				continue;
+		let mut single_vars = Vec::with_capacity(fields.len());
+		let mut rep_vars = Vec::with_capacity(fields.len());
+		let mut merged_vars = Vec::with_capacity(fields.len());
+		for f in &fields {
+			let sv = dec.let_mut(
+				format!("f_{}", f.name.as_str()),
+				IrType::Option(Box::new(IrType::Pds(f.ty.target))),
+				IrExpr::Const(IrConst::None(IrType::Pds(f.ty.target))),
+			);
+			let rv = dec.let_mut(
+				format!("r_{}", f.name.as_str()),
+				IrType::List(Box::new(IrType::Pds(f.ty.target))),
+				IrExpr::Const(IrConst::EmptyList(IrType::Pds(f.ty.target))),
+			);
+			let mv = dec.let_mut(
+				format!("m_{}", f.name.as_str()),
+				IrType::Option(Box::new(IrType::Bytes)),
+				IrExpr::Const(IrConst::None(IrType::Bytes)),
+			);
+			single_vars.push(sv);
+			rep_vars.push(rv);
+			merged_vars.push(mv);
+		}
+
+		let mut loop_blk = dec.sub();
+		let key_raw = cx.decode_use(&mut loop_blk, "key_raw", key_use, &dec_scope)?;
+		let key = loop_blk.let_val("key", IrType::INT, IrExpr::AsInt(Box::new(key_raw)));
+		let number = loop_blk.let_val(
+			"number",
+			IrType::INT,
+			int_bin(IntBinOp::Shr, key.clone(), int(3)),
+		);
+		let wire_var = loop_blk.let_val(
+			"wire",
+			IrType::INT,
+			int_bin(IntBinOp::BitAnd, key, int(7)),
+		);
+
+		let mut field_arms = Vec::with_capacity(fields.len() + 1);
+		for (i, f) in fields.iter().enumerate() {
+			let mut arm = loop_blk.sub();
+			if matches!(f.label, Label::Repeated) && wires[i] != Wire::Len {
+				let mut packed_blk = arm.sub();
+				let plen_raw = cx.decode_use(&mut packed_blk, "plen_raw", len_use, &dec_scope)?;
+				let plen = packed_blk.let_val("plen", IrType::INT, IrExpr::AsInt(Box::new(plen_raw)));
+				let mut sub = packed_blk.sub();
+				let mut p_loop = sub.sub();
+				let rem = p_loop.let_("rem", IrType::INT, Op::Remaining);
+				p_loop.if_then(int_cmp(CmpOp::Eq, rem, int(0)), |b| {
+					b.break_(IrExpr::Const(IrConst::Unit));
+					Ok(())
+				})?;
+				let item = cx.decode_use(&mut p_loop, "item", f.ty, &dec_scope)?;
+				p_loop.assign(
+					rep_vars[i],
+					IrExpr::ListPush {
+						list: Box::new(IrExpr::Var(rep_vars[i])),
+						item: Box::new(item),
+					},
+				);
+				sub.do_(Op::Loop {
+					body: p_loop.finish_unit(),
+				});
+				packed_blk.do_(Op::SubInput {
+					len: plen,
+					body: sub.finish_unit(),
+				});
+				packed_blk.continue_();
+				arm.do_(Op::If {
+					cond: int_cmp(CmpOp::Eq, wire_var.clone(), int(i128::from(Wire::Len as u8))),
+					then_blk: packed_blk.finish_unit(),
+					else_blk: Block::empty(),
+				});
 			}
-			ensure!(
-				wire == wires[i] as u8,
-				"byte {at}: field {:?} has wire type {wire}, expected {}",
-				f.name,
-				wires[i] as u8
+			arm.guard(
+				int_cmp(CmpOp::Eq, wire_var.clone(), int(i128::from(wires[i] as u8))),
+				CodecError::runtime_ctx(
+					"WireTypeMismatch",
+					format!(
+						"field {:?} has wrong wire type, expected {}",
+						f.name, wires[i] as u8
+					),
+				),
 			);
 			if let Label::Oneof(g) = f.label {
 				for (_, members) in groups.iter().filter(|(n, _)| *n == g) {
 					for &j in members.iter().filter(|j| **j != i || !mergeable[i]) {
-						single[j] = None;
-						merged[j] = None;
+						arm.assign(
+							single_vars[j],
+							IrExpr::Const(IrConst::None(IrType::Pds(fields[j].ty.target))),
+						);
+						arm.assign(merged_vars[j], IrExpr::Const(IrConst::None(IrType::Bytes)));
 					}
 				}
 			}
 			if mergeable[i] {
-				let mut sub = frame(input)?;
-				let base = sub.position();
-				merged[i]
-					.get_or_insert_with(|| (base, vec![]))
-					.1
-					.extend_from_slice(sub.rest());
-				continue;
-			}
-			let (value, zero) = if wires[i] == Wire::Len {
-				let mut sub = frame(input)?;
-				let zero = sub.remaining() == 0;
-				let value = cx.decode_use(f.ty, &scope, &mut sub).with_context(field)?;
-				ensure!(
-					sub.remaining() == 0,
-					"{}: {} bytes are left in its frame",
-					field(),
-					sub.remaining()
+				let flen_raw = cx.decode_use(&mut arm, "flen_raw", len_use, &dec_scope)?;
+				let flen = arm.let_val("flen", IrType::INT, IrExpr::AsInt(Box::new(flen_raw)));
+				let chunk = arm.let_("chunk", IrType::Bytes, Op::ReadBytes(flen));
+				let prev = IrExpr::UnwrapOr {
+					opt: Box::new(IrExpr::Var(merged_vars[i])),
+					default: Box::new(IrExpr::Const(IrConst::Bytes(vec![]))),
+				};
+				arm.assign(
+					merged_vars[i],
+					IrExpr::Some(Box::new(IrExpr::Concat(Box::new(prev), Box::new(chunk)))),
 				);
-				(value, zero)
 			} else {
-				let payload = input.peek();
-				let value = cx.decode_use(f.ty, &scope, input).with_context(field)?;
-				(
-					value,
-					is_zero(wires[i], &payload[..payload.len() - input.remaining()]),
-				)
-			};
-			match f.label {
-				Label::Repeated => repeated[i].push(value),
-				Label::Implicit if zero => single[i] = None,
-				Label::Required | Label::Implicit | Label::Optional | Label::Oneof(_) => {
-					single[i] = Some(value)
+				let (value, zero) = if wires[i] == Wire::Len {
+					let flen_raw = cx.decode_use(&mut arm, "flen_raw", len_use, &dec_scope)?;
+					let flen = arm.let_val("flen", IrType::INT, IrExpr::AsInt(Box::new(flen_raw)));
+					let mut sub = arm.sub();
+					let z = sub.let_val(
+						"zero",
+						IrType::Bool,
+						int_cmp(CmpOp::Eq, flen.clone(), int(0)),
+					);
+					let v = cx.decode_use(&mut sub, f.name.as_str(), f.ty, &dec_scope)?;
+					let rem = sub.let_("rem", IrType::INT, Op::Remaining);
+					sub.guard(
+						int_cmp(CmpOp::Eq, rem, int(0)),
+						CodecError::runtime_ctx(
+							"InvalidLength",
+							format!("field {:?}: trailing bytes are left in its frame", f.name),
+						),
+					);
+					let pair = arm.let_(
+						"framed",
+						IrType::Tuple(vec![IrType::Pds(f.ty.target), IrType::Bool]),
+						Op::SubInput {
+							len: flen,
+							body: sub.finish(IrExpr::Tuple(vec![v, z])),
+						},
+					);
+					(
+						IrExpr::TupleGet {
+							tuple: Box::new(pair.clone()),
+							index: 0,
+						},
+						IrExpr::TupleGet {
+							tuple: Box::new(pair),
+							index: 1,
+						},
+					)
+				} else {
+					let mut m = arm.sub();
+					let v = cx.decode_use(&mut m, f.name.as_str(), f.ty, &dec_scope)?;
+					let measured = arm.let_(
+						"measured",
+						IrType::Tuple(vec![IrType::Pds(f.ty.target), IrType::Bytes]),
+						Op::MeasureRead { body: m.finish(v) },
+					);
+					let val = IrExpr::TupleGet {
+						tuple: Box::new(measured.clone()),
+						index: 0,
+					};
+					let raw = IrExpr::TupleGet {
+						tuple: Box::new(measured),
+						index: 1,
+					};
+					(val, ir_is_zero(wires[i], raw))
+				};
+				match f.label {
+					Label::Repeated => {
+						arm.assign(
+							rep_vars[i],
+							IrExpr::ListPush {
+								list: Box::new(IrExpr::Var(rep_vars[i])),
+								item: Box::new(value),
+							},
+						);
+					}
+					Label::Implicit => {
+						arm.if_unit(
+							zero,
+							|b| {
+								b.assign(
+									single_vars[i],
+									IrExpr::Const(IrConst::None(IrType::Pds(f.ty.target))),
+								);
+								Ok(())
+							},
+							|b| {
+								b.assign(single_vars[i], IrExpr::Some(Box::new(value)));
+								Ok(())
+							},
+						)?;
+					}
+					Label::Required | Label::Optional | Label::Oneof(_) => {
+						arm.assign(single_vars[i], IrExpr::Some(Box::new(value)));
+					}
 				}
 			}
+			field_arms.push((IrPattern::Const(IrConst::Int(i128::from(f.number))), arm.finish_unit()));
 		}
-		for (i, m) in merged.into_iter().enumerate() {
-			let Some((base, bytes)) = m else {
+
+		// Unknown field skip arm
+		let mut skip_blk = loop_blk.sub();
+		let mut skip_w0 = skip_blk.sub();
+		let _ = cx.decode_use(&mut skip_w0, "skip", varint_use, &dec_scope)?;
+		let mut skip_w1 = skip_blk.sub();
+		skip_w1.do_(Op::ReadBytes(int(8)));
+		let mut skip_w2 = skip_blk.sub();
+		let slen_raw = cx.decode_use(&mut skip_w2, "slen_raw", len_use, &dec_scope)?;
+		let slen = skip_w2.let_val("slen", IrType::INT, IrExpr::AsInt(Box::new(slen_raw)));
+		skip_w2.do_(Op::ReadBytes(slen));
+		let mut skip_w5 = skip_blk.sub();
+		skip_w5.do_(Op::ReadBytes(int(4)));
+		let mut skip_bad = skip_blk.sub();
+		skip_bad.fail(CodecError::runtime_ctx(
+			"InvalidWireType",
+			"wire type can't be skipped",
+		));
+		skip_blk.do_(Op::Match {
+			scrutinee: wire_var,
+			arms: vec![
+				(IrPattern::Const(IrConst::Int(0)), skip_w0.finish_unit()),
+				(IrPattern::Const(IrConst::Int(1)), skip_w1.finish_unit()),
+				(IrPattern::Const(IrConst::Int(2)), skip_w2.finish_unit()),
+				(IrPattern::Const(IrConst::Int(5)), skip_w5.finish_unit()),
+				(IrPattern::Wildcard, skip_bad.finish_unit()),
+			],
+		});
+		skip_blk.do_(Op::NoteSkip(format!("unknown field of {}", cx.name(cx.id))));
+		field_arms.push((IrPattern::Wildcard, skip_blk.finish_unit()));
+
+		loop_blk.do_(Op::Match {
+			scrutinee: number,
+			arms: field_arms,
+		});
+
+		let mut outer_loop = dec.sub();
+		let rem = outer_loop.let_("rem", IrType::INT, Op::Remaining);
+		outer_loop.if_then(int_cmp(CmpOp::Eq, rem, int(0)), |b| {
+			b.break_(IrExpr::Const(IrConst::Unit));
+			Ok(())
+		})?;
+		outer_loop.do_(Op::If {
+			cond: IrExpr::Const(IrConst::Bool(true)),
+			then_blk: loop_blk.finish_unit(),
+			else_blk: Block::empty(),
+		});
+		dec.do_(Op::Loop {
+			body: outer_loop.finish_unit(),
+		});
+
+		// Decode merged sub-messages
+		for (i, f) in fields.iter().enumerate() {
+			if !mergeable[i] {
 				continue;
+			}
+			let buf_var = cx.fresh_var();
+			let mut some_blk = dec.sub();
+			let mut sub = some_blk.sub();
+			let v = cx.decode_use(&mut sub, f.name.as_str(), f.ty, &dec_scope)?;
+			let decoded = some_blk.let_(
+				"merged_dec",
+				IrType::Tuple(vec![IrType::Pds(f.ty.target), IrType::INT]),
+				Op::DecodeFrom {
+					wire: pds2_core::specializer::Wire::Bytes,
+					buf: IrExpr::Var(buf_var),
+					body: sub.finish(v),
+				},
+			);
+			let val = IrExpr::TupleGet {
+				tuple: Box::new(decoded.clone()),
+				index: 0,
 			};
-			let f = &fields[i];
-			let field = || format!("field {:?}", f.name);
-			let mut sub = Input::at(&bytes, base);
-			let value = cx.decode_use(f.ty, &scope, &mut sub).with_context(field)?;
-			ensure!(
-				sub.remaining() == 0,
-				"{}: {} bytes are left in its frame",
-				field(),
-				sub.remaining()
+			let consumed = IrExpr::TupleGet {
+				tuple: Box::new(decoded),
+				index: 1,
+			};
+			some_blk.guard(
+				int_cmp(CmpOp::Eq, consumed, IrExpr::Len(Box::new(IrExpr::Var(buf_var)))),
+				CodecError::runtime_ctx(
+					"InvalidLength",
+					format!("field {:?}: trailing bytes are left in its frame", f.name),
+				),
 			);
-			single[i] = Some(value);
+			some_blk.assign(single_vars[i], IrExpr::Some(Box::new(val)));
+			dec.do_(Op::Match {
+				scrutinee: IrExpr::Var(merged_vars[i]),
+				arms: vec![
+					(
+						IrPattern::Some(Box::new(IrPattern::Bind(buf_var, IrType::Bytes))),
+						some_blk.finish_unit(),
+					),
+					(IrPattern::None, Block::empty()),
+				],
+			});
 		}
-		for (f, one) in fields.iter().zip(&single) {
-			ensure!(
-				!matches!(f.label, Label::Required) || one.is_some(),
-				"required field {:?} of {} is missing",
-				f.name,
-				cx.name(t.id)
-			);
-		}
-		let record = fields
-			.iter()
-			.zip(single.into_iter().zip(repeated))
-			.filter_map(|(f, (one, many))| match f.label {
-				Label::Repeated => (!many.is_empty()).then(|| (f.name.clone(), Expr::List(many))),
-				_ => one.map(|v| (f.name.clone(), v)),
-			})
-			.collect();
-		Ok(Construction::Record(record))
-	}
-}
 
-fn frame<'b>(input: &mut Input<'b>) -> Result<Input<'b>> {
-	let len = input.varint()?;
-	input.sub(usize::try_from(len).map_err(|_| anyhow!("length {len} is too large"))?)
-}
-
-fn skip(input: &mut Input, wire: u8) -> Result<()> {
-	match wire {
-		0 => {
-			input.varint()?;
+		// Required field checks & sparse record build
+		let mut sparse = Vec::with_capacity(fields.len());
+		for (i, f) in fields.iter().enumerate() {
+			if matches!(f.label, Label::Required) {
+				let missing_ty = cx.thrown_id("MissingRequiredField")?;
+				let field_ty = match &cx.types[missing_ty].kind {
+					TypeKind::Native(n) => n
+						.fields
+						.iter()
+						.find(|(k, _)| k.as_str() == "field")
+						.map(|(_, t)| t.target)
+						.unwrap_or_default(),
+					_ => TypeId::default(),
+				};
+				dec.guard(
+					IrExpr::IsSome(Box::new(IrExpr::Var(single_vars[i]))),
+					CodecError::Thrown {
+						ty: missing_ty,
+						value: Some(Box::new(IrExpr::Construct {
+							ty: missing_ty,
+							kind: ConstructKind::Record(vec![(
+								Ident::new("field"),
+								IrExpr::StringVal {
+									ty: field_ty,
+									val: Box::new(IrExpr::Const(IrConst::String(
+										f.name.as_str().to_owned(),
+									))),
+								},
+							)]),
+						})),
+						context: Some(format!(
+							"required field {:?} of {} is missing",
+							f.name,
+							cx.name(cx.id)
+						)),
+					},
+				);
+			}
+			let opt_entry = match f.label {
+				Label::Repeated => IrExpr::Cond {
+					cond: Box::new(int_cmp(
+						CmpOp::Gt,
+						IrExpr::Len(Box::new(IrExpr::Var(rep_vars[i]))),
+						int(0),
+					)),
+					then_val: Box::new(IrExpr::Some(Box::new(IrExpr::PdsList(Box::new(
+						IrExpr::Var(rep_vars[i]),
+					))))),
+					else_val: Box::new(IrExpr::Const(IrConst::None(IrType::List(Box::new(
+						IrType::Pds(f.ty.target),
+					))))),
+				},
+				_ => IrExpr::Var(single_vars[i]),
+			};
+			sparse.push((f.name.clone(), opt_entry));
 		}
-		1 => {
-			input.take(8)?;
-		}
-		2 => {
-			frame(input)?;
-		}
-		5 => {
-			input.take(4)?;
-		}
-		w => bail!("wire type {w} can't be skipped"),
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::SparseRecord(sparse),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
-	Ok(())
 }
 
 fn entries<'f, 'c>(
@@ -551,6 +1004,7 @@ struct Plan<'a> {
 	wires: Vec<Wire>,
 	groups: Vec<(&'a str, Vec<usize>)>,
 	by_number: Vec<usize>,
+	#[allow(dead_code)]
 	zeros: Vec<Option<Zero>>,
 }
 
@@ -589,6 +1043,7 @@ fn plan<'a>(types: &TypeMap, native: &'a mir::NativeType) -> Result<Plan<'a>> {
 	})
 }
 
+#[cfg(not(prefer_ir))]
 fn whole(types: &TypeMap, fields: &[MessageField]) -> Vec<bool> {
 	fields
 		.iter()
@@ -600,6 +1055,7 @@ fn whole(types: &TypeMap, fields: &[MessageField]) -> Vec<bool> {
 		.collect()
 }
 
+#[cfg(not(prefer_ir))]
 fn params<L: Layout>(first: Tokens<L>, args: Tokens<L>, rest: Vec<Tokens<L>>) -> Tokens<L> {
 	let list: Vec<Tokens<L>> = std::iter::once(first)
 		.chain((!args.is_empty()).then_some(args))
@@ -631,56 +1087,8 @@ fn with_base(head: rust::Tokens, fields: Vec<rust::Tokens>) -> rust::Tokens {
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Message {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let Plan { fields, groups, .. } = plan(ctx.core.types, ctx.core.native)?;
-		let names = ctx.core.names;
-		let group_ty = |g: &str| ctx.core.member_type(g);
-		let group_field = |g: &str| ctx.core.field(g);
-		let mut decl = Vec::new();
-		let mut seen_groups = Vec::new();
-		for f in &fields {
-			let name = ctx.core.field(f.name.as_str());
-			decl.push(match f.label {
-				Label::Required | Label::Implicit => {
-					quote!(pub $name: $(ctx.core.slot_ty(f.name, f.ty.target)),)
-				}
-				Label::Optional => quote!(pub $name: Option<$(ctx.core.slot_ty(f.name, f.ty.target))>,),
-				Label::Repeated => quote!(pub $name: Vec<$(names.ty(f.ty.target))>,),
-				Label::Oneof(g) => {
-					if seen_groups.contains(&g) {
-						continue;
-					}
-					seen_groups.push(g);
-					quote!(pub $(group_field(g)): Option<$(group_ty(g))>,)
-				}
-			});
-		}
-		let enums: Vec<rust::Tokens> = groups
-			.iter()
-			.map(|(g, members)| {
-				let variants = members
-					.iter()
-					.map(|i| {
-						let f = &fields[*i];
-						quote!($(ctx.core.variant(f.name.as_str()))($(ctx.core.slot_ty(f.name, f.ty.target))),)
-					})
-					.collect();
-				quote! {
-					#[derive(Debug, Clone, PartialEq)]
-					pub enum $(group_ty(g)) $(layout::block(variants))
-				}
-			})
-			.collect();
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			#[derive(Debug, Clone, PartialEq, Default)]
-			pub struct $(ctx.nominal()) $(layout::block(decl))
-
-			$(for e in enums join($['\n']) => $e)
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let Plan {
 			fields,
@@ -975,9 +1383,14 @@ impl Message {
 				.collect();
 			layout::call(quote!($(&f)), list)
 		};
+		let out_arg = if fields.is_empty() {
+			quote!(_out: &mut Ty)
+		} else {
+			quote!(out: &mut Ty)
+		};
 		let deserialize = if required.is_empty() {
 			quote! {
-				$(sig(quote!(pub fn $(ctx.func("deserialize_extend"))), vec![quote!(out: &mut Ty)], quote!(()))) {
+				$(sig(quote!(pub fn $(ctx.func("deserialize_extend"))), vec![out_arg], quote!(()))) {
 					$body
 					Ok(())
 				}
@@ -1146,6 +1559,7 @@ impl Message {
 				}
 			}
 		}
+		let ser_out = if ser.is_empty() { "_output" } else { "output" };
 		let serialize_body = layout::lines(ser.into_iter().chain([quote!(Ok(()))]));
 		let size_body = if sizes.is_empty() {
 			quote!(0)
@@ -1160,7 +1574,7 @@ impl Message {
 		Ok(quote! {
 			$deserialize
 
-			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, $ser_out: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$serialize_body
 			}
 
@@ -1171,58 +1585,107 @@ impl Message {
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Message {
-	fn nominal(&self) -> bool {
-		true
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let fields = view(native).ok_or_else(|| anyhow!("malformed message"))?;
-		let mut parts = Vec::new();
-		for (f, e) in entries(&fields, c)? {
-			let value = (cx.lower)(e)?;
-			let field = cx.names.field(id, f.name.as_str());
-			parts.push(match f.label {
-				Label::Required | Label::Implicit => {
-					layout::field(&field, cx.names.slot_new(id, f.name, value))
+#[cfg(prefer_ir)]
+impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
+	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+		let codec_ctx = ctx.of_codec::<C, R>();
+		let mut out = pds2_core::generator::rust_codec::emit_functions(&codec_ctx)?;
+		if ctx.requirements.input.is_empty()
+			&& ctx.requirements.output.is_empty()
+			&& ctx.requirements.size.is_empty()
+		{
+			let (pinput, _, presult) = codec_ctx.io();
+			let lt = codec_ctx.lt();
+			let this = codec_ctx.this();
+			let has_args = !ctx.core.params.is_empty();
+			let mut ext_params = vec![quote!(input: &mut $pinput)];
+			let ap = (ctx.code.args_param)();
+			if !ap.is_empty() {
+				ext_params.push(ap);
+			}
+			ext_params.push(quote!(out: &mut $this));
+			let de_args = if has_args {
+				quote!(&mut __merged_in, args)
+			} else {
+				quote!(&mut __merged_in)
+			};
+			let ser_fn = codec_ctx.func("serialize");
+			let de_fn = codec_ctx.func("deserialize");
+			let ext_fn = codec_ctx.func("deserialize_extend");
+			out.push();
+			out.push();
+			quote_in!(out =>
+				pub fn $ext_fn$lt$(codec_ctx.de_generics())($(for p in ext_params join(, ) => $p)) -> $presult<()>$(codec_ctx.de_where()) {
+					let mut __buf = crate::pds::Output::new();
+					$ser_fn(out, &mut __buf)?;
+					__buf.write(&input.rest());
+					let __bytes = __buf.into_inner();
+					let mut __merged_in = crate::pds::Input::new(&__bytes);
+					*out = $de_fn($de_args)?;
+					Ok(())
 				}
-				Label::Optional => layout::field(
-					&field,
-					quote!(Some($(cx.names.slot_new(id, f.name, value)))),
-				),
-				Label::Repeated => layout::field(&field, value),
-				Label::Oneof(g) => {
-					let member = cx.names.slot_new(id, f.name, value);
-					let group = cx.names.item(id, &cx.names.member_type(id, g));
-					let variant = cx.names.variant(id, f.name.as_str());
-					layout::field(
-						&cx.names.field(id, g),
-						quote!(Some($group::$variant($member))),
-					)
-				}
-			});
+			);
 		}
-		Ok(with_base(cx.names.ty(id), parts))
+		Ok(out)
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Message {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
+	}
+}
+
+#[cfg(prefer_ir)]
+impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Message {
+	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+		let codec_ctx = ctx.of_codec::<C>();
+		codec_ctx.own_io(pds2_core::specializer::Direction::Input)?;
+		let mut out = pds2_core::generator::ts_codec::emit_functions(&codec_ctx)?;
+		if ctx.requirements.input.is_empty()
+			&& ctx.requirements.output.is_empty()
+			&& ctx.requirements.size.is_empty()
+		{
+			let pinput = codec_ctx.input();
+			let in_ctor = ctx.core.runtime("Input");
+			let out_ctor = ctx.core.runtime("Output");
+			let mut ext_params = vec![quote!(input: $pinput)];
+			let ap = (ctx.code.args_param)();
+			if !ap.is_empty() {
+				ext_params.push(ap);
+			}
+			ext_params.push(quote!(out: Ty));
+			let mut de_args = vec![quote!(new $in_ctor(__buf.into_inner()))];
+			for (n, _) in ctx.core.params {
+				de_args.push(quote!($(ctx.core.arg(n.as_str()))));
+			}
+			let ser_fn = codec_ctx.func("serialize");
+			let de_fn = codec_ctx.func("deserialize");
+			let ext_fn = codec_ctx.func("deserialize_extend");
+			out.push();
+			out.push();
+			quote_in!(out =>
+				export function $ext_fn($(for p in ext_params join(, ) => $p)): void {
+					const __buf = new $out_ctor();
+					$ser_fn(out, __buf);
+					__buf.write(input.read_rest());
+					const __merged = $de_fn($(for a in de_args join(, ) => $a));
+					for (const __k of Object.keys(out)) {
+						delete (out as Record<string, unknown>)[__k];
+					}
+					Object.assign(out, __merged);
+				}
+			);
+		}
+		Ok(out)
 	}
 }
 
@@ -1269,6 +1732,7 @@ impl Message {
 			export type Ty = $(layout::block(decl));
 		})
 	}
+	#[cfg(not(prefer_ir))]
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		ctx.own_io(pds2_core::specializer::Direction::Input)?;
 		let Plan {
@@ -1699,5 +2163,30 @@ impl StructCodegen<JavaScript, TsDefault> for Message {
 			}
 		}
 		Ok(layout::record(quote!(), parts))
+	}
+}
+
+impl StructCodegen<pds2_core::lang::Lean, pds2_core::specializer::LeanModel> for Message {
+	fn declare(&self, ctx: &pds2_core::specializer::NativeCx<pds2_core::lang::Lean>) -> Result<pds2_core::specializer::model::Tokens> {
+		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed message"))?;
+		let name = ctx.names.ty(ctx.id);
+		let decls: Vec<pds2_core::specializer::model::Tokens> = fields
+			.iter()
+			.map(|f| {
+				let fname = pds2_core::specializer::model::ident(f.name.as_str());
+				let fty = ctx.names.ty(f.ty.target);
+				match f.label {
+					Label::Required => quote!($fname : $fty),
+					Label::Repeated => quote!($fname : List $fty),
+					Label::Optional | Label::Implicit | Label::Oneof(_) => {
+						quote!($fname : Option $fty)
+					}
+				}
+			})
+			.collect();
+		Ok(quote! {
+			structure $name where
+				$(for d in decls join ($['\r']) => $d)
+		})
 	}
 }

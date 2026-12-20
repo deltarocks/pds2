@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/csn1.rs
+expression: e
+---
+in root::x: serialized(...): Synthetic uses encoder padded, which doesn't write bytes

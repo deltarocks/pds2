@@ -40,3 +40,14 @@ def_native(quote) {
 	argument(value);
 	body;
 };
+
+@display("assertion failed")
+error(AssertionFailed) {};
+
+@specializer assert
+def_native(assert) {
+	type(Value);
+	throws(AssertionFailed);
+	argument(assertion);
+	body;
+};

@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/csn1.rs
+expression: e
+---
+in root::x: bits::deserialized(...) as rr_Si3RestOctets: 8 bits are left after rr_Si3RestOctets

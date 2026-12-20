@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/elaborate.rs
+expression: errors
+---
+[missing_type]
+applying specializers: def(T): reference body field: argument end is a End: bind `End: <type>` or give it a typed value like `u8(...)`
+
+[mismatched_type]
+in root::T_w: expected u8, got u16; cast it explicitly

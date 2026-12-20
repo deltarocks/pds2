@@ -1078,15 +1078,7 @@ mod tests {
 		let block = super::upgrade(json!({ "types": all }), &reg)?;
 		let out = pds2_core::ast::format(&block);
 		pds2_core::ast::parse(&out).map_err(|e| anyhow::anyhow!("{e}"))?;
-		Ok(squash(&out))
-	}
-
-	fn squash(s: &str) -> String {
-		s.split_whitespace().collect::<Vec<_>>().join(" ")
-	}
-
-	fn assert_has(out: &str, expected: &str) {
-		assert!(out.contains(&squash(expected)), "{expected}\nnot in\n{out}");
+		Ok(out)
 	}
 
 	#[test]
@@ -1096,10 +1088,7 @@ mod tests {
 			{ "name": "data", "type": ["switch", { "compareTo": "id", "fields": { "0": "u8" } }] }
 		]] }))
 		.unwrap();
-		assert_has(
-			&out,
-			"def(p) => union(Tag: varint) { variant(v0, match: 0) => u8; default; };",
-		);
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1109,14 +1098,7 @@ mod tests {
 			"p": ["bitfield", [{ "name": "x", "size": 8, "signed": true }]]
 		}))
 		.unwrap();
-		assert_has(
-			&out,
-			"@specializer protodef::bitfield def_native(bitfield) { body { item(field) { argument(size); argument(signed) => false; }; }; };",
-		);
-		assert_has(
-			&out,
-			"def(p) => bitfield { field(x, size: 8, signed: true); };",
-		);
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1135,12 +1117,7 @@ mod tests {
 			]]
 		}))
 		.unwrap();
-		assert_has(
-			&out,
-			"def(data) { argument(compareTo) => varint; } => union(tag: ./$compareTo) {",
-		);
-		assert_has(&out, "field(payload) => data(compareTo: ../kind);");
-		assert_has(&out, "field(payload) => data(compareTo: varint(../x));");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1153,11 +1130,7 @@ mod tests {
 			]]
 		}))
 		.unwrap();
-		assert_has(&out, "virtual_field(n, value: i16(./items/@size)) => i16;");
-		assert_has(
-			&out,
-			"variant(sized) { argument(count); virtual_field(size) => varint; };",
-		);
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1173,8 +1146,7 @@ mod tests {
 			]]
 		}))
 		.unwrap();
-		assert_has(&out, "union(tag: ../ANON/kind)");
-		assert_has(&out, "def_native(u32);");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1185,7 +1157,7 @@ mod tests {
 			{ "name": "v", "type": ["switch", { "compareTo": "n", "fields": { "0": "void", "false": "void" }, "default": "u8" }] }
 		]] }))
 		.unwrap();
-		assert!(!out.contains("match: false"), "{out}");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1195,10 +1167,7 @@ mod tests {
 			{ "name": "v", "type": ["switch", { "compareTo": "has", "fields": { "true": "u8", "false": "void" } }] }
 		]] }))
 		.unwrap();
-		assert_has(
-			&out,
-			"def(p) => union(Tag: bool) { variant(false, match: false) => void; variant(true, match: true) => u8; };",
-		);
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1210,10 +1179,7 @@ mod tests {
 			{ "name": "c", "type": ["switch", { "compareTo": "b", "fields": { "2": "u8" } }] }
 		]] }))
 		.unwrap_err();
-		assert!(
-			format!("{err:#}").contains("the value of another switch"),
-			"{err:#}"
-		);
+		insta::assert_snapshot!(format!("{err:#}"));
 	}
 
 	#[test]
@@ -1224,10 +1190,7 @@ mod tests {
 			{ "name": "y", "type": ["switch", { "compareTo": "m", "fields": { "0": "varint", "2": "u8" } }] }
 		]] }))
 		.unwrap();
-		assert_has(
-			&out,
-			"def(p) => union(Tag: varint) { variant(v0, match: 0) => varint; variant(v2, match: 2) => container { field(x) => u8; field(y) => u8; }; default; };",
-		);
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1241,8 +1204,7 @@ mod tests {
 			}] }
 		]] }))
 		.unwrap();
-		assert_has(&out, "variant(v1, match: 1) => option => u8;");
-		assert_has(&out, "default => option => void;");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1254,10 +1216,7 @@ mod tests {
 			]] }
 		]] }))
 		.unwrap();
-		assert_has(
-			&out,
-			"def(p) => union(Tag: varint) { variant(v1, match: 1) => u8; default; };",
-		);
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1270,8 +1229,7 @@ mod tests {
 			]]
 		}))
 		.unwrap();
-		assert_has(&out, "variant(ten, match: 10); default;");
-		assert_has(&out, "variant(_1, match: -1) => u8;");
+		insta::assert_snapshot!(out);
 	}
 
 	#[test]
@@ -1282,10 +1240,7 @@ mod tests {
 			{ "name": "v", "type": ["switch", { "compareTo": "k", "fields": { "1": ["array", { "count": "len", "type": "u8" }] } }] }
 		]] }))
 		.unwrap();
-		assert_has(
-			&out,
-			"variant(v1, match: 1) => array(count: ../../len) => u8;",
-		);
+		insta::assert_snapshot!(out);
 	}
 }
 

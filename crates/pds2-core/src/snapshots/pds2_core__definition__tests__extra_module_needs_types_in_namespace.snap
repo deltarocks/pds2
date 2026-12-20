@@ -1,0 +1,5 @@
+---
+source: crates/pds2-core/src/definition.rs
+expression: err
+---
+namespace "missing" has no generated module

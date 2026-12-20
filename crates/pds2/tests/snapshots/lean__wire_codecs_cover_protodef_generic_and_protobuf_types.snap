@@ -1,0 +1,659 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_prelude(&lean)
+---
+abbrev I16le := Int16
+
+abbrev Varint := Int32
+
+abbrev PdsBool := Bool
+
+abbrev U8 := UInt8
+
+abbrev U8Option := Option U8
+
+abbrev U32be := UInt32
+
+abbrev U32beArrayInlineU8 := List U32be
+
+abbrev PstringU8 := String
+
+abbrev PstringU8MapU8U8 := List (U8 × PstringU8)
+
+abbrev BufferInlineU8 := List UInt8
+
+structure Flags where
+  a : PdsBool
+  b : PdsBool
+
+deriving instance BEq for Flags
+
+abbrev I8 := Int8
+
+structure Packed where
+  hi : U8
+  lo : I8
+
+deriving instance BEq for Packed
+
+abbrev PacketPad := U8
+
+abbrev PacketTerm := List U8
+
+structure Packet where
+  num : I16le
+  v : Varint
+  opt : U8Option
+  arr : U32beArrayInlineU8
+  tbl : PstringU8MapU8U8
+  buf : BufferInlineU8
+  flags : Flags
+  packed : Packed
+  pad : PacketPad
+  term : PacketTerm
+
+deriving instance BEq for Packet
+
+abbrev PdsInt32 := Int32
+
+inductive Kind where
+  | zero
+  | one
+  | Unknown (value : PdsInt32)
+
+deriving instance BEq for Kind
+
+abbrev PdsString := String
+
+abbrev Varu32 := UInt32
+
+abbrev Varu64 := UInt64
+
+structure ProtoMsg where
+  id : Option PdsInt32
+  kind : Option Kind
+  tags : List PdsString
+
+deriving instance BEq for ProtoMsg
+
+
+def I16le.encode_bytes_m (self : I16le) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 2 false
+  pure ()
+
+def I16le.encode_bytes (self : I16le) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (I16le.encode_bytes_m self)
+
+def I16le.decode_bytes : Codec.BytesM I16le := do
+  let v0 ← Codec.readFixedInt 2 true false
+  pure ((Codec.FromInt.fromIntVal (v0) : I16le))
+
+partial def Varint.encode_bytes_m (self : Varint) : Codec.EncodeBytesM Unit := do
+  let v0 := (Codec.ToInt.toIntVal (self))
+  let mut v1 : Int := (Codec.maskBits (v0) 32)
+  repeat do
+    if ((decide (v1 < (128 : Int)))) then
+      Codec.writeFixedInt (v1) 1 false
+      break
+    else
+      Codec.writeFixedInt ((Codec.intBitOr (Codec.intBitAnd v1 (127 : Int)) (128 : Int))) 1 false
+      v1 := (Codec.intShr v1 (7 : Int))
+      pure ()
+    pure ()
+  pure ()
+
+def Varint.encode_bytes (self : Varint) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Varint.encode_bytes_m self)
+
+partial def Varint.decode_bytes : Codec.BytesM Varint := do
+  let mut v2 : Int := (0 : Int)
+  let mut v3 : Int := (0 : Int)
+  repeat do
+    if !((decide (v3 < (64 : Int)))) then
+      throw (Codec.Error.other "VarintTooLong")
+    let v4 ← Codec.readFixedInt 1 false false
+    v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
+    if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
+      break
+    v3 := (v3 + (7 : Int))
+    pure ()
+  let v5 := (Codec.maskBits (v2) 64)
+  if !(((Codec.intShr v5 (32 : Int)) == (0 : Int))) then
+    throw (Codec.Error.other "varint does not fit 32 bits")
+  pure ((Codec.FromInt.fromIntVal (v5) : Varint))
+
+def PdsBool.encode_bytes_m (self : PdsBool) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedBool ((Codec.ToInt.toIntVal (self))) true
+  pure ()
+
+def PdsBool.encode_bytes (self : PdsBool) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PdsBool.encode_bytes_m self)
+
+def PdsBool.decode_bytes : Codec.BytesM PdsBool := do
+  let v0 ← Codec.readFixedBool true
+  pure (((v0) : PdsBool))
+
+def U8.encode_bytes_m (self : U8) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 1 true
+  pure ()
+
+def U8.encode_bytes (self : U8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U8.encode_bytes_m self)
+
+def U8.decode_bytes : Codec.BytesM U8 := do
+  let v0 ← Codec.readFixedInt 1 false true
+  pure ((Codec.FromInt.fromIntVal (v0) : U8))
+
+def U8Option.encode_bytes_m (self : U8Option) : Codec.EncodeBytesM Unit := do
+  match (self) with
+  | Option.some (v0) =>
+    PdsBool.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (((true) : PdsBool))) : PdsBool))
+    U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v0)) : U8))
+    pure ()
+  | _ =>
+    PdsBool.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (((false) : PdsBool))) : PdsBool))
+    pure ()
+  pure ()
+
+def U8Option.encode_bytes (self : U8Option) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U8Option.encode_bytes_m self)
+
+def U8Option.decode_bytes : Codec.BytesM U8Option := do
+  let v1 ← PdsBool.decode_bytes
+  let v2 := (Codec.ToInt.toIntVal (v1) != 0)
+  let v4 ← (if (v2) then (do
+    let v3 ← U8.decode_bytes
+    pure ((Option.some (v3) : U8Option))) else (do
+    pure ((Option.none : U8Option))))
+  pure (v4)
+
+def U32be.encode_bytes_m (self : U32be) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 4 true
+  pure ()
+
+def U32be.encode_bytes (self : U32be) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U32be.encode_bytes_m self)
+
+def U32be.decode_bytes : Codec.BytesM U32be := do
+  let v0 ← Codec.readFixedInt 4 false true
+  pure ((Codec.FromInt.fromIntVal (v0) : U32be))
+
+def U32beArrayInlineU8.encode_bytes_m (self : U32beArrayInlineU8) : Codec.EncodeBytesM Unit := do
+  let v0 := self
+  let v1 := (Int.ofNat (v0).length)
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal (v1) : U8))) : U8))
+  let mut v3 : Int := 0
+  for v2 in (v0) do
+    U32be.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v2)) : U32be))
+    pure ()
+    v3 := v3 + 1
+  pure ()
+
+def U32beArrayInlineU8.encode_bytes (self : U32beArrayInlineU8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U32beArrayInlineU8.encode_bytes_m self)
+
+def U32beArrayInlineU8.decode_bytes : Codec.BytesM U32beArrayInlineU8 := do
+  let v4 ← U8.decode_bytes
+  let v5 := (Codec.ToInt.toIntVal (v4))
+  if !((decide (v5 ≥ (0 : Int)))) then
+    throw Codec.Error.invalidLength
+  let mut v6 : List (U32be) := ([] : List (U32be))
+  for v7_n in List.range (v5).toNat do
+    let v7 : Int := Int.ofNat v7_n
+    let v8 ← U32be.decode_bytes
+    v6 := ((v6) ++ [v8])
+    pure ()
+  pure (v6)
+
+def PstringU8.encode_bytes_m (self : PstringU8) : Codec.EncodeBytesM Unit := do
+  let v0 := (Codec.utf8Encode (self))
+  let v1 := (Int.ofNat (v0).length)
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal (v1) : U8))) : U8))
+  Codec.writeBytes (v0)
+  pure ()
+
+def PstringU8.encode_bytes (self : PstringU8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PstringU8.encode_bytes_m self)
+
+def PstringU8.decode_bytes : Codec.BytesM PstringU8 := do
+  let v2 ← U8.decode_bytes
+  let v3 := (Codec.ToInt.toIntVal (v2))
+  if !((decide (v3 ≥ (0 : Int)))) then
+    throw Codec.Error.invalidLength
+  let v4 ← Codec.readBytes (v3).toNat
+  let v5 ← MonadExcept.ofExcept (Codec.utf8Decode (v4))
+  pure (((v5) : PstringU8))
+
+def PstringU8MapU8U8.encode_bytes_m (self : PstringU8MapU8U8) : Codec.EncodeBytesM Unit := do
+  let v0 := self
+  let v1 := (Int.ofNat (v0).length)
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal (v1) : U8))) : U8))
+  let mut v2 : List (List UInt8) := ([] : List (List UInt8))
+  let mut v4 : Int := 0
+  for v3 in (v0) do
+    let v5 ← MonadExcept.ofExcept (Codec.captureBytes (do
+      U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((v3).1)) : U8))
+      pure ()))
+    if !((!(((v2).contains (v5))))) then
+      throw (Codec.Error.thrown "DuplicateMapKey")
+    v2 := ((v2) ++ [v5])
+    Codec.writeBytes (v5)
+    PstringU8.encode_bytes_m ((v3).2)
+    pure ()
+    v4 := v4 + 1
+  pure ()
+
+def PstringU8MapU8U8.encode_bytes (self : PstringU8MapU8U8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PstringU8MapU8U8.encode_bytes_m self)
+
+def PstringU8MapU8U8.decode_bytes : Codec.BytesM PstringU8MapU8U8 := do
+  let v6 ← U8.decode_bytes
+  let v7 := (Codec.ToInt.toIntVal (v6))
+  if !((decide (v7 ≥ (0 : Int)))) then
+    throw Codec.Error.invalidLength
+  let mut v8 : List (U8) := ([] : List (U8))
+  let mut v9 : List ((U8 × PstringU8)) := ([] : List ((U8 × PstringU8)))
+  for v10_n in List.range (v7).toNat do
+    let v10 : Int := Int.ofNat v10_n
+    let v11 ← U8.decode_bytes
+    if !((!(((v8).contains (v11))))) then
+      throw (Codec.Error.thrown "DuplicateMapKey")
+    v8 := ((v8) ++ [v11])
+    let v12 ← PstringU8.decode_bytes
+    v9 := ((v9) ++ [(v11, v12)])
+    pure ()
+  pure (v9)
+
+def BufferInlineU8.encode_bytes_m (self : BufferInlineU8) : Codec.EncodeBytesM Unit := do
+  let v0 := self
+  let v1 := (Int.ofNat (v0).length)
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal (v1) : U8))) : U8))
+  Codec.writeBytes (v0)
+  pure ()
+
+def BufferInlineU8.encode_bytes (self : BufferInlineU8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (BufferInlineU8.encode_bytes_m self)
+
+def BufferInlineU8.decode_bytes : Codec.BytesM BufferInlineU8 := do
+  let v2 ← U8.decode_bytes
+  let v3 := (Codec.ToInt.toIntVal (v2))
+  if !((decide (v3 ≥ (0 : Int)))) then
+    throw Codec.Error.invalidLength
+  let v4 ← Codec.readBytes (v3).toNat
+  pure (((v4) : BufferInlineU8))
+
+def Flags.encode_bytes_m (self : Flags) : Codec.EncodeBytesM Unit := do
+  let mut v0 : Int := (0 : Int)
+  if ((Codec.ToInt.toIntVal ((self).a) != 0)) then
+    v0 := (Codec.intBitOr v0 (1 : Int))
+    pure ()
+  if ((Codec.ToInt.toIntVal ((self).b) != 0)) then
+    v0 := (Codec.intBitOr v0 (2 : Int))
+    pure ()
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal (v0) : U8))) : U8))
+  pure ()
+
+def Flags.encode_bytes (self : Flags) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Flags.encode_bytes_m self)
+
+def Flags.decode_bytes : Codec.BytesM Flags := do
+  let v1 ← U8.decode_bytes
+  let v2 := (Codec.ToInt.toIntVal (v1))
+  if !(((Codec.intShr v2 (2 : Int)) == (0 : Int))) then
+    throw Codec.Error.integerOverflow
+  pure (({ a := ((((Codec.intBitAnd v2 (1 : Int)) == (1 : Int))) : PdsBool), b := ((((Codec.intBitAnd (Codec.intShr v2 (1 : Int)) (1 : Int)) == (1 : Int))) : PdsBool) } : Flags))
+
+def Packed.encode_bytes_m (self : Packed) : Codec.EncodeBytesM Unit := do
+  let v2 ← MonadExcept.ofExcept (Codec.captureBits (do
+    let v0 := (Codec.ToInt.toIntVal ((self).hi))
+    if !((((decide (v0 ≥ (0 : Int)))) && ((decide (v0 ≤ (15 : Int)))))) then
+      throw Codec.Error.integerOverflow
+    Codec.writeBits (v0) ((4 : Int)).toNat
+    let v1 := (Codec.ToInt.toIntVal ((self).lo))
+    if !((((decide (v1 ≥ (-8 : Int)))) && ((decide (v1 ≤ (7 : Int)))))) then
+      throw Codec.Error.integerOverflow
+    Codec.writeBits (v1) ((4 : Int)).toNat
+    pure ()))
+  Codec.writeBytes ((Codec.bitsToBytes (v2)))
+  pure ()
+
+def Packed.encode_bytes (self : Packed) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Packed.encode_bytes_m self)
+
+def Packed.decode_bytes : Codec.BytesM Packed := do
+  let v3 ← Codec.readBytes ((1 : Int)).toNat
+  let v6 ← MonadExcept.ofExcept (Codec.decodeFromBits ((Codec.bytesToBits (v3))) (do
+    let v4 ← Codec.readBits ((4 : Int)).toNat
+    let v5 ← Codec.readBits ((4 : Int)).toNat
+    pure (({ hi := (Codec.FromInt.fromIntVal (v4) : U8), lo := (Codec.FromInt.fromIntVal ((Codec.signExtend (v5) 4)) : I8) } : Packed))))
+  pure ((v6).1)
+
+def PacketPad.encode_bytes_m (self : PacketPad) : Codec.EncodeBytesM Unit := do
+  let v0 ← MonadExcept.ofExcept (Codec.captureBytes (do
+    U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (self)) : U8))
+    pure ()))
+  let v1 := (Int.ofNat (v0).length)
+  if !((decide (v1 ≤ (4 : Int)))) then
+    throw Codec.Error.exceedsFixedSize
+  Codec.writeBytes (v0)
+  Codec.writeBytes ((List.replicate (((4 : Int) - v1)).toNat (0 : UInt8)))
+  pure ()
+
+def PacketPad.encode_bytes (self : PacketPad) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PacketPad.encode_bytes_m self)
+
+def PacketPad.decode_bytes : Codec.BytesM PacketPad := do
+  let v5 ← Codec.subBytes ((4 : Int)).toNat (do
+    let v3 ← Codec.mapErr Codec.Error.notEnoughData Codec.Error.exceedsFixedSize (do
+      let v2 ← U8.decode_bytes
+      pure (v2))
+    let v4 ← Codec.readRestBytes
+    pure ((v3, v4)))
+  if !((!((Codec.anyNonZero ((v5).2))))) then
+    throw (Codec.Error.thrown "InvalidPadding")
+  pure ((v5).1)
+
+def PacketTerm.encode_bytes_m (self : PacketTerm) : Codec.EncodeBytesM Unit := do
+  let v0 ← MonadExcept.ofExcept (Codec.captureBytes (do
+    U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (0)) : U8))
+    pure ()))
+  let mut v2 : Int := 0
+  for v1 in (self) do
+    let v3 ← MonadExcept.ofExcept (Codec.captureBytes (do
+      U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v1)) : U8))
+      pure ()))
+    if !((!((Codec.startsWith (v3) (v0))))) then
+      throw (Codec.Error.other "item starts with the terminator, reading would stop there")
+    Codec.writeBytes (v3)
+    pure ()
+    v2 := v2 + 1
+  Codec.writeBytes (v0)
+  pure ()
+
+def PacketTerm.encode_bytes (self : PacketTerm) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PacketTerm.encode_bytes_m self)
+
+partial def PacketTerm.decode_bytes : Codec.BytesM PacketTerm := do
+  let mut v4 : List (U8) := ([] : List (U8))
+  repeat do
+    let v6 ← Codec.tryCommit (do
+      let v5 ← U8.decode_bytes
+      pure ((((v5) == (0)), ())))
+    if ((v6).1) then
+      break
+    let v7 ← U8.decode_bytes
+    v4 := ((v4) ++ [v7])
+    pure ()
+  pure (v4)
+
+def Packet.encode_bytes_m (self : Packet) : Codec.EncodeBytesM Unit := do
+  I16le.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((self).num)) : I16le))
+  Varint.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((self).v)) : Varint))
+  U8Option.encode_bytes_m ((self).opt)
+  U32beArrayInlineU8.encode_bytes_m ((self).arr)
+  PstringU8MapU8U8.encode_bytes_m ((self).tbl)
+  BufferInlineU8.encode_bytes_m ((self).buf)
+  Flags.encode_bytes_m ((self).flags)
+  Packed.encode_bytes_m ((self).packed)
+  PacketPad.encode_bytes_m ((self).pad)
+  PacketTerm.encode_bytes_m ((self).term)
+  pure ()
+
+def Packet.encode_bytes (self : Packet) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Packet.encode_bytes_m self)
+
+def Packet.decode_bytes : Codec.BytesM Packet := do
+  let v0 ← I16le.decode_bytes
+  let v1 ← Varint.decode_bytes
+  let v2 ← U8Option.decode_bytes
+  let v3 ← U32beArrayInlineU8.decode_bytes
+  let v4 ← PstringU8MapU8U8.decode_bytes
+  let v5 ← BufferInlineU8.decode_bytes
+  let v6 ← Flags.decode_bytes
+  let v7 ← Packed.decode_bytes
+  let v8 ← PacketPad.decode_bytes
+  let v9 ← PacketTerm.decode_bytes
+  pure (({ num := v0, v := v1, opt := v2, arr := v3, tbl := v4, buf := v5, flags := v6, packed := v7, pad := v8, term := v9 } : Packet))
+
+partial def PdsInt32.encode_bytes_m (self : PdsInt32) : Codec.EncodeBytesM Unit := do
+  let v0 := (Codec.ToInt.toIntVal (self))
+  let mut v1 : Int := (Codec.maskBits (v0) 64)
+  repeat do
+    if ((decide (v1 < (128 : Int)))) then
+      Codec.writeFixedInt (v1) 1 false
+      break
+    else
+      Codec.writeFixedInt ((Codec.intBitOr (Codec.intBitAnd v1 (127 : Int)) (128 : Int))) 1 false
+      v1 := (Codec.intShr v1 (7 : Int))
+      pure ()
+    pure ()
+  pure ()
+
+def PdsInt32.encode_bytes (self : PdsInt32) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PdsInt32.encode_bytes_m self)
+
+partial def PdsInt32.decode_bytes : Codec.BytesM PdsInt32 := do
+  let mut v2 : Int := (0 : Int)
+  let mut v3 : Int := (0 : Int)
+  repeat do
+    if !((decide (v3 < (64 : Int)))) then
+      throw (Codec.Error.other "VarintTooLong")
+    let v4 ← Codec.readFixedInt 1 false false
+    v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
+    if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
+      break
+    v3 := (v3 + (7 : Int))
+    pure ()
+  let v5 := (Codec.maskBits (v2) 64)
+  pure ((Codec.FromInt.fromIntVal ((Codec.signExtend (v5) 64)) : PdsInt32))
+
+def Kind.encode_bytes_m (self : Kind) : Codec.EncodeBytesM Unit := do
+  PdsInt32.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((match (self) with | .zero => (0) | .one => (1) | .Unknown v0 => (v0)))) : PdsInt32))
+  pure ()
+
+def Kind.encode_bytes (self : Kind) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Kind.encode_bytes_m self)
+
+def Kind.decode_bytes : Codec.BytesM Kind := do
+  let v1 ← PdsInt32.decode_bytes
+  let v2 := (Codec.ToInt.toIntVal (v1))
+  let v3 ← (match (v2) with
+    | 0 => (do
+      pure (Kind.zero))
+    | 1 => (do
+      pure (Kind.one))
+    | _ => (do
+      pure ((Kind.Unknown (v1)))))
+  pure (v3)
+
+def PdsString.encode_bytes_m (self : PdsString) : Codec.EncodeBytesM Unit := do
+  Codec.writeBytes ((Codec.utf8Encode (self)))
+  pure ()
+
+def PdsString.encode_bytes (self : PdsString) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (PdsString.encode_bytes_m self)
+
+def PdsString.decode_bytes : Codec.BytesM PdsString := do
+  let v0 ← Codec.readRestBytes
+  let v1 ← MonadExcept.ofExcept (Codec.utf8Decode (v0))
+  pure (((v1) : PdsString))
+
+partial def Varu32.encode_bytes_m (self : Varu32) : Codec.EncodeBytesM Unit := do
+  let v0 := (Codec.ToInt.toIntVal (self))
+  let mut v1 : Int := (Codec.maskBits (v0) 32)
+  repeat do
+    if ((decide (v1 < (128 : Int)))) then
+      Codec.writeFixedInt (v1) 1 false
+      break
+    else
+      Codec.writeFixedInt ((Codec.intBitOr (Codec.intBitAnd v1 (127 : Int)) (128 : Int))) 1 false
+      v1 := (Codec.intShr v1 (7 : Int))
+      pure ()
+    pure ()
+  pure ()
+
+def Varu32.encode_bytes (self : Varu32) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Varu32.encode_bytes_m self)
+
+partial def Varu32.decode_bytes : Codec.BytesM Varu32 := do
+  let mut v2 : Int := (0 : Int)
+  let mut v3 : Int := (0 : Int)
+  repeat do
+    if !((decide (v3 < (64 : Int)))) then
+      throw (Codec.Error.other "VarintTooLong")
+    let v4 ← Codec.readFixedInt 1 false false
+    v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
+    if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
+      break
+    v3 := (v3 + (7 : Int))
+    pure ()
+  let v5 := (Codec.maskBits (v2) 64)
+  if !(((Codec.intShr v5 (32 : Int)) == (0 : Int))) then
+    throw (Codec.Error.other "varint does not fit 32 bits")
+  pure ((Codec.FromInt.fromIntVal (v5) : Varu32))
+
+partial def Varu64.encode_bytes_m (self : Varu64) : Codec.EncodeBytesM Unit := do
+  let v0 := (Codec.ToInt.toIntVal (self))
+  let mut v1 : Int := (Codec.maskBits (v0) 64)
+  repeat do
+    if ((decide (v1 < (128 : Int)))) then
+      Codec.writeFixedInt (v1) 1 false
+      break
+    else
+      Codec.writeFixedInt ((Codec.intBitOr (Codec.intBitAnd v1 (127 : Int)) (128 : Int))) 1 false
+      v1 := (Codec.intShr v1 (7 : Int))
+      pure ()
+    pure ()
+  pure ()
+
+def Varu64.encode_bytes (self : Varu64) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Varu64.encode_bytes_m self)
+
+partial def Varu64.decode_bytes : Codec.BytesM Varu64 := do
+  let mut v2 : Int := (0 : Int)
+  let mut v3 : Int := (0 : Int)
+  repeat do
+    if !((decide (v3 < (64 : Int)))) then
+      throw (Codec.Error.other "VarintTooLong")
+    let v4 ← Codec.readFixedInt 1 false false
+    v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
+    if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
+      break
+    v3 := (v3 + (7 : Int))
+    pure ()
+  let v5 := (Codec.maskBits (v2) 64)
+  pure ((Codec.FromInt.fromIntVal ((Codec.signExtend (v5) 64)) : Varu64))
+
+def ProtoMsg.encode_bytes_m (self : ProtoMsg) : Codec.EncodeBytesM Unit := do
+  match ((self).id) with
+  | Option.some (v0) =>
+    Varu32.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal ((8 : Int)) : Varu32))) : Varu32))
+    PdsInt32.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v0)) : PdsInt32))
+    pure ()
+  | Option.none =>
+    pure ()
+  match ((self).kind) with
+  | Option.some (v1) =>
+    let v2 ← MonadExcept.ofExcept (Codec.captureBytes (do
+      Kind.encode_bytes_m (v1)
+      pure ()))
+    if ((Codec.anyMaskedNonZero (v2) 127)) then
+      Varu32.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal ((16 : Int)) : Varu32))) : Varu32))
+      Codec.writeBytes (v2)
+      pure ()
+    pure ()
+  | Option.none =>
+    pure ()
+  match ((if (self).tags.isEmpty then Option.none else Option.some (self).tags)) with
+  | Option.some (v3) =>
+    let v4 := v3
+    let mut v6 : Int := 0
+    for v5 in (v4) do
+      Varu32.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal ((26 : Int)) : Varu32))) : Varu32))
+      let v7 ← MonadExcept.ofExcept (Codec.captureBytes (do
+        PdsString.encode_bytes_m (v5)
+        pure ()))
+      Varu32.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((Codec.FromInt.fromIntVal ((Int.ofNat (v7).length)) : Varu32))) : Varu32))
+      Codec.writeBytes (v7)
+      pure ()
+      v6 := v6 + 1
+    pure ()
+  | Option.none =>
+    pure ()
+  pure ()
+
+def ProtoMsg.encode_bytes (self : ProtoMsg) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (ProtoMsg.encode_bytes_m self)
+
+partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
+  let mut v8 : Option (PdsInt32) := (Option.none : Option (PdsInt32))
+  let mut v11 : Option (Kind) := (Option.none : Option (Kind))
+  let mut v15 : List (PdsString) := ([] : List (PdsString))
+  repeat do
+    let v34 ← Codec.remainingBytes
+    if ((v34 == (0 : Int))) then
+      break
+    let v17 ← Varu32.decode_bytes
+    let v18 := (Codec.ToInt.toIntVal (v17))
+    let v19 := (Codec.intShr v18 (3 : Int))
+    let v20 := (Codec.intBitAnd v18 (7 : Int))
+    match (v19) with
+    | 1 =>
+      if !((v20 == (0 : Int))) then
+        throw (Codec.Error.other "WireTypeMismatch")
+      let v22 ← Codec.measureReadBytes (do
+        let v21 ← PdsInt32.decode_bytes
+        pure (v21))
+      v8 := (Option.some ((v22).1))
+      pure ()
+    | 2 =>
+      if !((v20 == (0 : Int))) then
+        throw (Codec.Error.other "WireTypeMismatch")
+      let v24 ← Codec.measureReadBytes (do
+        let v23 ← Kind.decode_bytes
+        pure (v23))
+      if ((!((Codec.anyMaskedNonZero ((v24).2) 127)))) then
+        v11 := (Option.none : Option (Kind))
+        pure ()
+      else
+        v11 := (Option.some ((v24).1))
+        pure ()
+      pure ()
+    | 3 =>
+      if !((v20 == (2 : Int))) then
+        throw (Codec.Error.other "WireTypeMismatch")
+      let v25 ← Varu32.decode_bytes
+      let v26 := (Codec.ToInt.toIntVal (v25))
+      let v30 ← Codec.subBytes (v26).toNat (do
+        let v27 := (v26 == (0 : Int))
+        let v28 ← PdsString.decode_bytes
+        let v29 ← Codec.remainingBytes
+        if !((v29 == (0 : Int))) then
+          throw Codec.Error.invalidLength
+        pure ((v28, v27)))
+      v15 := ((v15) ++ [(v30).1])
+      pure ()
+    | _ =>
+      match (v20) with
+      | 0 =>
+        let v31 ← Varu64.decode_bytes
+        pure ()
+      | 1 =>
+        let _ ← Codec.readBytes ((8 : Int)).toNat
+        pure ()
+      | 2 =>
+        let v32 ← Varu32.decode_bytes
+        let v33 := (Codec.ToInt.toIntVal (v32))
+        let _ ← Codec.readBytes (v33).toNat
+        pure ()
+      | 5 =>
+        let _ ← Codec.readBytes ((4 : Int)).toNat
+        pure ()
+      | _ =>
+        throw (Codec.Error.other "InvalidWireType")
+      pure ()
+    pure ()
+  pure (({ id := v8, kind := v11, tags := ((if ((decide ((Int.ofNat (v15).length) > (0 : Int)))) then ((Option.some (v15))) else ((Option.none : Option (List (PdsString)))))).getD [] } : ProtoMsg))
+
+
+end Pds

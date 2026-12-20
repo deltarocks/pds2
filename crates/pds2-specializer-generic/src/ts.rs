@@ -1,63 +1,35 @@
+#[cfg(not(prefer_ir))]
 use anyhow::{Context as _, Result};
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
+#[cfg(not(prefer_ir))]
 use pds2_core::lang::JavaScript;
 
+#[cfg(not(prefer_ir))]
 use pds2_core::generator::layout::Layout;
-use pds2_core::hir::TypeId;
-use pds2_core::mir;
-use pds2_core::specializer::ts::{
-	Ctx, Tokens, array_ty, construct_array, from_list, pds, value_of,
-};
+#[cfg(not(prefer_ir))]
+use pds2_core::specializer::ts::{Ctx, Tokens, from_list, pds};
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::{
-	CodecCx, FunctionCodegen, LowerCx, Names, StructCodegen, Scalar, VALUE, TsCodecCx, TsDefault, TsWireCodec,
+	CodecCx, FunctionCodegen, Scalar, TsCodecCx, TsDefault, TsWireCodec, VALUE,
 };
 
-use crate::terminated::{Terminated, terminator};
+use crate::terminated::Terminated;
+#[cfg(not(prefer_ir))]
+use crate::terminated::terminator;
 
-impl StructCodegen<JavaScript, TsDefault> for Terminated {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<JavaScript>,
-	) -> Option<Tokens> {
-		Some(array_ty(names, value_of(native)?))
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		construct_array(cx, native, c)
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Terminated);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Terminated {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Terminated {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		ctx.core
-			.specialization_use(VALUE)
-			.context("terminated array value")?;
-		let ty = self
-			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
-			.context("terminated array type")?;
-		terminator(&ctx.core)?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = $ty;
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let value_use = ctx
 			.core

@@ -72,6 +72,15 @@ pub fn tlv_functions(ctx: &RustCodecCx, rules_of: Rules, own: Own, body: Body) -
 	let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
 	let a = &asn1();
 	let id = identifier(own.tag, own.constructed);
+	let ser_out = if body
+		.ser
+		.to_string()
+		.is_ok_and(|s| s.contains("output"))
+	{
+		"output"
+	} else {
+		"_output"
+	};
 	quote! {
 		pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
 			$a::write_header(output, $(bytes(&id)), $content_size(_0));
@@ -89,7 +98,7 @@ pub fn tlv_functions(ctx: &RustCodecCx, rules_of: Rules, own: Own, body: Body) -
 			$a::tlv_size($(id.len().to_string()), $content_size(_0))
 		}
 
-		pub fn $serialize_content(_0: &Ty, output: &mut $poutput) -> $presult<()> {
+		pub fn $serialize_content(_0: &Ty, $ser_out: &mut $poutput) -> $presult<()> {
 			$(body.ser)
 		}
 

@@ -1,0 +1,29 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "out[&PathBuf::from(\"tests.rs\")]"
+---
+use crate::pds::Input;
+
+#[test]
+fn shared() {
+	{
+		let bytes: [u8; 1] = [0x01];
+		let mut input = Input::new(&bytes);
+		let value = super::foo::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "foo: bytes::deserialized");
+		assert_eq!(value, super::Foo { a: 1_u8 }, "foo: bytes::deserialized");
+	}
+	assert_eq!(super::Foo { a: 1_u8 }, super::Foo { a: 1_u8 }, "foo");
+}
+
+#[test]
+fn shared_2() {
+	{
+		let bytes: [u8; 2] = [0x02, 0x03];
+		let mut input = Input::new(&bytes);
+		let value = super::foo_nested::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "foo: bytes::deserialized");
+		assert_eq!(value, super::FooNested { b: 2_u8, c: 3_u8 }, "foo: bytes::deserialized");
+	}
+	assert_eq!(super::FooNested { b: 2_u8, c: 3_u8 }, super::FooNested { b: 2_u8, c: 3_u8 }, "foo");
+}

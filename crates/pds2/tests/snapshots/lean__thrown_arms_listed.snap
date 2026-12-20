@@ -1,0 +1,161 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: listed
+---
+set_option linter.unusedVariables false
+
+namespace Pds
+
+abbrev FlagsValueRequestTarget := Fin 4
+
+abbrev FlagsValueRequestHasRid := Bool
+
+abbrev FlagsValueRequestReserved := Unit
+
+structure FlagsValueRequest where
+  target : FlagsValueRequestTarget
+  has_rid : FlagsValueRequestHasRid
+  reserved : FlagsValueRequestReserved
+
+abbrev FlagsValueResponseReserved := Unit
+
+structure FlagsValueResponse where
+  reserved : FlagsValueResponseReserved
+
+inductive FlagsValue where
+  | request (value : FlagsValueRequest)
+  | response (value : FlagsValueResponse)
+
+abbrev Flags := FlagsValue
+
+abbrev U32be := UInt32
+
+abbrev U8 := UInt8
+
+inductive HeaderBodyRequestTarget where
+  | service (value : U32be)
+  | cap (value : U8)
+
+inductive HeaderBodyRequestTarget.Arm where
+  | service
+  | cap
+
+def HeaderBodyRequestTarget.arm : HeaderBodyRequestTarget -> HeaderBodyRequestTarget.Arm
+  | .service _ => .service
+  | .cap _ => .cap
+
+def HeaderBodyRequestTarget.tag : HeaderBodyRequestTarget -> FlagsValueRequestTarget
+  | .service _ => 0
+  | .cap _ => 1
+
+def HeaderBodyRequestTarget.select (tag : FlagsValueRequestTarget) : Option HeaderBodyRequestTarget.Arm :=
+  if tag = 0 then Option.some .service else
+  if tag = 1 then Option.some .cap else
+  Option.none
+
+theorem HeaderBodyRequestTarget.select_tag (v : HeaderBodyRequestTarget) : HeaderBodyRequestTarget.select v.tag = Option.some v.arm := by
+  cases v <;> rfl
+
+theorem HeaderBodyRequestTarget.select_determines (tag : FlagsValueRequestTarget) (v : HeaderBodyRequestTarget) : HeaderBodyRequestTarget.select tag = Option.some v.arm -> tag = v.tag := by
+  intro h
+  cases v <;> simp only [HeaderBodyRequestTarget.select, HeaderBodyRequestTarget.arm] at h <;> (repeat' split at h) <;> simp_all [HeaderBodyRequestTarget.tag]
+
+@[simp] theorem HeaderBodyRequestTarget.select_iff (tag : FlagsValueRequestTarget) (v : HeaderBodyRequestTarget) : HeaderBodyRequestTarget.select tag = Option.some v.arm <-> tag = v.tag :=
+  Iff.intro (HeaderBodyRequestTarget.select_determines tag v) (fun h => by subst h; exact HeaderBodyRequestTarget.select_tag v)
+
+@[simp] def HeaderBodyRequestTarget.Selected (f_target : FlagsValueRequestTarget) (v : HeaderBodyRequestTarget) : Prop :=
+  HeaderBodyRequestTarget.select f_target = Option.some v.arm
+
+theorem HeaderBodyRequestTarget.select_thrown : HeaderBodyRequestTarget.select 2 = Option.none /\ HeaderBodyRequestTarget.select 3 = Option.none := by
+  simp [HeaderBodyRequestTarget.select]
+
+theorem HeaderBodyRequestTarget.select_total (tag : FlagsValueRequestTarget) : HeaderBodyRequestTarget.select tag = Option.none -> tag = 2 \/ tag = 3 := by
+  first | (cases tag <;> simp [HeaderBodyRequestTarget.select]; done) | (revert tag; decide)
+
+theorem HeaderBodyRequestTarget.tag_injective (a b : HeaderBodyRequestTarget) : a.tag = b.tag -> a.arm = b.arm := by
+  cases a <;> cases b <;> simp [HeaderBodyRequestTarget.tag, HeaderBodyRequestTarget.arm]
+
+inductive HeaderBodyRequestRid where
+  | none
+  | some (value : U8)
+
+inductive HeaderBodyRequestRid.Arm where
+  | none
+  | some
+
+def HeaderBodyRequestRid.arm : HeaderBodyRequestRid -> HeaderBodyRequestRid.Arm
+  | .none => .none
+  | .some _ => .some
+
+def HeaderBodyRequestRid.tag : HeaderBodyRequestRid -> FlagsValueRequestHasRid
+  | .none => false
+  | .some _ => true
+
+def HeaderBodyRequestRid.select (tag : FlagsValueRequestHasRid) : Option HeaderBodyRequestRid.Arm :=
+  match tag with
+  | false => Option.some .none
+  | true => Option.some .some
+
+theorem HeaderBodyRequestRid.select_tag (v : HeaderBodyRequestRid) : HeaderBodyRequestRid.select v.tag = Option.some v.arm := by
+  cases v <;> rfl
+
+theorem HeaderBodyRequestRid.select_determines (tag : FlagsValueRequestHasRid) (v : HeaderBodyRequestRid) : HeaderBodyRequestRid.select tag = Option.some v.arm -> tag = v.tag := by
+  intro h
+  cases v <;> simp only [HeaderBodyRequestRid.select, HeaderBodyRequestRid.arm] at h <;> (repeat' split at h) <;> simp_all [HeaderBodyRequestRid.tag]
+
+@[simp] theorem HeaderBodyRequestRid.select_iff (tag : FlagsValueRequestHasRid) (v : HeaderBodyRequestRid) : HeaderBodyRequestRid.select tag = Option.some v.arm <-> tag = v.tag :=
+  Iff.intro (HeaderBodyRequestRid.select_determines tag v) (fun h => by subst h; exact HeaderBodyRequestRid.select_tag v)
+
+@[simp] def HeaderBodyRequestRid.Selected (f_has_rid : FlagsValueRequestHasRid) (v : HeaderBodyRequestRid) : Prop :=
+  HeaderBodyRequestRid.select f_has_rid = Option.some v.arm
+
+theorem HeaderBodyRequestRid.select_total (tag : FlagsValueRequestHasRid) : Not (HeaderBodyRequestRid.select tag = Option.none) := by
+  first | (cases tag <;> simp [HeaderBodyRequestRid.select]; done) | (revert tag; decide)
+
+theorem HeaderBodyRequestRid.tag_injective (a b : HeaderBodyRequestRid) : a.tag = b.tag -> a.arm = b.arm := by
+  cases a <;> cases b <;> simp [HeaderBodyRequestRid.tag, HeaderBodyRequestRid.arm]
+
+structure HeaderBodyRequest where
+  target : HeaderBodyRequestTarget
+  rid : HeaderBodyRequestRid
+
+@[simp] def HeaderBodyRequest.Selected (f_target : FlagsValueRequestTarget) (f_has_rid : FlagsValueRequestHasRid) (v : HeaderBodyRequest) : Prop :=
+  HeaderBodyRequestTarget.Selected f_target v.target /\
+  HeaderBodyRequestRid.Selected f_has_rid v.rid
+
+structure HeaderBodyResponse where
+  «from» : U8
+
+inductive HeaderBody where
+  | request (value : HeaderBodyRequest)
+  | response (value : HeaderBodyResponse)
+
+@[simp] def HeaderBody.Selected (flags : Flags) (v : HeaderBody) : Prop :=
+  match flags, v with
+  | .request v9, .request value => HeaderBodyRequest.Selected v9.target v9.has_rid value
+  | .response _, .response _ => True
+  | _, _ => False
+
+structure Header where
+  body : HeaderBody
+
+@[simp] def Header.flags (v : Header) : Flags :=
+  (match v.body with
+    | .request v6 => (FlagsValue.request ({ target := (HeaderBodyRequestTarget.tag v6.target), has_rid := (HeaderBodyRequestRid.tag v6.rid), reserved := () } : FlagsValueRequest))
+    | .response v7 => (FlagsValue.response ({ reserved := () } : FlagsValueResponse)))
+
+@[simp] def Header.Selected (v : Header) : Prop :=
+  HeaderBody.Selected (Header.flags v) v.body
+
+theorem Header.virtual_fields_select (v : Header) : Header.Selected v := by
+  cases v with
+  | mk f0 =>
+    cases f0 <;> simp
+
+theorem Header.virtual_fields_determined (flags : Flags) (v : Header) : HeaderBody.Selected flags v.body -> flags = Header.flags v := by
+  intro h
+  cases v with
+  | mk f0 =>
+    cases f0 <;> cases flags <;> simp_all <;> (rename_i x; cases x; simp_all)
+
+end Pds

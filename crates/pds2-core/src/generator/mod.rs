@@ -9,11 +9,15 @@ pub mod common;
 mod imports;
 pub mod layout;
 pub mod lean;
+pub mod lean_codec;
+pub mod lean_proofs;
 pub mod naming;
 pub mod recursion;
 pub(crate) mod requirements;
 pub mod rust;
+pub mod rust_codec;
 pub mod split;
+pub mod ts_codec;
 pub mod typescript;
 mod views;
 

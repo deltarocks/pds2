@@ -651,13 +651,7 @@ mod tests {
 		.unwrap();
 		assert_eq!(sources.len(), 2);
 		let root = &sources[0];
-		let text = crate::ast::format(&root.block);
-		assert!(text.contains("@!doc \"outer\""), "{text}");
-		assert!(text.contains("@!protocol [5]"), "{text}");
-		assert!(
-			text.contains("def(a)") && !text.contains("import"),
-			"{text}"
-		);
+		insta::assert_snapshot!(crate::ast::format(&root.block));
 		let specs: Vec<String> = root.imports.iter().map(|i| i.spec.to_string()).collect();
 		assert_eq!(specs, ["a.pds", "a.pds"]);
 		assert_eq!(root.imports[1].names[0].local.as_str(), "y");
@@ -667,7 +661,7 @@ mod tests {
 	fn renamed_imports_format_back() {
 		let text = "import(\"./a.pds\", x, ns::y as z);\n";
 		let formatted = crate::ast::format(&crate::ast::parse(text).unwrap());
-		assert!(formatted.contains("ns::y as z"), "{formatted}");
+		insta::assert_snapshot!(formatted);
 		let again = crate::ast::format(&crate::ast::parse(&formatted).unwrap());
 		assert_eq!(formatted, again);
 	}
@@ -702,7 +696,7 @@ mod tests {
 			.err()
 			.unwrap()
 		);
-		assert!(err.contains("include cycle"), "{err}");
+		insta::assert_snapshot!(err);
 		let sources = load(&[
 			("root.pds", "package(p) { include(\"a.pds\"); };"),
 			("a.pds", "import(\"./b.pds\", x);"),

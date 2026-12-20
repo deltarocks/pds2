@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/asn1.rs
+expression: e
+---
+in root::bad: deserialized(...) as Bad: a ([UNIVERSAL 2]) may be absent, and c ([UNIVERSAL 2]) can't be told apart from it

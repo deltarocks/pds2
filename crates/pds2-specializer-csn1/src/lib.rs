@@ -3,16 +3,14 @@ use pds2_specializer_protodef::Array;
 use pds2_specializer_protodef::container::Container;
 
 mod choice;
-mod model;
 mod cross;
 mod natives;
+#[cfg(not(prefer_ir))]
 mod packed;
 mod pattern;
-pub mod wire;
 
 pub use choice::Choice;
 pub use natives::{Fixed, Optional, Padded, Repeated, Spare, Uint};
-use wire::register_encoder;
 
 fn register_facets(reg: &mut Facets) {
 	reg.register_asthir("uint", Uint);
@@ -25,7 +23,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::RustView>("uint", Uint);
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("uint", Uint);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("uint", Uint);
-	register_encoder(reg, "uint", Uint);
+	reg.register_codec_lowering("uint", "bits", Uint);
 
 	reg.register_asthir("optional", Optional);
 	reg.register_layout("optional", Optional);
@@ -38,7 +36,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("optional", Optional);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("optional", Optional);
 	reg.register_value("optional", Optional);
-	register_encoder(reg, "optional", Optional);
+	reg.register_codec_lowering("optional", "bits", Optional);
 
 	reg.register_asthir("repeated", Repeated);
 	reg.register_layout("repeated", Repeated);
@@ -51,17 +49,28 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("repeated", Repeated);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("repeated", Repeated);
 	reg.register_value("repeated", Repeated);
-	register_encoder(reg, "repeated", Repeated);
+	reg.register_codec_lowering("repeated", "bits", Repeated);
 
 	reg.register_asthir("choice", Choice);
 	reg.register_layout("choice", Choice);
-	reg.register_codegen::<pds2_core::specializer::LeanModel>("choice", pds2_core::specializer::model::Variants);
-	reg.register_codegen::<pds2_core::specializer::LeanModel>("spare", pds2_core::specializer::model::Empty);
+	reg.register_struct_lowering("uint", Uint);
+	reg.register_struct_lowering("optional", Optional);
+	reg.register_struct_lowering("repeated", Repeated);
+	reg.register_struct_lowering("choice", Choice);
+	reg.register_struct_lowering("fixed", Fixed);
+	reg.register_struct_lowering("spare", Spare);
+	reg.register_struct_lowering("padded", Padded);
+	reg.register_struct_lowering("bits", cross::Bits);
+	reg.register_struct_lowering("octets", cross::Octets);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("choice", Choice);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("spare", Spare);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("fixed", Fixed);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("optional", Optional);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("repeated", Repeated);
 	reg.register_codegen::<pds2_core::specializer::LeanModel>("uint", Uint);
-	for wrapper in ["bits", "octets", "padded"] {
-		reg.register_model(wrapper, pds2_core::specializer::model::Wrapper);
-		reg.register_codegen::<pds2_core::specializer::LeanModel>(wrapper, pds2_core::specializer::model::Wrapper);
-	}
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("bits", cross::Bits);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("octets", cross::Octets);
+	reg.register_codegen::<pds2_core::specializer::LeanModel>("padded", Padded);
 	reg.register_codegen::<pds2_core::specializer::RustDefault>("choice", Choice);
 	reg.register_codegen::<pds2_core::specializer::RustShared>("choice", Choice);
 	reg.register_codegen::<pds2_core::specializer::RustView>("choice", Choice);
@@ -71,7 +80,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("choice", Choice);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("choice", Choice);
 	reg.register_value("choice", Choice);
-	register_encoder(reg, "choice", Choice);
+	reg.register_codec_lowering("choice", "bits", Choice);
 
 	reg.register_asthir("fixed", Fixed);
 	reg.register_layout("fixed", Fixed);
@@ -84,7 +93,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("fixed", Fixed);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("fixed", Fixed);
 	reg.register_value("fixed", Fixed);
-	register_encoder(reg, "fixed", Fixed);
+	reg.register_codec_lowering("fixed", "bits", Fixed);
 
 	reg.register_asthir("spare", Spare);
 	reg.register_layout("spare", Spare);
@@ -97,7 +106,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("spare", Spare);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("spare", Spare);
 	reg.register_value("spare", Spare);
-	register_encoder(reg, "spare", Spare);
+	reg.register_codec_lowering("spare", "bits", Spare);
 
 	reg.register_asthir("padded", Padded);
 	reg.register_layout("padded", Padded);
@@ -110,10 +119,10 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("padded", Padded);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("padded", Padded);
 	reg.register_value("padded", Padded);
-	register_encoder(reg, "padded", Padded);
+	reg.register_codec_lowering("padded", "bits", Padded);
 
-	register_encoder(reg, "container", wire::Container);
-	register_encoder(reg, "array", wire::Array);
+	reg.register_codec_lowering("container", "bits", Container);
+	reg.register_codec_lowering("array", "bits", Array);
 
 	reg.register_asthir("bits", cross::Bits);
 	reg.register_layout("bits", cross::Bits);
@@ -126,7 +135,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("bits", cross::Bits);
 	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("bits", cross::Bits);
 	reg.register_value("bits", cross::Bits);
-	pds2_specializer_bytes::register_encoder(reg, "bits", cross::Bits);
+	reg.register_codec_lowering("bits", "bytes", cross::Bits);
 	reg.set_crossing("bits", "bits");
 
 	reg.register_asthir("octets", cross::Octets);
@@ -140,7 +149,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.register_codegen::<pds2_core::specializer::TsDefault>("octets", cross::Octets);
 	reg.register_functions::<pds2_specializer_bits::Bits, pds2_core::specializer::TsDefault>("octets", cross::Octets);
 	reg.register_value("octets", cross::Octets);
-	register_encoder(reg, "octets", cross::Octets);
+	reg.register_codec_lowering("octets", "bits", cross::Octets);
 	reg.set_crossing("octets", "bytes");
 }
 
@@ -150,9 +159,8 @@ pub fn register(reg: &mut Registry) {
 	register_facets(library);
 	library.register_asthir("container", Container);
 	library.register_layout("container", Container);
-	library.register_model("container", Container);
+	library.register_struct_lowering("container", Container);
 	library.register_codegen::<pds2_core::specializer::LeanModel>("container", Container);
-	library.register_functions::<pds2_core::specializer::model::Selection, pds2_core::specializer::LeanModel>("container", Container);
 	library.register_codegen::<pds2_core::specializer::RustDefault>("container", Container);
 	library.register_codegen::<pds2_core::specializer::RustShared>("container", Container);
 	library.register_codegen::<pds2_core::specializer::RustView>("container", Container);
@@ -164,6 +172,8 @@ pub fn register(reg: &mut Registry) {
 	library.register_value("container", Container);
 	library.register_asthir("array", Array);
 	library.register_layout("array", Array);
+	library.register_struct_lowering("array", Array);
+	library.register_codegen::<pds2_core::specializer::LeanModel>("array", Array);
 	library.register_codegen::<pds2_core::specializer::RustDefault>("array", Array);
 	library.register_codegen::<pds2_core::specializer::RustShared>("array", Array);
 	library.register_codegen::<pds2_core::specializer::RustView>("array", Array);

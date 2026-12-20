@@ -1,0 +1,73 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: rest
+---
+set_option linter.unusedVariables false
+
+namespace Pds
+
+abbrev U8 := UInt8
+
+abbrev U32be := UInt32
+
+inductive MessageBody where
+  | ping (value : U32be)
+  | pong (value : U8)
+
+inductive MessageBody.Arm where
+  | ping
+  | pong
+
+def MessageBody.arm : MessageBody -> MessageBody.Arm
+  | .ping _ => .ping
+  | .pong _ => .pong
+
+def MessageBody.tag : MessageBody -> U8
+  | .ping _ => 0
+  | .pong _ => 1
+
+def MessageBody.select (tag : U8) : Option MessageBody.Arm :=
+  if tag = 0 then Option.some .ping else
+  if tag = 1 then Option.some .pong else
+  Option.none
+
+theorem MessageBody.select_tag (v : MessageBody) : MessageBody.select v.tag = Option.some v.arm := by
+  cases v <;> rfl
+
+theorem MessageBody.select_determines (tag : U8) (v : MessageBody) : MessageBody.select tag = Option.some v.arm -> tag = v.tag := by
+  intro h
+  cases v <;> simp only [MessageBody.select, MessageBody.arm] at h <;> (repeat' split at h) <;> simp_all [MessageBody.tag]
+
+@[simp] theorem MessageBody.select_iff (tag : U8) (v : MessageBody) : MessageBody.select tag = Option.some v.arm <-> tag = v.tag :=
+  Iff.intro (MessageBody.select_determines tag v) (fun h => by subst h; exact MessageBody.select_tag v)
+
+@[simp] def MessageBody.Selected (kind : U8) (v : MessageBody) : Prop :=
+  MessageBody.select kind = Option.some v.arm
+
+theorem MessageBody.select_thrown : MessageBody.select 3 = Option.none := by
+  simp [MessageBody.select]
+
+theorem MessageBody.tag_injective (a b : MessageBody) : a.tag = b.tag -> a.arm = b.arm := by
+  cases a <;> cases b <;> simp [MessageBody.tag, MessageBody.arm]
+
+structure Message where
+  body : MessageBody
+
+@[simp] def Message.kind (v : Message) : U8 :=
+  (MessageBody.tag v.body)
+
+@[simp] def Message.Selected (v : Message) : Prop :=
+  MessageBody.Selected (Message.kind v) v.body
+
+theorem Message.virtual_fields_select (v : Message) : Message.Selected v := by
+  cases v with
+  | mk f0 =>
+    cases f0 <;> simp
+
+theorem Message.virtual_fields_determined (kind : U8) (v : Message) : MessageBody.Selected kind v.body -> kind = Message.kind v := by
+  intro h
+  cases v with
+  | mk f0 =>
+    cases f0 <;> simp_all <;> (rename_i x; cases x; simp_all)
+
+end Pds

@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "format!(\"[input]\\n{input_err:#}\\n\\n[output]\\n{output_err:#}\")"
+---
+[input]
+generating `test` definitions: test(named) decodes: bytes::deserialized: Named requires `Interned` of its input, a test has no such input to check it with
+
+[output]
+generating `test` definitions: test(named) encodes: bytes::serialized: Named requires `Pooled` of its output, a test has no such output to check it with

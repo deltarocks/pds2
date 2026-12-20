@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: errors
+---
+[unaligned_nibble]
+in root::c: deserialized(...) takes bytes, got Nibbles(NibbleVec { bytes: [0], remaining: true })
+
+[unaligned_bits]
+in root::c: deserialized(...) takes bytes, got Bits(BitVec { bytes: [2], unused: 1 })
+
+[unaligned_raw]
+in root::__pds2_value: raw can't be written as Nibbles(NibbleVec { bytes: [10, 0], remaining: true })

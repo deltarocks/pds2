@@ -50,27 +50,38 @@ fn constant(def: &str) -> Result<TypeMap> {
 #[test]
 fn records_and_lists_construct_values() {
 	constant("const(c) => Pair(a: 1, b: 300);").unwrap();
-	constant("const(c) => [on, (level: 2), Mode(on)] => array(count: 3) => Mode;")
-		.unwrap();
+	constant("const(c) => [on, (level: 2), Mode(on)] => array(count: 3) => Mode;").unwrap();
 	let err = |def: &str| format!("{:#}", constant(def).expect_err("should be rejected"));
-	assert!(err("const(c) => Pair(a: 1);").contains("needs field"));
-	assert!(err("const(c) => Pair(a: 1, b: 2, c: 3);").contains("no stored field"));
-	assert!(err("const(c) => Pair(a: \"x\", b: 2);").contains("can't be written as"));
-	assert!(err("const(c) => Pair(a: 256, b: 2);").contains("can't be written as"));
-	assert!(err("const(c) => Pair(a: -1, b: 2);").contains("can't be written as"));
-	assert!(err("const(c) => Mode(off);").contains("no variant"));
-	assert!(err("const(c) => Mode(level);").contains("carries a value"));
-	assert!(err("const(c) => Mode(on: ());").contains("carries no value"));
-	assert!(err("const(c) => (a: 1, b: 2);").contains("bind `Value: <type>`"));
+	let errors = [
+		("missing_field", "const(c) => Pair(a: 1);"),
+		("extra_field", "const(c) => Pair(a: 1, b: 2, c: 3);"),
+		("wrong_type", "const(c) => Pair(a: \"x\", b: 2);"),
+		("overflow", "const(c) => Pair(a: 256, b: 2);"),
+		("underflow", "const(c) => Pair(a: -1, b: 2);"),
+		("unknown_variant", "const(c) => Mode(off);"),
+		("missing_payload", "const(c) => Mode(level);"),
+		("unexpected_payload", "const(c) => Mode(on: ());"),
+		("untyped_record", "const(c) => (a: 1, b: 2);"),
+	]
+	.into_iter()
+	.map(|(label, def)| format!("[{label}]\n{}", err(def)))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 #[test]
 fn serialized_needs_typed_values_with_encodings() {
 	let err = |def: &str| format!("{:#}", constant(def).expect_err("should be rejected"));
-	let e = err("const(c) => serialized((a: 1, b: 2)) => u8;");
-	assert!(e.contains("needs a type"), "{e}");
-	let e = err("const(c) => serialized(Pair(a: 1, b: 2)) => u8;");
-	assert!(e.contains("u8 has no encoding"), "{e}");
+	let errors = [
+		("untyped", "const(c) => serialized((a: 1, b: 2)) => u8;"),
+		("no_encoding", "const(c) => serialized(Pair(a: 1, b: 2)) => u8;"),
+	]
+	.into_iter()
+	.map(|(label, def)| format!("[{label}]\n{}", err(def)))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 fn counts(types: &TypeMap) -> Vec<Expr> {
@@ -89,7 +100,7 @@ fn counts(types: &TypeMap) -> Vec<Expr> {
 fn arithmetic_operands_share_a_type() {
 	let err =
 		error("field(a) => u8; field(b) => u16; field(c) => array(count: ../a + ../b) => u8;");
-	assert!(err.contains("different types"), "{err}");
+	insta::assert_snapshot!(err);
 	compile("field(a) => u8; field(b) => u16; field(c) => array(count: u16(../a) + ../b) => u8;")
 		.unwrap();
 }
@@ -97,14 +108,14 @@ fn arithmetic_operands_share_a_type() {
 #[test]
 fn casts_need_a_conversion() {
 	let err = error("field(a) => u8; field(c) => array(count: Pick(../a)) => u8;");
-	assert!(err.contains("can't be cast"), "{err}");
+	insta::assert_snapshot!(err);
 }
 
 #[test]
 fn typed_arguments_construct_constants_and_check_fields() {
 	compile("field(p) => Pick(k: 1);").unwrap();
 	let err = error("field(k) => u16; field(p) => Pick(k: ../k);");
-	assert!(err.contains("expected u8, got u16"), "{err}");
+	insta::assert_snapshot!(err);
 }
 
 #[test]
@@ -112,10 +123,18 @@ fn generic_argument_types_are_inferred_from_typed_values() {
 	compile("field(w) => terminated(end: u8(0)) => u8;").unwrap();
 	compile("field(w) => terminated(End: u8, end: 0) => u8;").unwrap();
 	compile("field(p) => AnyPick(k: u16(1));").unwrap();
-	let err = error("field(w) => terminated(end: 0) => u8;");
-	assert!(err.contains("bind `End: <type>`"), "{err}");
-	let err = error("field(w) => terminated(End: u8, end: u16(0)) => u8;");
-	assert!(err.contains("expected u8, got u16"), "{err}");
+	let errors = [
+		("missing_type", "field(w) => terminated(end: 0) => u8;"),
+		(
+			"mismatched_type",
+			"field(w) => terminated(End: u8, end: u16(0)) => u8;",
+		),
+	]
+	.into_iter()
+	.map(|(label, body)| format!("[{label}]\n{}", error(body)))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 fn exprs(types: &TypeMap) -> Vec<Expr> {
@@ -168,7 +187,7 @@ fn typed_parameters_check_their_values() {
 		fns,
 		"field(n) => u8; field(c) => array(count: wide(../n)) => u8;",
 	);
-	assert!(err.contains("expected u16, got u8"), "{err}");
+	insta::assert_snapshot!(err);
 	with_fns(
 		fns,
 		"field(n) => u8; field(c) => array(count: wide(u16(../n))) => u8;",
@@ -219,22 +238,25 @@ fn function_bodies_resolve_in_their_namespace() {
 #[test]
 fn bad_functions_are_rejected() {
 	let body = "field(c) => array(count: f(1)) => u8;";
-	let err = fn_error("fn(f, n) => n + ../x;", body);
-	assert!(err.contains("sees only its parameters"), "{err}");
-	let err = fn_error("fn(f, n) => g(n); fn(g, n) => f(n) + 1;", body);
-	assert!(err.contains("calls itself"), "{err}");
-	let err = fn_error("fn(f, n) => nope(n);", body);
-	assert!(err.contains("not a type or function"), "{err}");
-	let err = fn_error("fn(f, a, b) => a + b;", body);
-	assert!(err.contains("takes 2 values, got 1"), "{err}");
-	let err = fn_error("fn(f, n, n) => n;", body);
-	assert!(err.contains("declared twice"), "{err}");
-	let err = fn_error("fn(f, n) => n; fn(f, m) => m;", body);
-	assert!(err.contains("already defined"), "{err}");
-	let err = fn_error("fn(u8, n) => n;", body);
-	assert!(err.contains("both as a function and an item"), "{err}");
-	let err = fn_error("", "field(c) => array(count: nope(1, 2)) => u8;");
-	assert!(err.contains("not a declared or imported function"), "{err}");
+	let errors = [
+		("outer_ref", "fn(f, n) => n + ../x;", body),
+		("recursion", "fn(f, n) => g(n); fn(g, n) => f(n) + 1;", body),
+		("unknown_in_body", "fn(f, n) => nope(n);", body),
+		("arity", "fn(f, a, b) => a + b;", body),
+		("duplicate_param", "fn(f, n, n) => n;", body),
+		("duplicate_fn", "fn(f, n) => n; fn(f, m) => m;", body),
+		("shadows_item", "fn(u8, n) => n;", body),
+		(
+			"undeclared_call",
+			"",
+			"field(c) => array(count: nope(1, 2)) => u8;",
+		),
+	]
+	.into_iter()
+	.map(|(label, fns, body)| format!("[{label}]\n{}", fn_error(fns, body)))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 #[test]

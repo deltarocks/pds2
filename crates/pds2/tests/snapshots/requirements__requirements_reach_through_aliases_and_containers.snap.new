@@ -1,0 +1,111 @@
+---
+source: crates/pds2/tests/requirements.rs
+assertion_line: 83
+expression: "snapshot_files(&out, &[\"holder.rs\", \"holder_array_inline_u8.rs\", \"plain.rs\"])"
+---
+=== holder.rs ===
+use crate::pds::{Backing, Input, Output};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Holder {
+	pub n: super::U8,
+	pub body: super::Blob,
+}
+
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&_0.n, output)?;
+	super::blob::serialize_bytes(&_0.body, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> + crate::pds_native::SharedBacking {
+	input.expect(1)?;
+	let f_n = super::u8::deserialize_bytes(input)?;
+	let f_body = super::blob::deserialize_bytes(input)?;
+	Ok(Ty {
+		n: f_n,
+		body: f_body,
+	})
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.n) + super::blob::size_of_bytes(&_0.body)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+pub type Ty = Holder;
+
+=== holder_array_inline_u8.rs ===
+use crate::pds::{Backing, Error, Input, InvalidLength, Output};
+
+pub type Ty = Vec<super::Holder>;
+
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(
+		&_0.len().try_into().map_err(|_| super::LengthOverflow {})?,
+		output,
+	)?;
+	for e in _0.iter() {
+		super::holder::serialize_bytes(e, output)?;
+	}
+	Ok(())
+}
+
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> + crate::pds_native::SharedBacking {
+	let count: usize = super::u8::deserialize_bytes(input)?
+		.try_into()
+		.map_err(|_| Error::from(InvalidLength {}))?;
+	input.expect(count)?;
+	let mut out = Vec::with_capacity(count.min(input.remaining()));
+	for _ in 0..count {
+		out.push(super::holder::deserialize_bytes(input)?);
+	}
+	Ok(out)
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	let mut n = super::u8::size_of_bytes(&_0.len().try_into().unwrap_or_default());
+	for e in _0.iter() {
+		n += super::holder::size_of_bytes(e);
+	}
+	n
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+=== plain.rs ===
+use crate::pds::{Backing, Input, Output};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plain {
+	pub n: super::U8,
+}
+
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&_0.n, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
+	input.expect(1)?;
+	let f_n = super::u8::deserialize_bytes(input)?;
+	Ok(Ty { n: f_n })
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.n)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+pub type Ty = Plain;

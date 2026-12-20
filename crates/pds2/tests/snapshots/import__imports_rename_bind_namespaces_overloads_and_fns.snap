@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: e
+---
+root.pds: def(Top): path not found: u8

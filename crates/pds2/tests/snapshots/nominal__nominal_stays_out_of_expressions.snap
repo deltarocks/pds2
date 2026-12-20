@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/nominal.rs
+expression: "err(r#\"\n\t\tdef(N) { nominal; } => u8;\n\t\tdef(T) { export; } => container {\n\t\t\tfield(n) => N;\n\t\t\tfield(items) => array(count: ../n) => u8;\n\t\t};\n\t\"#)"
+---
+nominal root::N is used in an expression of root::T

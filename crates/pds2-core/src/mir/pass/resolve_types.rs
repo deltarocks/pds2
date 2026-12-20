@@ -137,8 +137,27 @@ impl Definition {
 		let empty = BTreeMap::new();
 		match &self.kind {
 			mir::TypeKind::Native(native) => {
+				let assert_value_ty = if native
+					.specializer
+					.as_ref()
+					.is_some_and(|(s, _)| s.as_str() == "assert")
+				{
+					native
+						.specialization
+						.iter()
+						.find(|(n, _)| n.as_str() == "Value")
+						.map(|(_, t)| t.target)
+				} else {
+					None
+				};
 				for (n, r) in &native.ref_args {
-					Self::resolve_expr(self_id, types, reg, &empty, r)
+					let mut arg_locals = BTreeMap::new();
+					if n.as_str() == "assertion"
+						&& let Some(vty) = assert_value_ty
+					{
+						arg_locals.insert(Ident::new("value"), vty);
+					}
+					Self::resolve_expr(self_id, types, reg, &arg_locals, r)
 						.with_context(|| format!("argument {n:?}"))?;
 				}
 				for (_, sub) in native

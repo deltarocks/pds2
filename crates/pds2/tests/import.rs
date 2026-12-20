@@ -71,6 +71,19 @@ fn field_targets(types: &TypeMap, name: &str) -> Vec<(String, String)> {
 		.collect()
 }
 
+fn snapshot_files(out: &GeneratorOutput, names: &[&str]) -> String {
+	names
+		.iter()
+		.map(|name| {
+			let text = out
+				.get(&PathBuf::from(name))
+				.unwrap_or_else(|| panic!("{name} in {:?}", out.keys()));
+			format!("=== {name} ===\n{text}")
+		})
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
 #[test]
 fn same_named_items_of_different_files_coexist() {
 	let files = [
@@ -103,16 +116,9 @@ fn same_named_items_of_different_files_coexist() {
 	assert_eq!(field_targets(&types, "Top")[1].1, "ns_Foo");
 	assert_eq!(field_targets(&types, "Wrapper")[0].1, "ns_FooNested");
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
-	for file in ["ns/foo.rs", "ns/foo_nested.rs"] {
-		assert!(
-			out.contains_key(&PathBuf::from(file)),
-			"{file} in {:?}",
-			out.keys()
-		);
-	}
-	assert!(out[&PathBuf::from("ns/foo_nested.rs")].contains("pub struct FooNested"));
+	insta::assert_snapshot!(snapshot_files(&out, &["ns/foo.rs", "ns/foo_nested.rs"]));
 }
 
 #[test]
@@ -172,7 +178,7 @@ fn imports_rename_bind_namespaces_overloads_and_fns() {
 			r#"import("./common.pds", u8 as byte, container); def(Top) => container { field(a) => u8; };"#,
 		),
 	]);
-	assert!(e.contains("path not found"), "{e}");
+	insta::assert_snapshot!(e);
 }
 
 #[test]
@@ -199,28 +205,41 @@ fn root_paths_stay_in_their_file() {
 
 #[test]
 fn unimported_and_unknown_names_are_errors() {
-	let e = err(&[
-		("common.pds", COMMON),
+	let errors = [
 		(
-			"root.pds",
-			r#"import("./common.pds", container); import("./lib.pds", A); def(Top) => container { field(b) => B; };"#,
+			"unimported",
+			err(&[
+				("common.pds", COMMON),
+				(
+					"root.pds",
+					r#"import("./common.pds", container); import("./lib.pds", A); def(Top) => container { field(b) => B; };"#,
+				),
+				(
+					"lib.pds",
+					r#"import("./common.pds", u8); def(A) => u8; def(B) => u8;"#,
+				),
+			]),
 		),
 		(
-			"lib.pds",
-			r#"import("./common.pds", u8); def(A) => u8; def(B) => u8;"#,
+			"unknown_export",
+			err(&[
+				("root.pds", r#"import("./lib.pds", Nope); def(A) => u8;"#),
+				("lib.pds", ""),
+			]),
 		),
-	]);
-	assert!(e.contains("path not found"), "{e}");
-	let e = err(&[
-		("root.pds", r#"import("./lib.pds", Nope); def(A) => u8;"#),
-		("lib.pds", ""),
-	]);
-	assert!(e.contains("does not declare `Nope`"), "{e}");
-	let e = err(&[
-		("root.pds", r#"import("./lib.pds", A); def(A) => u8;"#),
-		("lib.pds", "@scalar u8 def_native(A);"),
-	]);
-	assert!(e.contains("already defined"), "{e}");
+		(
+			"duplicate_name",
+			err(&[
+				("root.pds", r#"import("./lib.pds", A); def(A) => u8;"#),
+				("lib.pds", "@scalar u8 def_native(A);"),
+			]),
+		),
+	]
+	.into_iter()
+	.map(|(label, e)| format!("[{label}]\n{e}"))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 #[test]
@@ -235,7 +254,7 @@ fn natives_bound_by_name_must_not_collide() {
 			"@scalar u8 @encoding bytes::be def_native(u8); def(A) => u8;",
 		),
 	]);
-	assert!(e.contains("declare it once and import it"), "{e}");
+	insta::assert_snapshot!(e);
 }
 
 #[test]
@@ -248,27 +267,13 @@ fn codecs_share_types() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
-	let file = |name: &str| {
-		out.get(&PathBuf::from(name))
-			.unwrap_or_else(|| panic!("{name} in {:?}", out.keys()))
-	};
-	let der = file("der.rs");
-	assert!(der.contains("pub fn deserialize_der("), "{der}");
-	assert!(!der.contains("_ber"), "{der}");
-	let both = file("both.rs");
-	assert!(both.contains("der::tlv") && both.contains("ber::tlv"), "{both}");
-	assert!(both.contains("pub fn deserialize_ber("), "{both}");
-	assert!(!both.contains(" as serialize"), "{both}");
-	assert!(der.contains("serialize_der as serialize"), "{der}");
-	assert_eq!(both.matches("pub struct Both").count(), 1, "{both}");
-	let integer = file("integer.rs");
-	assert!(integer.contains("pub fn deserialize_ber("), "{integer}");
 	assert!(
 		!out.contains_key(&PathBuf::from("boolean.rs")),
 		"unused natives are left out"
 	);
+	insta::assert_snapshot!(snapshot_files(&out, &["der.rs", "both.rs", "integer.rs"]));
 }
 
 #[test]
@@ -307,37 +312,37 @@ fn every_prelude_compiles() {
 
 #[test]
 fn specializers_name_their_library() {
-	let e = err(&[(
-		"root.pds",
-		"@specializer container def_native(container) { body; };",
-	)]);
-	assert!(
-		e.contains("`@specializer container` names no library")
-			&& e.contains("libraries with it: csn1, protodef"),
-		"{e}"
-	);
-	let e = err(&[("root.pds", "@scalar u8 @encoding be def_native(u8);")]);
-	assert!(e.contains("`@encoding be` names no library"), "{e}");
-	let e = err(&[("root.pds", "@scalar u8 @encoding nope::be def_native(u8);")]);
-	assert!(e.contains("no specializer library `nope`"), "{e}");
-	let e = err(&[(
-		"root.pds",
-		"@scalar u8 @encoding protodef::be def_native(u8);",
-	)]);
-	assert!(e.contains("`protodef` has no encoding `be`"), "{e}");
-	let e = err(&[(
-		"root.pds",
-		"@scalar u8 @specializer csn1::uint @encoding bytes::be def_native(u8) { argument(size); body; };",
-	)]);
-	assert!(e.contains("a native uses one library"), "{e}");
-	let e = err(&[(
-		"root.pds",
-		"namespace(ns) { @specializer array def_native(array) { type(Value); variant(sized) { argument(count); }; variant(inline) { type(Count); }; }; };",
-	)]);
-	assert!(
-		e.starts_with("root.pds: ns::array: `@specializer array` names no library"),
-		"{e}"
-	);
+	let errors = [
+		(
+			"unqualified_specializer",
+			"@specializer container def_native(container) { body; };",
+		),
+		(
+			"unqualified_encoding",
+			"@scalar u8 @encoding be def_native(u8);",
+		),
+		(
+			"unknown_library",
+			"@scalar u8 @encoding nope::be def_native(u8);",
+		),
+		(
+			"unknown_encoding",
+			"@scalar u8 @encoding protodef::be def_native(u8);",
+		),
+		(
+			"mixed_libraries",
+			"@scalar u8 @specializer csn1::uint @encoding bytes::be def_native(u8) { argument(size); body; };",
+		),
+		(
+			"namespaced_unqualified",
+			"namespace(ns) { @specializer array def_native(array) { type(Value); variant(sized) { argument(count); }; variant(inline) { type(Count); }; }; };",
+		),
+	]
+	.into_iter()
+	.map(|(label, src)| format!("[{label}]\n{}", err(&[("root.pds", src)])))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 	compile(&[(
 		"root.pds",
 		r#"@scalar u8 @encoding bytes::be def_native(u8);
@@ -369,17 +374,18 @@ fn library_functions_are_imported() {
 	let TypeKind::Native(one) = &named(&types, "one").kind else {
 		panic!("one is a native");
 	};
-	let value = format!("{:?}", one.ref_args);
-	assert!(value.contains("Literal(Bytes([1]))"), "{value}");
+	match one.ref_args.as_slice() {
+		[(k, mir::Expr::Construct(_, inner))]
+			if k.as_str() == "value"
+				&& matches!(inner, mir::Construction::Literal(mir::Value::Bytes(b)) if b == &[1]) => {}
+		other => panic!("unexpected ref_args: {other:?}"),
+	}
 	let e = err(&[(
 		"root.pds",
 		r#"import("specializer:bytes", u8);
 		const(one) => serialized(u8(1));"#,
 	)]);
-	assert!(
-		e.contains("`serialized(...)` with 1 values is not a declared or imported function, import it from specializer:bits or specializer:bytes"),
-		"{e}"
-	);
+	insta::assert_snapshot!("library_functions_unimported_error", e);
 }
 
 #[test]
@@ -407,18 +413,9 @@ fn tests_of_imported_files_follow_renamed_items() {
 	let types = mir::from_hir(&program.ns, &reg).unwrap();
 	pds2_core::definition::check(&types, &program.definitions, &reg).unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &program.definitions)
+	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &program.definitions)
 		.unwrap();
-	let tests = &out[&PathBuf::from("tests.rs")];
-	assert!(
-		tests.contains("fn shared()") && tests.contains("fn shared_2()"),
-		"{tests}"
-	);
-	assert!(
-		tests.contains("super::foo::deserialize")
-			&& tests.contains("super::foo_nested::deserialize"),
-		"{tests}"
-	);
+	insta::assert_snapshot!(out[&PathBuf::from("tests.rs")]);
 }
 
 #[test]
@@ -434,13 +431,10 @@ fn views_are_declared_by_the_schema() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
-	let named = out
-		.get(&PathBuf::from("view/named.rs"))
-		.unwrap_or_else(|| panic!("view/named.rs in {:?}", out.keys()));
-	assert!(named.contains("pub fn deserialize_bytes<'i>("), "{named}");
 	assert!(!out.contains_key(&PathBuf::from("view/other.rs")));
+	insta::assert_snapshot!(snapshot_files(&out, &["view/named.rs"]));
 }
 
 #[test]
@@ -454,17 +448,9 @@ fn shared_representation_reads_shared_buffers() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
-	let named = &out[&PathBuf::from("named.rs")];
-	assert!(
-		named.contains(
-			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {"
-		),
-		"{named}"
-	);
-	let pstring = &out[&PathBuf::from("pstring_u8.rs")];
-	assert!(pstring.contains("input: &mut Input<'static, B>"), "{pstring}");
+	insta::assert_snapshot!(snapshot_files(&out, &["named.rs", "pstring_u8.rs"]));
 }
 
 #[test]
@@ -483,11 +469,10 @@ fn one_owned_representation_per_directory() {
 		&mut out,
 		&pds2::registry(),
 		None,
-		None,
 		&[],
 	)
 	.expect_err("should be rejected");
-	assert!(format!("{e:#}").contains("both output to"), "{e:#}");
+	insta::assert_snapshot!(format!("{e:#}"));
 }
 
 #[test]
@@ -521,20 +506,13 @@ fn output_blocks_name_the_roots() {
 	])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
-	for file in ["imported.rs", "inner/a.rs", "inner/b.rs"] {
-		let text = out
-			.get(&PathBuf::from(file))
-			.unwrap_or_else(|| panic!("{file} in {:?}", out.keys()));
-		assert!(text.contains("input: &mut Input<'static, B>"), "{text}");
+	let mut files = vec!["imported.rs", "inner/a.rs", "inner/b.rs"];
+	if out.contains_key(&PathBuf::from("unused.rs")) {
+		files.push("unused.rs");
 	}
-	assert!(
-		out.get(&PathBuf::from("unused.rs"))
-			.is_none_or(|text| !text.contains("fn deserialize")),
-		"{:?}",
-		out.get(&PathBuf::from("unused.rs"))
-	);
+	insta::assert_snapshot!(snapshot_files(&out, &files));
 }
 
 #[test]
@@ -553,7 +531,7 @@ fn only_the_root_schema_declares_outputs() {
 		),
 	])
 	.unwrap_err();
-	assert!(format!("{e:#}").contains("only the root schema does"), "{e:#}");
+	insta::assert_snapshot!(format!("{e:#}"));
 }
 
 #[test]
@@ -571,12 +549,9 @@ fn tests_follow_the_owned_representation() {
 	let types = mir::from_hir(&program.ns, &reg).unwrap();
 	pds2_core::definition::check(&types, &program.definitions, &reg).unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &program.definitions)
+	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &program.definitions)
 		.unwrap();
-	let tests = &out[&PathBuf::from("tests.rs")];
-	assert!(tests.contains("BytesInput::copy_from_slice(&bytes)"), "{tests}");
-	let foo = &out[&PathBuf::from("foo.rs")];
-	assert!(foo.contains("input: &mut Input<'static, B>"), "{foo}");
+	insta::assert_snapshot!(snapshot_files(&out, &["tests.rs", "foo.rs"]));
 }
 
 #[test]
@@ -588,7 +563,7 @@ fn output_directories_do_not_shadow_namespaces() {
 		namespace(view) { def(A) { export; } => u8; };"#,
 	)])
 	.unwrap_err();
-	assert!(format!("{e:#}").contains("is the directory of"), "{e:#}");
+	insta::assert_snapshot!(format!("{e:#}"));
 }
 
 #[test]
@@ -601,7 +576,7 @@ fn a_codec_belongs_to_its_representations() {
 		def(A) => container { field(x) => u8; };"#,
 	)])
 	.unwrap_err();
-	assert!(format!("{e:#}").contains("has no codec \"der\""), "{e:#}");
+	insta::assert_snapshot!(format!("{e:#}"));
 }
 
 #[test]
@@ -618,10 +593,7 @@ fn outputs_nest_in_namespaces() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, None, &[])
+	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
-	for file in ["inner/a.rs", "outer.rs"] {
-		let text = &out[&PathBuf::from(file)];
-		assert!(text.contains("input: &mut Input<'static, B>"), "{text}");
-	}
+	insta::assert_snapshot!(snapshot_files(&out, &["inner/a.rs", "outer.rs"]));
 }

@@ -1,0 +1,15 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: errors
+---
+[unknown_codec_for_repr]
+root.pds: repr "rust::shared" has no codec "der", it has ["bits", "bytes"]
+
+[unknown_repr]
+root.pds: repr "rust::owned" has no codec "bytes", it has []
+
+[invalid_item]
+root.pds: parsing AST to IR: a codec of a native lists what it requires: `input("..");`, `output("..");` or `size("..");`
+
+[non_string_arg]
+root.pds: parsing AST to IR: a requirement is one string: `input("..");`

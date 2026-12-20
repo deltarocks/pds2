@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "format!(\"{e:#}\")"
+---
+repr "ts::default" has no codec "der", it has ["bits", "bytes"]

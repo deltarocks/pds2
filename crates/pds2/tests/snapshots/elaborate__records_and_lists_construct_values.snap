@@ -1,0 +1,30 @@
+---
+source: crates/pds2/tests/elaborate.rs
+expression: errors
+---
+[missing_field]
+in root::c: Pair needs field b
+
+[extra_field]
+in root::c: Pair has no stored field c
+
+[wrong_type]
+in root::c: field a: u8 can't be written as String("x")
+
+[overflow]
+in root::c: field a: u8 can't be written as Signed(256)
+
+[underflow]
+in root::c: field a: u8 can't be written as Signed(-1)
+
+[unknown_variant]
+in root::c: Mode has no variant off, expected one of ["on", "level"]
+
+[missing_payload]
+in root::c: variant level carries a value, write it as `(level: ...)`
+
+[unexpected_payload]
+in root::c: variant on carries no value, write it as `on`
+
+[untyped_record]
+applying specializers: def(c): argument value is a Value: bind `Value: <type>` or give it a typed value like `u8(...)`

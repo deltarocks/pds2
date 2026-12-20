@@ -394,10 +394,7 @@ mod tests {
 			"{:#}",
 			super::lower(block, &reg, &mut |_| Ok(())).err().unwrap()
 		);
-		assert!(
-			err.contains("unknown top level statement `bogus` (registered definitions: pair)"),
-			"{err}"
-		);
+		insta::assert_snapshot!(err);
 	}
 
 	#[test]
@@ -415,7 +412,7 @@ mod tests {
 			"{:#}",
 			super::lower(block, &reg, &mut |_| Ok(())).err().unwrap()
 		);
-		assert!(err.contains("definition expansion too deep"), "{err}");
+		insta::assert_snapshot!(err);
 	}
 
 	#[test]
@@ -425,9 +422,8 @@ mod tests {
 		let (lowered, uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
 		let types = mir::from_hir(&hir::parse_ast(lowered, &reg).unwrap(), &reg).unwrap();
 		let mut out = Default::default();
-		crate::generator::rust::generate(&types, &mut out, &reg, None, None, &uses).unwrap();
-		let module = &out[&std::path::PathBuf::from("ns/mod.rs")];
-		assert!(module.contains("pub const X: u8 = 1;"), "{module}");
+		crate::generator::rust::generate(&types, &mut out, &reg, None, &uses).unwrap();
+		insta::assert_snapshot!(out[&std::path::PathBuf::from("ns/mod.rs")]);
 	}
 
 	#[test]
@@ -440,10 +436,10 @@ mod tests {
 		let mut out = Default::default();
 		let err = format!(
 			"{:#}",
-			crate::generator::rust::generate(&types, &mut out, &reg, None, None, &uses)
+			crate::generator::rust::generate(&types, &mut out, &reg, None, &uses)
 				.err()
 				.unwrap()
 		);
-		assert!(err.contains("has no generated module"), "{err}");
+		insta::assert_snapshot!(err);
 	}
 }

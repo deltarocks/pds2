@@ -1,22 +1,16 @@
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
-use pds_bytes_runtime::asn1;
 use pds2_core::ast::Ident;
-use pds2_core::generator::common::sanitize;
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
-use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Target, Val};
-use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
-use pds2_core::specializer::{FunctionCodegen, 
-	AstHir, LowerCx, Members, StructCodegen, NativeLayout, SlotVisitor, RustCx, RustCodecCx, RustRepr, RustWireCodec,
-};
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::generator::layout;
+use pds2_core::hir::{self, HirSpecializerCtx};
+use pds2_core::mir::{self, Value};
+use pds2_core::specializer::{AstHir, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec};
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
 use crate::{Asn1Codec, Rules};
 use crate::code::{Body, asn1, check, tlv_functions};
 use crate::tags::own;
-use crate::wire::{expect, put, written};
 
 #[derive(Clone, Copy)]
 pub struct Enumerated;
@@ -49,25 +43,6 @@ fn values(native: &mir::NativeType) -> Result<Vec<(&Ident, i128)>> {
 	Ok(values)
 }
 
-fn number_of(
-	cx: &Elaborator,
-	id: TypeId,
-	native: &mir::NativeType,
-	c: &Construction,
-) -> Result<i128> {
-	let Construction::Variant(name, _) = c else {
-		bail!(
-			"{} is constructed from a value name, got {c:?}",
-			cx.name(id)
-		);
-	};
-	values(native)?
-		.into_iter()
-		.find(|(v, _)| *v == name)
-		.map(|(_, n)| n)
-		.ok_or_else(|| anyhow!("{} has no value {name:?}", cx.name(id)))
-}
-
 impl AstHir for Enumerated {
 	fn fields(&self, ctx: &HirSpecializerCtx) -> Result<Vec<(Ident, hir::TypeKind)>> {
 		for f in ctx.body {
@@ -82,68 +57,39 @@ impl AstHir for Enumerated {
 	}
 }
 
-impl NativeLayout for Enumerated {
-	fn visit(&self, _native: &mir::NativeType, _v: &mut dyn SlotVisitor) {}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		Members {
-			variants: native.body.iter().filter_map(|i| i.name.clone()).collect(),
-			..Default::default()
+fn rust_number_fn(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let vals = values(ctx.core.native)?;
+	let arms = vals
+		.into_iter()
+		.map(|(name, num)| quote!(Ty::$(ctx.core.variant(name.as_str())) => $(num.to_string()),))
+		.collect();
+	Ok(vec![quote! {
+		pub fn number(_0: &Ty) -> i128 {
+			match _0 $(layout::block(arms))
 		}
-	}
+	}])
 }
 
-impl ValueModel for Enumerated {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		let values = values(native)?;
-		let found = match value {
-			Expr::Const(Value::UnionDescriminator(name)) => values
-				.iter()
-				.find(|(v, _)| sanitize(v.as_str()) == sanitize(name.as_str())),
-			v => bail!(
-				"{} is written as a value name, got {}",
-				cx.name(id),
-				describe(v)
-			),
-		};
-		let (v, _) = found.ok_or_else(|| {
-			let known: Vec<&str> = values.iter().map(|(v, _)| v.as_str()).collect();
-			anyhow!(
-				"{} has no value {}, expected one of {known:?}",
-				cx.name(id),
-				describe(value)
-			)
-		})?;
-		Ok(Construction::Variant((*v).clone(), vec![]))
-	}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for Enumerated {
-	fn nominal(&self) -> bool {
+impl StructLowering for Enumerated {
+	fn is_nominal(&self) -> bool {
 		true
 	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let Construction::Variant(name, _) = c else {
-			bail!("enumerated is constructed from a value name, got {c:?}");
-		};
-		Ok(quote!($(cx.names.ty(id))::$(cx.names.variant(id, name.as_str()))))
-	}
-
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if let Some(types) = env.types {
+			own(types, env.id)?.context("enumerated has a tag")?;
+		}
+		let variants = values(env.native)?
+			.into_iter()
+			.map(|(n, _)| Variant::unit(n.clone()))
+			.collect();
+		Ok(StructIr::nominal(Type::sum(variants, SumRepr::Tagged)).with_supports_view(false))
 	}
 }
+
+pds2_core::delegate_layout_ir!(Enumerated);
+pds2_core::delegate_value_model_ir!(Enumerated);
+pds2_core::delegate_lean_struct_ir!(Enumerated);
+pds2_core::delegate_rust_struct_ir!(Enumerated, extra: rust_number_fn);
 
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enumerated {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
@@ -152,24 +98,6 @@ impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> f
 }
 
 impl Enumerated {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		check(ctx)?;
-		let values = values(ctx.core.native)?;
-		own(ctx.core.types, ctx.core.id)?.context("enumerated has a tag")?;
-		let v = |n: &Ident| ctx.core.variant(n.as_str());
-		Ok(quote! {
-			$(ctx.derive())
-			pub enum $(ctx.nominal()) {
-				$(for (n, _) in &values join($['\r']) => $(v(n)),)
-			}
-
-			pub fn number(_0: &Ty) -> i128 {
-				match _0 {
-					$(for (n, num) in &values join($['\r']) => Ty::$(v(n)) => $(num.to_string()),)
-				}
-			}
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
 		check(ctx)?;
 		let values = values(ctx.core.native)?;
@@ -192,32 +120,97 @@ impl Enumerated {
 	}
 }
 
-impl<C: Asn1Codec> Encoder<C> for Enumerated {
-	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let n = number_of(cx.elab, v.id, v.native, v.c)?;
-		let own = own(cx.types(), v.id)?.context("enumerated has a tag")?;
-		let content = written(|o| {
-			asn1::write_integer(o, n);
-			Ok(())
-		})?;
-		put(out, own, &content);
-		Ok(())
-	}
+impl pds2_core::codec::CodecLowering for Enumerated {
+	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+		use pds2_core::codec::builder::int;
+		use pds2_core::codec::{
+			Block, CodecError, ConstructKind, IrConst, IrExpr, IrPattern, IrType, Op,
+		};
+		use crate::wire::{Asn1Op, extern_op};
 
-	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
-		let name = cx.name(t.id);
-		let own = own(cx.types(), t.id)?.context("enumerated has a tag")?;
-		let el = expect(input, own, C::RULES.der(), &name)?;
-		let n = el.read(asn1::integer)?;
-		let (v, _) = values(t.native)?
-			.into_iter()
-			.find(|(_, m)| *m == n)
-			.ok_or_else(|| {
-				let value = n.clamp(i64::MIN.into(), i64::MAX.into());
-				cx.elab
-					.throw_runtime_with("UnknownEnumValue", vec![("value", pds2_core::mir::Value::Signed(value))])
-					.context(format!("{name} has no value numbered {n}"))
-			})?;
-		Ok(Construction::Variant(v.clone(), vec![]))
+		let der = cx.codec == "der";
+		let name = cx.name(cx.id);
+		let own = own(cx.types, cx.id)?.context("an enumerated has a tag")?;
+		let vals = values(cx.native)?;
+
+		let mut enc = cx.block();
+		let num_arms = vals
+			.iter()
+			.map(|(v, n)| {
+				(
+					IrPattern::Variant {
+						name: (*v).clone(),
+						payloads: vec![],
+					},
+					int(*n),
+				)
+			})
+			.collect();
+		let n = IrExpr::MatchExpr {
+			scrutinee: Box::new(IrExpr::SelfVal),
+			arms: num_arms,
+		};
+		let content = enc.let_("content", IrType::Bytes, extern_op(Asn1Op::EncodeInt, vec![n]));
+		enc.do_(extern_op(Asn1Op::PutTlv { own }, vec![content]));
+
+		let mut dec = cx.block();
+		let el = dec.let_(
+			"el",
+			IrType::Tuple(vec![IrType::Bytes, IrType::Bytes, IrType::Bool]),
+			extern_op(
+				Asn1Op::ExpectTlv {
+					own,
+					der,
+					constructed: None,
+					name: name.clone(),
+				},
+				vec![],
+			),
+		);
+		let num = dec.let_(
+			"num",
+			IrType::INT,
+			extern_op(
+				Asn1Op::DecodeInt,
+				vec![
+					IrExpr::TupleGet {
+						tuple: Box::new(el.clone()),
+						index: 0,
+					},
+					IrExpr::TupleGet {
+						tuple: Box::new(el),
+						index: 2,
+					},
+				],
+			),
+		);
+		let mut arms: Vec<_> = vals
+			.iter()
+			.map(|(v, m)| {
+				(
+					IrPattern::Const(IrConst::Int(*m)),
+					Block::ret(IrExpr::Construct {
+						ty: cx.id,
+						kind: ConstructKind::Variant((*v).clone(), vec![]),
+					}),
+				)
+			})
+			.collect();
+		let mut err_blk = dec.sub();
+		err_blk.fail(CodecError::Runtime {
+			name: "UnknownEnumValue",
+			fields: vec![("value", num.clone())],
+			context: Some(format!("{name} has unknown enum value")),
+		});
+		arms.push((IrPattern::Wildcard, err_blk.finish_unit()));
+		let ret = dec.let_(
+			"val",
+			IrType::Pds(cx.id),
+			Op::Match {
+				scrutinee: num,
+				arms,
+			},
+		);
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

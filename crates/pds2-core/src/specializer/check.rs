@@ -4,7 +4,7 @@ use genco::prelude::*;
 
 use crate::hir::TypeId;
 use crate::lang::{JavaScript, js};
-use crate::mir::{Construction, Expr, Value};
+use crate::mir::{Expr, Value};
 
 use super::expr::Traced;
 use super::{
@@ -30,10 +30,7 @@ fn provided<L: Lang>(
 }
 
 fn bytes_of(e: &Expr) -> Option<Vec<u8>> {
-	match e {
-		Expr::Const(v) | Expr::Construct(_, Construction::Literal(v)) => v.bytes(),
-		_ => None,
-	}
+	e.as_value()?.bytes()
 }
 
 fn plain<L: Lang>(cx: &CheckCx<L>, ty: TypeId) -> bool {

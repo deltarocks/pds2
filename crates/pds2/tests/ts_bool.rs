@@ -36,45 +36,46 @@ fn err(def: &str) -> String {
 }
 
 #[test]
-fn ts_bool_rejects_variants_with_values() {
-	let e = err(r#"
-		def(S) { export; ts_bool(on); } => union(Tag: u8) {
-			variant(off, match: 0);
-			variant(on, match: 1) => u8;
-		};
-	"#);
-	assert!(e.contains("two variants without values"), "{e}");
-}
-
-#[test]
-fn ts_bool_rejects_a_third_variant() {
-	let e = err(r#"
-		def(S) { export; ts_bool(on); } => union(Tag: u8) {
-			variant(off, match: 0);
-			variant(on, match: 1);
-			variant(dim, match: 2);
-		};
-	"#);
-	assert!(e.contains("two variants without values"), "{e}");
-}
-
-#[test]
-fn ts_bool_names_a_variant() {
-	let e = err(r#"
-		def(S) { export; ts_bool(yes); } => union(Tag: u8) {
-			variant(off, match: 0);
-			variant(on, match: 1);
-		};
-	"#);
-	assert!(e.contains("not a variant"), "{e}");
-}
-
-#[test]
-fn ts_bool_rejects_other_natives() {
-	let e = err(r#"
-		def(S) { export; ts_bool(on); } => container {
-			field(on) => u8;
-		};
-	"#);
-	assert!(e.contains("two variants without values"), "{e}");
+fn ts_bool_validation_errors() {
+	let report = [
+		(
+			"variants with values",
+			err(r#"
+				def(S) { export; ts_bool(on); } => union(Tag: u8) {
+					variant(off, match: 0);
+					variant(on, match: 1) => u8;
+				};
+			"#),
+		),
+		(
+			"third variant",
+			err(r#"
+				def(S) { export; ts_bool(on); } => union(Tag: u8) {
+					variant(off, match: 0);
+					variant(on, match: 1);
+					variant(dim, match: 2);
+				};
+			"#),
+		),
+		(
+			"unknown variant name",
+			err(r#"
+				def(S) { export; ts_bool(yes); } => union(Tag: u8) {
+					variant(off, match: 0);
+					variant(on, match: 1);
+				};
+			"#),
+		),
+		(
+			"other native",
+			err(r#"
+				def(S) { export; ts_bool(on); } => container {
+					field(on) => u8;
+				};
+			"#),
+		),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 }

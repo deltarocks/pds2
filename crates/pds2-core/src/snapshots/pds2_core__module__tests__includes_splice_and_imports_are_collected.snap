@@ -1,0 +1,8 @@
+---
+source: crates/pds2-core/src/module.rs
+expression: "crate::ast::format(&root.block)"
+---
+@!doc "outer"
+@!protocol [5]
+
+def(a) => u8;

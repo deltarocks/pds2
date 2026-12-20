@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/csn1.rs
+expression: e
+---
+in root::x: bits::serialized(...): value doesn't fit the 4 bits of Synthetic_Value_items_Value: thrown ValueOutOfRange()

@@ -1,0 +1,26 @@
+---
+source: crates/pds2/tests/upgrade.rs
+expression: local
+---
+import("specializer:bytes", u8);
+
+import("specializer:protodef", container);
+
+def(Entry) => container {
+	field(a) => u8;
+
+	field(data) => array(Count: u8) => u8;
+};
+
+@specializer protodef::array
+def_native(array) {
+	type(Value);
+
+	variant(inline) {
+		type(Count);
+	};
+
+	variant(sized) {
+		argument(count);
+	};
+};

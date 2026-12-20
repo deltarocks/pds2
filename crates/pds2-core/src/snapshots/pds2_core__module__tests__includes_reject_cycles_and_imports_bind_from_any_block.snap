@@ -1,0 +1,5 @@
+---
+source: crates/pds2-core/src/module.rs
+expression: err
+---
+root.pds: included from root.pds: a.pds: included from a.pds: include cycle: root.pds -> a.pds -> root.pds

@@ -23,16 +23,7 @@ fn upgraded_protocols_import_library_natives() {
 	let block =
 		pds2_specializer_protodef::upgrade(protocol, &pds2::minecraft_data_upgraders()).unwrap();
 	let text = pds2_core::ast::format(&block);
-	assert!(text.contains("\"specializer:bytes\""), "{text}");
-	assert!(text.contains("\"specializer:protodef\""), "{text}");
-	assert!(!text.contains("def_native(container)"), "{text}");
-	assert!(text.contains("def_native(restBuffer)"), "{text}");
-	for native in ["array", "option", "varint", "u8", "void"] {
-		assert!(
-			!text.contains(&format!("def_native({native})")),
-			"{native} in {text}"
-		);
-	}
+	insta::assert_snapshot!(text);
 	let reg = pds2::registry();
 	let ast = pds2_core::ast::parse(&text).unwrap();
 	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
@@ -82,12 +73,12 @@ fn upgraded_versions_share_imports_in_deduplicated_packages() {
 			{ "name": "data", "type": ["array", { "countType": "u8", "type": "u8" }] }
 		]]
 	}}));
-	assert!(local.contains("def_native(array)"), "{local}");
+	insta::assert_snapshot!("upgraded_local_array", local);
 	let e = format!(
 		"{:#}",
 		versions(upgraded(protocol("a")), local).expect_err("a local array meets the imported one")
 	);
-	assert!(e.contains("already defined"), "{e}");
+	insta::assert_snapshot!("upgraded_local_array_conflict", e);
 }
 
 #[test]
@@ -100,16 +91,12 @@ fn local_natives_bind_their_helpers() {
 			"Entry": ["container", [{ "name": "data", "type": ["buffer", { "countType": "u8" }] }]]
 		}
 	}));
-	assert!(
-		text.contains("def_native(buffer_native)") && text.contains("Entry"),
-		"{text}"
-	);
-	assert!(text.contains("=> buffer_native(Byte: u8);"), "{text}");
+	insta::assert_snapshot!(text);
 	let reg = pds2::registry();
 	let ast = pds2_core::ast::parse(&text).unwrap();
 	let types = mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
 	let mut out = pds2_core::generator::GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &[]).unwrap();
+	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &[]).unwrap();
 	assert!(
 		out.contains_key(&std::path::PathBuf::from("buffer_inline_u8.rs")),
 		"{:?}",

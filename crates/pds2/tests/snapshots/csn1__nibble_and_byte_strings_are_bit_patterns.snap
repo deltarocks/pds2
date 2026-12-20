@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/csn1.rs
+expression: e
+---
+in root::bad: bits::deserialized(...) as Bad: a (1000) and b (1000) can't be told apart: one starts the other

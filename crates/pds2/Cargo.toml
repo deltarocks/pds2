@@ -22,3 +22,6 @@ pds2-specializer-protodef.workspace = true
 protobuf-descriptor.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

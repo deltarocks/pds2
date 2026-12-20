@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/asn1.rs
+expression: "format_errors(&[(\"same_type\",\nr#\"def(Bad) => choice { variant(a) => integer; variant(b) => integer; };\n\t\t\tconst(bad) => Bad(deserialized(b\"\\x02\\x01\\x00\"));\"#,),\n(\"any_and_integer\",\nr#\"def(Bad) => choice { variant(a) => any; variant(b) => integer; };\n\t\t\tconst(bad) => Bad(deserialized(b\"\\x02\\x01\\x00\"));\"#,),])"
+---
+[same_type]
+in root::bad: deserialized(...) as Bad: a ([UNIVERSAL 2]) and b ([UNIVERSAL 2]) can't be told apart by their tags
+
+[any_and_integer]
+in root::bad: deserialized(...) as Bad: a (any tag) and b ([UNIVERSAL 2]) can't be told apart by their tags

@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/elaborate.rs
+expression: err
+---
+in root::T: u8 can't be cast to Pick

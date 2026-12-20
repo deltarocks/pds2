@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/constants.rs
+expression: "err(&[(\"root.pds\",\nr#\"import(\"specializer:protobuf\", bytes); const(blob) => bytes(include(\"blob.bin\", parser: \"nope\"));\"#,),\n(\"blob.bin\", \"ab\"),])"
+---
+root.pds: no parser "nope" is registered (known: bytes)

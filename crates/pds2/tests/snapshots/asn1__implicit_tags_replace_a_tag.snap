@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/asn1.rs
+expression: e
+---
+in root::bad: deserialized(...) as Bad: Pick has no tag of its own to replace, tag it `explicit`

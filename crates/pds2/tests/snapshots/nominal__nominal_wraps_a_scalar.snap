@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/nominal.rs
+expression: "err(r#\"\n\t\tdef(N) { nominal; } => container {\n\t\t\tfield(a) => u8;\n\t\t};\n\t\"#)"
+---
+nominal on root::N, which is not an alias

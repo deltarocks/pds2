@@ -1,85 +1,41 @@
+#[cfg(not(prefer_ir))]
 use anyhow::{Context as _, Result, bail};
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
+#[cfg(not(prefer_ir))]
 use pds2_core::lang::JavaScript;
 
+#[cfg(not(prefer_ir))]
 use pds2_core::ast::Ident;
+#[cfg(not(prefer_ir))]
 use pds2_core::generator::layout;
-use pds2_core::hir::TypeId;
-use pds2_core::mir;
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::ts::{
-	Ctx, Tokens, array_ty, collect, construct_array, int_as, pds, read_count,
-	typed_array, value_of, wide,
+	Ctx, Tokens, collect, int_as, pds, read_count, typed_array, wide,
 };
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::{
-	CodecCx, FunctionCodegen, LowerCx, Names, StructCodegen, Scalar, VALUE, specialization_use, TsCodecCx, TsDefault, TsWireCodec,
+	CodecCx, FunctionCodegen, Scalar, TsCodecCx, TsDefault, TsWireCodec, VALUE,
 };
+#[cfg(not(prefer_ir))]
 use pds2_specializer_bytes::{Endian, fixed_numeric};
 
-use crate::natives::{
-	Array, Bitfield, Bitflags, Buffer, KEY, MapP, OptionP, PString, bitfield_entries, const_count,
-	map_pairs,
-};
+use crate::natives::{Array, Bitfield, Bitflags, Buffer, MapP, OptionP, PString};
+#[cfg(not(prefer_ir))]
+use crate::natives::{KEY, bitfield_entries, const_count};
 
-fn check_count_js(ctx: &Ctx) -> Result<Tokens> {
-	let mismatch = &ctx.core.names.item(ctx.core.thrown_id("LengthMismatch")?, "Error");
-	Ok(quote! {
-		export function check_count(_0: Ty, count: number | bigint): void {
-			if (Number(count) !== _0.length) {
-				throw new $mismatch();
-			}
-		}
-	})
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(MapP);
 
-impl StructCodegen<JavaScript, TsDefault> for MapP {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<JavaScript>,
-	) -> Option<Tokens> {
-		let key = specialization_use(native, KEY)?.target;
-		let value = value_of(native)?;
-		Some(quote!(Map<$(names.ty(key)), $(names.ty(value))>))
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		let pairs = map_pairs(c)?
-			.into_iter()
-			.map(|(k, v)| Ok(layout::array("[", vec![(cx.lower)(k)?, (cx.lower)(v)?])))
-			.collect::<Result<Vec<_>>>()?;
-		Ok(quote!(new Map($(layout::array("[", pairs)))))
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for MapP {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl MapP {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		ctx.core.specialization_use(KEY).context("map key type")?;
-		ctx.core.specialization_use(VALUE).context("map value type")?;
-		ctx.core.specialization("Count").context("map count type")?;
-		let ty = self
-			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
-			.context("map type")?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = $ty;
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let key_use = ctx.core.specialization_use(KEY).context("map key type")?;
 		let value_use = ctx.core.specialization_use(VALUE).context("map value type")?;
@@ -119,77 +75,18 @@ impl MapP {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Array {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<JavaScript>,
-	) -> Option<Tokens> {
-		Some(array_ty(names, value_of(native)?))
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		construct_array(cx, native, c)
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Array);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Array {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Array {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		ctx.core.specialization_use(VALUE).context("array element type")?;
-		let ty = self
-			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
-			.context("array type")?;
-		let count_const = const_count(ctx.core.native);
-		let checks = match ctx.core.variant.as_str() {
-			"inline" => {
-				ctx.core.specialization("Count").context("array count type")?;
-				quote!()
-			}
-			"sized" => {
-				if count_const.is_none() && ctx.core.params.is_empty() {
-					bail!("array::sized needs a `count` argument");
-				}
-				if count_const.is_some() {
-					quote!()
-				} else {
-					check_count_js(ctx)?
-				}
-			}
-			v => bail!("unknown array overload: {v:?}"),
-		};
-		let virtual_size = match ctx.core.virtual_field("size") {
-			Some(virt) => quote! {
-				export function virtual_size(_0: Ty): $(ctx.core.names.ty(virt)) {
-					return $(int_as(ctx.core.names, virt, quote!(_0.length)));
-				}
-			},
-			None => quote!(),
-		};
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = $ty;
-
-			$checks
-
-			$virtual_size
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let value_use = ctx
 			.core
@@ -332,60 +229,18 @@ impl Array {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for OptionP {
-	fn nullable(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn wraps_nullable(&self, _native: &mir::NativeType, slot: &Ident) -> bool {
-		slot.as_str() == VALUE
-	}
-	fn inline_ty(
-		&self,
-		id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<JavaScript>,
-	) -> Option<Tokens> {
-		let value = value_of(native)?;
-		Some(quote!($(names.slot_ty(id, &Ident::new(VALUE), value)) | null))
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		let mir::Construction::Wrap(inner) = c else {
-			return Ok(quote!(null));
-		};
-		Ok(cx
-			.names
-			.slot_new(id, &Ident::new(VALUE), (cx.lower)(inner)?))
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(OptionP);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for OptionP {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl OptionP {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		ctx.core.specialization_use(VALUE).context("option value type")?;
-		let ty = self
-			.inline_ty(ctx.core.id, ctx.core.native, ctx.core.names)
-			.context("option type")?;
-		ctx.core.helper("Present", pds2_core::specializer::Scalar::Bool)?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = $ty;
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let value_use = ctx.core.specialization_use(VALUE).context("option value type")?;
 		let value = value_use.target;
@@ -439,63 +294,18 @@ impl OptionP {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Buffer {
-	fn construct(
-		&self,
-		_cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		pds2_core::specializer::reflect::construct_bytes_js(c)
-	}
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		_names: &dyn Names<JavaScript>,
-	) -> Option<Tokens> {
-		Some(quote!(Uint8Array))
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Buffer);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Buffer {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Buffer {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		let checks = match ctx.core.variant.as_str() {
-			"inline" => {
-				ctx.core.specialization("Count").context("buffer count type")?;
-				quote!()
-			}
-			"sized" => check_count_js(ctx)?,
-			v => bail!("unknown buffer overload: {v:?}"),
-		};
-		let virtual_size = match ctx.core.virtual_field("size") {
-			Some(virt) => quote! {
-				export function virtual_size(_0: Ty): $(ctx.core.names.ty(virt)) {
-					return $(int_as(ctx.core.names, virt, quote!(_0.length)));
-				}
-			},
-			None => quote!(),
-		};
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = Uint8Array;
-
-			$checks
-
-			$virtual_size
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let (pinput, poutput) = (&ctx.input(), &ctx.output());
 		Ok(match ctx.core.variant.as_str() {
@@ -536,44 +346,18 @@ impl Buffer {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for PString {
-	fn construct(
-		&self,
-		_cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		Ok(quote!($(quoted(pds2_core::specializer::reflect::string_of(c)?))))
-	}
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		_names: &dyn Names<JavaScript>,
-	) -> Option<Tokens> {
-		Some(quote!(string))
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(PString);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for PString {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl PString {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		ctx.core.specialization("Count").context("pstring count type")?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = string;
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let count = ctx.core.specialization("Count").context("pstring count type")?;
 		let (pinput, poutput) = (&ctx.input(), &ctx.output());
@@ -601,45 +385,18 @@ impl PString {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Bitfield {
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		pds2_core::specializer::reflect::construct_object(cx, id, c)
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Bitfield);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Bitfield {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Bitfield {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		let entries = bitfield_entries(&ctx.core.native.body)?;
-		let total: u32 = entries.iter().map(|e| e.size).sum();
-		if !total.is_multiple_of(8) {
-			bail!("bitfield does not pack into whole bytes: {total} bits");
-		}
-		ctx.core.helper("U8", pds2_core::specializer::Scalar::U8)?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = {
-				$(for (e, (_, ty)) in entries.iter().zip(ctx.core.native.fields.iter()) join($['\r']) =>
-					$(ctx.core.field(e.name.as_str())): $(ctx.core.names.ty(ty.target));
-				)
-			};
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let entries = bitfield_entries(&ctx.core.native.body)?;
 		let total: u32 = entries.iter().map(|e| e.size).sum();
@@ -768,51 +525,18 @@ impl Bitfield {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Bitflags {
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<Tokens> {
-		pds2_core::specializer::reflect::construct_object(cx, id, c)
-	}
-	fn declare(&self, ctx: &Ctx) -> Result<Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Bitflags);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Bitflags {
 	fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Bitflags {
-	fn ts_declaration(&self, ctx: &Ctx) -> Result<Tokens> {
-		ctx.core.specialization(VALUE)?;
-		let bit = |i: usize| format!("{:#x}n", 1u64 << i);
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty = {
-				$(for (name, ty) in ctx.core.native.fields.iter() join($['\r']) =>
-					$(name.as_str()): $(ctx.core.names.ty(ty.target));
-				)
-			};
-
-			function pack(_0: Ty): bigint {
-				let acc = 0n;
-				$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
-					if (_0.$(name.as_str())) {
-						acc |= $(bit(i));
-					}
-				)
-				return acc;
-			}
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
 		let value = ctx.core.specialization(VALUE)?;
 		let bit = |i: usize| format!("{:#x}n", 1u64 << i);

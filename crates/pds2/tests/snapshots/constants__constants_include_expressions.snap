@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/constants.rs
+expression: "err(&[(\"root.pds\", &format!(r#\"{TYPES}const(a) => include(\"a.txt\");\"#),),\n(\"a.txt\", r#\"u8(include(\"a.txt\"))\"#),])"
+---
+root.pds: a.txt: include cycle: root.pds -> a.txt -> a.txt

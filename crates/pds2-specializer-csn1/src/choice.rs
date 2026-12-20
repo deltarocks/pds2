@@ -1,22 +1,30 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+#[cfg(not(prefer_ir))]
 use genco::lang::{Rust, rust};
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
 use pds2_core::ast::Ident;
-use pds2_core::generator::common::sanitize;
+use pds2_core::codec::{
+	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrPattern, IrType,
+	LoweringCx, MirScope, Op, SizeCx,
+};
+#[cfg(not(prefer_ir))]
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+#[cfg(not(prefer_ir))]
 use pds2_core::lang::{JavaScript, js};
-use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Target, Val};
-use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
+use pds2_core::mir;
+use pds2_core::specializer::{AstHir, BoxCost, Projection};
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::{
-	AstHir, BoxCost, CodecCx, Embed, FunctionCodegen, LowerCx, Members, StructCodegen, TsCx,
-	NativeLayout, Projection, SlotVisitor, RustRepr, RustCx, RustCodecCx, RustWireCodec, TsCodecCx, TsDefault, TsWireCodec,
+	CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, TsCodecCx, TsCx,
+	TsDefault, TsWireCodec,
 };
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
+#[cfg(not(prefer_ir))]
 use crate::natives::{invalid, no_view};
 use crate::pattern::{Pattern, lh_arg, pattern, prefix_free};
-use crate::wire::{Encoder, Encoding, Input, Output, choose};
 
 pub struct Choice;
 
@@ -67,129 +75,50 @@ impl AstHir for Choice {
 	}
 }
 
-impl NativeLayout for Choice {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		for (name, ty) in &native.fields {
-			v.slot(name, ty.target, Embed::Boxable(BoxCost::Low));
-		}
-	}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		Members {
-			variants: native.fields.iter().map(|(n, _)| n.clone()).collect(),
-			..Default::default()
-		}
-	}
-}
-
-impl ValueModel for Choice {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		let arm = |name: &Ident| {
-			native
-				.fields
-				.iter()
-				.find(|(n, _)| sanitize(n.as_str()) == sanitize(name.as_str()))
-				.ok_or_else(|| {
-					let known: Vec<&str> = native.fields.iter().map(|(n, _)| n.as_str()).collect();
-					anyhow!(
-						"{} has no variant {name:?}, expected one of {known:?}",
-						cx.name(id)
-					)
-				})
-		};
-		match value {
-			Expr::Const(Value::UnionDescriminator(name)) => {
-				let (arm, ty) = arm(name)?;
-				ensure!(
-					cx.types.is_void(ty.target),
-					"variant {name:?} carries a value, write it as `({name:?}: ...)`"
-				);
-				Ok(Construction::Variant(arm.clone(), vec![]))
-			}
-			Expr::Record(fields) => {
-				let [(name, payload)] = fields.as_slice() else {
-					bail!(
-						"a {} value names one variant, `(variant: value)`, got {} fields",
-						cx.name(id),
-						fields.len()
-					);
-				};
-				let (arm, ty) = arm(name)?;
-				ensure!(
-					!cx.types.is_void(ty.target),
-					"variant {name:?} carries no value, write it as `{name:?}`"
-				);
-				let payload = cx
-					.coerce(payload.clone(), ty.target)
-					.with_context(|| format!("variant {name:?}"))?;
-				Ok(Construction::Variant(arm.clone(), vec![payload]))
-			}
-			v => bail!("{} can't be written as {}", cx.name(id), describe(v)),
-		}
-	}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for Choice {
-	fn nominal(&self) -> bool {
+impl StructLowering for Choice {
+	fn is_nominal(&self) -> bool {
 		true
 	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let Construction::Variant(name, payload) = c else {
-			bail!("choice is constructed from a variant, got {c:?}");
-		};
-		let variant = cx.names.variant(id, name.as_str());
-		Ok(match payload.as_slice() {
-			[] => quote!($(cx.names.ty(id))::$variant),
-			[value] => {
-				let value = cx.names.slot_new(id, name, (cx.lower)(value)?);
-				layout::call(quote!($(cx.names.ty(id))::$variant), vec![value])
-			}
-			_ => bail!("variant {name:?} holds one value"),
-		})
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if env.types.is_some() {
+			arms(env.native)?;
+		}
+		let variants = env
+			.native
+			.fields
+			.iter()
+			.map(|(name, ty)| {
+				if env.is_void(ty.target) {
+					Variant::unit(name.clone())
+				} else {
+					Variant::with_payload(
+						name.clone(),
+						Type::ref_boxable(ty.target, name.clone(), BoxCost::Low),
+					)
+				}
+			})
+			.collect();
+		Ok(StructIr::nominal(Type::sum(variants, SumRepr::Tagged)).with_supports_view(false))
 	}
 }
 
+pds2_core::delegate_layout_ir!(Choice);
+pds2_core::delegate_value_model_ir!(Choice);
+pds2_core::delegate_lean_struct_ir!(Choice);
+pds2_core::delegate_rust_struct_ir!(Choice);
+pds2_core::delegate_ts_struct_ir!(Choice);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Choice);
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Choice {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Choice {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		no_view(ctx)?;
-		let arms = arms(ctx.core.native)?;
-		let mut decl = Vec::new();
-		for arm in arms.iter() {
-			let v = &ctx.core.variant(arm.name.as_str());
-			if ctx.core.types.is_void(arm.ty.target) {
-				decl.push(quote!($v,));
-			} else {
-				let target = arm.ty.target;
-				decl.push(quote!($v($(ctx.core.slot_ty(arm.name, target))),));
-			}
-		}
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			$(ctx.derive())
-			pub enum $(ctx.nominal()) $(layout::block(decl))
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		no_view(ctx)?;
 		let arms = arms(ctx.core.native)?;
@@ -264,58 +193,18 @@ impl Choice {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Choice {
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<js::Tokens> {
-		let Construction::Variant(name, payload) = c else {
-			bail!("choice is constructed from a variant, got {c:?}");
-		};
-		let kind = quote!(kind: $(quoted(cx.names.variant(id, name.as_str()))));
-		Ok(match payload.as_slice() {
-			[] => layout::record(quote!(), vec![kind]),
-			[value] => {
-				let value = cx.names.slot_new(id, name, (cx.lower)(value)?);
-				layout::record(quote!(), vec![kind, quote!(value: $value)])
-			}
-			_ => bail!("variant {name:?} holds one value"),
-		})
-	}
-	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		self.ts_declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Choice);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Choice {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Choice {
-	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		let arms = arms(ctx.core.native)?;
-		let mut variants = Vec::new();
-		for arm in arms.iter() {
-			let kind: js::Tokens = quote!($(quoted(ctx.core.variant(arm.name.as_str()))));
-			if ctx.core.types.is_void(arm.ty.target) {
-				variants.push(quote!({ kind: $(&kind) }));
-			} else {
-				let target = arm.ty.target;
-				variants.push(quote!({ kind: $(&kind); value: $(ctx.core.slot_ty(arm.name, target)) }));
-			}
-		}
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty =
-				$(for v in variants join($['\r']) => | $v);
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		let arms = arms(ctx.core.native)?;
 		let names = ctx.core.names;
@@ -391,8 +280,8 @@ impl Choice {
 	}
 }
 
-impl Encoder for Choice {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+impl CodecLowering for Choice {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		arms(native).map_or(0, |arms| {
 			arms.iter()
 				.map(|a| a.bits.len() + cx.min_size(a.ty.target))
@@ -400,34 +289,70 @@ impl Encoder for Choice {
 				.unwrap_or(0)
 		})
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Output) -> Result<()> {
-		let Construction::Variant(name, payload) = v.c else {
-			bail!("{} is constructed from a variant", cx.name(v.id));
-		};
-		let arms = arms(v.native)?;
-		let arm = arms
-			.iter()
-			.find(|a| a.name == name)
-			.ok_or_else(|| anyhow!("{} has no variant {name:?}", cx.name(v.id)))?;
-		arm.bits.write(out);
-		match payload.as_slice() {
-			[] => Ok(()),
-			[value] => cx
-				.encode_use(arm.ty, value, &v.scope(), out)
-				.with_context(|| format!("variant {name:?}")),
-			_ => bail!("variant {name:?} holds one value"),
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let arms = arms(cx.native)?;
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let mut enc_arms = Vec::with_capacity(arms.len());
+		for arm in &arms {
+			let mut blk = enc.sub();
+			blk.do_(Op::WriteBitPattern(arm.bits.to_ir()));
+			let payloads = if cx.types.is_void(arm.ty.target) {
+				vec![]
+			} else {
+				let pv = cx.fresh_var();
+				cx.encode_use(&mut blk, arm.ty, IrExpr::Var(pv), &enc_scope)
+					.with_context(|| format!("variant {:?}", arm.name))?;
+				vec![IrPattern::Bind(pv, IrType::Pds(arm.ty.target))]
+			};
+			enc_arms.push((
+				IrPattern::Variant {
+					name: arm.name.clone(),
+					payloads,
+				},
+				blk.finish_unit(),
+			));
 		}
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &Input) -> Result<Construction> {
-		let arms = arms(t.native)?;
-		let patterns: Vec<&Pattern> = arms.iter().map(|a| &a.bits).collect();
-		let arm = &arms[choose(input, &patterns)?];
-		if cx.types().is_void(arm.ty.target) {
-			return Ok(Construction::Variant(arm.name.clone(), vec![]));
+		enc.do_(Op::Match {
+			scrutinee: IrExpr::SelfVal,
+			arms: enc_arms,
+		});
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let patterns = arms.iter().map(|a| a.bits.to_ir()).collect();
+		let chosen = dec.let_("chosen", IrType::INT, Op::ChooseBitPattern(patterns));
+		let mut dec_arms = Vec::with_capacity(arms.len() + 1);
+		for (i, arm) in arms.iter().enumerate() {
+			let mut blk = dec.sub();
+			let payload = if cx.types.is_void(arm.ty.target) {
+				vec![]
+			} else {
+				let val = cx
+					.decode_use(&mut blk, arm.name.as_str(), arm.ty, &dec_scope)
+					.with_context(|| format!("variant {:?}", arm.name))?;
+				vec![val]
+			};
+			dec_arms.push((
+				IrPattern::Const(IrConst::Int(i as i128)),
+				blk.finish(IrExpr::Construct {
+					ty: cx.id,
+					kind: ConstructKind::Variant(arm.name.clone(), payload),
+				}),
+			));
 		}
-		let value = cx
-			.decode_use(arm.ty, &t.scope(), input)
-			.with_context(|| format!("variant {:?}", arm.name))?;
-		Ok(Construction::Variant(arm.name.clone(), vec![value]))
+		let mut err_blk = dec.sub();
+		err_blk.fail(CodecError::runtime("NoArmMatched"));
+		dec_arms.push((IrPattern::Wildcard, err_blk.finish_unit()));
+		let ret = dec.let_(
+			"choice",
+			IrType::Pds(cx.id),
+			Op::Match {
+				scrutinee: chosen,
+				arms: dec_arms,
+			},
+		);
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

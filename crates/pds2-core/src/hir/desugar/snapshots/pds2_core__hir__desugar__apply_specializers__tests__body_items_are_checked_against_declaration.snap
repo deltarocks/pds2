@@ -1,0 +1,33 @@
+---
+source: crates/pds2-core/src/hir/desugar/apply_specializers.rs
+expression: errors
+---
+[unknown_item]
+applying specializers: def(T): reference body field: body of probe: unknown body item bogus, expected one of [field, flag, default]
+
+[missing_arg]
+applying specializers: def(T): reference body field: body of probe: field needs argument at
+
+[unknown_arg]
+applying specializers: def(T): reference body field: body of probe: field has no argument zzz
+
+[missing_name]
+applying specializers: def(T): reference body field: body of probe: field needs a name
+
+[named_default]
+applying specializers: def(T): reference body field: body of probe: default takes no name, got x
+
+[duplicate_default]
+applying specializers: def(T): reference body field: body of probe: default given twice
+
+[default_missing_type]
+applying specializers: def(T): reference body field: body of probe: default needs `=> type`
+
+[flag_with_type]
+applying specializers: def(T): reference body field: body of probe: flag takes no `=> type`
+
+[duplicate_name]
+applying specializers: def(T): reference body field: body of probe: duplicate body item name a
+
+[type_as_arg]
+schema.pds: parsing AST to IR: def <T>: body item field takes its type as `=> type`, not as argument Size

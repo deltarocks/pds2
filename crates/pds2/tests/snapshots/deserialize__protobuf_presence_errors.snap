@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: "format!(\"[encode_missing_required]\\n{encode_err:#}\\n\\n[decode_missing_required]\\n{decode_err:#}\")"
+---
+[encode_missing_required]
+in root::__pds2_value: p2_Old needs its required field id
+
+[decode_missing_required]
+in root::__pds2_value: deserialized(...) as p2_Old: required field id of p2_Old is missing: thrown MissingRequiredField(field: "id")
