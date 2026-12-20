@@ -1,0 +1,27 @@
+---
+source: crates/pds2/tests/elaborate.rs
+expression: errors
+---
+[outer_ref]
+schema.pds: parsing AST to IR: fn <f>: body: a function sees only its parameters, got ../x
+
+[recursion]
+inlining functions: fn f: fn g: fn f calls itself through f -> g
+
+[unknown_in_body]
+schema.pds: fn f: nope is not a type or function
+
+[arity]
+inlining functions: def(T): reference body field: reference argument: f(...) takes 2 values, got 1
+
+[duplicate_param]
+schema.pds: parsing AST to IR: fn <f>: parameter n declared twice
+
+[duplicate_fn]
+schema.pds: parsing AST to IR: function is already defined: f
+
+[shadows_item]
+schema.pds: parsing AST to IR: u8 is defined both as a function and an item
+
+[undeclared_call]
+schema.pds: def(T): `nope(...)` with 2 values is not a declared or imported function

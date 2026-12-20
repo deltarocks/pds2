@@ -1,0 +1,10 @@
+---
+source: crates/pds2-core/src/definition.rs
+expression: "out[&std::path::PathBuf::from(\"ns/mod.rs\")]"
+---
+pub use self::x_a::Ty as XA;
+pub use self::x_b::Ty as XB;
+pub use super::u8 as x_a;
+pub use super::u8 as x_b;
+
+pub const X: u8 = 1;

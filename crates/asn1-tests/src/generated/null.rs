@@ -21,7 +21,7 @@ pub fn size_of_der(_0: &Ty) -> usize {
 	asn1::tlv_size(1, content_size_der(_0))
 }
 
-pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
+pub fn serialize_content_der(_0: &Ty, _output: &mut Output) -> super::DerResult<()> {
 	Ok(())
 }
 

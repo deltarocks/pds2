@@ -67,47 +67,56 @@ fn every_nested_item_is_one_level_for_arguments() {
 
 #[test]
 fn references_may_not_leave_their_def() {
-	let err = error("field(n) => u8; field(d) => array(count: ../../n) => u8;");
-	assert!(
-		err.contains("../../n goes up 2 levels, its item is only 1 deep"),
-		"{err}"
-	);
-	let err = error("field(a) => union(tag: ../../$k) { variant(one, match: 1) => u8; };");
-	assert!(err.contains("../../$k goes up 2 levels"), "{err}");
-	let err = error("field(a) => array(count: 2) => Pick(k: ../../../$k);");
-	assert!(
-		err.contains("goes up 3 levels, its item is only 2 deep"),
-		"{err}"
-	);
+	let report = [
+		(
+			"field up 2",
+			error("field(n) => u8; field(d) => array(count: ../../n) => u8;"),
+		),
+		(
+			"arg up 2",
+			error("field(a) => union(tag: ../../$k) { variant(one, match: 1) => u8; };"),
+		),
+		(
+			"arg up 3",
+			error("field(a) => array(count: 2) => Pick(k: ../../../$k);"),
+		),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 }
 
 #[test]
 fn only_the_def_has_arguments() {
-	let err = error("field(a) => union(tag: ./$k) { variant(one, match: 1) => u8; };");
-	assert!(
-		err.contains("./$k names an argument of an item 1 deep"),
-		"{err}"
-	);
-	let err = error("field(n) => u8; field(a) => array(count: ../n) => Pick(k: ../$count);");
-	assert!(
-		err.contains("../$count names an argument of an item 1 deep"),
-		"{err}"
-	);
+	let report = [
+		(
+			"union arg",
+			error("field(a) => union(tag: ./$k) { variant(one, match: 1) => u8; };"),
+		),
+		(
+			"array count arg",
+			error("field(n) => u8; field(a) => array(count: ../n) => Pick(k: ../$count);"),
+		),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 }
 
 #[test]
 fn reference_arguments_start_at_the_reference() {
-	let err = error("field(n) => u8; field(d) => array(count: ./n) => u8;");
-	assert!(
-		err.contains("./n is an argument of its item and points at that item itself"),
-		"{err}"
-	);
-	let err =
-		error("field(n) => u8; field(a) => union(tag: ./n) { variant(one, match: 1) => u8; };");
-	assert!(err.contains("./n is an argument of its item"), "{err}");
-	let err = error("field(p) => Pick(k: ./$k);");
-	assert!(
-		err.contains("./$k names an argument of an item 1 deep"),
-		"{err}"
-	);
+	let report = [
+		(
+			"array count self",
+			error("field(n) => u8; field(d) => array(count: ./n) => u8;"),
+		),
+		(
+			"union tag self",
+			error("field(n) => u8; field(a) => union(tag: ./n) { variant(one, match: 1) => u8; };"),
+		),
+		("pick arg self", error("field(p) => Pick(k: ./$k);")),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 }

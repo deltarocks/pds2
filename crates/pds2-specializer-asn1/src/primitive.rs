@@ -1,23 +1,18 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
-use pds_bytes_runtime::Input as Rt;
 use pds_bytes_runtime::asn1::{self, Kind};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Target, Val, int_of, wrap};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
-use pds2_core::specializer::reflect::{bytes_of, string_of};
 use pds2_core::specializer::{CodecCx, FunctionCodegen, 
 	AstHir, Function, LowerCx, StructCodegen, NativeLayout, Scalar, SlotVisitor,
 	RustCx, RustCodecCx, RustRepr, RustWireCodec,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
 
 use crate::{Asn1Codec, Rules};
 use crate::code::{Body, asn1, check, error, rules, tlv_functions};
 use crate::tags::{own, string_kind};
-use crate::wire::{element, expect, put, rt, written};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Prim {
@@ -46,8 +41,8 @@ fn scalar(native: &mir::NativeType) -> Option<Scalar> {
 		.and_then(|s| Scalar::parse(s.as_str()))
 }
 
-#[derive(Clone, Copy)]
-enum Shape {
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Shape {
 	Boolean,
 	Integer(Scalar),
 	BigInteger,
@@ -99,7 +94,7 @@ fn time_ty(prim: Prim) -> &'static str {
 	}
 }
 
-fn parsed<T: std::str::FromStr>(s: &str, name: &str) -> Result<T> {
+pub(crate) fn parsed<T: std::str::FromStr>(s: &str, name: &str) -> Result<T> {
 	s.parse()
 		.map_err(|_| anyhow!("{s:?} is not a valid {name}"))
 }
@@ -112,7 +107,7 @@ fn arc(e: &Expr) -> Option<u128> {
 	}
 }
 
-fn arc_list(arcs: &[u128]) -> Construction {
+pub(crate) fn arc_list(arcs: &[u128]) -> Construction {
 	Construction::List(
 		arcs.iter()
 			.map(|a| Expr::Const(Value::Unsigned(*a)))
@@ -120,7 +115,7 @@ fn arc_list(arcs: &[u128]) -> Construction {
 	)
 }
 
-fn arcs_of(c: &Construction) -> Result<Vec<u128>> {
+pub(crate) fn arcs_of(c: &Construction) -> Result<Vec<u128>> {
 	let Construction::List(items) = c else {
 		bail!("an object identifier is a list of arcs, got {c:?}");
 	};
@@ -416,130 +411,81 @@ impl Primitive {
 	}
 }
 
-impl<C: Asn1Codec> Encoder<C> for Primitive {
-	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let der = C::RULES.der();
-		let name = cx.name(v.id);
-		let shape = self.shape(v.native)?;
-		if let Shape::Any = shape {
-			let b = bytes_of(v.c)?;
-			let w = written(|o| asn1::write_any_with(o, b, der))
-				.with_context(|| format!("{name} holds one whole ASN.1 element"))?;
-			out.extend(w);
-			return Ok(());
-		}
-		let own = own(cx.types(), v.id)?.context("a primitive has a tag")?;
-		let content = match shape {
-			Shape::Boolean => match v.c {
-				Construction::Literal(Value::Bool(b)) => vec![if *b { 0xff } else { 0 }],
-				c => bail!("{name} is a bool, got {c:?}"),
-			},
-			Shape::Integer(_) => {
-				let e = Expr::Construct(v.id, v.c.clone());
-				let n = int_of(&e).ok_or_else(|| anyhow!("{} is not a number", describe(&e)))?;
-				written(|o| {
-					asn1::write_integer(o, n);
-					Ok(())
-				})?
-			}
-			Shape::BigInteger => {
-				let b = bytes_of(v.c)?;
-				written(|o| asn1::write_big_integer(o, b))
-					.with_context(|| format!("{name} is a minimal big endian two's complement"))?
-			}
-			Shape::Null => vec![],
-			Shape::BitString => match v.c {
-				Construction::Literal(val) if let Some(bits) = val.bits() => written(|o| {
-					asn1::write_bit_string(o, &bits);
-					Ok(())
-				})?,
-				c => bail!("{name} is a bit string, got {c:?}"),
-			},
-			Shape::Octets => bytes_of(v.c)?.to_vec(),
-			Shape::Oid => {
-				let arcs = arcs_of(v.c)?;
-				let oid = asn1::Oid::new(arcs.clone())
-					.map_err(|_| anyhow!("{arcs:?} is not an object identifier"))?;
-				written(|o| {
-					asn1::write_oid(o, &oid);
-					Ok(())
-				})?
-			}
-			Shape::RelativeOid => {
-				let arcs = arcs_of(v.c)?;
-				let oid = asn1::RelativeOid::new(arcs.clone())
-					.map_err(|_| anyhow!("{arcs:?} is not a relative object identifier"))?;
-				written(|o| {
-					asn1::write_relative_oid(o, &oid);
-					Ok(())
-				})?
-			}
-			Shape::UtcTime => {
-				let s = string_of(v.c)?;
-				let t = parsed::<asn1::UtcTime>(s, &name)?;
-				written(|o| asn1::write_utc_time_with(o, &t, der))
-					.with_context(|| format!("{s:?} is not a valid {name}"))?
-			}
-			Shape::GeneralizedTime => {
-				let s = string_of(v.c)?;
-				let t = parsed::<asn1::GeneralizedTime>(s, &name)?;
-				written(|o| asn1::write_generalized_time_with(o, &t, der))
-					.with_context(|| format!("{s:?} is not a valid {name}"))?
-			}
-			Shape::Text(k) => {
-				let s = string_of(v.c)?;
-				written(|o| asn1::write_string(o, s, k))
-					.with_context(|| format!("{s:?} is not a valid {name}"))?
-			}
-			Shape::Any => unreachable!("handled above"),
-		};
-		put(out, own, &content);
-		Ok(())
-	}
+impl pds2_core::codec::CodecLowering for Primitive {
+	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+		use pds2_core::codec::{IrExpr, IrType, Op};
+		use crate::wire::{Asn1Op, extern_op};
 
-	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = C::RULES.der();
-		let name = cx.name(t.id);
-		let shape = self.shape(t.native)?;
-		if let Shape::Any = shape {
-			let at = input.position();
-			let el = element(input, der)?;
-			let raw = rt(at, asn1::any_with(&Rt::new(el.raw), der))?;
-			return Ok(Construction::Literal(Value::Bytes(raw)));
-		}
-		let own = own(cx.types(), t.id)?.context("a primitive has a tag")?;
-		let el = expect(input, own, der, &name)?;
-		let value = match shape {
-			Shape::Boolean => Value::Bool(el.read(|i, c| asn1::boolean_with(i, c, der))?),
-			Shape::Integer(s) => {
-				let n = el.read(asn1::integer)?;
-				if wrap(n, s) != n {
-					return Err(cx
-						.elab
-						.throw_runtime("IntegerOverflow")
-						.context(format!("{n} doesn't fit {name} ({s:?})")));
-				}
-				Value::Signed(n)
-			}
-			Shape::BigInteger => Value::Bytes(el.read(asn1::big_integer)?),
-			Shape::Null => {
-				el.read(asn1::null)?;
-				return Ok(Construction::Record(vec![]));
-			}
-			Shape::BitString => Value::Bits(el.read(|i, c| asn1::bit_string_with(i, c, der))?),
-			Shape::Octets => Value::Bytes(el.read(|i, c| asn1::octets_with(i, c, der))?),
-			Shape::Oid => return Ok(arc_list(el.read(asn1::oid)?.arcs())),
-			Shape::RelativeOid => return Ok(arc_list(el.read(asn1::relative_oid)?.arcs())),
-			Shape::UtcTime => {
-				Value::String(el.read(|i, c| asn1::utc_time_with(i, c, der))?.to_string())
-			}
-			Shape::GeneralizedTime => Value::String(
-				el.read(|i, c| asn1::generalized_time_with(i, c, der))?
-					.to_string(),
+		let der = cx.codec == "der";
+		let name = cx.name(cx.id);
+		let shape = self.shape(cx.native)?;
+
+		let mut enc = cx.block();
+		let content = enc.let_(
+			"content",
+			IrType::Bytes,
+			extern_op(
+				Asn1Op::EncodePrim {
+					shape,
+					der,
+					name: name.clone(),
+				},
+				vec![IrExpr::SelfVal],
 			),
-			Shape::Text(k) => Value::String(el.read(|i, c| asn1::string_with(i, c, k, der))?),
-			Shape::Any => unreachable!("handled above"),
+		);
+		if matches!(shape, Shape::Any) {
+			enc.do_(Op::WriteBytes(content));
+		} else {
+			let own = own(cx.types, cx.id)?.context("a primitive has a tag")?;
+			enc.do_(extern_op(Asn1Op::PutTlv { own }, vec![content]));
+		}
+
+		let mut dec = cx.block();
+		let el = if matches!(shape, Shape::Any) {
+			dec.let_(
+				"el",
+				IrType::Tuple(vec![IrType::Bytes, IrType::Bytes, IrType::Bool]),
+				extern_op(Asn1Op::ReadElement { der }, vec![]),
+			)
+		} else {
+			let own = own(cx.types, cx.id)?.context("a primitive has a tag")?;
+			dec.let_(
+				"el",
+				IrType::Tuple(vec![IrType::Bytes, IrType::Bytes, IrType::Bool]),
+				extern_op(
+					Asn1Op::ExpectTlv {
+						own,
+						der,
+						constructed: None,
+						name: name.clone(),
+					},
+					vec![],
+				),
+			)
 		};
-		Ok(Construction::Literal(value))
+		let buf_idx = if matches!(shape, Shape::Any) { 1 } else { 0 };
+		let ret = dec.let_(
+			"val",
+			IrType::Pds(cx.id),
+			extern_op(
+				Asn1Op::DecodePrim {
+					shape,
+					der,
+					name,
+					ty: cx.id,
+				},
+				vec![
+					IrExpr::TupleGet {
+						tuple: Box::new(el.clone()),
+						index: buf_idx,
+					},
+					IrExpr::TupleGet {
+						tuple: Box::new(el),
+						index: 2,
+					},
+				],
+			),
+		);
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

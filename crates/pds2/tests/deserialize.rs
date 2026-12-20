@@ -88,8 +88,8 @@ fn minimum_wire_sizes_are_known_at_compile_time() {
 	let reg = pds2::registry();
 	let types = constant("").unwrap();
 	let elab = pds2_core::specializer::expr::Elaborator::new(&types, &reg);
-	let enc = <pds2_specializer_bytes::Encoding>::new(&elab);
-	let min = |name: &str| enc.min_size(elab.resolve_name(name).unwrap());
+	let rt = pds2_core::codec::CodecRuntime::new(&elab);
+	let min = |name: &str| rt.min_size("bytes", elab.resolve_name(name).unwrap());
 	assert_eq!(min("u16"), 2);
 	assert_eq!(min("sint"), 1);
 	assert_eq!(min("text"), 0);
@@ -108,26 +108,36 @@ fn deserialized_values_take_their_type_from_context() {
 	constant("const(c) => Shape(deserialized(serialized(Shape((dot: (x: -1, y: 2))))));").unwrap();
 	constant("const(c) => deserialized(b\"\\x07\") => u8;").unwrap();
 	let e = err("const(c) => serialized(deserialized(b\"\\x00\")) => u8;");
-	assert!(e.contains("needs a type"), "{e}");
+	insta::assert_snapshot!(e);
 }
 
 #[test]
 fn deserialized_bytes_are_checked() {
-	let e = err("const(c) => Counted(deserialized(b\"\\x02\\x07\"));");
-	assert!(e.contains("1 bytes needed, 0 left"), "{e}");
-	let e = err("const(c) => Counted(deserialized(b\"\\x01\\x07\\x08\"));");
-	assert!(e.contains("1 bytes are left"), "{e}");
-	let e = err("const(c) => Shape(deserialized(\"\"));");
-	assert!(e.contains("byte 0: 1 bytes needed"), "{e}");
-	let e = err("const(c) => Shape(deserialized(7));");
-	assert!(e.contains("takes bytes"), "{e}");
-	let e = err("const(c) => Mirrored(deserialized(b\"\\x05\\x07\\x08\"));");
-	assert!(
-		e.contains("virtual field n reads Signed(5), but its value source gives Signed(2)"),
-		"{e}"
-	);
-	let e = err("const(c) => Shape(deserialized(b\"\\x00\\x00\"));");
-	assert!(e.contains("1 bytes are left after Shape"), "{e}");
+	let errors = [
+		(
+			"short_counted",
+			"const(c) => Counted(deserialized(b\"\\x02\\x07\"));",
+		),
+		(
+			"trailing_counted",
+			"const(c) => Counted(deserialized(b\"\\x01\\x07\\x08\"));",
+		),
+		("empty_shape", "const(c) => Shape(deserialized(\"\"));"),
+		("non_bytes_arg", "const(c) => Shape(deserialized(7));"),
+		(
+			"virtual_field_mismatch",
+			"const(c) => Mirrored(deserialized(b\"\\x05\\x07\\x08\"));",
+		),
+		(
+			"trailing_shape",
+			"const(c) => Shape(deserialized(b\"\\x00\\x00\"));",
+		),
+	]
+	.into_iter()
+	.map(|(label, def)| format!("[{label}]\n{}", err(def)))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 #[test]
@@ -193,15 +203,7 @@ fn protobuf_extensions_become_fields_of_the_extended_message() {
 	)
 	.unwrap();
 	let schema = pds2_specializer_protobuf::convert(&set, &["a.proto".to_owned()]).unwrap();
-	assert!(
-		schema.contains("optional(b_tag, number: 100) => root::b::Tag;"),
-		"{schema}"
-	);
-	assert!(
-		schema.contains("repeated(b_Holder_nested, number: 101) => root::string;"),
-		"{schema}"
-	);
-	assert!(!schema.contains("def(Holder)"), "{schema}");
+	insta::assert_snapshot!("protobuf_extensions_schema", schema);
 	let value = "root::a::Opts(x: 1, b_tag: (v: true), b_Holder_nested: [\"p\", \"q\"])\n";
 	let bytes = pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, value, &reg).unwrap();
 	assert_eq!(roundtrip(&schema, "root::a::Opts", &bytes), value);
@@ -225,8 +227,7 @@ fn repeated_message_fields_merge_like_generated_code() {
 		&pds2::registry(),
 	)
 	.unwrap();
-	assert!(text.contains("java_package: \"x\""), "{text}");
-	assert!(text.contains("java_outer_classname: \"y\""), "{text}");
+	insta::assert_snapshot!(text);
 }
 
 #[test]
@@ -271,18 +272,10 @@ fn protobuf_text_encodes_like_generated_code() {
 	assert_eq!(out.into_inner(), bytes);
 
 	let decoded = roundtrip(DESCRIPTOR, FILE_SET, &bytes);
-	assert!(decoded.contains("type: 99"), "{decoded}");
-	assert!(
-		decoded.contains("positive_int_value: 18446744073709551615"),
-		"{decoded}"
-	);
-	assert!(
-		decoded.contains("string_value: b\"\\x00\\xff\""),
-		"{decoded}"
-	);
+	insta::assert_snapshot!("protobuf_text_decoded", decoded);
 	let e =
 		pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, "(file: [])", &reg).unwrap_err();
-	assert!(format!("{e:#}").contains("--type"), "{e:#}");
+	insta::assert_snapshot!("protobuf_text_missing_type_error", format!("{e:#}"));
 	assert_eq!(
 		pds2_cli::encode(
 			pds2_cli::Schema::Text(DESCRIPTOR),
@@ -368,40 +361,26 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 	)
 	.unwrap();
 	let schema = pds2_specializer_protobuf::convert(&set, &[]).unwrap();
-	for item in [
-		"field(id, number: 1) => root::int32;",
-		"optional(note, number: 2) => root::string;",
-		"implicit(n, number: 1) => root::int32;",
-		"optional(kept, number: 2) => root::int32;",
-		"optional(old, number: 3) => root::p2::Old;",
-		"oneof(a, number: 4, group: \"choice\") => root::string;",
-		"implicit(d, number: 5) => root::double;",
-		"implicit(i, number: 1) => root::int32;",
-		"optional(e, number: 2) => root::int32;",
-		"field(r, number: 3) => root::int32;",
-	] {
-		assert!(schema.contains(item), "{item} in {schema}");
-	}
+	insta::assert_snapshot!("protobuf_presence_schema", schema);
 
-	let e = pds2_cli::encode(
+	let encode_err = pds2_cli::encode(
 		pds2_cli::Schema::Text(&schema),
 		None,
 		"root::p2::Old(note: \"x\")\n",
 		&reg,
 	)
 	.unwrap_err();
-	assert!(
-		format!("{e:#}").contains("needs its required field"),
-		"{e:#}"
-	);
-	let e = pds2_cli::decode(
+	let decode_err = pds2_cli::decode(
 		pds2_cli::Schema::Text(&schema),
 		"root::p2::Old",
 		b"\x12\x01x",
 		&reg,
 	)
 	.unwrap_err();
-	assert!(format!("{e:#}").contains("is missing"), "{e:#}");
+	insta::assert_snapshot!(
+		"protobuf_presence_errors",
+		format!("[encode_missing_required]\n{encode_err:#}\n\n[decode_missing_required]\n{decode_err:#}")
+	);
 	let old = "root::p2::Old(id: 0)\n";
 	assert_eq!(
 		pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, old, &reg).unwrap(),
@@ -421,10 +400,7 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 		&reg,
 	)
 	.unwrap();
-	assert!(
-		!decoded.contains("n:") && !decoded.contains("d:"),
-		"{decoded}"
-	);
+	assert_eq!(decoded, "root::p3::New(())\n");
 	let negative = b"\x29\0\0\0\0\0\0\0\x80";
 	assert_eq!(
 		roundtrip(&schema, "root::p3::New", negative),
@@ -437,10 +413,6 @@ fn aligned_bit_and_nibble_strings_are_bytes() {
 	for literal in ["'x020708", "'h020708", "'b000000100000011100001000"] {
 		constant(&format!("const(c) => Counted(deserialized({literal}));")).unwrap();
 	}
-	for literal in ["'h0", "'b0000001"] {
-		let e = err(&format!("const(c) => Counted(deserialized({literal}));"));
-		assert!(e.contains("takes bytes"), "{e}");
-	}
 	let schema = format!("{DECL} @scalar bytes @encoding bytes::raw def_native(raw);");
 	let reg = pds2::registry();
 	for literal in ["'x0a0b", "'h0a0b", "'b0000101000001011", "b\"\\x0a\\x0b\""] {
@@ -448,9 +420,23 @@ fn aligned_bit_and_nibble_strings_are_bytes() {
 			pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some("raw"), literal, &reg).unwrap();
 		assert_eq!(bytes, [0x0a, 0x0b], "{literal}");
 	}
-	let e =
-		pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some("raw"), "'h0a0", &reg).unwrap_err();
-	assert!(format!("{e:#}").contains("can't be written as"), "{e:#}");
+	let errors = [
+		("unaligned_nibble", err("const(c) => Counted(deserialized('h0));")),
+		("unaligned_bits", err("const(c) => Counted(deserialized('b0000001));")),
+		(
+			"unaligned_raw",
+			format!(
+				"{:#}",
+				pds2_cli::encode(pds2_cli::Schema::Text(&schema), Some("raw"), "'h0a0", &reg)
+					.unwrap_err()
+			),
+		),
+	]
+	.into_iter()
+	.map(|(label, e)| format!("[{label}]\n{e}"))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 #[test]
@@ -472,15 +458,17 @@ fn strings_join_and_promote() {
 		assert_eq!(encode("raw", value).unwrap(), bytes, "{value}");
 	}
 	assert_eq!(encode("text", "\"a\" .. \"b\"").unwrap(), b"ab");
-	for (ty, value, message) in [
-		("text", "'x6162", "can't be written as"),
-		("text", "\"a\" .. 'x62", "can't be written as"),
-		("raw", "'b101 .. 'b1", "can't be written as"),
-		("raw", "\"a\" .. 1", "`..` joins strings"),
-	] {
-		let e = format!("{:#}", encode(ty, value).unwrap_err());
-		assert!(e.contains(message), "{value}: {e}");
-	}
+	let errors = [
+		("hex_as_text", "text", "'x6162"),
+		("mixed_as_text", "text", "\"a\" .. 'x62"),
+		("unaligned_bits_as_raw", "raw", "'b101 .. 'b1"),
+		("join_with_int", "raw", "\"a\" .. 1"),
+	]
+	.into_iter()
+	.map(|(label, ty, value)| format!("[{label}]\n{:#}", encode(ty, value).unwrap_err()))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 	let mut defs = schema.clone();
 	for (name, input) in [
 		("folded", "'x02 .. 'h0708"),

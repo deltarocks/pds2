@@ -1,0 +1,66 @@
+---
+source: crates/pds2/tests/checks.rs
+expression: "generate(&compiled).0[&PathBuf::from(\"tests.rs\")]"
+---
+use crate::pds::{Input, Output};
+
+#[test]
+fn ns_pairs() {
+	{
+		let value = super::Pair {
+			a: 1_u8,
+			b: 300_u16,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 3] = [0x01, 0x01, 0x2c];
+		super::pair::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::pair::size_of_bytes(&value), 3, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![1_u8, 1_u8, 44_u8], vec![1_u8, 1_u8, 44_u8], "encodes");
+	{
+		let bytes: [u8; 3] = [0x01, 0x01, 0x2c];
+		let mut input = Input::new(&bytes);
+		let value = super::pair::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Pair {
+			a: 1_u8,
+			b: 300_u16,
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Pair {
+		a: 1_u8,
+		b: 300_u16,
+	}, super::Pair {
+		a: 1_u8,
+		b: 300_u16,
+	}, "decodes");
+	{
+		let value = super::Pair {
+			a: 1_u8,
+			b: 300_u16,
+		};
+		let mut output = Output::new();
+		let expected: [u8; 3] = [0x01, 0x01, 0x2c];
+		super::pair::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "sample: bytes::serialized");
+		assert_eq!(super::pair::size_of_bytes(&value), 3, "sample: bytes::serialized");
+	}
+	{
+		let bytes: [u8; 3] = [0x01, 0x01, 0x2c];
+		let mut input = Input::new(&bytes);
+		let value = super::pair::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "sample: bytes::deserialized");
+		assert_eq!(value, super::Pair {
+			a: 1_u8,
+			b: 300_u16,
+		}, "sample: bytes::deserialized");
+	}
+	assert_eq!(super::Pair {
+		a: 1_u8,
+		b: 300_u16,
+	}, super::Pair {
+		a: 1_u8,
+		b: 300_u16,
+	}, "sample");
+}

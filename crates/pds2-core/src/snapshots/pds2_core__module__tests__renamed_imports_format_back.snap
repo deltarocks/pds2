@@ -1,0 +1,5 @@
+---
+source: crates/pds2-core/src/module.rs
+expression: formatted
+---
+import("./a.pds", x, ns::y as z);

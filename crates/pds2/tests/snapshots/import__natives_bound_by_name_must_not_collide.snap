@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: e
+---
+root.pds and lib.pds both declare u8; a def_native without `@specializer` binds to runtime code by its name, declare it once and import it

@@ -35,6 +35,17 @@ pub struct Bounds<L: Layout> {
 	pub size: Vec<Tokens<L>>,
 }
 
+impl<L: Layout> Bounds<L> {
+	pub fn first_text(&self, direction: Direction) -> Option<String> {
+		let list = match direction {
+			Direction::Input => &self.input,
+			Direction::Output => &self.output,
+			Direction::Size => &self.size,
+		};
+		list.first().map(L::text)
+	}
+}
+
 impl<L: Layout> Default for Bounds<L> {
 	fn default() -> Self {
 		Self {
@@ -105,7 +116,7 @@ where
 	let mut registered = BTreeMap::new();
 	let mut sets: BTreeMap<Key, BTreeSet<Bound>> = BTreeMap::new();
 	let mut edges: Vec<(Key, Key)> = Vec::new();
-	for (id, set) in codecs {
+	for (id, set) in codecs.iter() {
 		let children = views::children(types, reg, *id)?;
 		for codec in set {
 			let inner = match &types[*id].kind {

@@ -6,16 +6,22 @@ use genco::prelude::*;
 use heck::ToUpperCamelCase;
 
 use super::GeneratorOutput;
+use super::lean_codec::{
+	LEAN_CODEC_PRELUDE, LeanCodecEmitter, collect_for_proofs, collect_reachable,
+};
+use super::lean_proofs::LeanProofEmitter;
 use crate::ast::Ident;
 use crate::hir::TypeId;
 use crate::lang::Lean;
 use crate::mir::{self, Expr, TypeKind, TypeMap};
 use crate::specializer::expr::Elaborator;
-use crate::specializer::model::{ModelCx, Tokens, text};
+use crate::specializer::model::{Tokens, text};
 use crate::specializer::{LeanModel, Names, NativeCx, Registry, Scalar, repr_name};
 
 const RESERVED: &[&str] = &[
-	"Option", "Bool", "Nat", "Int", "Unit", "Prop", "Type", "True", "False",
+	"Option", "Bool", "Nat", "Int", "Unit", "Prop", "Type", "True", "False", "UInt8", "UInt16",
+	"UInt32", "UInt64", "Int8", "Int16", "Int32", "Int64", "Float", "Float32", "String", "List",
+	"Empty",
 ];
 
 struct LeanNames<'a>(&'a BTreeMap<TypeId, String>);
@@ -61,14 +67,18 @@ fn declare(
 	reg: &Registry,
 	elab: &Elaborator,
 	names: &LeanNames,
-	codecs: &BTreeSet<Ident>,
+	emit_beq: bool,
 	id: TypeId,
+	nominal_adts: &mut BTreeSet<TypeId>,
 	out: &mut Tokens,
 ) -> Result<()> {
 	let def = &types[id];
 	let name = names.ty(id);
 	let native = match &def.kind {
 		TypeKind::Alias(t) => {
+			if nominal_adts.contains(&elab.resolve(t.target)) {
+				nominal_adts.insert(id);
+			}
 			quote_in!(*out => abbrev $name := $(names.ty(t.target))$['\n']);
 			return Ok(());
 		}
@@ -78,31 +88,29 @@ fn declare(
 	let Some(codegen) = reg.codegen_as::<LeanModel>(native) else {
 		match native.scalar.as_ref().and_then(|s| Scalar::parse(s.as_str())) {
 			Some(Scalar::Bool) => quote_in!(*out => abbrev $name := Bool$['\n']),
-			Some(Scalar::U8) => quote_in!(*out => abbrev $name := Fin 256$['\n']),
-			Some(Scalar::U16) => quote_in!(*out => abbrev $name := Fin 65536$['\n']),
-			Some(Scalar::U32) => quote_in!(*out => abbrev $name := Fin 4294967296$['\n']),
-			Some(Scalar::U64) => {
-				quote_in!(*out => abbrev $name := Fin 18446744073709551616$['\n'])
-			}
-			Some(Scalar::I8 | Scalar::I16 | Scalar::I32 | Scalar::I64) => {
-				quote_in!(*out => abbrev $name := Int$['\n'])
-			}
-			_ => quote_in!(*out => opaque $name : Type$['\n']),
+			Some(Scalar::U8) => quote_in!(*out => abbrev $name := UInt8$['\n']),
+			Some(Scalar::U16) => quote_in!(*out => abbrev $name := UInt16$['\n']),
+			Some(Scalar::U32) => quote_in!(*out => abbrev $name := UInt32$['\n']),
+			Some(Scalar::U64) => quote_in!(*out => abbrev $name := UInt64$['\n']),
+			Some(Scalar::I8) => quote_in!(*out => abbrev $name := Int8$['\n']),
+			Some(Scalar::I16) => quote_in!(*out => abbrev $name := Int16$['\n']),
+			Some(Scalar::I32) => quote_in!(*out => abbrev $name := Int32$['\n']),
+			Some(Scalar::I64) => quote_in!(*out => abbrev $name := Int64$['\n']),
+			Some(Scalar::F32) => quote_in!(*out => abbrev $name := Float32$['\n']),
+			Some(Scalar::F64) => quote_in!(*out => abbrev $name := Float$['\n']),
+			Some(Scalar::Bytes) => quote_in!(*out => abbrev $name := List UInt8$['\n']),
+			Some(Scalar::String) => quote_in!(*out => abbrev $name := String$['\n']),
+			None => quote_in!(*out => opaque $name : Type$['\n']),
 		}
 		return Ok(());
 	};
-	let cx = ModelCx {
-		types,
-		reg,
-		elab,
-		names,
-		free: false,
+	let lower = |_e: &Expr, _: bool| anyhow::bail!("expression lowering is handled by CodecIr");
+	let match_branch = |_s: Tokens, _p: &mir::Pattern, _b: Tokens| {
+		anyhow::bail!("pattern lowering is handled by CodecIr")
 	};
-	let lower = |e: &Expr, _: bool| cx.expr(id, Some("v"), e);
-	let match_branch = |_: Tokens, pattern: &mir::Pattern, body: Tokens| -> Result<Tokens> {
-		Ok(quote!(| $(cx.pattern(pattern, true)?) => $body))
+	let match_test = |_s: Tokens, _p: &mir::Pattern| {
+		anyhow::bail!("pattern lowering is handled by CodecIr")
 	};
-	let match_test = |_: Tokens, pattern: &mir::Pattern| cx.pattern(pattern, false);
 	let (_, variant) = native
 		.specializer
 		.as_ref()
@@ -119,12 +127,38 @@ fn declare(
 		match_branch: &match_branch,
 		match_test: &match_test,
 	};
-	out.append(codegen.declare(&ctx)?);
-	out.line();
-	for (codec, functions) in reg.functions_as::<LeanModel>(native) {
-		if codecs.iter().any(|c| c.as_str() == *codec) {
-			out.append(functions.functions(&ctx)?);
+	let decl = codegen.declare(&ctx)?;
+	let is_nominal = {
+		let fmt = genco::fmt::Config::from_lang::<Lean>();
+		let mut w = genco::fmt::FmtWriter::new(String::new());
+		decl.format(&mut w.as_formatter(&fmt), &Default::default(), &Default::default())?;
+		let s = w.into_inner();
+		s.trim_start().starts_with("structure ") || s.trim_start().starts_with("inductive ")
+	};
+	if is_nominal {
+		nominal_adts.insert(id);
+	} else if let Some(inner) = reg
+		.value_model_of(native)
+		.and_then(|m| m.unwrap_type(elab, id, native))
+		.or_else(|| crate::specializer::specialization_use(native, crate::specializer::VALUE).map(|t| t.target))
+	{
+		// Transparent wrapper (e.g. `bits_to`, `padded`, `const`) inherits ADT-ness from its wrapped type.
+		let is_wrapper_abbrev = {
+			let fmt = genco::fmt::Config::from_lang::<Lean>();
+			let mut w = genco::fmt::FmtWriter::new(String::new());
+			decl.format(&mut w.as_formatter(&fmt), &Default::default(), &Default::default())?;
+			let s = w.into_inner();
+			let inner_name = &names.0[&inner];
+			s.trim_end().ends_with(&format!(":= {inner_name}"))
+		};
+		if is_wrapper_abbrev && nominal_adts.contains(&elab.resolve(inner)) {
+			nominal_adts.insert(id);
 		}
+	}
+	out.append(decl);
+	out.line();
+	if emit_beq && is_nominal {
+		quote_in!(*out => deriving instance BEq for $name$['\n']);
 	}
 	Ok(())
 }
@@ -163,20 +197,28 @@ fn order(
 	types: &TypeMap,
 	reg: &Registry,
 	id: TypeId,
+	allow_cycles: bool,
 	done: &mut Vec<TypeId>,
 	open: &mut Vec<TypeId>,
+	recursive: &mut BTreeSet<TypeId>,
 ) -> Result<()> {
 	if done.contains(&id) {
 		return Ok(());
 	}
-	ensure!(
-		!open.contains(&id),
-		"{} is recursive, which is not modelled",
-		types[id].name.readable_name()
-	);
+	if let Some(pos) = open.iter().position(|x| *x == id) {
+		ensure!(
+			allow_cycles,
+			"{} is recursive, which is not modelled",
+			types[id].name.readable_name()
+		);
+		for &cycle_id in &open[pos..] {
+			recursive.insert(cycle_id);
+		}
+		return Ok(());
+	}
 	open.push(id);
 	for dependency in dependencies(types, reg, id) {
-		order(types, reg, dependency, done, open)?;
+		order(types, reg, dependency, allow_cycles, done, open, recursive)?;
 	}
 	open.pop();
 	done.push(id);
@@ -188,52 +230,201 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	let repr = Ident::new(&name);
 	let mut codecs = BTreeSet::new();
 	let mut roots = Vec::new();
+	let mut wire_roots: Vec<(TypeId, &'static str)> = Vec::new();
 	for (id, def) in &types.0 {
 		if let Some(listed) = def.reprs.get(&repr) {
 			roots.push(*id);
-			codecs.extend(listed.iter().cloned());
+			for c in listed {
+				codecs.insert(c.clone());
+				if let Some(wire_codec) = reg.codec_name(c.as_str()) {
+					wire_roots.push((*id, wire_codec));
+				}
+			}
 		}
 	}
 	ensure!(
 		!roots.is_empty(),
 		"no type is a root of `repr({name})`, name them in an output block"
 	);
+
+	let has_wire_codecs = !wire_roots.is_empty();
+	let emit_selection = codecs.iter().any(|c| c.as_str() == "selection");
+	let emit_totality = codecs.iter().any(|c| c.as_str() == "totality");
+	let has_proof_codecs = emit_selection || emit_totality;
+	let elab = Elaborator::new(types, reg);
+
+	let (lowered_irs, extra_types) = if has_wire_codecs {
+		collect_reachable(&elab, &wire_roots)?
+	} else {
+		(BTreeMap::new(), BTreeSet::new())
+	};
+
 	let mut ordered = Vec::new();
-	for root in roots {
-		order(types, reg, root, &mut ordered, &mut Vec::new())?;
+	let mut recursive = BTreeSet::new();
+	let allow_cycles = has_wire_codecs && !has_proof_codecs;
+	for &root in &roots {
+		order(
+			types,
+			reg,
+			root,
+			allow_cycles,
+			&mut ordered,
+			&mut Vec::new(),
+			&mut recursive,
+		)?;
 	}
+	for extra in extra_types {
+		order(
+			types,
+			reg,
+			extra,
+			allow_cycles,
+			&mut ordered,
+			&mut Vec::new(),
+			&mut recursive,
+		)?;
+	}
+
 	let mut names = BTreeMap::new();
 	let mut taken = BTreeSet::new();
 	for id in &ordered {
 		let readable = types[*id].name.readable_name();
-		let name = readable
+		let mut lean_name = readable
 			.split(|c: char| !c.is_alphanumeric())
 			.filter(|part| !part.is_empty())
 			.map(|part| part.to_upper_camel_case())
 			.collect::<String>();
-		ensure!(
-			!RESERVED.contains(&name.as_str()),
-			"{readable} is named like a Lean type, name it differently"
-		);
-		ensure!(
-			taken.insert(name.clone()),
-			"{readable} and another type are both {name} in the model"
-		);
-		names.insert(*id, name);
+		if RESERVED.contains(&lean_name.as_str()) {
+			lean_name = format!("Pds{lean_name}");
+		}
+		if taken.contains(&lean_name) {
+			if let TypeKind::Native(n) = &types[*id].kind
+				&& let Some(lib) = &n.library
+			{
+				let candidate = format!("{}{lean_name}", lib.as_str().to_upper_camel_case());
+				if !taken.contains(&candidate) {
+					lean_name = candidate;
+				}
+			}
+			let base = lean_name.clone();
+			let mut suffix = 2usize;
+			while taken.contains(&lean_name) {
+				lean_name = format!("{base}{suffix}");
+				suffix += 1;
+			}
+		}
+		taken.insert(lean_name.clone());
+		names.insert(*id, lean_name);
 	}
-	let names = LeanNames(&names);
-	let elab = Elaborator::new(types, reg);
+
+	let lean_names = LeanNames(&names);
+	let mut decl_blocks: BTreeMap<TypeId, Tokens> = BTreeMap::new();
+	let mut nominal_adts = BTreeSet::new();
+	for &id in &ordered {
+		let mut block = Tokens::new();
+		declare(
+			types,
+			reg,
+			&elab,
+			&lean_names,
+			has_wire_codecs,
+			id,
+			&mut nominal_adts,
+			&mut block,
+		)
+		.with_context(|| format!("modelling {}", types[id].name.readable_name()))?;
+		decl_blocks.insert(id, block);
+	}
+
+	let mut proof_blocks = if has_proof_codecs {
+		let proof_irs = collect_for_proofs(&elab, &roots, &lowered_irs)?;
+		let proof_emitter = LeanProofEmitter {
+			types,
+			reg,
+			elab: &elab,
+			names: &names,
+			irs: &proof_irs,
+			nominal_adts: &nominal_adts,
+			emit_selection,
+			emit_totality,
+		};
+		proof_emitter.emit_all(&ordered)?
+	} else {
+		BTreeMap::new()
+	};
+
 	let mut body = Tokens::new();
-	for id in &ordered {
-		declare(types, reg, &elab, &names, &codecs, *id, &mut body)
-			.with_context(|| format!("modelling {}", types[*id].name.readable_name()))?;
+	for &id in &ordered {
+		if let Some(decl) = decl_blocks.remove(&id) {
+			body.append(decl);
+		}
+		if let Some(proof) = proof_blocks.remove(&id) {
+			body.append(proof);
+			body.line();
+		}
 	}
+
+	let mut codec_section = String::new();
+	if has_wire_codecs {
+		let emitter = LeanCodecEmitter {
+			types,
+			reg,
+			elab: &elab,
+			names: &names,
+		};
+		for &id in &ordered {
+			let is_rec = recursive.contains(&id);
+			let resolved = elab.resolve(id);
+			if id != resolved {
+				if let TypeKind::Alias(t) = &types[id].kind
+					&& t.args.is_empty()
+				{
+					let alias_name = &names[&id];
+					let target_name = &names[&resolved];
+					for &(_, codec) in wire_roots.iter().filter(|(r, _)| *r == id) {
+						if let Some(ir) = lowered_irs.get(&(resolved, codec)) {
+							let out_ty = match ir.wire {
+								crate::specializer::Wire::Bytes => "List UInt8",
+								crate::specializer::Wire::Bits => "List Bool",
+							};
+							let dec_m = match ir.wire {
+								crate::specializer::Wire::Bytes => "Codec.BytesM",
+								crate::specializer::Wire::Bits => "Codec.BitsM",
+							};
+							codec_section.push_str(&format!(
+								"\ndef {alias_name}.encode_{codec} (self : {alias_name}) : Except Codec.Error ({out_ty}) :=\n  {target_name}.encode_{codec} self\n\ndef {alias_name}.decode_{codec} : {dec_m} {alias_name} :=\n  {target_name}.decode_{codec}\n"
+							));
+						}
+					}
+				}
+				continue;
+			}
+			for (&(ir_id, codec), ir) in &lowered_irs {
+				if ir_id != id {
+					continue;
+				}
+				let emitted = emitter
+					.emit_codec_ir(id, codec, ir, is_rec)
+					.with_context(|| {
+						format!(
+							"emitting Lean {codec} codec for {}",
+							types[id].name.readable_name()
+						)
+					})?;
+				codec_section.push('\n');
+				codec_section.push_str(&emitted);
+			}
+		}
+	}
+
 	let file: Tokens = quote! {
 		set_option linter.unusedVariables false
 		$['\n']
 		namespace Pds
 		$['\n']
+		$(if has_wire_codecs => $(text(LEAN_CODEC_PRELUDE))$['\n'])
 		$body
+		$(if !codec_section.is_empty() => $(text(codec_section)))
 		$['\n']
 		end Pds
 	};
@@ -242,10 +433,12 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	let mut writer = genco::fmt::FmtWriter::new(String::new());
 	file.format_file(&mut writer.as_formatter(&fmt), &Default::default())?;
 	let out = writer.into_inner();
-	ensure!(
-		out.contains("\ntheorem "),
-		"the roots of `repr({name})` hold no virtual field that feeds a tag, so nothing would be proved"
-	);
+	if !has_wire_codecs {
+		ensure!(
+			out.contains("\ntheorem "),
+			"the roots of `repr({name})` hold no virtual field that feeds a tag, so nothing would be proved"
+		);
+	}
 	let dir = types.2.get(&repr).map_or(".", String::as_str);
 	output.insert(PathBuf::from(dir).join("Model.lean"), out);
 	Ok(())

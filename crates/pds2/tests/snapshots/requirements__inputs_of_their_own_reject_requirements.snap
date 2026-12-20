@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: e
+---
+bytes functions of root::Framed: Framed is read from an input of its own, which has nothing its values require

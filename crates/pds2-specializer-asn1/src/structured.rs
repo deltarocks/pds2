@@ -1,26 +1,20 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
-use pds_bytes_runtime::asn1::{self, Tag};
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::local;
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Target, Val, const_eq};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
-use pds2_core::specializer::reflect::list_of;
-use pds2_core::specializer::{CodecCx, FunctionCodegen, 
-	AstHir, BoxCost, Embed, LowerCx, Members, Names, StructCodegen, NativeLayout,
-	SlotVisitor, VALUE, construct_vec, list_value, vec_of_value, visit_specialization, RustCx, RustCodecCx, RustRepr,
-	RustWireCodec,
+use pds2_core::specializer::{
+	AstHir, BoxCost, CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, VALUE,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
 
 use crate::{Asn1Codec, Rules};
 use crate::code::{Body, asn1, check, deref_slot, error, rules, tag_list, tag_pattern, tlv_functions};
 use crate::tags::{Tags, distinct, own, show_tags, tags, value};
-use crate::wire::{done, expect, peek, put, starts, written};
 
 #[derive(Clone, Copy)]
 pub struct Sequence {
@@ -133,19 +127,59 @@ impl AstHir for Sequence {
 	}
 }
 
-impl NativeLayout for Sequence {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		for (name, ty) in &native.fields {
-			v.slot(name, ty.target, Embed::Boxable(BoxCost::High));
+fn sequence_defaults(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let mut out = Vec::new();
+	for (item, (name, ty)) in ctx.core.native.body.iter().zip(ctx.core.native.fields.iter()) {
+		if item.kind.as_str() == "default"
+			&& let Some(def) = item.arg("value")
+		{
+			let fname = ctx.core.field(name.as_str());
+			let coerced = ctx.core.elab.coerce(def.clone(), ty.target)?;
+			let value = (ctx.core.lower)(&coerced, false)?;
+			out.push(quote! {
+				fn $(format!("default_{fname}"))() -> $(ctx.core.names.ty(ty.target)) {
+					$value
+				}
+			});
 		}
 	}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		Members {
-			fields: native.fields.iter().map(|(n, _)| n.clone()).collect(),
-			..Default::default()
+	Ok(out)
+}
+
+impl StructLowering for Sequence {
+	fn is_nominal(&self) -> bool {
+		true
+	}
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		if let Some(types) = env.types {
+			own(types, env.id)?.context("a sequence has a tag")?;
+			let members = self.members(types, env.native)?;
+			let fields = members
+				.into_iter()
+				.map(|m| {
+					let inner = Type::ref_boxable(m.ty.target, m.name.clone(), BoxCost::High);
+					let ty = match m.presence {
+						Presence::Optional => Type::option(inner),
+						Presence::Required | Presence::Default(_) => inner,
+					};
+					Field::named(m.name.clone(), ty)
+				})
+				.collect();
+			return Ok(StructIr::nominal(Type::product(fields)).with_supports_view(false));
 		}
+		let fields = env
+			.native
+			.fields
+			.iter()
+			.map(|(n, ty)| Field::named(n.clone(), Type::ref_boxable(ty.target, n.clone(), BoxCost::High)))
+			.collect();
+		Ok(StructIr::nominal(Type::product(fields)).with_supports_view(false))
 	}
 }
+
+pds2_core::delegate_layout_ir!(Sequence);
+pds2_core::delegate_lean_struct_ir!(Sequence);
+pds2_core::delegate_rust_struct_ir!(Sequence, extra: sequence_defaults);
 
 impl ValueModel for Sequence {
 	fn construct(
@@ -188,43 +222,6 @@ impl ValueModel for Sequence {
 	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Sequence {
-	fn nominal(&self) -> bool {
-		true
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let Construction::Record(given) = c else {
-			bail!("{} is constructed from a record, got {c:?}", self.what());
-		};
-		let members = self.members(cx.types, native)?;
-		let mut parts = Vec::new();
-		for m in &members {
-			let field = cx.names.field(id, m.name.as_str());
-			let value = match given.iter().find(|(n, _)| n == m.name) {
-				Some((_, e)) => cx.names.slot_new(id, m.name, (cx.lower)(e)?),
-				None if matches!(m.presence, Presence::Optional) => quote!(None),
-				None => bail!("member {:?} has no value", m.name),
-			};
-			let value = match (m.presence, given.iter().any(|(n, _)| n == m.name)) {
-				(Presence::Optional, true) => quote!(Some($value)),
-				_ => value,
-			};
-			parts.push(layout::field(&field, value));
-		}
-		Ok(layout::record(cx.names.ty(id), parts))
-	}
-
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-}
-
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Sequence {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)
@@ -232,38 +229,6 @@ impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> f
 }
 
 impl Sequence {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		check(ctx)?;
-		let members = self.members(ctx.core.types, ctx.core.native)?;
-		own(ctx.core.types, ctx.core.id)?.context("a sequence has a tag")?;
-		let names = ctx.core.names;
-		let f = |m: &Member| ctx.core.field(m.name.as_str());
-		let default_fn = |m: &Member| format!("default_{}", f(m));
-		let decls = members.iter().map(|m| {
-			let slot = ctx.core.slot_ty(m.name, m.ty.target);
-			match m.presence {
-				Presence::Optional => quote!(pub $(f(m)): Option<$slot>,),
-				_ => quote!(pub $(f(m)): $slot,),
-			}
-		});
-		let mut defaults = Vec::new();
-		for m in &members {
-			if let Presence::Default(d) = m.presence {
-				let value = (ctx.core.lower)(&default_value(ctx.core.elab, m, d)?, false)?;
-				defaults.push(quote! {
-					fn $(default_fn(m))() -> $(names.ty(m.ty.target)) {
-						$value
-					}
-				});
-			}
-		}
-		Ok(quote! {
-			$(ctx.derive())
-			pub struct $(ctx.nominal()) $(layout::block(decls.collect()))
-
-			$(for d in defaults join($['\r']) => $d)
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
 		check(ctx)?;
 		let members = self.members(ctx.core.types, ctx.core.native)?;
@@ -436,131 +401,6 @@ impl Sequence {
 	}
 }
 
-fn tag_after(input: &Input, at: usize) -> Result<Tag> {
-	peek(input)?.ok_or_else(|| anyhow!("byte {at}: the input ends"))
-}
-
-impl<C: Asn1Codec> Encoder<C> for Sequence {
-	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let members = self.members(cx.types(), v.native)?;
-		let own = own(cx.types(), v.id)?.context("a sequence has a tag")?;
-		let Construction::Record(given) = v.c else {
-			bail!("{} is constructed from a record", cx.name(v.id));
-		};
-		let scope = v.scope();
-		let mut parts = Vec::new();
-		for m in &members {
-			let Some((_, e)) = given.iter().find(|(n, _)| n == m.name) else {
-				ensure!(
-					!matches!(m.presence, Presence::Required),
-					"{} needs member {:?}",
-					cx.name(v.id),
-					m.name
-				);
-				continue;
-			};
-			if let Presence::Default(d) = m.presence
-				&& const_eq(e, &default_value(cx.elab, m, d)?)
-			{
-				continue;
-			}
-			let mut part = Vec::new();
-			cx.encode_use(m.ty, e, &scope, &mut part)
-				.with_context(|| format!("member {:?}", m.name))?;
-			parts.push(part);
-		}
-		let content = match self.set {
-			true => written(|o| {
-				asn1::write_set_with(o, parts, C::RULES.der());
-				Ok(())
-			})?,
-			false => parts.concat(),
-		};
-		put(out, own, &content);
-		Ok(())
-	}
-
-	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = C::RULES.der();
-		let name = cx.name(t.id);
-		let members = self.members(cx.types(), t.native)?;
-		let own = own(cx.types(), t.id)?.context("a sequence has a tag")?;
-		let el = expect(input, own, der, &name)?;
-		ensure!(
-			el.constructed,
-			"{name} is constructed, but is encoded primitive"
-		);
-		let mut content = el.content();
-		let mut read: Vec<(Ident, Expr)> = Vec::new();
-		let decode =
-			|m: &Member, content: &mut Input, read: &mut Vec<(Ident, Expr)>| -> Result<()> {
-				let value = cx
-					.decode_use(m.ty, &t.scope(), content)
-					.with_context(|| format!("member {:?}", m.name))?;
-				if let Presence::Default(d) = m.presence
-					&& der && const_eq(&value, &default_value(cx.elab, m, d)?)
-				{
-					return Err(cx.elab.throw_runtime("DefaultEncoded").context(format!(
-						"DER leaves out {:?} when it holds its default",
-						m.name
-					)));
-				}
-				read.push((m.name.clone(), value));
-				Ok(())
-			};
-		if self.set {
-			let mut last = None;
-			while content.remaining() > 0 {
-				let at = content.position();
-				let tag = tag_after(&content, at)?;
-				if der && last.is_some_and(|l| l >= tag) {
-					return Err(cx
-						.elab
-						.throw_runtime("UnsortedSet")
-						.context(format!("byte {at}: DER orders set members by tag")));
-				}
-				last = Some(tag);
-				let m = members
-					.iter()
-					.find(|m| matches!(&m.tags, Tags::Of(of) if of.contains(&tag)))
-					.ok_or_else(|| {
-						anyhow!(
-							"byte {at}: {name} has no member tagged {}",
-							crate::tags::show(tag)
-						)
-					})?;
-				ensure!(
-					!read.iter().any(|(n, _)| n == m.name),
-					"byte {at}: member {:?} is repeated",
-					m.name
-				);
-				decode(m, &mut content, &mut read)?;
-			}
-		} else {
-			for m in &members {
-				match m.presence {
-					Presence::Required => decode(m, &mut content, &mut read)?,
-					_ if starts(&content, &m.tags)? => decode(m, &mut content, &mut read)?,
-					_ => {}
-				}
-			}
-			done(&content, &name)?;
-		}
-		let mut out = Vec::new();
-		for m in &members {
-			match (read.iter().position(|(n, _)| n == m.name), m.presence) {
-				(Some(i), _) => out.push(read.swap_remove(i)),
-				(None, Presence::Required) => bail!("{name} lacks member {:?}", m.name),
-				(None, Presence::Optional) => {}
-				(None, Presence::Default(d)) => {
-					out.push((m.name.clone(), default_value(cx.elab, m, d)?))
-				}
-			}
-		}
-		Ok(Construction::Record(out))
-	}
-}
-
 #[derive(Clone, Copy)]
 pub struct SequenceOf {
 	pub set: bool,
@@ -568,48 +408,27 @@ pub struct SequenceOf {
 
 impl AstHir for SequenceOf {}
 
-impl NativeLayout for SequenceOf {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_specialization(native, VALUE, Embed::Indirect, v);
+impl StructLowering for SequenceOf {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let item = value(env.native)?;
+		if let Some(types) = env.types {
+			own(types, env.id)?.context("a sequence of has a tag")?;
+			tags(types, item.target).context("item")?;
+		}
+		Ok(
+			StructIr::alias(Type::seq(Type::ref_indirect(
+				item.target,
+				Some(Ident::new(VALUE)),
+			)))
+			.with_supports_view(false),
+		)
 	}
 }
 
-impl ValueModel for SequenceOf {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		list_value(cx, id, native, value)
-	}
-}
-
-impl<R: RustRepr> StructCodegen<Rust, R> for SequenceOf {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		vec_of_value(native, names)
-	}
-
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		construct_vec(cx, c)
-	}
-
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-}
+pds2_core::delegate_layout_ir!(SequenceOf);
+pds2_core::delegate_value_model_ir!(SequenceOf);
+pds2_core::delegate_lean_struct_ir!(SequenceOf);
+pds2_core::delegate_rust_struct_ir!(SequenceOf);
 
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for SequenceOf {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
@@ -618,14 +437,6 @@ impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> f
 }
 
 impl SequenceOf {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		check(ctx)?;
-		own(ctx.core.types, ctx.core.id)?.context("a sequence of has a tag")?;
-		let item = value(ctx.core.native)?;
-		tags(ctx.core.types, item.target).context("item")?;
-		let ty = vec_of_value(ctx.core.native, ctx.core.names).context("sequence of type")?;
-		Ok(quote!(pub type Ty = $ty;))
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
 		check(ctx)?;
 		let own = own(ctx.core.types, ctx.core.id)?.context("a sequence of has a tag")?;
@@ -683,61 +494,507 @@ impl SequenceOf {
 	}
 }
 
-impl<C: Asn1Codec> Encoder<C> for SequenceOf {
-	fn encode(&self, cx: &Encoding<C>, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let own = own(cx.types(), v.id)?.context("a sequence of has a tag")?;
-		let item = value(v.native)?;
-		let scope = v.scope();
-		let parts = list_of(v.c)?
-			.iter()
-			.enumerate()
-			.map(|(i, e)| {
-				let mut part = Vec::new();
-				cx.encode_use(item, e, &scope, &mut part)
-					.with_context(|| format!("item {i}"))?;
-				Ok(part)
-			})
-			.collect::<Result<Vec<_>>>()?;
-		let content = match self.set {
-			true => written(|o| {
-				asn1::write_set_of_with(o, parts, C::RULES.der());
-				Ok(())
-			})?,
-			false => parts.concat(),
+impl pds2_core::codec::CodecLowering for Sequence {
+	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+		use pds2_core::codec::builder::{eq, int, int_cmp, not, unit};
+		use pds2_core::codec::{
+			Block, CodecError, CmpOp, ConstructKind, IrConst, IrExpr, IrPattern, IrType, MirScope,
+			Op,
 		};
-		put(out, own, &content);
-		Ok(())
-	}
+		use crate::wire::{Asn1Op, extern_op};
 
-	fn decode(&self, cx: &Encoding<C>, t: &Target, input: &mut Input) -> Result<Construction> {
-		let der = C::RULES.der();
-		let name = cx.name(t.id);
-		let own = own(cx.types(), t.id)?.context("a sequence of has a tag")?;
-		let item = value(t.native)?;
-		let el = expect(input, own, der, &name)?;
-		ensure!(
-			el.constructed,
-			"{name} is constructed, but is encoded primitive"
+		let der = cx.codec == "der";
+		let name = cx.name(cx.id);
+		let members = self.members(cx.types, cx.native)?;
+		let own = own(cx.types, cx.id)?.context("a sequence has a tag")?;
+
+		// Encode
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let parts = enc.let_mut(
+			"parts",
+			IrType::List(Box::new(IrType::Bytes)),
+			IrExpr::Const(IrConst::EmptyList(IrType::Bytes)),
 		);
-		let mut content = el.content();
-		let mut items = Vec::new();
-		let mut prev: Option<&[u8]> = None;
-		while content.remaining() > 0 {
-			let at = content.position();
-			let before = content.peek();
-			let value = cx
-				.decode_use(item, &t.scope(), &mut content)
-				.with_context(|| format!("item {}", items.len()))?;
-			let raw = &before[..content.position() - at];
-			if self.set && der && prev.is_some_and(|p| p > raw) {
-				return Err(cx
-					.elab
-					.throw_runtime("UnsortedSet")
-					.context(format!("byte {at}: DER orders set of items by their encoding")));
+		let mut flat_cap = enc.sub();
+		for m in &members {
+			let opt = IrExpr::OptRecordField {
+				base: Box::new(IrExpr::SelfVal),
+				field: m.name.clone(),
+			};
+			let val_var = cx.fresh_var();
+			let mut present_blk = if self.set { enc.sub() } else { flat_cap.sub() };
+			let mut emit_blk = present_blk.sub();
+			if self.set {
+				let mut part_blk = emit_blk.sub();
+				cx.encode_use(&mut part_blk, m.ty, IrExpr::Var(val_var), &enc_scope)?;
+				let part = emit_blk.let_(
+					"part",
+					IrType::Bytes,
+					Op::CaptureEncode {
+						wire: pds2_core::specializer::Wire::Bytes,
+						body: part_blk.finish_unit(),
+					},
+				);
+				emit_blk.assign(
+					parts,
+					IrExpr::ListPush {
+						list: Box::new(IrExpr::Var(parts)),
+						item: Box::new(part),
+					},
+				);
+			} else {
+				cx.encode_use(&mut emit_blk, m.ty, IrExpr::Var(val_var), &enc_scope)?;
 			}
-			prev = Some(raw);
-			items.push(value);
+			if let Presence::Default(d) = m.presence {
+				let def = mir::ConstVal::from_expr(&default_value(cx.elab, m, d)?)?;
+				present_blk.do_(Op::If {
+					cond: not(eq(IrExpr::Var(val_var), IrExpr::Const(IrConst::Pds(def)))),
+					then_blk: emit_blk.finish_unit(),
+					else_blk: Block::empty(),
+				});
+			} else {
+				present_blk.do_(Op::If {
+					cond: IrExpr::Const(IrConst::Bool(true)),
+					then_blk: emit_blk.finish_unit(),
+					else_blk: Block::empty(),
+				});
+			}
+			let mut absent_blk = if self.set { enc.sub() } else { flat_cap.sub() };
+			if matches!(m.presence, Presence::Required) {
+				absent_blk.fail(CodecError::message(format!(
+					"{name} needs member {:?}",
+					m.name
+				)));
+			}
+			let op = Op::Match {
+				scrutinee: opt,
+				arms: vec![
+					(
+						IrPattern::Some(Box::new(IrPattern::Bind(
+							val_var,
+							IrType::Pds(m.ty.target),
+						))),
+						present_blk.finish_unit(),
+					),
+					(IrPattern::None, absent_blk.finish_unit()),
+				],
+			};
+			if self.set {
+				enc.do_(op);
+			} else {
+				flat_cap.do_(op);
+			}
 		}
-		Ok(Construction::List(items))
+		let content = if self.set {
+			enc.let_(
+				"content",
+				IrType::Bytes,
+				extern_op(
+					Asn1Op::WriteSet {
+						der,
+						set_of: false,
+					},
+					vec![IrExpr::Var(parts)],
+				),
+			)
+		} else {
+			enc.let_(
+				"content",
+				IrType::Bytes,
+				Op::CaptureEncode {
+					wire: pds2_core::specializer::Wire::Bytes,
+					body: flat_cap.finish_unit(),
+				},
+			)
+		};
+		enc.do_(extern_op(Asn1Op::PutTlv { own }, vec![content]));
+
+		// Decode
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let el = dec.let_(
+			"el",
+			IrType::Tuple(vec![IrType::Bytes, IrType::Bytes, IrType::Bool]),
+			extern_op(
+				Asn1Op::ExpectTlv {
+					own,
+					der,
+					constructed: Some(true),
+					name: name.clone(),
+				},
+				vec![],
+			),
+		);
+		let content_bytes = IrExpr::TupleGet {
+			tuple: Box::new(el),
+			index: 0,
+		};
+		let mut sub = dec.sub();
+		let mut slots = Vec::with_capacity(members.len());
+		for m in &members {
+			let s = sub.let_mut(
+				format!("m_{}", m.name.as_str()),
+				IrType::Option(Box::new(IrType::Pds(m.ty.target))),
+				IrExpr::Const(IrConst::None(IrType::Pds(m.ty.target))),
+			);
+			slots.push(s);
+		}
+		if self.set {
+			let last_tag = sub.let_mut(
+				"last_tag",
+				IrType::Option(Box::new(IrType::INT)),
+				IrExpr::Const(IrConst::None(IrType::INT)),
+			);
+			let mut loop_blk = sub.sub();
+			let rem = loop_blk.let_("rem", IrType::INT, Op::Remaining);
+			loop_blk.if_then(int_cmp(CmpOp::Eq, rem, int(0)), |b| {
+				b.break_(unit());
+				Ok(())
+			})?;
+			let arm_tags = members.iter().map(|m| m.tags.clone()).collect();
+			let peeked = loop_blk.let_(
+				"peeked",
+				IrType::Tuple(vec![IrType::INT, IrType::INT]),
+				extern_op(
+					Asn1Op::PeekArm {
+						arms: arm_tags,
+						name: name.clone(),
+					},
+					vec![],
+				),
+			);
+			let idx = IrExpr::TupleGet {
+				tuple: Box::new(peeked.clone()),
+				index: 0,
+			};
+			let tag = IrExpr::TupleGet {
+				tuple: Box::new(peeked),
+				index: 1,
+			};
+			if der {
+				let prev_v = cx.fresh_var();
+				let mut check_blk = loop_blk.sub();
+				check_blk.guard(
+					int_cmp(CmpOp::Lt, IrExpr::Var(prev_v), tag.clone()),
+					CodecError::runtime_ctx("UnsortedSet", "DER orders set members by tag"),
+				);
+				loop_blk.do_(Op::Match {
+					scrutinee: IrExpr::Var(last_tag),
+					arms: vec![
+						(
+							IrPattern::Some(Box::new(IrPattern::Bind(prev_v, IrType::INT))),
+							check_blk.finish_unit(),
+						),
+						(IrPattern::None, Block::empty()),
+					],
+				});
+			}
+			loop_blk.assign(last_tag, IrExpr::Some(Box::new(tag)));
+			let mut arms = Vec::with_capacity(members.len() + 1);
+			for (i, m) in members.iter().enumerate() {
+				let mut arm = loop_blk.sub();
+				arm.guard(
+					not(IrExpr::IsSome(Box::new(IrExpr::Var(slots[i])))),
+					CodecError::message(format!("member {:?} is repeated", m.name)),
+				);
+				let val = cx.decode_use(&mut arm, m.name.as_str(), m.ty, &dec_scope)?;
+				if let Presence::Default(d) = m.presence
+					&& der
+				{
+					let def = mir::ConstVal::from_expr(&default_value(cx.elab, m, d)?)?;
+					arm.guard(
+						not(eq(val.clone(), IrExpr::Const(IrConst::Pds(def)))),
+						CodecError::runtime_ctx(
+							"DefaultEncoded",
+							format!("DER leaves out {:?} when it holds its default", m.name),
+						),
+					);
+				}
+				arm.assign(slots[i], IrExpr::Some(Box::new(val)));
+				arms.push((IrPattern::Const(IrConst::Int(i as i128)), arm.finish_unit()));
+			}
+			let mut err_blk = loop_blk.sub();
+			err_blk.fail(CodecError::runtime("NoArmMatched"));
+			arms.push((IrPattern::Wildcard, err_blk.finish_unit()));
+			loop_blk.do_(Op::Match {
+				scrutinee: idx,
+				arms,
+			});
+			sub.do_(Op::Loop {
+				body: loop_blk.finish_unit(),
+			});
+		} else {
+			for (i, m) in members.iter().enumerate() {
+				let mut decode_blk = sub.sub();
+				let val = cx.decode_use(&mut decode_blk, m.name.as_str(), m.ty, &dec_scope)?;
+				if let Presence::Default(d) = m.presence
+					&& der
+				{
+					let def = mir::ConstVal::from_expr(&default_value(cx.elab, m, d)?)?;
+					decode_blk.guard(
+						not(eq(val.clone(), IrExpr::Const(IrConst::Pds(def)))),
+						CodecError::runtime_ctx(
+							"DefaultEncoded",
+							format!("DER leaves out {:?} when it holds its default", m.name),
+						),
+					);
+				}
+				decode_blk.assign(slots[i], IrExpr::Some(Box::new(val)));
+				match m.presence {
+					Presence::Required => {
+						sub.do_(Op::If {
+							cond: IrExpr::Const(IrConst::Bool(true)),
+							then_blk: decode_blk.finish_unit(),
+							else_blk: Block::empty(),
+						});
+					}
+					Presence::Optional | Presence::Default(_) => {
+						let starts = sub.let_(
+							"starts",
+							IrType::Bool,
+							extern_op(
+								Asn1Op::StartsWith {
+									tags: m.tags.clone(),
+								},
+								vec![],
+							),
+						);
+						sub.do_(Op::If {
+							cond: starts,
+							then_blk: decode_blk.finish_unit(),
+							else_blk: Block::empty(),
+						});
+					}
+				}
+			}
+			sub.do_(extern_op(Asn1Op::CheckDone { name: name.clone() }, vec![]));
+		}
+
+		let mut sparse = Vec::with_capacity(members.len());
+		for (i, m) in members.iter().enumerate() {
+			match m.presence {
+				Presence::Required => {
+					sub.guard(
+						IrExpr::IsSome(Box::new(IrExpr::Var(slots[i]))),
+						CodecError::message(format!("{name} lacks member {:?}", m.name)),
+					);
+					sparse.push((m.name.clone(), IrExpr::Var(slots[i])));
+				}
+				Presence::Optional => {
+					sparse.push((m.name.clone(), IrExpr::Var(slots[i])));
+				}
+				Presence::Default(d) => {
+					let def = mir::ConstVal::from_expr(&default_value(cx.elab, m, d)?)?;
+					sparse.push((
+						m.name.clone(),
+						IrExpr::Some(Box::new(IrExpr::UnwrapOr {
+							opt: Box::new(IrExpr::Var(slots[i])),
+							default: Box::new(IrExpr::Const(IrConst::Pds(def))),
+						})),
+					));
+				}
+			}
+		}
+		let built = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::SparseRecord(sparse),
+		};
+		let decoded = dec.let_(
+			"decoded",
+			IrType::Tuple(vec![IrType::Pds(cx.id), IrType::INT]),
+			Op::DecodeFrom {
+				wire: pds2_core::specializer::Wire::Bytes,
+				buf: content_bytes,
+				body: sub.finish(built),
+			},
+		);
+		let ret = IrExpr::TupleGet {
+			tuple: Box::new(decoded),
+			index: 0,
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
+	}
+}
+
+impl pds2_core::codec::CodecLowering for SequenceOf {
+	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+		use pds2_core::codec::builder::{int, int_cmp, unit};
+		use pds2_core::codec::{
+			Block, CodecError, CmpOp, ConstructKind, IrConst, IrExpr, IrPattern, IrType, MirScope,
+			Op,
+		};
+		use crate::wire::{Asn1Op, extern_op};
+
+		let der = cx.codec == "der";
+		let name = cx.name(cx.id);
+		let own = own(cx.types, cx.id)?.context("a sequence of has a tag")?;
+		let item = value(cx.native)?;
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let content = if self.set {
+			let parts = enc.let_mut(
+				"parts",
+				IrType::List(Box::new(IrType::Bytes)),
+				IrExpr::Const(IrConst::EmptyList(IrType::Bytes)),
+			);
+			enc.for_each(
+				IrExpr::AsList(Box::new(IrExpr::SelfVal)),
+				"item",
+				IrType::Pds(item.target),
+				|b, elem, _| {
+					let mut cap = b.sub();
+					cx.encode_use(&mut cap, item, elem, &enc_scope)?;
+					let part = b.let_(
+						"part",
+						IrType::Bytes,
+						Op::CaptureEncode {
+							wire: pds2_core::specializer::Wire::Bytes,
+							body: cap.finish_unit(),
+						},
+					);
+					b.assign(
+						parts,
+						IrExpr::ListPush {
+							list: Box::new(IrExpr::Var(parts)),
+							item: Box::new(part),
+						},
+					);
+					Ok(())
+				},
+			)?;
+			enc.let_(
+				"content",
+				IrType::Bytes,
+				extern_op(
+					Asn1Op::WriteSet { der, set_of: true },
+					vec![IrExpr::Var(parts)],
+				),
+			)
+		} else {
+			let mut cap = enc.sub();
+			cap.for_each(
+				IrExpr::AsList(Box::new(IrExpr::SelfVal)),
+				"item",
+				IrType::Pds(item.target),
+				|b, elem, _| cx.encode_use(b, item, elem, &enc_scope),
+			)?;
+			enc.let_(
+				"content",
+				IrType::Bytes,
+				Op::CaptureEncode {
+					wire: pds2_core::specializer::Wire::Bytes,
+					body: cap.finish_unit(),
+				},
+			)
+		};
+		enc.do_(extern_op(Asn1Op::PutTlv { own }, vec![content]));
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let el = dec.let_(
+			"el",
+			IrType::Tuple(vec![IrType::Bytes, IrType::Bytes, IrType::Bool]),
+			extern_op(
+				Asn1Op::ExpectTlv {
+					own,
+					der,
+					constructed: Some(true),
+					name,
+				},
+				vec![],
+			),
+		);
+		let content_bytes = IrExpr::TupleGet {
+			tuple: Box::new(el),
+			index: 0,
+		};
+		let mut sub = dec.sub();
+		let items = sub.let_mut(
+			"items",
+			IrType::List(Box::new(IrType::Pds(item.target))),
+			IrExpr::Const(IrConst::EmptyList(IrType::Pds(item.target))),
+		);
+		let prev = sub.let_mut(
+			"prev",
+			IrType::Option(Box::new(IrType::Bytes)),
+			IrExpr::Const(IrConst::None(IrType::Bytes)),
+		);
+		let mut loop_blk = sub.sub();
+		let rem = loop_blk.let_("rem", IrType::INT, Op::Remaining);
+		loop_blk.if_then(int_cmp(CmpOp::Eq, rem, int(0)), |b| {
+			b.break_(unit());
+			Ok(())
+		})?;
+		let mut m = loop_blk.sub();
+		let v = cx.decode_use(&mut m, "item", item, &dec_scope)?;
+		let measured = loop_blk.let_(
+			"measured",
+			IrType::Tuple(vec![IrType::Pds(item.target), IrType::Bytes]),
+			Op::MeasureRead { body: m.finish(v) },
+		);
+		let val = IrExpr::TupleGet {
+			tuple: Box::new(measured.clone()),
+			index: 0,
+		};
+		let raw = IrExpr::TupleGet {
+			tuple: Box::new(measured),
+			index: 1,
+		};
+		if self.set && der {
+			let pv = cx.fresh_var();
+			let mut check_blk = loop_blk.sub();
+			check_blk.guard(
+				IrExpr::BytesCmp {
+					op: CmpOp::Le,
+					lhs: Box::new(IrExpr::Var(pv)),
+					rhs: Box::new(raw.clone()),
+				},
+				CodecError::runtime_ctx(
+					"UnsortedSet",
+					"DER orders set of items by their encoding",
+				),
+			);
+			loop_blk.do_(Op::Match {
+				scrutinee: IrExpr::Var(prev),
+				arms: vec![
+					(
+						IrPattern::Some(Box::new(IrPattern::Bind(pv, IrType::Bytes))),
+						check_blk.finish_unit(),
+					),
+					(IrPattern::None, Block::empty()),
+				],
+			});
+		}
+		loop_blk.assign(prev, IrExpr::Some(Box::new(raw)));
+		loop_blk.assign(
+			items,
+			IrExpr::ListPush {
+				list: Box::new(IrExpr::Var(items)),
+				item: Box::new(val),
+			},
+		);
+		sub.do_(Op::Loop {
+			body: loop_blk.finish_unit(),
+		});
+		let built = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::ListExpr(Box::new(IrExpr::Var(items))),
+		};
+		let decoded = dec.let_(
+			"decoded",
+			IrType::Tuple(vec![IrType::Pds(cx.id), IrType::INT]),
+			Op::DecodeFrom {
+				wire: pds2_core::specializer::Wire::Bytes,
+				buf: content_bytes,
+				body: sub.finish(built),
+			},
+		);
+		let ret = IrExpr::TupleGet {
+			tuple: Box::new(decoded),
+			index: 0,
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

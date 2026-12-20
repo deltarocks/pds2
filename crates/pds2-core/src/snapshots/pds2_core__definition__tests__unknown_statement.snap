@@ -1,0 +1,5 @@
+---
+source: crates/pds2-core/src/definition.rs
+expression: err
+---
+unknown top level statement `bogus` (registered definitions: pair)

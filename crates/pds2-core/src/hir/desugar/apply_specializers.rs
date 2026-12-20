@@ -321,20 +321,22 @@ mod tests {
 
 	#[test]
 	fn body_items_are_checked_against_declaration() {
-		for (body, expected) in [
-			("bogus(x);", "unknown body item bogus"),
-			("field(a);", "field needs argument at"),
-			("field(a, at: 1, zzz: 2);", "field has no argument zzz"),
-			("field(at: 1);", "field needs a name"),
-			("default(x) => u8;", "default takes no name"),
-			("default => u8; default => u8;", "default given twice"),
-			("default;", "default needs `=> type`"),
-			("flag(c) => u8;", "flag takes no `=> type`"),
-			("flag(a); field(a, at: 1);", "duplicate body item name a"),
-			("field(a, at: 1, Size: u8);", "takes its type as `=> type`"),
-		] {
-			let err = error(body);
-			assert!(err.contains(expected), "{body}: {err}");
-		}
+		let errors = [
+			("unknown_item", "bogus(x);"),
+			("missing_arg", "field(a);"),
+			("unknown_arg", "field(a, at: 1, zzz: 2);"),
+			("missing_name", "field(at: 1);"),
+			("named_default", "default(x) => u8;"),
+			("duplicate_default", "default => u8; default => u8;"),
+			("default_missing_type", "default;"),
+			("flag_with_type", "flag(c) => u8;"),
+			("duplicate_name", "flag(a); field(a, at: 1);"),
+			("type_as_arg", "field(a, at: 1, Size: u8);"),
+		]
+		.into_iter()
+		.map(|(label, body)| format!("[{label}]\n{}", error(body)))
+		.collect::<Vec<_>>()
+		.join("\n\n");
+		insta::assert_snapshot!(errors);
 	}
 }

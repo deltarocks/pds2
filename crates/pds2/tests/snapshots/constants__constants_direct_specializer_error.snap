@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/constants.rs
+expression: "err(&[(\"root.pds\",\n&format!(r#\"{TYPES}import(\"specializer:generic\", const); def(answer) => const(value: u8(7));\"#),)])"
+---
+root.pds: constants are declared with `const(name) => value`, `const` of specializer:generic can't be imported

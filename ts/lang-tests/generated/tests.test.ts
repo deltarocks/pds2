@@ -3,6 +3,7 @@
 // deno-lint-ignore-file
 import * as pds$Aligned from "./Aligned.ts";
 import * as pds$Arguments from "./Arguments.ts";
+import * as pds$Asserted from "./Asserted.ts";
 import * as pds$Blob from "./Blob.ts";
 import * as pds$BoundWords from "./BoundWords.ts";
 import * as pds$Branch from "./Branch.ts";
@@ -1085,17 +1086,13 @@ Deno.test("branch", () => {
 	assertEquals(new Uint8Array([10, 2, 8, 1]), new Uint8Array([10, 2, 8, 1]), "defaults_are_skipped");
 	{
 		const input = new Input(new Uint8Array([]));
-		assertThrows(() => {
-			pds$Branch.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "empty: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Branch.deserialize(input), "empty: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { field: "root" }, "empty: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x0a, 0x02, 0x10, 0x04]));
-		assertThrows(() => {
-			pds$Branch.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "root_without_id: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Branch.deserialize(input), "root_without_id: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { field: "id" }, "root_without_id: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x0a, 0x02, 0x10, 0x04, 0x0a, 0x02, 0x08, 0x03, 0x12, 0x02, 0x10, 0x07, 0x12, 0x02, 0x08, 0x09, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01, 0x32, 0x02, 0x08, 0x02]));
@@ -1126,10 +1123,8 @@ Deno.test("branch", () => {
 	}, "split_fields_merge");
 	{
 		const input = new Input(new Uint8Array([0x0a, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01]));
-		assertThrows(() => {
-			pds$Branch.deserialize(input);
-			if (input.remaining() !== 0) throw new Error("input is left over");
-		}, "restarted_oneof: bytes::deserialized");
+		const thrown = assertThrows(() => pds$Branch.deserialize(input), "restarted_oneof: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, { field: "id" }, "restarted_oneof: bytes::deserialized");
 	}
 	{
 		const input = new Input(new Uint8Array([0x0a, 0x02, 0x08, 0x01, 0x42, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x42, 0x02, 0x10, 0x05]));
@@ -1595,4 +1590,46 @@ Deno.test("handled", () => {
 		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
 	}
 	assertEquals({ handle: (258 as pds$Handle.Ty), n: 0, more: [] }, { handle: (258 as pds$Handle.Ty), n: 0, more: [] }, "decodes");
+});
+
+Deno.test("asserted", () => {
+	{
+		const value: pds$Asserted.Ty = { pct: 50, data: new Uint8Array([104, 105]) };
+		const output = new Output();
+		pds$Asserted.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x32, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x69]), "encodes: bytes::serialized");
+		assertEquals(pds$Asserted.size_of(value), 12, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([50, 0, 2, 0, 0, 0, 0, 0, 0, 0, 104, 105]), new Uint8Array([50, 0, 2, 0, 0, 0, 0, 0, 0, 0, 104, 105]), "encodes");
+	{
+		const input = new Input(new Uint8Array([0x32, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x69]));
+		assertEquals(pds$Asserted.deserialize(input), { pct: 50, data: new Uint8Array([104, 105]) }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ pct: 50, data: new Uint8Array([104, 105]) }, { pct: 50, data: new Uint8Array([104, 105]) }, "decodes");
+	{
+		const input = new Input(new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]));
+		const thrown = assertThrows(() => pds$Asserted.deserialize(input), "decodes_low: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "decodes_low: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]));
+		const thrown = assertThrows(() => pds$Asserted.deserialize(input), "decodes_high: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "decodes_high: bytes::deserialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]));
+		const thrown = assertThrows(() => pds$Asserted.deserialize(input), "decodes_len_overflow: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "decodes_len_overflow: bytes::deserialized");
+	}
+	{
+		const value: pds$Asserted.Ty = { pct: 0, data: new Uint8Array([]) };
+		const output = new Output();
+		assertThrows(() => pds$Asserted.serialize(value, output), "encodes_low: bytes::serialized");
+	}
+	{
+		const value: pds$Asserted.Ty = { pct: 101, data: new Uint8Array([]) };
+		const output = new Output();
+		assertThrows(() => pds$Asserted.serialize(value, output), "encodes_high: bytes::serialized");
+	}
 });

@@ -5,11 +5,11 @@ use crate::pds::{Input, Output};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Closed {}
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
+pub fn serialize_bytes(_0: &Ty, _output: &mut Output) -> super::BytesResult<()> {
 	Ok(())
 }
 
-pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
+pub fn deserialize_bytes(_input: &mut Input) -> super::BytesResult<Ty> {
 	Ok(Ty {})
 }
 

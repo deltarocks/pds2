@@ -1,0 +1,30 @@
+---
+source: crates/pds2/tests/asn1.rs
+expression: "format_errors(&[(\"printable_string\",\nr#\"const(bad) => octet_string(serialized(printable_string(\"a@b\")));\"#,),\n(\"oid_first_arc\",\nr#\"const(bad) => octet_string(serialized(object_identifier(oid(\"3.1\"))));\"#,),\n(\"oid_leading_zero\", r#\"const(bad) => object_identifier(oid(\"1.02\"));\"#,),\n(\"oid_raw_string\", r#\"const(bad) => object_identifier(\"1.2\");\"#,),\n(\"relative_oid_empty\", r#\"const(bad) => relative_oid([]);\"#),\n(\"utc_time_missing_seconds\",\nr#\"const(bad) => octet_string(serialized(utc_time(\"2501020304Z\")));\"#,),\n(\"utc_time_bad_month\", r#\"const(bad) => utc_time(\"251302030405Z\");\"#,),\n(\"generalized_time_int\", r#\"const(bad) => generalized_time(2025);\"#,),\n(\"integer_overflow\",\nr#\"const(bad) => integer(deserialized(b\"\\x02\\x09\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\"));\"#,),])"
+---
+[printable_string]
+in root::bad: serialized(...): "a@b" is not a valid printable_string: character is not allowed in the string: thrown InvalidCharacter
+
+[oid_first_arc]
+in root::bad: [3, 1] is not a valid object_identifier
+
+[oid_leading_zero]
+in root::bad: "1.02" is not dotted arcs like "1.2.3"
+
+[oid_raw_string]
+in root::bad: object_identifier is written as `oid("1.2.3")` or a list of arcs, got String("1.2")
+
+[relative_oid_empty]
+in root::bad: [] is not a valid relative_oid
+
+[utc_time_missing_seconds]
+in root::bad: serialized(...): "2501020304Z" is not a valid utc_time: invalid time: thrown InvalidTime
+
+[utc_time_bad_month]
+in root::bad: "251302030405Z" is not a valid utc_time
+
+[generalized_time_int]
+in root::bad: generalized_time is written as its text, like "20250102030405Z", got Signed(2025)
+
+[integer_overflow]
+in root::bad: deserialized(...) as integer: 18446744073709551616 doesn't fit integer (I64): thrown IntegerOverflow

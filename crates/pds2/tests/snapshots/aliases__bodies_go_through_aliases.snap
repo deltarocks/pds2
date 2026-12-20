@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/aliases.rs
+expression: "err(\"def(Pair) => container { field(a) => u8; };\n\t\tdef(Bad) => container { field(p) => Pair { field(b) => u8; }; };\")"
+---
+forwarding aliases: def(Bad): reference body field: <BFS ref> Reference { ty: Path(root::Pair), variant: None, args: [], types: {}, body: [BodyField { kind: field, name: Some(b), args: {}, ty: Some(Reference(Reference { ty: Path(root::u8), variant: None, args: [], types: {}, body: [] })) }] }: Pair has a body already

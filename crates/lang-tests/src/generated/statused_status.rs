@@ -35,18 +35,16 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 	let __tagv = super::u8::deserialize_bytes(input)?;
 	let __tag = &__tagv;
 	let b_tag = __tag;
-	if *__tag == 0_u8 {
-		return Ok(Ty::Built);
+	match *__tag {
+		0_u8 => Ok(Ty::Built),
+		1_u8 => Ok(Ty::Failed(super::u8::deserialize_bytes(input)?)),
+		_ => match super::throw_unknown_kind::deserialize_bytes(
+			input,
+			super::throw_unknown_kind::Args {
+				value: &super::UnknownKind { kind: *b_tag },
+			},
+		)? {},
 	}
-	if *__tag == 1_u8 {
-		return Ok(Ty::Failed(super::u8::deserialize_bytes(input)?));
-	}
-	match super::throw_unknown_kind::deserialize_bytes(
-		input,
-		super::throw_unknown_kind::Args {
-			value: &super::UnknownKind { kind: *b_tag },
-		},
-	)? {}
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

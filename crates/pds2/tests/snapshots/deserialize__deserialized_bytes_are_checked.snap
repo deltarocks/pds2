@@ -1,0 +1,21 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: errors
+---
+[short_counted]
+in root::c: deserialized(...) as Counted: byte 2: 1 bytes needed, 0 left: not enough data: fails with NotEnoughData
+
+[trailing_counted]
+in root::c: deserialized(...) as Counted: 1 bytes are left after Counted
+
+[empty_shape]
+in root::c: deserialized(...) as Shape: byte 0: 1 bytes needed, 0 left: not enough data: fails with NotEnoughData
+
+[non_bytes_arg]
+in root::c: deserialized(...) takes bytes, got Signed(7)
+
+[virtual_field_mismatch]
+in root::c: deserialized(...) as Mirrored: virtual field n reads Signed(5), but its value source gives Signed(2)
+
+[trailing_shape]
+in root::c: deserialized(...) as Shape: 1 bytes are left after Shape

@@ -39,26 +39,22 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
 	let __tag = args.kind;
 	let b_tag = __tag;
-	if *__tag == 1_u8 {
-		return Ok(Ty::Byte(super::u8::deserialize_bytes(input)?));
-	}
-	if *__tag == 3_u8 {
-		match super::throw_closed::deserialize_bytes(
+	match *__tag {
+		1_u8 => Ok(Ty::Byte(super::u8::deserialize_bytes(input)?)),
+		3_u8 => match super::throw_closed::deserialize_bytes(
 			input,
 			super::throw_closed::Args {
 				value: &super::Closed {},
 			},
-		)? {}
+		)? {},
+		2_u8 => Ok(Ty::Word(super::u16be::deserialize_bytes(input)?)),
+		_ => match super::throw_unknown_kind::deserialize_bytes(
+			input,
+			super::throw_unknown_kind::Args {
+				value: &super::UnknownKind { kind: *b_tag },
+			},
+		)? {},
 	}
-	if *__tag == 2_u8 {
-		return Ok(Ty::Word(super::u16be::deserialize_bytes(input)?));
-	}
-	match super::throw_unknown_kind::deserialize_bytes(
-		input,
-		super::throw_unknown_kind::Args {
-			value: &super::UnknownKind { kind: *b_tag },
-		},
-	)? {}
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

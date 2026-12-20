@@ -11,8 +11,8 @@ pub struct Rebuilt {
 pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 	super::u8::serialize_bytes(
 		&match &_0.value {
-			super::RebuiltValue::Byte(b_v) => 1_u8,
-			super::RebuiltValue::Word(b_v) => 2_u8,
+			super::RebuiltValue::Byte(_) => 1_u8,
+			super::RebuiltValue::Word(_) => 2_u8,
 		},
 		output,
 	)?;
@@ -29,8 +29,8 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 	)?;
 	debug_assert!(
 		f_kind == match &f_value {
-			super::RebuiltValue::Byte(b_v) => 1_u8,
-			super::RebuiltValue::Word(b_v) => 2_u8,
+			super::RebuiltValue::Byte(_) => 1_u8,
+			super::RebuiltValue::Word(_) => 2_u8,
 		},
 		"virtual field kind does not match its value source",
 	);
@@ -39,8 +39,8 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 
 pub fn size_of_bytes(_0: &Ty) -> usize {
 	super::u8::size_of_bytes(&match &_0.value {
-		super::RebuiltValue::Byte(b_v) => 1_u8,
-		super::RebuiltValue::Word(b_v) => 2_u8,
+		super::RebuiltValue::Byte(_) => 1_u8,
+		super::RebuiltValue::Word(_) => 2_u8,
 	})
 		+ super::rebuilt_value::size_of_bytes(&_0.value)
 }

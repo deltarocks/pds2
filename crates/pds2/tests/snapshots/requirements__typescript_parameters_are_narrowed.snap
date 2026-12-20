@@ -1,0 +1,93 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "snapshot_files(&out, &[\"Holder.ts\", \"Listed.ts\", \"Plain.ts\"])"
+---
+=== Holder.ts ===
+import * as pds$blob from "./blob.ts";
+import * as pds$u8 from "./u8.ts";
+import type { Input, Output } from "../pds.ts";
+import type { RpcInput, RpcOutput } from "../pds_native.ts";
+
+export type Ty = {
+	n: pds$u8.Ty;
+	body: pds$blob.Ty;
+};
+
+export function serialize_bytes(_0: Ty, output: Output & RpcOutput): void {
+	pds$u8.serialize_bytes(_0.n, output);
+	pds$blob.serialize_bytes(_0.body, output);
+}
+
+export function deserialize_bytes(input: Input & RpcInput): Ty {
+	const __v0_n = pds$u8.deserialize_bytes(input);
+	const __v1_body = pds$blob.deserialize_bytes(input);
+	return { n: __v0_n, body: __v1_body };
+}
+
+export function size_of_bytes(_0: Ty): number {
+	let __size = 0;
+	__size += pds$u8.size_of_bytes(_0.n);
+	__size += pds$blob.size_of_bytes(_0.body);
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+=== Listed.ts ===
+import type * as pds$Holder from "./Holder.ts";
+import * as pds$Holder_array_inline_u8 from "./Holder_array_inline_u8.ts";
+import type { Input, Output } from "../pds.ts";
+import type { RpcInput, RpcOutput } from "../pds_native.ts";
+
+export type Ty = Array<pds$Holder.Ty>;
+
+export function serialize_bytes(_0: Ty, output: Output & RpcOutput): void {
+	pds$Holder_array_inline_u8.serialize_bytes(_0, output);
+}
+
+export function deserialize_bytes(input: Input & RpcInput): Ty {
+	return pds$Holder_array_inline_u8.deserialize_bytes(input);
+}
+
+export function size_of_bytes(_0: Ty): number {
+	return pds$Holder_array_inline_u8.size_of_bytes(_0);
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+=== Plain.ts ===
+import * as pds$u8 from "./u8.ts";
+import type { Input, Output } from "../pds.ts";
+
+export type Ty = {
+	n: pds$u8.Ty;
+};
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.n, output);
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	const __v0_n = pds$u8.deserialize_bytes(input);
+	return { n: __v0_n };
+}
+
+export function size_of_bytes(_0: Ty): number {
+	let __size = 0;
+	__size += pds$u8.size_of_bytes(_0.n);
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

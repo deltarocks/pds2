@@ -2,7 +2,7 @@ import("specializer:bytes", NotEnoughData, NoArmMatched, ExceedsFixedSize, u8, i
 import("specializer:protobuf", bytes, double, message, enum);
 import("specializer:protodef", bitfield, bitflags, pstring, map, option, container, union, DuplicateMapKey, LengthMismatch, LengthOverflow);
 import("specializer:minecraft_data", minecraft_data_registryEntryHolder, minecraft_data_registryEntryHolderSet, entityMetadataLoop, topBitSetTerminatedArray);
-import("specializer:generic", terminated, padded_to, throw, InvalidPadding);
+import("specializer:generic", terminated, padded_to, throw, assert, InvalidPadding, AssertionFailed);
 
 output() {
 	repr(rust::default) {
@@ -1082,4 +1082,27 @@ def(Shared) => container {
 	field(tagged) => Tagged;
 
 	field(label) => pstring(Count: u8);
+};
+
+def(SmallU64) => assert(assertion: ./$value <= 0xffffffff) => u64le;
+
+def(BoundedPercent) => assert(assertion: ./$value >= 1 && ./$value <= 100) => u16le;
+
+def(Asserted) {
+	export;
+} => container {
+	field(pct) => BoundedPercent;
+
+	field(data) => buffer(Count: SmallU64);
+};
+
+test(asserted) {
+	val(ok) => Asserted(pct: 50, data: b"hi");
+	equals(encodes, bytes(serialized(ok)), b"\x32\x00\x02\x00\x00\x00\x00\x00\x00\x00hi");
+	equals(decodes, Asserted(deserialized(b"\x32\x00\x02\x00\x00\x00\x00\x00\x00\x00hi")), ok);
+	rejects(decodes_low, Asserted(deserialized(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")), AssertionFailed);
+	rejects(decodes_high, Asserted(deserialized(b"\x65\x00\x00\x00\x00\x00\x00\x00\x00\x00")), AssertionFailed);
+	rejects(decodes_len_overflow, Asserted(deserialized(b"\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00")), AssertionFailed);
+	rejects(encodes_low, bytes(serialized(Asserted(pct: 0, data: b""))), AssertionFailed);
+	rejects(encodes_high, bytes(serialized(Asserted(pct: 101, data: b""))), AssertionFailed);
 };

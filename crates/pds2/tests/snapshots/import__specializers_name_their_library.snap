@@ -1,0 +1,21 @@
+---
+source: crates/pds2/tests/import.rs
+expression: errors
+---
+[unqualified_specializer]
+root.pds: container: `@specializer container` names no library, write `@specializer <library>::container`, libraries with it: csn1, protodef
+
+[unqualified_encoding]
+root.pds: u8: `@encoding be` names no library, write `@encoding <library>::be`, libraries with it: bytes
+
+[unknown_library]
+root.pds: u8: no specializer library `nope`, known: asn1, bifrostlink, bits, bytes, csn1, generic, minecraft_data, protobuf, protodef
+
+[unknown_encoding]
+root.pds: u8: specializer library `protodef` has no encoding `be`
+
+[mixed_libraries]
+root.pds: parsing AST to IR: @specializer names library csn1 and @encoding names bytes, a native uses one library
+
+[namespaced_unqualified]
+root.pds: ns::array: `@specializer array` names no library, write `@specializer <library>::array`, libraries with it: csn1, protodef

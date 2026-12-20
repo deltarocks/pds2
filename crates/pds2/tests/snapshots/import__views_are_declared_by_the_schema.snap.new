@@ -1,0 +1,40 @@
+---
+source: crates/pds2/tests/import.rs
+assertion_line: 437
+expression: "snapshot_files(&out, &[\"view/named.rs\"])"
+---
+=== view/named.rs ===
+use crate::pds::{Input, Output};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named<'i> {
+	pub name: super::PstringU8<'i>,
+}
+
+pub fn view<'i>(_0: &'i super::super::Named) -> Ty<'i> {
+	Ty {
+		name: super::pstring_u8::view(&_0.name),
+	}
+}
+
+pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
+	super::pstring_u8::serialize_bytes(&_0.name, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> super::super::BytesResult<Ty<'i>> {
+	input.expect(1)?;
+	let f_name = super::pstring_u8::deserialize_bytes(input)?;
+	Ok(Ty { name: f_name })
+}
+
+pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
+	super::pstring_u8::size_of_bytes(&_0.name)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+pub type Ty<'i> = Named<'i>;

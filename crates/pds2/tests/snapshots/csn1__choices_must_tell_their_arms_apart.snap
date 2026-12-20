@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/csn1.rs
+expression: errors
+---
+[plain]
+in root::bad: bits::deserialized(...) as Bad: a (0) and b (01) can't be told apart: one starts the other
+
+[lh]
+in root::bad: bits::deserialized(...) as Bad: a (H) and b (HL) can't be told apart: one starts the other

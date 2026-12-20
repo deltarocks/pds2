@@ -1,19 +1,29 @@
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+#[cfg(not(prefer_ir))]
+use anyhow::Context as _;
+use anyhow::{Result, anyhow, bail, ensure};
+#[cfg(not(prefer_ir))]
 use genco::lang::{Rust, rust};
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
 
-use pds2_core::hir::{self, TypeId};
-use pds2_core::lang::{JavaScript, js};
-use pds2_core::mir::{self, Construction, Expr};
-use pds2_core::specializer::eval::{Target, Val};
-use pds2_core::specializer::expr::{Elaborator, ValueModel};
-use pds2_core::specializer::reflect::use_of;
-use pds2_core::specializer::{
-	AstHir, CodecCx, Direction, Embed, FunctionCodegen, LowerCx, Names, NativeLayout, RustCodecCx, RustCx, RustRepr,
-	RustWireCodec, SlotVisitor, StructCodegen, TsCodecCx, TsCx, TsDefault, TsWireCodec, VALUE, specialization_use,
-	visit_specialization,
+use pds2_core::ast::Ident;
+use pds2_core::codec::builder::{int, int_bin, int_cmp, not};
+use pds2_core::codec::{
+	CodecError, CodecIr, CodecLowering, CmpOp, ConstructKind, IntBinOp, IrExpr, IrType, LoweringCx,
+	MirScope, Op, SizeCx,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::hir::{self, TypeId};
+#[cfg(not(prefer_ir))]
+use pds2_core::lang::{JavaScript, js};
+use pds2_core::mir;
+use pds2_core::specializer::reflect::use_of;
+use pds2_core::specializer::{AstHir, VALUE, specialization_use};
+#[cfg(not(prefer_ir))]
+use pds2_core::specializer::{
+	CodecCx, Direction, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, TsCodecCx,
+	TsCx, TsDefault, TsWireCodec,
+};
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 pub struct Padded;
 
@@ -21,15 +31,6 @@ pub struct Padded;
 enum Padding {
 	To(usize),
 	Multiple(usize),
-}
-
-impl Padding {
-	fn after(self, written: usize) -> Option<usize> {
-		match self {
-			Padding::To(octets) => octets.checked_sub(written),
-			Padding::Multiple(of) => Some(written.next_multiple_of(of) - written),
-		}
-	}
 }
 
 fn padding(native: &mir::NativeType) -> Result<Padding> {
@@ -54,67 +55,33 @@ fn padding(native: &mir::NativeType) -> Result<Padding> {
 
 impl AstHir for Padded {}
 
-impl NativeLayout for Padded {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_specialization(native, VALUE, Embed::Fixed, v);
+impl StructLowering for Padded {
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		padding(env.native)?;
+		let inner = use_of(env.native, VALUE)?.target;
+		Ok(
+			StructIr::alias(Type::ref_fixed(inner, Some(Ident::new(VALUE))))
+				.with_supports_view(false),
+		)
 	}
 }
 
-impl ValueModel for Padded {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		_id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		let inner = use_of(native, VALUE)?.target;
-		Ok(Construction::Wrap(Box::new(cx.coerce(value.clone(), inner)?)))
-	}
-	fn unwrap_type(&self, _cx: &Elaborator, _id: TypeId, native: &mir::NativeType) -> Option<TypeId> {
-		use_of(native, VALUE).ok().map(|u| u.target)
-	}
-}
+pds2_core::delegate_layout_ir!(Padded);
+pds2_core::delegate_value_model_ir!(Padded);
+pds2_core::delegate_lean_struct_ir!(Padded);
+pds2_core::delegate_rust_struct_ir!(Padded);
+pds2_core::delegate_ts_struct_ir!(Padded);
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Padded);
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Padded {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		Some(names.ty(specialization_use(native, VALUE)?.target))
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let Construction::Wrap(inner) = c else {
-			bail!("padded is constructed from its value, got {c:?}");
-		};
-		(cx.lower)(inner)
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		ensure!(!ctx.view, "padded values have no views");
-		padding(ctx.core.native)?;
-		let value = ctx.core.specialization_use(VALUE).context("padded value type")?.target;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type Ty = $(ctx.core.names.ty(value));
-		})
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Padded {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Padded {
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		ensure!(!ctx.view, "padded values have no views");
@@ -188,44 +155,17 @@ impl Padded {
 	}
 }
 
-impl StructCodegen<JavaScript, TsDefault> for Padded {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<JavaScript>,
-	) -> Option<js::Tokens> {
-		Some(names.ty(specialization_use(native, VALUE)?.target))
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<js::Tokens> {
-		let Construction::Wrap(inner) = c else {
-			bail!("padded is constructed from its value, got {c:?}");
-		};
-		(cx.lower)(inner)
-	}
-	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		padding(ctx.core.native)?;
-		let value = ctx.core.specialization_use(VALUE).context("padded value type")?.target;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Padded);
 
-			export type Ty = $(ctx.core.names.ty(value));
-		})
-	}
-}
-
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Padded {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Padded {
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		let padding = padding(ctx.core.native)?;
@@ -302,8 +242,8 @@ impl Padded {
 	}
 }
 
-impl Encoder for Padded {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+impl CodecLowering for Padded {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		let value = specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target));
 		match padding(native) {
 			Ok(Padding::To(octets)) => octets,
@@ -311,45 +251,122 @@ impl Encoder for Padded {
 			Err(_) => value,
 		}
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let Construction::Wrap(inner) = v.c else {
-			bail!("{} is constructed from its value", cx.name(v.id));
-		};
-		let start = out.len();
-		cx.encode_use(use_of(v.native, VALUE)?, inner, &v.scope(), out)?;
-		let written = out.len() - start;
-		let pad = padding(v.native)?.after(written).ok_or_else(|| {
-			anyhow!("{} takes {written} bytes, more than it is padded to", cx.name(v.id))
-		})?;
-		out.resize(out.len() + pad, 0);
-		Ok(())
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let value = use_of(t.native, VALUE)?;
-		let at = input.position();
-		let (inner, pad) = match padding(t.native)? {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let pad_kind = padding(cx.native)?;
+		let value_use = cx.specialization_use(VALUE)?;
+		let invalid_padding = cx.thrown_id("InvalidPadding")?;
+
+		let mut enc = cx.block();
+		let mut cap = enc.sub();
+		cx.encode_use(
+			&mut cap,
+			value_use,
+			IrExpr::Unwrap(Box::new(IrExpr::SelfVal)),
+			&MirScope::for_self(cx.id),
+		)?;
+		let buf = enc.let_(
+			"buf",
+			IrType::Bytes,
+			Op::CaptureEncode {
+				wire: pds2_core::specializer::Wire::Bytes,
+				body: cap.finish_unit(),
+			},
+		);
+		let written = enc.let_val("written", IrType::INT, IrExpr::Len(Box::new(buf.clone())));
+		let pad_len = match pad_kind {
 			Padding::To(octets) => {
-				let mut sub = input.sub(octets)?;
-				let inner = cx.decode_use(value, &t.scope(), &mut sub).map_err(|e| {
-					match e.root_cause().downcast_ref::<pds_bytes_runtime::Error>() {
-						Some(pds_bytes_runtime::Error::NotEnoughData(_)) => {
-							cx.elab.throw_runtime("ExceedsFixedSize").context(format!("{e:#}"))
-						}
-						_ => e,
-					}
-				})?;
-				(inner, sub.rest())
+				enc.guard(
+					int_cmp(CmpOp::Le, written.clone(), int(octets as i128)),
+					CodecError::runtime_ctx(
+						"ExceedsFixedSize",
+						format!(
+							"{} takes more bytes than it is padded to ({octets})",
+							cx.name(cx.id)
+						),
+					),
+				);
+				int_bin(IntBinOp::Sub, int(octets as i128), written)
+			}
+			Padding::Multiple(of) => int_bin(
+				IntBinOp::Sub,
+				int_bin(IntBinOp::NextMultipleOf, written.clone(), int(of as i128)),
+				written,
+			),
+		};
+		enc.do_(Op::WriteBytes(buf));
+		enc.do_(Op::WriteBytes(IrExpr::ZeroBytes(Box::new(pad_len))));
+
+		let mut dec = cx.block();
+		let (inner, pad) = match pad_kind {
+			Padding::To(octets) => {
+				let mut sub = dec.sub();
+				let mut inner_blk = sub.sub();
+				let val = cx.decode_use(&mut inner_blk, "v", value_use, &MirScope::empty())?;
+				let inner = sub.let_(
+					"inner",
+					IrType::Pds(value_use.target),
+					Op::MapErr {
+						body: inner_blk.finish(val),
+						match_runtime: "NotEnoughData",
+						new_err: CodecError::runtime("ExceedsFixedSize"),
+					},
+				);
+				let pad = sub.let_("pad", IrType::Bytes, Op::ReadRestBytes);
+				let pair = dec.let_(
+					"pair",
+					IrType::Tuple(vec![IrType::Pds(value_use.target), IrType::Bytes]),
+					Op::SubInput {
+						len: int(octets as i128),
+						body: sub.finish(IrExpr::Tuple(vec![inner, pad])),
+					},
+				);
+				(
+					IrExpr::TupleGet {
+						tuple: Box::new(pair.clone()),
+						index: 0,
+					},
+					IrExpr::TupleGet {
+						tuple: Box::new(pair),
+						index: 1,
+					},
+				)
 			}
 			Padding::Multiple(of) => {
-				let start = input.offset();
-				let inner = cx.decode_use(value, &t.scope(), input)?;
-				let read = input.offset() - start;
-				(inner, input.take(read.next_multiple_of(of) - read)?)
+				let mut m = dec.sub();
+				let val = cx.decode_use(&mut m, "v", value_use, &MirScope::empty())?;
+				let measured = dec.let_(
+					"measured",
+					IrType::Tuple(vec![IrType::Pds(value_use.target), IrType::Bytes]),
+					Op::MeasureRead {
+						body: m.finish(val),
+					},
+				);
+				let inner = IrExpr::TupleGet {
+					tuple: Box::new(measured.clone()),
+					index: 0,
+				};
+				let raw = IrExpr::TupleGet {
+					tuple: Box::new(measured),
+					index: 1,
+				};
+				let read = dec.let_val("read", IrType::INT, IrExpr::Len(Box::new(raw)));
+				let pad_len = int_bin(
+					IntBinOp::Sub,
+					int_bin(IntBinOp::NextMultipleOf, read.clone(), int(of as i128)),
+					read,
+				);
+				let pad = dec.let_("pad", IrType::Bytes, Op::ReadBytes(pad_len));
+				(inner, pad)
 			}
 		};
-		if pad.iter().any(|b| *b != 0) {
-			return Err(cx.elab.throw(t.native, "InvalidPadding", vec![]).context(format!("byte {at}")));
-		}
-		Ok(Construction::Wrap(Box::new(inner)))
+		dec.guard(
+			not(IrExpr::AnyNonZero(Box::new(pad))),
+			CodecError::thrown_unit(invalid_padding),
+		);
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::Wrap(Box::new(inner)),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

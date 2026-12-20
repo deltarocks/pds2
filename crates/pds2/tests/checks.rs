@@ -26,7 +26,7 @@ fn generate(compiled: &(TypeMap, Vec<DefinitionUse>)) -> (GeneratorOutput, Gener
 	let (types, uses) = compiled;
 	let reg = pds2::registry();
 	let mut rust = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(types, &mut rust, &reg, None, None, uses).unwrap();
+	pds2_core::generator::rust::generate(types, &mut rust, &reg, None, uses).unwrap();
 	let mut ts = GeneratorOutput::new();
 	pds2_core::generator::typescript::generator(types, &mut ts, &reg).unwrap();
 	definition::generate_typescript(types, uses, &reg, &mut ts).unwrap();
@@ -38,6 +38,14 @@ fn err(text: &str) -> String {
 		Ok(_) => panic!("should be rejected: {text}"),
 		Err(e) => format!("{e:#}"),
 	}
+}
+
+fn format_errors(cases: &[(&str, &str)]) -> String {
+	cases
+		.iter()
+		.map(|(label, src)| format!("[{label}]\n{}", err(src)))
+		.collect::<Vec<_>>()
+		.join("\n\n")
 }
 
 #[test]
@@ -57,31 +65,38 @@ fn checks_run_at_compile_time() {
 		compiled.1.iter().filter(|u| u.definition.as_str() == "test").count(),
 		1
 	);
-	let tests = &generate(&compiled).0[&PathBuf::from("tests.rs")];
-	assert!(tests.contains("fn ns_pairs()"), "{tests}");
-	let e = err(r#"test(pairs) {
-			val(sample) => Pair(a: 1, b: 300);
-			equals(encodes, bytes(serialized(sample)), b"\x01\x01\x2d");
-		};"#);
-	assert!(
-		e.contains("test(pairs) equals(encodes)") && e.contains("is not b\"\\x01\\x01-\""),
-		"{e}"
+	insta::assert_snapshot!(
+		"checks_namespaced_rust",
+		generate(&compiled).0[&PathBuf::from("tests.rs")]
 	);
-	let e = err("test(t) { roundtrips(r, b\"\\x01\"); };");
-	assert!(
-		e.contains("roundtrips(r)") && e.contains("needs a type"),
-		"{e}"
+	insta::assert_snapshot!(
+		"checks_compile_time_errors",
+		format_errors(&[
+			(
+				"mismatch",
+				r#"test(pairs) {
+					val(sample) => Pair(a: 1, b: 300);
+					equals(encodes, bytes(serialized(sample)), b"\x01\x01\x2d");
+				};"#,
+			),
+			("untyped_roundtrips", "test(t) { roundtrips(r, b\"\\x01\"); };"),
+			("mismatched_types", "test(t) { equals(a, u8(1), u16be(1)); };"),
+			("unknown_statement", "test(t) { expect(a, u8(1)); };"),
+			(
+				"duplicate_check",
+				"test(t) { equals(a, u8(1), u8(1)); equals(a, u8(2), u8(2)); };",
+			),
+			(
+				"duplicate_test",
+				"test(t) { equals(a, u8(1), u8(1)); }; test(t) { equals(b, u8(1), u8(1)); };",
+			),
+			("empty_test", "test(t) {};"),
+			(
+				"unused_val",
+				"test(t) { val(x) => u8(1); val(y) => u8(2); equals(a, x, u8(1)); };",
+			),
+		])
 	);
-	let e = err("test(t) { equals(a, u8(1), u16be(1)); };");
-	assert!(e.contains("is a u8") && e.contains("is a u16be"), "{e}");
-	let e = err("test(t) { expect(a, u8(1)); };");
-	assert!(e.contains("unknown test statement \"expect\""), "{e}");
-	let e = err("test(t) { equals(a, u8(1), u8(1)); equals(a, u8(2), u8(2)); };");
-	assert!(e.contains("check a declared twice"), "{e}");
-	let e = err("test(t) { equals(a, u8(1), u8(1)); }; test(t) { equals(b, u8(1), u8(1)); };");
-	assert!(e.contains("test t is declared twice"), "{e}");
-	let e = err("test(t) {};");
-	assert!(e.contains("a test holds at least one check"), "{e}");
 }
 
 #[test]
@@ -96,60 +111,36 @@ fn checks_generate_tests_through_the_runtime() {
 		)
 		.unwrap(),
 	);
-	let tests = &rust[&PathBuf::from("tests.rs")];
-	assert!(tests.contains("#[test]\nfn pairs()"), "{tests}");
-	assert!(
-		tests.contains("super::pair::serialize_bytes(&value, &mut output)"),
-		"{tests}"
-	);
-	assert!(
-		tests.contains("super::pair::deserialize_bytes(&mut input)"),
-		"{tests}"
-	);
-	assert!(rust[&PathBuf::from("mod.rs")].contains("#[cfg(test)]\nmod tests;"));
-	let tests = &ts[&PathBuf::from("tests.test.ts")];
-	assert!(tests.contains("Deno.test(\"pairs\""), "{tests}");
-	assert!(tests.contains("pds$Pair.deserialize(input)"), "{tests}");
-	assert!(
-		tests.contains("assertEquals(input.remaining(), 0"),
-		"{tests}"
-	);
+	insta::assert_snapshot!("checks_generated_rust_tests", rust[&PathBuf::from("tests.rs")]);
+	insta::assert_snapshot!("checks_generated_rust_mod", rust[&PathBuf::from("mod.rs")]);
+	insta::assert_snapshot!("checks_generated_ts_tests", ts[&PathBuf::from("tests.test.ts")]);
 	let (out, ts) = generate(&compile("").unwrap());
 	assert!(!out.contains_key(&PathBuf::from("tests.rs")));
 	assert!(!ts.contains_key(&PathBuf::from("tests.test.ts")));
 }
 
 #[test]
-fn unused_vals_are_rejected() {
-	let e = err("test(t) { val(x) => u8(1); val(y) => u8(2); equals(a, x, u8(1)); };");
-	assert!(e.contains("val y is never used"), "{e}");
-}
-
-#[test]
 fn rejects_needs_a_failing_codec_call() {
 	compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01"))); };"#).unwrap();
 	compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01")), "Pair"); };"#).unwrap();
-	let e = err(r#"test(t) { rejects(fine, Pair(deserialized(b"\x01\x00\x02"))); };"#);
-	assert!(
-		e.contains("rejects(fine)") && e.contains("is accepted"),
-		"{e}"
+	insta::assert_snapshot!(
+		"rejects_errors",
+		format_errors(&[
+			(
+				"accepted",
+				r#"test(t) { rejects(fine, Pair(deserialized(b"\x01\x00\x02"))); };"#,
+			),
+			("fails_before_codec", "test(t) { rejects(typo, Pair(a: 1, c: 2)); };"),
+			(
+				"wrong_message",
+				r#"test(t) { rejects(other, Pair(deserialized(b"\x01")), "nope"); };"#,
+			),
+		])
 	);
-	let e = err("test(t) { rejects(typo, Pair(a: 1, c: 2)); };");
-	assert!(
-		e.contains("fails before any serialized or deserialized"),
-		"{e}"
-	);
-	let e = err(r#"test(t) { rejects(other, Pair(deserialized(b"\x01")), "nope"); };"#);
-	assert!(e.contains("not \"nope\""), "{e}");
 	let (rust, ts) =
 		generate(&compile(r#"test(t) { rejects(short, Pair(deserialized(b"\x01"))); };"#).unwrap());
-	let tests = &rust[&PathBuf::from("tests.rs")];
-	assert!(
-		tests.contains("thrown(super::pair::deserialize_bytes(&mut input), crate::pds::NotEnoughData {"),
-		"{tests}"
-	);
-	let tests = &ts[&PathBuf::from("tests.test.ts")];
-	assert!(tests.contains("assertThrows(() =>"), "{tests}");
+	insta::assert_snapshot!("rejects_generated_rust", rust[&PathBuf::from("tests.rs")]);
+	insta::assert_snapshot!("rejects_generated_ts", ts[&PathBuf::from("tests.test.ts")]);
 }
 
 #[test]
@@ -169,5 +160,5 @@ fn a_thrown_arm_has_no_value_to_match() {
 				variant(banned, match: 3) => throw(Closed);
 			};
 		};"#);
-	assert!(e.contains("variant banned of Rebuilt_value throws, it has no value"), "{e}");
+	insta::assert_snapshot!(e);
 }

@@ -4,7 +4,7 @@ use pds2_core::specializer::{
 	AstHir, Codec, Facets, FunctionCodegen, NativeLayout, Registry, RustDefault, RustIo, RustShared, RustWireCodec,
 	StructCodegen, WireCodec,
 };
-use pds2_specializer_bytes::{Encoder, register_codec, register_encoder};
+use pds2_specializer_bytes::register_codec;
 
 mod choice;
 mod code;
@@ -28,9 +28,6 @@ enum Rules {
 }
 
 impl Rules {
-	fn der(self) -> bool {
-		self == Rules::Der
-	}
 	fn module(self) -> &'static str {
 		match self {
 			Rules::Ber => "ber",
@@ -95,8 +92,7 @@ trait Specializer:
 	+ StructCodegen<Rust, RustShared>
 	+ FunctionCodegen<Rust, Der, RustDefault>
 	+ FunctionCodegen<Rust, Ber, RustDefault>
-	+ Encoder<Der>
-	+ Encoder<Ber>
+	+ pds2_core::codec::CodecLowering
 	+ Clone
 	+ 'static
 {
@@ -109,8 +105,7 @@ impl<S> Specializer for S where
 		+ StructCodegen<Rust, RustShared>
 		+ FunctionCodegen<Rust, Der, RustDefault>
 		+ FunctionCodegen<Rust, Ber, RustDefault>
-		+ Encoder<Der>
-		+ Encoder<Ber>
+		+ pds2_core::codec::CodecLowering
 		+ Clone
 		+ 'static
 {
@@ -123,13 +118,23 @@ fn specializer<S: Specializer>(reg: &mut Facets, name: &str, s: S) {
 	reg.register_codegen::<pds2_core::specializer::RustShared>(name, s.clone());
 	reg.register_functions::<Der, pds2_core::specializer::RustDefault>(name, s.clone());
 	reg.register_functions::<Ber, pds2_core::specializer::RustDefault>(name, s.clone());
-	register_encoder::<Der>(reg, name, s.clone());
-	register_encoder::<Ber>(reg, name, s);
+	reg.register_codec_lowering(name, "der", s.clone());
+	reg.register_codec_lowering(name, "ber", s);
 }
 
 fn valued<S: Specializer + ValueModel>(reg: &mut Facets, name: &str, s: S) {
 	specializer(reg, name, s.clone());
 	reg.register_value(name, s);
+}
+
+fn structured<S: Specializer + ValueModel + pds2_core::struct_ir::StructLowering + StructCodegen<pds2_core::lang::Lean, pds2_core::specializer::LeanModel>>(
+	reg: &mut Facets,
+	name: &str,
+	s: S,
+) {
+	valued(reg, name, s.clone());
+	reg.register_struct_lowering(name, s.clone());
+	reg.register_codegen::<pds2_core::specializer::LeanModel>(name, s);
 }
 
 fn register_natives(reg: &mut Facets) {
@@ -160,18 +165,18 @@ fn register_natives(reg: &mut Facets) {
 		"asn1_bit_string",
 		Primitive { prim: Prim::BitString },
 	);
-	valued(reg, "asn1_enumerated", Enumerated);
-	valued(reg, "asn1_sequence", Sequence { set: false });
-	valued(reg, "asn1_set", Sequence { set: true });
-	valued(reg, "asn1_sequence_of", SequenceOf { set: false });
-	valued(reg, "asn1_set_of", SequenceOf { set: true });
-	valued(reg, "asn1_choice", Choice);
-	valued(
+	structured(reg, "asn1_enumerated", Enumerated);
+	structured(reg, "asn1_sequence", Sequence { set: false });
+	structured(reg, "asn1_set", Sequence { set: true });
+	structured(reg, "asn1_sequence_of", SequenceOf { set: false });
+	structured(reg, "asn1_set_of", SequenceOf { set: true });
+	structured(reg, "asn1_choice", Choice);
+	structured(
 		reg,
 		"asn1_explicit",
 		Tagged { explicit: true },
 	);
-	valued(
+	structured(
 		reg,
 		"asn1_implicit",
 		Tagged { explicit: false },

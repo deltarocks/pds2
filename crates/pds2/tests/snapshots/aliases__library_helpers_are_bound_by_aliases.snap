@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/aliases.rs
+expression: report
+---
+[non-bool Present]
+declaration of root::u8_protodef_option_u16be: `Present` is u16be, it has to be a `@scalar bool`
+
+[bits Present in bytes]
+bit is a bits type, but u8_protodef_option_bit holds bytes types: put `bits =>` before it

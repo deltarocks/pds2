@@ -44,27 +44,22 @@ pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::By
 }
 
 pub fn deserialize_bytes<'i>(input: &mut Input<'i>, args: Args<'_>) -> super::super::BytesResult<Ty<'i>> {
-	let __tag = args.kind;
-	if *__tag == 1_u8 {
-		return Ok(Ty::Text(super::pstring_u8::deserialize_bytes(input)?));
-	}
-	if *__tag == 2_u8 {
-		return Ok(Ty::Raw(super::buffer_inline_u8::deserialize_bytes(input)?));
-	}
-	if *__tag == 3_u8 {
-		match super::super::throw_unknown_kind::deserialize_bytes(
+	match *args.kind {
+		1_u8 => Ok(Ty::Text(super::pstring_u8::deserialize_bytes(input)?)),
+		2_u8 => Ok(Ty::Raw(super::buffer_inline_u8::deserialize_bytes(input)?)),
+		3_u8 => match super::super::throw_unknown_kind::deserialize_bytes(
 			input,
 			super::super::throw_unknown_kind::Args {
 				value: &super::super::UnknownKind { kind: 3_u8 },
 			},
-		)? {}
+		)? {},
+		_ => match super::super::throw_unknown_kind::deserialize_bytes(
+			input,
+			super::super::throw_unknown_kind::Args {
+				value: &super::super::UnknownKind { kind: *args.kind },
+			},
+		)? {},
 	}
-	match super::super::throw_unknown_kind::deserialize_bytes(
-		input,
-		super::super::throw_unknown_kind::Args {
-			value: &super::super::UnknownKind { kind: *args.kind },
-		},
-	)? {}
 }
 
 pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {

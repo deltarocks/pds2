@@ -1,0 +1,27 @@
+---
+source: crates/pds2/tests/upgrade.rs
+expression: text
+---
+import("specializer:bytes", u8);
+
+import("specializer:protodef", container);
+
+def(Entry) => buffer(Count: u8);
+
+@specializer protodef::buffer
+def_native(buffer_native) {
+	type(Byte);
+
+	variant(inline) {
+		type(Count);
+	};
+
+	variant(sized) {
+		argument(count);
+	};
+};
+
+def(buffer) {
+	names_target;
+}
+=> buffer_native(Byte: u8);

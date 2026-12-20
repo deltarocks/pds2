@@ -1,0 +1,155 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "snapshot_files(&out, &[\"Framed.ts\", \"Plain.ts\"])"
+---
+=== Framed.ts ===
+import type * as pds$Framed from "./Framed.ts";
+import * as pds$Inner from "./Inner.ts";
+import * as pds$MissingRequiredField from "./MissingRequiredField.ts";
+import * as pds$varu32 from "./varu32.ts";
+import * as pds$varu64 from "./varu64.ts";
+import { errors, Input, type Output, type Sizing } from "../pds.ts";
+
+export type Ty = {
+	inner: pds$Inner.Ty;
+};
+
+export function serialize_bytes(_0: Ty, output: Output & Sizing): void {
+	{
+		const __scr_0 = _0.inner;
+		if (__scr_0 !== null) {
+			pds$varu32.serialize_bytes(10, output);
+			let __len_1 = 0;
+			__len_1 += pds$Inner.size_of_bytes(__scr_0, output);
+			pds$varu32.serialize_bytes(__len_1, output);
+			pds$Inner.serialize_bytes(__scr_0, output);
+		}
+		else if (__scr_0 === null) {
+			throw new errors.InvalidLength.Error();
+		}
+	}
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	let __v2_f_inner: pds$Inner.Ty | null = null;
+	let __v4_m_inner: Uint8Array | null = null;
+	while (true) {
+		const __v15_rem = input.remaining();
+		if (__v15_rem === 0) {
+			break;
+		}
+		const __v5_key_raw = pds$varu32.deserialize_bytes(input);
+		const __v7_number = __v5_key_raw >>> 3;
+		const __v8_wire = __v5_key_raw & 7;
+		if (__v7_number === 1) {
+			if (__v8_wire !== 2) {
+				throw new errors.WireTypeMismatch.Error();
+			}
+			const __v9_flen_raw = pds$varu32.deserialize_bytes(input);
+			const __v11_chunk = input.copy_bytes(__v9_flen_raw);
+			__v4_m_inner = ((__a: Uint8Array, __b: Uint8Array) => {
+				const __c = new Uint8Array(__a.length + __b.length);
+				__c.set(__a, 0);
+				__c.set(__b, __a.length);
+				return __c;
+			})(__v4_m_inner ?? (new Uint8Array([])), __v11_chunk);
+		}
+		else {
+			if (__v8_wire === 0) {
+				const __v12_skip = pds$varu64.deserialize_bytes(input);
+			}
+			else if (__v8_wire === 1) {
+				void (input.copy_bytes(8));
+			}
+			else if (__v8_wire === 2) {
+				const __v13_slen_raw = pds$varu32.deserialize_bytes(input);
+				void (input.copy_bytes(__v13_slen_raw));
+			}
+			else if (__v8_wire === 5) {
+				void (input.copy_bytes(4));
+			}
+			else {
+				throw new errors.InvalidWireType.Error();
+			}
+		}
+	}
+	{
+		const __scr_0 = __v4_m_inner;
+		if (__scr_0 !== null) {
+			const __dec_in_2 = new Input(__scr_0);
+			const __v17_inner = pds$Inner.deserialize_bytes(__dec_in_2);
+			const __dec_res_1: [pds$Inner.Ty, number] = [__v17_inner, __dec_in_2.offset];
+			if (__dec_res_1[1] !== __scr_0.length) {
+				throw new errors.InvalidLength.Error();
+			}
+			__v2_f_inner = __dec_res_1[0];
+		}
+		else if (__scr_0 === null) {}
+	}
+	if (__v2_f_inner === null) {
+		throw new pds$MissingRequiredField.Error({ field: "inner" });
+	}
+	return (() => {
+		const __msg_3: Partial<pds$Framed.Ty> = {};
+		{
+			const __v = __v2_f_inner;
+			if (__v !== null) {
+				__msg_3.inner = __v;
+			}
+		}
+		return __msg_3 as pds$Framed.Ty;
+	})();
+}
+
+export function size_of_bytes(_0: Ty, context: Sizing): number {
+	let __size = 0;
+	{
+		const __scr_0 = _0.inner;
+		if (__scr_0 !== null) {
+			__size += pds$varu32.size_of_bytes(10);
+			let __cap_sz_1 = 0;
+			__cap_sz_1 += pds$Inner.size_of_bytes(__scr_0, context);
+			__size += pds$varu32.size_of_bytes(__cap_sz_1 >>> 0);
+			__size += __cap_sz_1;
+		}
+		else if (__scr_0 === null) {
+			throw new Error("unreachable");
+		}
+	}
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+=== Plain.ts ===
+import * as pds$u8 from "./u8.ts";
+import type { Input, Output } from "../pds.ts";
+
+export type Ty = {
+	n: pds$u8.Ty;
+};
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$u8.serialize_bytes(_0.n, output);
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	const __v0_n = pds$u8.deserialize_bytes(input);
+	return { n: __v0_n };
+}
+
+export function size_of_bytes(_0: Ty): number {
+	let __size = 0;
+	__size += pds$u8.size_of_bytes(_0.n);
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

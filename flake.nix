@@ -49,6 +49,7 @@
                     || lib.any (ext: lib.hasSuffix ext path) [
                       ".pds"
                       ".der"
+                      ".snap"
                     ];
                   name = "source";
                 };
@@ -68,6 +69,7 @@
               binutils
               cargo-edit
               pkg-config
+              lean4
             ];
             buildInputs = with pkgs; [ openssl ];
           };

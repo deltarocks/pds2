@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/csn1.rs
+expression: errors
+---
+[choice]
+applying specializers: def(Bad): specializer choice: choice arm a needs a `bits` bit string like 'b01
+
+[fixed]
+in root::bad: bits::deserialized(...) as Bad: `bits` should be a bit string like 'b01, got String("01")

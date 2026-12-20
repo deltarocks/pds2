@@ -33,22 +33,20 @@ fn err(def: &str) -> String {
 
 #[test]
 fn nominal_wraps_a_scalar() {
-	let e = err(r#"
+	insta::assert_snapshot!(err(r#"
 		def(N) { nominal; } => container {
 			field(a) => u8;
 		};
-	"#);
-	assert!(e.contains("not an alias"), "{e}");
+	"#));
 }
 
 #[test]
 fn nominal_stays_out_of_expressions() {
-	let e = err(r#"
+	insta::assert_snapshot!(err(r#"
 		def(N) { nominal; } => u8;
 		def(T) { export; } => container {
 			field(n) => N;
 			field(items) => array(count: ../n) => u8;
 		};
-	"#);
-	assert!(e.contains("used in an expression"), "{e}");
+	"#));
 }

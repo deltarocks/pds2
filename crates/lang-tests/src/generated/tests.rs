@@ -1522,7 +1522,13 @@ fn blob() {
 			rest: vec![33_u8],
 		};
 		let mut output = Output::new();
-		assert!(super::blob::serialize_bytes(&value, &mut output).is_err(), "short_fixed: bytes::serialized");
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::blob::serialize_bytes(&value, &mut output), super::LengthMismatch {}), "short_fixed: bytes::serialized");
 	}
 }
 
@@ -1540,7 +1546,13 @@ fn fixed_arm() {
 	{
 		let value = super::FixedArm::Four(vec![1_u8, 2_u8, 3_u8]);
 		let mut output = Output::new();
-		assert!(super::fixed_arm::serialize_bytes(&value, &mut output).is_err(), "three: bytes::serialized");
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::fixed_arm::serialize_bytes(&value, &mut output), super::LengthMismatch {}), "three: bytes::serialized");
 	}
 }
 
@@ -1809,14 +1821,28 @@ fn branch() {
 	{
 		let bytes: [u8; 0] = [];
 		let mut input = Input::new(&bytes);
-		let accepted = super::branch::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "empty: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::branch::deserialize_bytes(&mut input), super::MissingRequiredField {
+			field: String::from("root"),
+		}), "empty: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 4] = [0x0a, 0x02, 0x10, 0x04];
 		let mut input = Input::new(&bytes);
-		let accepted = super::branch::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "root_without_id: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::branch::deserialize_bytes(&mut input), super::MissingRequiredField {
+			field: String::from("id"),
+		}), "root_without_id: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 26] = [0x0a, 0x02, 0x10, 0x04, 0x0a, 0x02, 0x08, 0x03, 0x12, 0x02, 0x10, 0x07, 0x12, 0x02, 0x08, 0x09, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01, 0x32, 0x02, 0x08, 0x02];
@@ -1880,8 +1906,15 @@ fn branch() {
 	{
 		let bytes: [u8; 14] = [0x0a, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01];
 		let mut input = Input::new(&bytes);
-		let accepted = super::branch::deserialize_bytes(&mut input).is_ok() && input.remaining() == 0;
-		assert!(!accepted, "restarted_oneof: bytes::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::branch::deserialize_bytes(&mut input), super::MissingRequiredField {
+			field: String::from("id"),
+		}), "restarted_oneof: bytes::deserialized");
 	}
 	{
 		let bytes: [u8; 16] = [0x0a, 0x02, 0x08, 0x01, 0x42, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x42, 0x02, 0x10, 0x05];
@@ -2566,4 +2599,102 @@ fn handled() {
 		n: 0_u8,
 		more: vec![],
 	}, "decodes");
+}
+
+#[test]
+fn asserted() {
+	{
+		let value = super::Asserted {
+			pct: 50_u16,
+			data: vec![104_u8, 105_u8],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 12] = [0x32, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x69];
+		super::asserted::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::asserted::size_of_bytes(&value), 12, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![
+		50_u8, 0_u8, 2_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 104_u8, 105_u8,
+	], vec![
+		50_u8, 0_u8, 2_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 104_u8, 105_u8,
+	], "encodes");
+	{
+		let bytes: [u8; 12] = [0x32, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x69];
+		let mut input = Input::new(&bytes);
+		let value = super::asserted::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Asserted {
+			pct: 50_u16,
+			data: vec![104_u8, 105_u8],
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Asserted {
+		pct: 50_u16,
+		data: vec![104_u8, 105_u8],
+	}, super::Asserted {
+		pct: 50_u16,
+		data: vec![104_u8, 105_u8],
+	}, "decodes");
+	{
+		let bytes: [u8; 10] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::asserted::deserialize_bytes(&mut input), super::AssertionFailed {}), "decodes_low: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 10] = [0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::asserted::deserialize_bytes(&mut input), super::AssertionFailed {}), "decodes_high: bytes::deserialized");
+	}
+	{
+		let bytes: [u8; 10] = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::asserted::deserialize_bytes(&mut input), super::AssertionFailed {}), "decodes_len_overflow: bytes::deserialized");
+	}
+	{
+		let value = super::Asserted {
+			pct: 0_u16,
+			data: vec![],
+		};
+		let mut output = Output::new();
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::asserted::serialize_bytes(&value, &mut output), super::AssertionFailed {}), "encodes_low: bytes::serialized");
+	}
+	{
+		let value = super::Asserted {
+			pct: 101_u16,
+			data: vec![],
+		};
+		let mut output = Output::new();
+		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::asserted::serialize_bytes(&value, &mut output), super::AssertionFailed {}), "encodes_high: bytes::serialized");
+	}
 }

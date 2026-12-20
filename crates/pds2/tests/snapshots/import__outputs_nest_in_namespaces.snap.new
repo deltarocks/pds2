@@ -1,0 +1,64 @@
+---
+source: crates/pds2/tests/import.rs
+assertion_line: 598
+expression: "snapshot_files(&out, &[\"inner/a.rs\", \"outer.rs\"])"
+---
+=== inner/a.rs ===
+use crate::pds::{Backing, Input, Output};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct A {
+	pub x: super::super::U8,
+}
+
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::super::BytesResult<()> {
+	super::super::u8::serialize_bytes(&_0.x, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::super::BytesResult<Ty> where B: Backing<'static> {
+	input.expect(1)?;
+	let f_x = super::super::u8::deserialize_bytes(input)?;
+	Ok(Ty { x: f_x })
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::super::u8::size_of_bytes(&_0.x)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+pub type Ty = A;
+
+=== outer.rs ===
+use crate::pds::{Backing, Input, Output};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outer {
+	pub y: super::U8,
+}
+
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&_0.y, output)?;
+	Ok(())
+}
+
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
+	input.expect(1)?;
+	let f_y = super::u8::deserialize_bytes(input)?;
+	Ok(Ty { y: f_y })
+}
+
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	super::u8::size_of_bytes(&_0.y)
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+pub type Ty = Outer;

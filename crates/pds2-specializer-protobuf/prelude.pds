@@ -1,5 +1,7 @@
 @!doc "Protobuf scalars, message and enum"
 
+import("specializer:bytes", varu32, varu64);
+
 @encoding bytes::le
 @protobuf i64
 @scalar f64
@@ -81,7 +83,10 @@ error(MissingRequiredField) {
 };
 
 @specializer message
-def_native(message) {
+def_native(protobuf_message) {
+	type(Key);
+	type(Len);
+	type(Varint);
 	throws(MissingRequiredField);
 	body {
 		item(field) {
@@ -107,6 +112,10 @@ def_native(message) {
 		};
 	};
 };
+
+def(message) {
+	names_target;
+} => protobuf_message(Key: varu32, Len: varu32, Varint: varu64);
 
 @specializer enum
 def_native(enum) {

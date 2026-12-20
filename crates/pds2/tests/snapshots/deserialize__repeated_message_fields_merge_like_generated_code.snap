@@ -1,0 +1,7 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: text
+---
+root::google::protobuf::FileDescriptorSet(
+	file: [(options: (java_package: "x", java_outer_classname: "y"))],
+)

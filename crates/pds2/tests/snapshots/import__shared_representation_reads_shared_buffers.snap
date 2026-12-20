@@ -1,0 +1,74 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "snapshot_files(&out, &[\"named.rs\", \"pstring_u8.rs\"])"
+---
+=== named.rs ===
+use crate::pds::{Backing, Input, Output};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Named {
+	pub name: String,
+}
+
+#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::pstring_u8::serialize_bytes(&_0.name, output)?;
+	Ok(())
+}
+
+#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
+	let __v0_name = super::pstring_u8::deserialize_bytes(input)?;
+	Ok(super::Named { name: __v0_name })
+}
+
+#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	let mut __size: usize = 0;
+	__size += super::pstring_u8::size_of_bytes(&_0.name);
+	__size
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+pub type Ty = Named;
+
+=== pstring_u8.rs ===
+use crate::pds::{Backing, Error, Input, InvalidUtf8, Output};
+
+pub type Ty = String;
+
+#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	let __v0_bytes = _0.as_bytes().to_vec();
+	let __v1_len = __v0_bytes.len() as u64;
+	super::u8::serialize_bytes(&(__v1_len as u8), output)?;
+	output.write(&__v0_bytes);
+	Ok(())
+}
+
+#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
+	let __v2_length = super::u8::deserialize_bytes(input)?;
+	let __v4_data = input.u8_slice(__v2_length as usize)?.to_vec();
+	let __v5_s = String::from_utf8(__v4_data).map_err(|_| Error::from(InvalidUtf8 {}))?;
+	Ok(__v5_s)
+}
+
+#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn size_of_bytes(_0: &Ty) -> usize {
+	let mut __size: usize = 0;
+	let __v0_bytes = _0.len();
+	let __v1_len = __v0_bytes as u64;
+	__size += super::u8::size_of_bytes(&(__v1_len as u8));
+	__size += __v0_bytes;
+	__size
+}
+
+pub use self::{
+	deserialize_bytes as deserialize, serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

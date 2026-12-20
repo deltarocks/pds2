@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/levels.rs
+expression: report
+---
+[union arg]
+checking reference levels: in T: a: argument tag: ./$k names an argument of an item 1 deep in the def, only the def itself has arguments
+
+[array count arg]
+checking reference levels: in T: a: type Value: argument k: ../$count names an argument of an item 1 deep in the def, only the def itself has arguments

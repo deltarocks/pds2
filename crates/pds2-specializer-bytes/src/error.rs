@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::prelude::*;
-use pds2_core::ast::{Attributes, Ident, Item, ItemArgs, Path, Statement, Value};
+use pds2_core::ast::{self, Attributes, Block, Ident, Item, ItemArgs, Path, Statement, Value};
 use pds2_core::definition::{Definition, DefinitionUse, ExtraModule, LowerCtx, Lowered};
 use pds2_core::generator::GeneratorOutput;
 use pds2_core::generator::naming;
@@ -20,9 +20,9 @@ pub struct ErrorData {
 	pub full_name: String,
 	pub display: Option<String>,
 	/// the errors a parent error is one of, as written
-	pub nested: Vec<String>,
+	pub nested: Vec<Path>,
 	/// the fields of the error, as written
-	pub fields: Vec<String>,
+	pub fields: Vec<Statement>,
 }
 
 impl ErrorData {
@@ -50,7 +50,8 @@ fn parent_of<'a>(all: &'a [DefinitionUse], data: &ErrorData) -> Result<Option<&'
 	for u in all.iter().filter(|u| u.definition.as_str() == "error") {
 		let parent = u.data::<ErrorData>()?;
 		let nests = parent.nested.iter().any(|n| {
-			let n = n.strip_prefix("root::").unwrap_or(n);
+			let text = path_text(n);
+			let n = text.strip_prefix("root::").unwrap_or(&text);
 			n == data.full_name || n == data.name.as_str()
 		});
 		if nests {
@@ -348,7 +349,7 @@ impl Definition for ErrorDef {
 				continue;
 			};
 			match head.args.positional() {
-				[Value::Item(error)] => nested.push(path_text(&error.name)),
+				[Value::Item(error)] => nested.push(error.name.clone()),
 				_ => bail!("a parent error lists `nested(Error);`"),
 			}
 		}
@@ -365,13 +366,38 @@ impl Definition for ErrorDef {
 				.map(Ident::as_str)
 				.collect::<Vec<_>>()
 				.join("::");
-			let text = format!(
-				"def_native({}) {{ error {{ {} generated; }}; }};",
-				name.as_str(),
-				nested.iter().map(|n| format!("nested({n});")).collect::<String>()
-			);
+			let mut error_stmts: Vec<Statement> = nested
+				.iter()
+				.map(|p| {
+					Statement::simple(vec![
+						Item::simple_builder("nested")
+							.argsb(ItemArgs::builder().arg(Item::path_builder(p.clone()).build().into()))
+							.build()
+							.into(),
+					])
+				})
+				.collect();
+			error_stmts.push(Statement::simple(vec![Value::new_simple_item("generated")]));
+			let def_native = Statement::simple(vec![
+				Item::simple_builder("def_native")
+					.argsb(ItemArgs::builder().arg(Value::new_simple_item(name.as_str())))
+					.block(Block {
+						statements: vec![Statement::simple(vec![
+							Item::simple_builder("error")
+								.block(Block {
+									statements: error_stmts,
+									..Default::default()
+								})
+								.build()
+								.into(),
+						])],
+						..Default::default()
+					})
+					.build()
+					.into(),
+			]);
 			return Ok(Lowered {
-				statements: pds2_core::ast::parse(&text)?.statements,
+				statements: vec![def_native],
 				data: Box::new(ErrorData {
 					name: name.clone(),
 					namespace: ctx.namespace.to_vec(),
@@ -413,21 +439,16 @@ impl Definition for ErrorDef {
 		};
 		let def_item = Item::simple_builder("def")
 			.argsb(ItemArgs::builder().arg(Value::new_simple_item(name.as_str())))
-			.block(pds2_core::ast::parse("error;")?)
+			.block(Block {
+				statements: vec![Statement::simple(vec![Value::new_simple_item("error")])],
+				..Default::default()
+			})
 			.build();
-		let fields: Vec<String> = block
+		let fields: Vec<Statement> = block
 			.statements
 			.iter()
 			.filter(|s| s.head().is_some_and(|h| h.head_name() == Some("field")))
-			.map(|s| {
-				pds2_core::ast::format(&pds2_core::ast::Block {
-					attributes: Default::default(),
-					statements: vec![s.clone()],
-					root: true,
-				})
-				.trim()
-				.to_owned()
-			})
+			.cloned()
 			.collect();
 		let declares_container = ctx.root.statements.iter().any(|s| {
 			s.head().is_some_and(|head| {
@@ -439,12 +460,22 @@ impl Definition for ErrorDef {
 		let container = if declares_container {
 			"container"
 		} else {
-			statements.extend(
-				pds2_core::ast::parse(
-					"import(\"specializer:protodef\", container as error_container);",
-				)?
-				.statements,
-			);
+			statements.push(Statement::simple(vec![
+				Item::simple_builder("import")
+					.argsb(
+						ItemArgs::builder()
+							.arg(Value::String {
+								string: "specializer:protodef".to_owned(),
+								is_block: false,
+							})
+							.arg(Value::Renamed(
+								Path::new_simple(Ident::new("container")),
+								Ident::new("error_container"),
+							)),
+					)
+					.build()
+					.into(),
+			]));
 			"error_container"
 		};
 		let container_item = Item::simple_builder(container).block(block).build();
@@ -515,30 +546,58 @@ impl Definition for ErrorDef {
 		_all: &[DefinitionUse],
 		types: &TypeMap,
 	) -> Result<String> {
-		let mut out = String::new();
+		let mut statements = Vec::new();
 		for u in uses {
 			let data = u.data::<ErrorData>()?;
 			if type_of(types, u, data).is_err() {
 				continue;
 			}
-			let name = data.name.as_str();
-			if data.is_parent() {
-				out.push_str(&format!("def_native({name}) {{\n\terror {{\n"));
-				for nested in &data.nested {
-					out.push_str(&format!("\t\tnested({nested});\n"));
-				}
-				out.push_str("\t};\n};\n\n");
+			let body = if data.is_parent() {
+				let nested_stmts = data
+					.nested
+					.iter()
+					.map(|p| {
+						Statement::simple(vec![
+							Item::simple_builder("nested")
+								.argsb(ItemArgs::builder().arg(Item::path_builder(p.clone()).build().into()))
+								.build()
+								.into(),
+						])
+					})
+					.collect();
+				vec![Statement::simple(vec![
+					Item::simple_builder("error")
+						.block(Block {
+							statements: nested_stmts,
+							..Default::default()
+						})
+						.build()
+						.into(),
+				])]
 			} else {
-				out.push_str(&format!("def_native({name}) {{\n\terror;\n"));
-				for field in &data.fields {
-					for line in field.lines() {
-						out.push_str(&format!("\t{line}\n"));
-					}
-				}
-				out.push_str("};\n\n");
-			}
+				let mut stmts = vec![Statement::simple(vec![Value::new_simple_item("error")])];
+				stmts.extend(data.fields.iter().cloned());
+				stmts
+			};
+			statements.push(Statement::simple(vec![
+				Item::simple_builder("def_native")
+					.argsb(ItemArgs::builder().arg(Value::new_simple_item(data.name.as_str())))
+					.block(Block {
+						statements: body,
+						..Default::default()
+					})
+					.build()
+					.into(),
+			]));
 		}
-		Ok(out)
+		if statements.is_empty() {
+			return Ok(String::new());
+		}
+		Ok(ast::format(&Block {
+			attributes: Default::default(),
+			statements,
+			root: true,
+		}))
 	}
 
 	fn generate_typescript(

@@ -34,16 +34,15 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	let __tag = args.kind;
-	if *__tag == 1_u8 {
-		return Ok(Ty::Counted(
+	match *args.kind {
+		1_u8 => Ok(Ty::Counted(
 			super::u8_array_sized::deserialize_bytes(
 				input,
 				super::u8_array_sized::Args { count: args.tag_0 },
 			)?,
-		));
+		)),
+		_ => Err(Error::from(NoArmMatched {}).into()),
 	}
-	Err(Error::from(NoArmMatched {}).into())
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

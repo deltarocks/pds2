@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "format!(\"{e:#}\")"
+---
+lib.pds declares an output, only the root schema does

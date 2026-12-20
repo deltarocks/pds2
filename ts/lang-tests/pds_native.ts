@@ -15,6 +15,8 @@ export {
 	pds_u64be,
 	pds_u64le,
 	pds_u8,
+	pds_varu32,
+	pds_varu64,
 	pds_void,
 } from "./pds.ts";
 export { pds_bytes, pds_double, pds_int32 as pds_varint, pds_string } from "@deltarocks/pds-bytes-runtime/protobuf";

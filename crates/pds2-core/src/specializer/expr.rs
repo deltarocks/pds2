@@ -2,7 +2,6 @@ use std::cell::RefCell;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 
-use super::eval::{Val, record_field};
 use super::{Function, Registry, Scalar};
 use crate::ast::{self, BinOp, Ident};
 use crate::generator::common::{sanitize, scalar_of};
@@ -34,14 +33,40 @@ pub trait ValueModel {
 	) -> Result<Expr> {
 		cx.construction_literal(c)
 	}
-	fn field(&self, cx: &Elaborator, v: &Val, name: &Ident) -> Result<Expr> {
-		record_field(cx, v, name)
+	fn lower_field(
+		&self,
+		_cx: &crate::codec::LoweringCx,
+		base: crate::codec::IrExpr,
+		_id: TypeId,
+		_native: &mir::NativeType,
+		name: &Ident,
+		_scope: &crate::codec::MirScope,
+	) -> Result<crate::codec::IrExpr> {
+		Ok(crate::codec::IrExpr::RecordField {
+			base: Box::new(base),
+			field: name.clone(),
+		})
 	}
-	fn virtual_field(&self, cx: &Elaborator, v: &Val, name: &Ident) -> Result<Expr> {
-		bail!("{} has no virtual field {name:?}", cx.name(v.id))
+	fn lower_virtual_field(
+		&self,
+		cx: &crate::codec::LoweringCx,
+		_base: crate::codec::IrExpr,
+		id: TypeId,
+		_native: &mir::NativeType,
+		name: &Ident,
+		_scope: &crate::codec::MirScope,
+	) -> Result<crate::codec::IrExpr> {
+		bail!("{} has no virtual field {name:?}", cx.name(id))
 	}
-	fn cast_value(&self, cx: &Elaborator, v: &Val, to: TypeId) -> Result<Expr> {
-		bail!("{} can't be cast to {}", cx.name(v.id), cx.name(to))
+	fn lower_cast(
+		&self,
+		cx: &crate::codec::LoweringCx,
+		_base: crate::codec::IrExpr,
+		id: TypeId,
+		_native: &mir::NativeType,
+		to: TypeId,
+	) -> Result<crate::codec::IrExpr> {
+		bail!("{} can't be cast to {}", cx.name(id), cx.name(to))
 	}
 	/// If this native transparently wraps a single inner type (e.g. `bits`, `padded`),
 	/// return that inner `TypeId` so pattern matching sees through it.
@@ -150,24 +175,7 @@ pub fn describe(e: &Expr) -> String {
 }
 
 pub fn value_eq(a: &Value, b: &Value) -> bool {
-	let int = |v: &Value| match v {
-		Value::Signed(n) => Some(*n),
-		Value::Unsigned(n) => i128::try_from(*n).ok(),
-		_ => None,
-	};
-	if let (Some(a), Some(b)) = (a.bits(), b.bits()) {
-		return a == b;
-	}
-	match (a, b) {
-		(Value::Bool(a), Value::Bool(b)) => a == b,
-		(Value::Float(a), Value::Float(b)) => a == b,
-		(Value::Unsigned(a), Value::Unsigned(b)) => a == b,
-		(Value::String(a), Value::String(b)) => a == b,
-		(Value::UnionDescriminator(a), Value::UnionDescriminator(b)) => {
-			sanitize(a.as_str()) == sanitize(b.as_str())
-		}
-		_ => matches!((int(a), int(b)), (Some(a), Some(b)) if a == b),
-	}
+	a.val_eq(b)
 }
 
 #[derive(Debug, Clone)]
@@ -439,9 +447,7 @@ impl Elaborator<'_> {
 		let TypeKind::Native(n) = &self.types[id].kind else {
 			return false;
 		};
-		self.reg
-			.layout_of(n)
-			.is_some_and(|l| !l.members(n).variants.is_empty())
+		!self.reg.members_of(self.types, id, n).variants.is_empty()
 	}
 
 	pub fn lookup_variant(&self, id: TypeId, name: &Ident) -> Result<(Ident, TypeId)> {
@@ -837,6 +843,18 @@ impl Elaborator<'_> {
 	}
 
 	fn binary(&self, op: BinOp, a: Expr, b: Expr) -> Result<Expr> {
+		if op.is_logical() {
+			let (a, b) = (self.elaborate(a)?, self.elaborate(b)?);
+			if let (Expr::Const(Value::Bool(x)), Expr::Const(Value::Bool(y))) = (&a, &b) {
+				let res = match op {
+					BinOp::And => *x && *y,
+					BinOp::Or => *x || *y,
+					_ => unreachable!(),
+				};
+				return Ok(Expr::Const(Value::Bool(res)));
+			}
+			return Ok(Expr::Binary(op, Box::new(a), Box::new(b)));
+		}
 		let (a, b) = (self.operand(a)?, self.operand(b)?);
 		if let (Expr::Const(x), Expr::Const(y)) = (&a, &b) {
 			let int = |v: &Value| match v {

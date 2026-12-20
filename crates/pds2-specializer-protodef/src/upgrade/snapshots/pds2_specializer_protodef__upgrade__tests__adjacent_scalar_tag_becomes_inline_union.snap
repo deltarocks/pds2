@@ -1,0 +1,81 @@
+---
+source: crates/pds2-specializer-protodef/src/upgrade/mod.rs
+expression: out
+---
+@specializer protodef::array
+def_native(array) {
+	type(Value);
+
+	variant(inline) {
+		type(Count);
+	};
+
+	variant(sized) {
+		argument(count);
+
+		virtual_field(size) => varint;
+	};
+};
+
+@encoding bytes::be @scalar bool def_native(bool);
+
+@specializer protodef::container
+def_native(container) {
+	body {
+		item(field) {
+			type(Value);
+		};
+
+		item(virtual_field) {
+			argument(value);
+
+			type(Value);
+		};
+	};
+};
+
+@encoding bytes::be @scalar i8 def_native(i8);
+
+@specializer protodef::union
+def_native(union) {
+	body {
+		item(variant) {
+			argument(match);
+
+			type(Value) => void;
+		};
+
+		item(default) {
+			anonymous;
+
+			type(Value) => void;
+		};
+	};
+
+	variant(external) {
+		argument(tag);
+	};
+
+	variant(inline) {
+		type(Tag);
+	};
+};
+
+@specializer protodef::option
+def_native(option) {
+	type(Value);
+};
+
+def(p) => union(Tag: varint) {
+	variant(v0, match: 0) => u8;
+
+	default;
+};
+
+@encoding bytes::be @scalar u8 def_native(u8);
+
+@encoding bytes::varint @scalar i32 def_native(varint);
+
+def_native(void) {
+	is_void;
+};

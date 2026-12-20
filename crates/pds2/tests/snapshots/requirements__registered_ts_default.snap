@@ -1,0 +1,35 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "file(&out, \"Named.ts\")"
+---
+import * as pds$pstring_u8 from "./pstring_u8.ts";
+import type { Input, Interned, Output } from "../pds.ts";
+
+export type Ty = {
+	name: string;
+	other: string;
+};
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$pstring_u8.serialize_bytes(_0.name, output);
+	pds$pstring_u8.serialize_bytes(_0.other, output);
+}
+
+export function deserialize_bytes(input: Input & Interned): Ty {
+	const __v0_name = pds$pstring_u8.deserialize_bytes(input);
+	const __v1_other = pds$pstring_u8.deserialize_bytes(input);
+	return { name: __v0_name, other: __v1_other };
+}
+
+export function size_of_bytes(_0: Ty): number {
+	let __size = 0;
+	__size += pds$pstring_u8.size_of_bytes(_0.name);
+	__size += pds$pstring_u8.size_of_bytes(_0.other);
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};

@@ -1,0 +1,158 @@
+---
+source: crates/pds2/tests/domains.rs
+expression: render_output(&out)
+---
+=== Fine.ts ===
+import * as pds$Fine_a from "./Fine_a.ts";
+import type * as pds$Fine_a_Value from "./Fine_a_Value.ts";
+import type { Input, Output } from "../pds.ts";
+
+export type Ty = {
+	a: pds$Fine_a_Value.Ty;
+};
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	pds$Fine_a.serialize_bytes(_0.a, output);
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	const __v0_a = pds$Fine_a.deserialize_bytes(input);
+	return { a: __v0_a };
+}
+
+export function size_of_bytes(_0: Ty): number {
+	let __size = 0;
+	__size += pds$Fine_a.size_of_bytes(_0.a);
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+=== Fine_a.ts ===
+import * as pds$Fine_a_Value from "./Fine_a_Value.ts";
+import { bits, errors, type Input, type Output } from "../pds.ts";
+
+export type Ty = pds$Fine_a_Value.Ty;
+
+export function serialize_bytes(_0: Ty, output: Output): void {
+	const __cap_0 = new bits.Output();
+	pds$Fine_a_Value.serialize_bits(_0, __cap_0);
+	const __cap_len_1 = __cap_0.length;
+	const __v0_bits = { bytes: __cap_0.into_inner(), len: __cap_len_1 };
+	const __v1_bytes = (__v0_bits).bytes;
+	output.write(__v1_bytes);
+}
+
+export function deserialize_bytes(input: Input): Ty {
+	const __at_0 = input.offset;
+	const __v2_rest = input.copy_bytes(input.remaining());
+	input.rewind(__at_0);
+	const __dec_buf_4 = ((__bs: Uint8Array) => ({ bytes: __bs, len: __bs.length * 8 }))(__v2_rest);
+	const __dec_in_3 = bits.Input.with_len(__dec_buf_4.bytes, __dec_buf_4.len);
+	let __dec_res_2: [pds$Fine_a_Value.Ty, number];
+	try {
+		const __v3_inner = pds$Fine_a_Value.deserialize_bits(__dec_in_3);
+		__dec_res_2 = [__v3_inner, __dec_in_3.offset];
+	} catch (__e) {
+		if (__e instanceof errors.NotEnoughData.Error) {
+			input.expect(Math.ceil(__dec_in_3.needed / 8));
+		}
+		throw __e;
+	}
+	const __peek_1 = [__dec_res_2[0], ((__a: bigint, __b: bigint) => __a <= 0n ? 0n : (__a + __b - 1n) / __b)(BigInt(__dec_res_2[1]), 8n)] as const;
+	input.read_bytes(Number(__peek_1[1]));
+	const __v5_inner = __peek_1[0];
+	return __v5_inner;
+}
+
+export function size_of_bytes(_0: Ty): number {
+	let __size = 0;
+	let __cap_sz_0 = 0;
+	__cap_sz_0 += pds$Fine_a_Value.size_of_bits(_0);
+	const __v1_bytes = Math.ceil((__cap_sz_0) / 8);
+	__size += __v1_bytes;
+	return __size;
+}
+
+export {
+	deserialize_bytes as deserialize,
+	serialize_bytes as serialize,
+	size_of_bytes as size_of,
+};
+
+=== Fine_a_Value.ts ===
+import * as pds$Fine_a_Value_b from "./Fine_a_Value_b.ts";
+import type { bits } from "../pds.ts";
+
+export type Ty = {
+	b: pds$Fine_a_Value_b.Ty;
+};
+
+export function serialize_bits(_0: Ty, output: bits.Output): void {
+	pds$Fine_a_Value_b.serialize_bits(_0.b, output);
+}
+
+export function deserialize_bits(input: bits.Input): Ty {
+	const __v0_b = pds$Fine_a_Value_b.deserialize_bits(input);
+	return { b: __v0_b };
+}
+
+export function size_of_bits(_0: Ty): number {
+	let __size = 0;
+	__size += pds$Fine_a_Value_b.size_of_bits(_0.b);
+	return __size;
+}
+
+export {
+	deserialize_bits as deserialize,
+	serialize_bits as serialize,
+	size_of_bits as size_of,
+};
+
+=== Fine_a_Value_b.ts ===
+import * as pds$ValueOutOfRange from "./ValueOutOfRange.ts";
+import type { bits } from "../pds.ts";
+
+export type Ty = number;
+
+export function serialize_bits(_0: Ty, output: bits.Output): void {
+	if (_0 > 7) {
+		throw new pds$ValueOutOfRange.Error();
+	}
+	output.write_u64(BigInt.asUintN(64, BigInt(_0)), 3);
+}
+
+export function deserialize_bits(input: bits.Input): Ty {
+	const __v1_raw = Number(input.read_u64(3));
+	return __v1_raw;
+}
+
+export function size_of_bits(_0: Ty): number {
+	let __size = 0;
+	__size += 3;
+	return __size;
+}
+
+export {
+	deserialize_bits as deserialize,
+	serialize_bits as serialize,
+	size_of_bits as size_of,
+};
+
+=== FixedBitsMismatch.ts ===
+export type Ty = {};
+
+=== ValueOutOfRange.ts ===
+export type Ty = {};
+
+=== mod.ts ===
+export * as Fine from "./Fine.ts";
+export * as Fine_a from "./Fine_a.ts";
+export * as Fine_a_Value from "./Fine_a_Value.ts";
+export * as Fine_a_Value_b from "./Fine_a_Value_b.ts";
+export * as FixedBitsMismatch from "./FixedBitsMismatch.ts";
+export * as ValueOutOfRange from "./ValueOutOfRange.ts";

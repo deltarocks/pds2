@@ -42,7 +42,6 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
 	let __tag = args.meta;
-	#[allow(unreachable_patterns, unused_variables)]
 	match __tag {
 		super::PatternMeta::A(b_f) => {
 			return Ok(Ty::Req(super::pattern_frame_body_req::deserialize_bytes(
@@ -55,7 +54,6 @@ pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResul
 		}
 		_ => {}
 	}
-	#[allow(unreachable_patterns, unused_variables)]
 	match __tag {
 		super::PatternMeta::B(super::PatternMetaResp { a: b_c }) => {
 			return Ok(Ty::Resp(super::pattern_frame_body_resp::deserialize_bytes(

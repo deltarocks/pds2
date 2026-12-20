@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/import.rs
+expression: "format!(\"{e:#}\")"
+---
+rust::default and rust::shared are both output to "."

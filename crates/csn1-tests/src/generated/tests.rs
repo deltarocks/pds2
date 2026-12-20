@@ -255,9 +255,12 @@ fn synthetic() {
 	{
 		let bytes: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		let accepted = super::synthetic::deserialize_bits(&mut input).is_ok() && (input.remaining() == 0
-			|| (input.remaining() < 8 && bytes[bytes.len() - 1] & ((1u8 << input.remaining()) - 1) == 0))
-		;
-		assert!(!accepted, "leftover: bits::deserialized");
+		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::synthetic::deserialize_bits(&mut input), super::FixedBitsMismatch {}), "leftover: bits::deserialized");
 	}
 }

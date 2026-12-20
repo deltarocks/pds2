@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "format!(\"[bits]\\n{bits_err:#}\\n\\n[shared_der]\\n{shared_der_err:#}\\n\\n[der]\\n{der_err:#}\")"
+---
+[bits]
+Flags requires `Sizing` of its size context, the bits functions of rust::shared can't require it
+
+[shared_der]
+root.pds: repr "rust::shared" has no codec "der", it has ["bits", "bytes"]
+
+[der]
+Flag requires `Sizing` of its size context, the der functions of rust::default can't require it

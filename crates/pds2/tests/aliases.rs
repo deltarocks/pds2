@@ -38,9 +38,10 @@ fn bodies_go_through_aliases() {
 	)
 	.unwrap();
 	assert_eq!(fields(&types, "Msg"), ["a", "b"]);
-	let e = err("def(Pair) => container { field(a) => u8; };
-		def(Bad) => container { field(p) => Pair { field(b) => u8; }; };");
-	assert!(e.contains("Pair has a body already"), "{e}");
+	insta::assert_snapshot!(err(
+		"def(Pair) => container { field(a) => u8; };
+		def(Bad) => container { field(p) => Pair { field(b) => u8; }; };"
+	));
 }
 
 #[test]
@@ -59,11 +60,20 @@ fn arguments_and_types_pick_overloads_through_aliases() {
 		def(Msg) => container { field(n) => u8; field(items) => list(count: ../n) => u16be; };",
 	)
 	.unwrap();
-	let e = err("def(three) => array(count: 3) => u8;
-		def(Msg) => container { field(items) => three(count: 4); };");
-	assert!(e.contains("three sets argument count already"), "{e}");
-	let e = err("def(buf) => buffer; def(Msg) => container { field(b) => buf; };");
-	assert!(e.contains("ambiguous native overload"), "{e}");
+	let report = [
+		(
+			"duplicate argument",
+			err("def(three) => array(count: 3) => u8;
+				def(Msg) => container { field(items) => three(count: 4); };"),
+		),
+		(
+			"ambiguous overload",
+			err("def(buf) => buffer; def(Msg) => container { field(b) => buf; };"),
+		),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 }
 
 #[test]
@@ -84,7 +94,7 @@ fn library_helpers_are_bound_by_aliases() {
 	let generate = |text: &str| -> Result<()> {
 		let types = compile(text)?;
 		let mut out = pds2_core::generator::GeneratorOutput::new();
-		pds2_core::generator::rust::generate(&types, &mut out, &reg, None, None, &[])
+		pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &[])
 	};
 	generate(
 		r#"import("specializer:protodef", option, protodef_option);
@@ -92,23 +102,29 @@ fn library_helpers_are_bound_by_aliases() {
 		def(Msg) => container { field(a) => option => u8; field(b) => protodef_option(Present: bool) => u16be; };"#,
 	)
 	.unwrap();
-	let e = format!(
-		"{:#}",
-		generate(
-			r#"import("specializer:protodef", protodef_option);
-			def(Msg) => container { field(a) => protodef_option(Present: u16be) => u8; };"#,
-		)
-		.unwrap_err()
-	);
-	assert!(
-		e.contains("`Present` is u16be, it has to be a `@scalar bool`"),
-		"{e}"
-	);
-	let e = err(r#"import("specializer:protodef", protodef_option);
-		import("specializer:csn1", flag);
-		def(bit) => flag(size: 1);
-		def(Msg) => container { field(a) => protodef_option(Present: bit) => u8; };"#);
-	assert!(e.contains("is a bits type"), "{e}");
+	let report = [
+		(
+			"non-bool Present",
+			format!(
+				"{:#}",
+				generate(
+					r#"import("specializer:protodef", protodef_option);
+					def(Msg) => container { field(a) => protodef_option(Present: u16be) => u8; };"#,
+				)
+				.unwrap_err()
+			),
+		),
+		(
+			"bits Present in bytes",
+			err(r#"import("specializer:protodef", protodef_option);
+				import("specializer:csn1", flag);
+				def(bit) => flag(size: 1);
+				def(Msg) => container { field(a) => protodef_option(Present: bit) => u8; };"#),
+		),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 }
 
 #[test]
@@ -126,14 +142,13 @@ fn prelude_aliases_generate_under_their_names() {
 	)
 	.unwrap();
 	let mut rust = pds2_core::generator::GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut rust, &reg, None, None, &[]).unwrap();
-	for file in ["pstring_varint.rs", "u8_bitflags.rs", "msg_holder.rs"] {
-		assert!(
-			rust.contains_key(&std::path::PathBuf::from(file)),
-			"{file} in {:?}",
-			rust.keys()
-		);
-	}
+	pds2_core::generator::rust::generate(&types, &mut rust, &reg, None, &[]).unwrap();
+	let mut files: Vec<String> = rust
+		.keys()
+		.map(|p| p.to_string_lossy().into_owned())
+		.collect();
+	files.sort();
+	insta::assert_snapshot!(files.join("\n"));
 	let mut ts = pds2_core::generator::GeneratorOutput::new();
 	pds2_core::generator::typescript::generator(&types, &mut ts, &reg).unwrap();
 }

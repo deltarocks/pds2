@@ -1,0 +1,9 @@
+---
+source: crates/pds2/tests/domains.rs
+expression: report
+---
+[bits inside bytes]
+Bad_a is a bits type, but Bad holds bytes types: put `bits =>` before it
+
+[bytes inside bits]
+u16be is a bytes type, but Bad holds bits types: put `octets =>` before it

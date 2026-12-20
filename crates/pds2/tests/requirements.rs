@@ -36,7 +36,7 @@ fn compile(reg: &Registry, text: &str) -> Result<(TypeMap, Vec<DefinitionUse>)> 
 fn rust(reg: &Registry, text: &str) -> Result<GeneratorOutput> {
 	let (types, uses) = compile(reg, text)?;
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, reg, None, None, &uses)?;
+	pds2_core::generator::rust::generate(&types, &mut out, reg, None, &uses)?;
 	Ok(out)
 }
 
@@ -51,6 +51,14 @@ fn ts(reg: &Registry, text: &str) -> Result<GeneratorOutput> {
 fn file<'o>(out: &'o GeneratorOutput, name: &str) -> &'o str {
 	out.get(&PathBuf::from(name))
 		.unwrap_or_else(|| panic!("{name} in {:?}", out.keys()))
+}
+
+fn snapshot_files(out: &GeneratorOutput, names: &[&str]) -> String {
+	names
+		.iter()
+		.map(|name| format!("=== {name} ===\n{}", file(out, name)))
+		.collect::<Vec<_>>()
+		.join("\n")
 }
 
 fn shared(native: &str) -> String {
@@ -72,25 +80,10 @@ const SHARED_BLOB: &str = r#"def_native(blob) {
 #[test]
 fn requirements_reach_through_aliases_and_containers() {
 	let out = rust(&pds2::registry(), &shared(SHARED_BLOB)).unwrap();
-	let required = "pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> + crate::pds_native::SharedBacking {";
-	for name in ["holder.rs", "holder_array_inline_u8.rs"] {
-		let text = file(&out, name);
-		assert!(text.contains(required), "{text}");
-		assert!(
-			text.contains(
-				"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {"
-			),
-			"{text}"
-		);
-		assert!(!text.contains("BytesInput"), "{text}");
-	}
-	let plain = file(&out, "plain.rs");
-	assert!(
-		plain.contains(
-			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {"
-		),
-		"{plain}"
-	);
+	insta::assert_snapshot!(snapshot_files(
+		&out,
+		&["holder.rs", "holder_array_inline_u8.rs", "plain.rs"]
+	));
 }
 
 #[test]
@@ -102,33 +95,7 @@ fn generated_wrappers_carry_requirements() {
 		def(Node) => container {{ field(body) => Tagged; field(next) => option => Node; }};"#
 	);
 	let out = rust(&pds2::registry(), &text).unwrap();
-	let bound = "where B: Backing<'static> + crate::pds_native::SharedBacking {";
-	let tagged = file(&out, "tagged.rs");
-	assert!(
-		tagged.contains(&format!(
-			"pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> {bound}"
-		)),
-		"{tagged}"
-	);
-	assert!(
-		tagged.contains(
-			"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {"
-		),
-		"{tagged}"
-	);
-	let node = file(&out, "node.rs");
-	assert!(
-		node.contains(&format!(
-			"pub fn deserialize_guarded_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> {bound}"
-		)),
-		"{node}"
-	);
-	assert!(
-		node.contains(
-			"pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {"
-		),
-		"{node}"
-	);
+	insta::assert_snapshot!(snapshot_files(&out, &["tagged.rs", "node.rs"]));
 }
 
 #[test]
@@ -141,10 +108,7 @@ fn inputs_of_their_own_reject_requirements() {
 	let text = r#"output() { repr(ts::default) { codec(bytes) { def(Framed); }; }; };
 		def(Framed) => message { field(weight, number: 1) => double; };"#;
 	let e = format!("{:#}", ts(&reg, text).expect_err("should be rejected"));
-	assert!(
-		e.contains("Framed is read from an input of its own, which has nothing its values require"),
-		"{e}"
-	);
+	insta::assert_snapshot!(e);
 }
 
 #[test]
@@ -163,17 +127,7 @@ fn output_requirements_bound_the_sink() {
 		),
 	)
 	.unwrap();
-	let holder = file(&out, "holder.rs");
-	assert!(
-		holder.contains(
-			"pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Counted + crate::pds_native::Pooled {"
-		),
-		"{holder}"
-	);
-	assert!(
-		holder.contains("-> super::BytesResult<Ty> where B: Backing<'static> {"),
-		"{holder}"
-	);
+	insta::assert_snapshot!(file(&out, "holder.rs"));
 }
 
 #[test]
@@ -184,11 +138,7 @@ fn a_requirement_belongs_to_its_repr() {
 		{TYPES}"#
 	);
 	let out = rust(&pds2::registry(), &text).unwrap();
-	let holder = file(&out, "holder.rs");
-	assert!(
-		holder.contains("pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {"),
-		"{holder}"
-	);
+	insta::assert_snapshot!(file(&out, "holder.rs"));
 }
 
 #[test]
@@ -201,11 +151,7 @@ fn reprs_without_bounds_reject_requirements() {
 		{TYPES}"#
 	);
 	let e = format!("{:#}", rust(&pds2::registry(), &text).expect_err("should be rejected"));
-	assert!(
-		e.contains("requires `crate::pds_native::SharedBacking` of its input")
-			&& e.contains("the bytes functions of rust::default can't require it"),
-		"{e}"
-	);
+	insta::assert_snapshot!(e);
 }
 
 #[test]
@@ -218,14 +164,29 @@ fn requirement_blocks_are_validated() {
 			Err(e) => format!("{e:#}"),
 		}
 	};
-	let e = rejected(r#"def_native(blob) { repr(rust::shared) { codec(der) { input("X"); }; }; };"#);
-	assert!(e.contains("repr \"rust::shared\" has no codec \"der\""), "{e}");
-	let e = rejected(r#"def_native(blob) { repr(rust::owned) { codec(bytes) { input("X"); }; }; };"#);
-	assert!(e.contains("repr \"rust::owned\" has no codec \"bytes\""), "{e}");
-	let e = rejected(r#"def_native(blob) { repr(rust::shared) { codec(bytes) { def(Holder); }; }; };"#);
-	assert!(e.contains("lists what it requires"), "{e}");
-	let e = rejected(r#"def_native(blob) { repr(rust::shared) { codec(bytes) { input(X); }; }; };"#);
-	assert!(e.contains("a requirement is one string"), "{e}");
+	let errors = [
+		(
+			"unknown_codec_for_repr",
+			r#"def_native(blob) { repr(rust::shared) { codec(der) { input("X"); }; }; };"#,
+		),
+		(
+			"unknown_repr",
+			r#"def_native(blob) { repr(rust::owned) { codec(bytes) { input("X"); }; }; };"#,
+		),
+		(
+			"invalid_item",
+			r#"def_native(blob) { repr(rust::shared) { codec(bytes) { def(Holder); }; }; };"#,
+		),
+		(
+			"non_string_arg",
+			r#"def_native(blob) { repr(rust::shared) { codec(bytes) { input(X); }; }; };"#,
+		),
+	]
+	.into_iter()
+	.map(|(label, native)| format!("[{label}]\n{}", rejected(native)))
+	.collect::<Vec<_>>()
+	.join("\n\n");
+	insta::assert_snapshot!(errors);
 }
 
 #[test]
@@ -243,16 +204,7 @@ fn typescript_parameters_are_narrowed() {
 		{TYPES}"#
 	);
 	let out = ts(&pds2::registry(), &text).unwrap();
-	for name in ["Holder.ts", "Listed.ts"] {
-		let text = file(&out, name);
-		assert!(text.contains("output: Output & RpcOutput): void {"), "{text}");
-		assert!(text.contains("(input: Input & RpcInput): Ty {"), "{text}");
-		assert!(text.contains("pds_native.ts"), "{text}");
-	}
-	let plain = file(&out, "Plain.ts");
-	assert!(plain.contains("output: Output): void {"), "{plain}");
-	assert!(plain.contains("(input: Input): Ty {"), "{plain}");
-	assert!(!plain.contains("pds_native"), "{plain}");
+	insta::assert_snapshot!(snapshot_files(&out, &["Holder.ts", "Listed.ts", "Plain.ts"]));
 }
 
 fn registered() -> Registry {
@@ -283,37 +235,24 @@ fn libraries_register_requirements_of_their_natives() {
 		{NAMED}"#
 	);
 	let out = rust(&reg, &text).unwrap();
-	for name in ["named.rs", "pstring_u8.rs"] {
-		let text = file(&out, name);
-		assert!(
-			text.contains("-> super::BytesResult<Ty> where B: Backing<'static> + Interned {"),
-			"{text}"
-		);
-		assert!(text.contains("-> super::BytesResult<()> where S: Pooled {"), "{text}");
-		assert!(text.contains("Interned, ") && text.contains("Output, Pooled};"), "{text}");
-	}
-	let plain = file(&out, "plain.rs");
-	assert!(!plain.contains("Interned") && !plain.contains("Pooled"), "{plain}");
+	insta::assert_snapshot!(
+		"registered_rust_shared",
+		snapshot_files(&out, &["named.rs", "pstring_u8.rs", "plain.rs"])
+	);
 
 	let text = format!(
 		r#"output() {{ repr(ts::default) {{ codec(bytes) {{ def(Named); }}; }}; }};
 		{NAMED}"#
 	);
 	let out = ts(&reg, &text).unwrap();
-	let named = file(&out, "Named.ts");
-	assert!(named.contains("(input: Input & Interned): Ty {"), "{named}");
-	assert!(named.contains("output: Output): void {"), "{named}");
+	insta::assert_snapshot!("registered_ts_default", file(&out, "Named.ts"));
 
 	let text = format!(
 		r#"output() {{ repr(rust::default) {{ codec(bytes) {{ def(Named); }}; }}; }};
 		{NAMED}"#
 	);
 	let out = rust(&reg, &text).unwrap();
-	let named = file(&out, "named.rs");
-	assert!(
-		named.contains("pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {"),
-		"{named}"
-	);
+	insta::assert_snapshot!("registered_rust_default", file(&out, "named.rs"));
 }
 
 #[test]
@@ -326,33 +265,26 @@ fn tests_cannot_provide_requirements() {
 			test(named) {{ {body} }};"#
 		)
 	};
-	let e = rust(
+	let input_err = rust(
 		&reg,
 		&schema(r#"equals(decodes, Named(deserialized('x01610162)), Named(name: "a", other: "b"));"#),
 	)
 	.expect_err("should be rejected");
-	let e = format!("{e:#}");
-	assert!(
-		e.contains("Named requires `Interned` of its input, a test has no such input"),
-		"{e}"
-	);
-	let e = rust(
+	let output_err = rust(
 		&reg,
 		&schema(r#"equals(encodes, serialized(Named(name: "a", other: "b")), 'x01610162);"#),
 	)
 	.expect_err("should be rejected");
-	let e = format!("{e:#}");
-	assert!(
-		e.contains("Named requires `Pooled` of its output, a test has no such output"),
-		"{e}"
+	insta::assert_snapshot!(
+		"tests_cannot_provide_requirements_errors",
+		format!("[input]\n{input_err:#}\n\n[output]\n{output_err:#}")
 	);
 	let out = rust(
 		&reg,
 		&schema(r#"equals(decodes, Plain(deserialized('x07)), Plain(n: 7));"#),
 	)
 	.unwrap();
-	let tests = file(&out, "tests.rs");
-	assert!(tests.contains("BytesInput::copy_from_slice(&bytes)"), "{tests}");
+	insta::assert_snapshot!("tests_plain_shared", file(&out, "tests.rs"));
 }
 
 const SIZED_BLOB: &str = r#"def_native(blob) {
@@ -366,25 +298,10 @@ const SIZED_BLOB: &str = r#"def_native(blob) {
 #[test]
 fn size_requirements_reach_through_aliases_and_containers() {
 	let out = rust(&pds2::registry(), &shared(SIZED_BLOB)).unwrap();
-	let required = "pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: crate::pds_native::Sizing {";
-	for name in ["holder.rs", "holder_array_inline_u8.rs"] {
-		let text = file(&out, name);
-		assert!(text.contains(required), "{text}");
-		assert!(
-			text.contains("-> super::BytesResult<Ty> where B: Backing<'static> {"),
-			"{text}"
-		);
-	}
-	let holder = file(&out, "holder.rs");
-	assert!(
-		holder.contains("super::u8::size_of_bytes(&_0.n) + super::blob::size_of_bytes(&_0.body, context)"),
-		"{holder}"
+	insta::assert_snapshot!(
+		"size_requirements_containers",
+		snapshot_files(&out, &["holder.rs", "holder_array_inline_u8.rs", "plain.rs"])
 	);
-	let listed = file(&out, "holder_array_inline_u8.rs");
-	assert!(listed.contains("n += super::holder::size_of_bytes(e, context);"), "{listed}");
-	let plain = file(&out, "plain.rs");
-	assert!(plain.contains("pub fn size_of_bytes(_0: &Ty) -> usize {"), "{plain}");
-	assert!(!plain.contains("context"), "{plain}");
 
 	let text = format!(
 		r#"output() {{ repr(rust::shared) {{ codec(bytes) {{ def(Tagged); def(Node); }}; }}; }};
@@ -393,28 +310,14 @@ fn size_requirements_reach_through_aliases_and_containers() {
 		def(Node) => container {{ field(body) => Tagged; field(next) => option => Node; }};"#
 	);
 	let out = rust(&pds2::registry(), &text).unwrap();
-	let tagged = file(&out, "tagged.rs");
-	assert!(tagged.contains(required), "{tagged}");
-	assert!(tagged.contains("super::blob::size_of_bytes(&_0.0, context)"), "{tagged}");
-	let node = file(&out, "node.rs");
-	assert!(node.contains(required), "{node}");
-	assert!(
-		node.contains("pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {"),
-		"{node}"
+	insta::assert_snapshot!(
+		"size_requirements_wrappers",
+		snapshot_files(&out, &["tagged.rs", "node.rs"])
 	);
 }
 
 #[test]
 fn outputs_provide_the_size_context() {
-	let out = rust(&pds2::registry(), &shared(SIZED_BLOB)).unwrap();
-	for name in ["holder.rs", "holder_array_inline_u8.rs"] {
-		let text = file(&out, name);
-		assert!(
-			text.contains("output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {"),
-			"{text}"
-		);
-	}
-
 	let mut reg = pds2::registry();
 	let library = reg.library("protobuf");
 	library.register_functions::<Bytes, RustShared>("message", Message);
@@ -434,39 +337,20 @@ fn outputs_provide_the_size_context() {
 		{FRAMED}"#
 	);
 	let out = rust(&reg, &text).unwrap();
-	let framed = file(&out, "framed.rs");
-	assert!(framed.contains("-> super::BytesResult<()> where S: Sizing {"), "{framed}");
-	assert!(
-		framed.contains("let size = super::inner::size_of_bytes(&_0.inner, output.sink_mut());"),
-		"{framed}"
+	insta::assert_snapshot!(
+		"outputs_provide_size_context_rust",
+		snapshot_files(&out, &["framed.rs", "plain.rs"])
 	);
-	assert!(framed.contains("write_len(output, size);"), "{framed}");
-	assert!(
-		framed.contains("pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: Sizing {"),
-		"{framed}"
-	);
-	assert!(
-		framed.contains("len_size(super::inner::size_of_bytes(&_0.inner, context))"),
-		"{framed}"
-	);
-	let plain = file(&out, "plain.rs");
-	assert!(plain.contains("pub fn size_of_bytes(_0: &Ty) -> usize {"), "{plain}");
 
 	let text = format!(
 		r#"output() {{ repr(ts::default) {{ codec(bytes) {{ def(Framed); def(Plain); }}; }}; }};
 		{FRAMED}"#
 	);
 	let out = ts(&reg, &text).unwrap();
-	let framed = file(&out, "Framed.ts");
-	assert!(framed.contains("output: Output & Sizing): void {"), "{framed}");
-	assert!(
-		framed.contains("export function size_of_bytes(_0: Ty, context: Sizing): number {"),
-		"{framed}"
+	insta::assert_snapshot!(
+		"outputs_provide_size_context_ts",
+		snapshot_files(&out, &["Framed.ts", "Plain.ts"])
 	);
-	assert!(framed.contains("size_of_bytes(_0.inner, output));"), "{framed}");
-	assert!(framed.contains("size_of_bytes(_0.inner, context))"), "{framed}");
-	let plain = file(&out, "Plain.ts");
-	assert!(plain.contains("export function size_of_bytes(_0: Ty): number {"), "{plain}");
 }
 
 #[test]
@@ -484,21 +368,7 @@ fn typescript_size_functions_take_a_context() {
 		{TYPES}"#
 	);
 	let out = ts(&pds2::registry(), &text).unwrap();
-	for name in ["Holder.ts", "Listed.ts"] {
-		let text = file(&out, name);
-		assert!(
-			text.contains("export function size_of_bytes(_0: Ty, context: RpcIds & RpcSizing): number {"),
-			"{text}"
-		);
-		assert!(text.contains("output: Output & RpcIds & RpcSizing): void {"), "{text}");
-		assert!(text.contains("(input: Input): Ty {"), "{text}");
-	}
-	let holder = file(&out, "Holder.ts");
-	assert!(holder.contains(".size_of_bytes(_0.body, context)"), "{holder}");
-	assert!(holder.contains(".size_of_bytes(_0.n)"), "{holder}");
-	let plain = file(&out, "Plain.ts");
-	assert!(plain.contains("export function size_of_bytes(_0: Ty): number {"), "{plain}");
-	assert!(!plain.contains("context"), "{plain}");
+	insta::assert_snapshot!(snapshot_files(&out, &["Holder.ts", "Listed.ts", "Plain.ts"]));
 }
 
 #[test]
@@ -510,12 +380,7 @@ fn size_requirements_need_a_repr_with_bounds_and_no_test() {
 		}};
 		{TYPES}"#
 	);
-	let e = format!("{:#}", rust(&pds2::registry(), &text).expect_err("should be rejected"));
-	assert!(
-		e.contains("requires `crate::pds_native::Sizing` of its size context")
-			&& e.contains("the bytes functions of rust::default can't require it"),
-		"{e}"
-	);
+	let default_err = rust(&pds2::registry(), &text).expect_err("should be rejected");
 
 	let mut reg = pds2::registry();
 	reg.library("protodef")
@@ -527,11 +392,10 @@ fn size_requirements_need_a_repr_with_bounds_and_no_test() {
 		{NAMED}
 		test(named) {{ equals(encodes, serialized(Named(name: "a", other: "b")), 'x01610162); }};"#
 	);
-	let e = format!("{:#}", rust(&reg, &text).expect_err("should be rejected"));
-	assert!(
-		e.contains("Named requires `Sizing` of its size context, a test has no such size context"),
-		"{e}"
-	);
+	let test_err = rust(&reg, &text).expect_err("should be rejected");
+	insta::assert_snapshot!(format!(
+		"[rust_default]\n{default_err:#}\n\n[test]\n{test_err:#}"
+	));
 }
 
 #[test]
@@ -544,12 +408,7 @@ fn bits_and_der_reject_size_requirements() {
 	let text = r#"import("specializer:csn1", container as bits_container, flag);
 		output() { repr(rust::shared) { codec(bits) { def(Flags); }; }; };
 		def(Flags) => bits_container { field(set) => flag(size: 1); };"#;
-	let e = format!("{:#}", rust(&reg, text).expect_err("should be rejected"));
-	assert!(
-		e.contains("requires `Sizing` of its size context")
-			&& e.contains("the bits functions of rust::shared can't require it"),
-		"{e}"
-	);
+	let bits_err = rust(&reg, text).expect_err("should be rejected");
 
 	let text = format!(
 		r#"output() {{ repr(rust::shared) {{ codec(bytes) {{ def(Listed); }}; }}; }};
@@ -558,8 +417,7 @@ fn bits_and_der_reject_size_requirements() {
 		}};
 		{TYPES}"#
 	);
-	let e = format!("{:#}", rust(&pds2::registry(), &text).expect_err("should be rejected"));
-	assert!(e.contains("repr \"rust::shared\" has no codec \"der\""), "{e}");
+	let shared_der_err = rust(&pds2::registry(), &text).expect_err("should be rejected");
 
 	let mut reg = pds2::registry();
 	reg.library("asn1")
@@ -569,10 +427,8 @@ fn bits_and_der_reject_size_requirements() {
 	let text = r#"import("specializer:asn1", boolean);
 		output() { repr(rust::default) { codec(der) { def(Flag); }; }; };
 		def(Flag) => boolean;"#;
-	let e = format!("{:#}", rust(&reg, text).expect_err("should be rejected"));
-	assert!(
-		e.contains("requires `Sizing` of its size context")
-			&& e.contains("the der functions of rust::default can't require it"),
-		"{e}"
-	);
+	let der_err = rust(&reg, text).expect_err("should be rejected");
+	insta::assert_snapshot!(format!(
+		"[bits]\n{bits_err:#}\n\n[shared_der]\n{shared_der_err:#}\n\n[der]\n{der_err:#}"
+	));
 }

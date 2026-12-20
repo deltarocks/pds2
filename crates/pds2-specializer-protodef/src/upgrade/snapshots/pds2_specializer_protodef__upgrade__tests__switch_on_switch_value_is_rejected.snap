@@ -1,0 +1,5 @@
+---
+source: crates/pds2-specializer-protodef/src/upgrade/mod.rs
+expression: "format!(\"{err:#}\")"
+---
+during upgrade of container: container field <c> value: switch compares "b", the value of another switch; protodef compares that payload, a pds union tag would compare its discriminant

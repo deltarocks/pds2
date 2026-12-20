@@ -4,13 +4,17 @@ pub mod aligned;
 pub mod aligned_data;
 pub mod aligned_fixed;
 pub mod arguments;
+pub mod asserted;
+pub mod assertion_failed;
 pub mod big_fixed_arrays;
 pub mod blob;
 pub mod bool;
 pub mod bool_array_sized_3;
 pub mod bound_words;
+pub mod bounded_percent;
 pub mod branch;
 pub mod buffer;
+pub mod buffer_inline_small_u64;
 pub mod buffer_inline_u64le;
 pub mod buffer_inline_u8;
 pub mod bytes;
@@ -138,6 +142,7 @@ pub mod sample_flags;
 pub mod scaled;
 pub mod shade;
 pub mod shared;
+pub mod small_u64;
 pub mod statused;
 pub mod statused_only;
 pub mod statused_status;
@@ -197,6 +202,8 @@ pub mod unknown_kind;
 pub mod unsorted_set;
 pub mod varint;
 pub mod varint_too_long;
+pub mod varu32;
+pub mod varu64;
 pub mod view;
 pub mod virtual_field_mismatch;
 pub mod void;
@@ -210,12 +217,16 @@ pub use self::aligned::Aligned;
 pub use self::aligned_data::Ty as AlignedData;
 pub use self::aligned_fixed::Ty as AlignedFixed;
 pub use self::arguments::Arguments;
+pub use self::asserted::Asserted;
+pub use self::assertion_failed::AssertionFailed;
 pub use self::big_fixed_arrays::BigFixedArrays;
 pub use self::blob::Blob;
 pub use self::bool::Ty as Bool;
 pub use self::bool_array_sized_3::Ty as BoolArraySized3;
 pub use self::bound_words::Ty as BoundWords;
+pub use self::bounded_percent::Ty as BoundedPercent;
 pub use self::branch::Branch;
+pub use self::buffer_inline_small_u64::Ty as BufferInlineSmallU64;
 pub use self::buffer_inline_u8::Ty as BufferInlineU8;
 pub use self::buffer_inline_u64le::Ty as BufferInlineU64le;
 pub use self::bytes::Ty as Bytes;
@@ -343,6 +354,7 @@ pub use self::sample_flags::Ty as SampleFlags;
 pub use self::scaled::Scaled;
 pub use self::shade::Shade;
 pub use self::shared::Shared;
+pub use self::small_u64::Ty as SmallU64;
 pub use self::statused::Statused;
 pub use self::statused_only::StatusedOnly;
 pub use self::statused_status::StatusedStatus;
@@ -402,6 +414,8 @@ pub use self::unknown_kind::UnknownKind;
 pub use self::unsorted_set::Ty as UnsortedSet;
 pub use self::varint::Ty as Varint;
 pub use self::varint_too_long::Ty as VarintTooLong;
+pub use self::varu32::Ty as Varu32;
+pub use self::varu64::Ty as Varu64;
 pub use self::virtual_field_mismatch::Ty as VirtualFieldMismatch;
 pub use self::void::Ty as Void;
 pub use self::widened::Widened;
@@ -490,6 +504,14 @@ impl ::core::fmt::Display for self::InvalidPadding {
 
 impl ::core::error::Error for self::InvalidPadding {}
 
+impl ::core::fmt::Display for self::AssertionFailed {
+	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+		f.write_str("assertion failed")
+	}
+}
+
+impl ::core::error::Error for self::AssertionFailed {}
+
 impl self::Closed {
 	pub const ERROR_ID: u32 = 0xe73eb385;
 	pub const ERROR_NAME: &'static str = "Closed";
@@ -545,6 +567,11 @@ impl self::InvalidPadding {
 	pub const ERROR_NAME: &'static str = "InvalidPadding";
 }
 
+impl self::AssertionFailed {
+	pub const ERROR_ID: u32 = 0x2e8fc640;
+	pub const ERROR_NAME: &'static str = "AssertionFailed";
+}
+
 #[derive(Debug)]
 pub enum BitsError {
 	Error(crate::pds::Error),
@@ -583,6 +610,7 @@ pub type BitsResult<T, E = BitsError> = ::core::result::Result<T, E>;
 #[derive(Debug)]
 pub enum BytesError {
 	Error(crate::pds::Error),
+	AssertionFailed(self::AssertionFailed),
 	Closed(self::Closed),
 	DuplicateMapKey(self::DuplicateMapKey),
 	ElementTopBitSet(self::ElementTopBitSet),
@@ -598,6 +626,12 @@ pub enum BytesError {
 impl ::core::convert::From<crate::pds::Error> for BytesError {
 	fn from(e: crate::pds::Error) -> Self {
 		Self::Error(e)
+	}
+}
+
+impl ::core::convert::From<self::AssertionFailed> for BytesError {
+	fn from(e: self::AssertionFailed) -> Self {
+		Self::AssertionFailed(e)
 	}
 }
 
@@ -917,6 +951,7 @@ impl ::core::fmt::Display for BytesError {
 	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
 		match self {
 			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
+			Self::AssertionFailed(e) => ::core::fmt::Display::fmt(e, f),
 			Self::Closed(e) => ::core::fmt::Display::fmt(e, f),
 			Self::DuplicateMapKey(e) => ::core::fmt::Display::fmt(e, f),
 			Self::ElementTopBitSet(e) => ::core::fmt::Display::fmt(e, f),

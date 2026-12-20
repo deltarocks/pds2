@@ -1,0 +1,454 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_prelude(&lean)
+---
+abbrev FlagsValueRequestTarget := Fin 4
+
+abbrev FlagsValueRequestHasRid := Bool
+
+abbrev FlagsValueRequestReserved := Unit
+
+structure FlagsValueRequest where
+  target : FlagsValueRequestTarget
+  has_rid : FlagsValueRequestHasRid
+  reserved : FlagsValueRequestReserved
+
+deriving instance BEq for FlagsValueRequest
+
+abbrev FlagsValueResponseReserved := Unit
+
+structure FlagsValueResponse where
+  reserved : FlagsValueResponseReserved
+
+deriving instance BEq for FlagsValueResponse
+
+inductive FlagsValue where
+  | request (value : FlagsValueRequest)
+  | response (value : FlagsValueResponse)
+
+deriving instance BEq for FlagsValue
+
+abbrev Flags := FlagsValue
+
+abbrev U32be := UInt32
+
+abbrev U8 := UInt8
+
+inductive HeaderBodyRequestTarget where
+  | service (value : U32be)
+  | cap (value : U8)
+
+deriving instance BEq for HeaderBodyRequestTarget
+
+inductive HeaderBodyRequestTarget.Arm where
+  | service
+  | cap
+
+def HeaderBodyRequestTarget.arm : HeaderBodyRequestTarget -> HeaderBodyRequestTarget.Arm
+  | .service _ => .service
+  | .cap _ => .cap
+
+def HeaderBodyRequestTarget.tag : HeaderBodyRequestTarget -> FlagsValueRequestTarget
+  | .service _ => 0
+  | .cap _ => 1
+
+def HeaderBodyRequestTarget.select (tag : FlagsValueRequestTarget) : Option HeaderBodyRequestTarget.Arm :=
+  if tag = 0 then Option.some .service else
+  if tag = 1 then Option.some .cap else
+  Option.none
+
+theorem HeaderBodyRequestTarget.select_tag (v : HeaderBodyRequestTarget) : HeaderBodyRequestTarget.select v.tag = Option.some v.arm := by
+  cases v <;> rfl
+
+theorem HeaderBodyRequestTarget.select_determines (tag : FlagsValueRequestTarget) (v : HeaderBodyRequestTarget) : HeaderBodyRequestTarget.select tag = Option.some v.arm -> tag = v.tag := by
+  intro h
+  cases v <;> simp only [HeaderBodyRequestTarget.select, HeaderBodyRequestTarget.arm] at h <;> (repeat' split at h) <;> simp_all [HeaderBodyRequestTarget.tag]
+
+@[simp] theorem HeaderBodyRequestTarget.select_iff (tag : FlagsValueRequestTarget) (v : HeaderBodyRequestTarget) : HeaderBodyRequestTarget.select tag = Option.some v.arm <-> tag = v.tag :=
+  Iff.intro (HeaderBodyRequestTarget.select_determines tag v) (fun h => by subst h; exact HeaderBodyRequestTarget.select_tag v)
+
+@[simp] def HeaderBodyRequestTarget.Selected (f_target : FlagsValueRequestTarget) (v : HeaderBodyRequestTarget) : Prop :=
+  HeaderBodyRequestTarget.select f_target = Option.some v.arm
+
+inductive HeaderBodyRequestRid where
+  | none
+  | some (value : U8)
+
+deriving instance BEq for HeaderBodyRequestRid
+
+inductive HeaderBodyRequestRid.Arm where
+  | none
+  | some
+
+def HeaderBodyRequestRid.arm : HeaderBodyRequestRid -> HeaderBodyRequestRid.Arm
+  | .none => .none
+  | .some _ => .some
+
+def HeaderBodyRequestRid.tag : HeaderBodyRequestRid -> FlagsValueRequestHasRid
+  | .none => false
+  | .some _ => true
+
+def HeaderBodyRequestRid.select (tag : FlagsValueRequestHasRid) : Option HeaderBodyRequestRid.Arm :=
+  match tag with
+  | false => Option.some .none
+  | true => Option.some .some
+
+theorem HeaderBodyRequestRid.select_tag (v : HeaderBodyRequestRid) : HeaderBodyRequestRid.select v.tag = Option.some v.arm := by
+  cases v <;> rfl
+
+theorem HeaderBodyRequestRid.select_determines (tag : FlagsValueRequestHasRid) (v : HeaderBodyRequestRid) : HeaderBodyRequestRid.select tag = Option.some v.arm -> tag = v.tag := by
+  intro h
+  cases v <;> simp only [HeaderBodyRequestRid.select, HeaderBodyRequestRid.arm] at h <;> (repeat' split at h) <;> simp_all [HeaderBodyRequestRid.tag]
+
+@[simp] theorem HeaderBodyRequestRid.select_iff (tag : FlagsValueRequestHasRid) (v : HeaderBodyRequestRid) : HeaderBodyRequestRid.select tag = Option.some v.arm <-> tag = v.tag :=
+  Iff.intro (HeaderBodyRequestRid.select_determines tag v) (fun h => by subst h; exact HeaderBodyRequestRid.select_tag v)
+
+@[simp] def HeaderBodyRequestRid.Selected (f_has_rid : FlagsValueRequestHasRid) (v : HeaderBodyRequestRid) : Prop :=
+  HeaderBodyRequestRid.select f_has_rid = Option.some v.arm
+
+structure HeaderBodyRequest where
+  target : HeaderBodyRequestTarget
+  rid : HeaderBodyRequestRid
+
+deriving instance BEq for HeaderBodyRequest
+
+@[simp] def HeaderBodyRequest.Selected (f_target : FlagsValueRequestTarget) (f_has_rid : FlagsValueRequestHasRid) (v : HeaderBodyRequest) : Prop :=
+  HeaderBodyRequestTarget.Selected f_target v.target /\
+  HeaderBodyRequestRid.Selected f_has_rid v.rid
+
+structure HeaderBodyResponse where
+  «from» : U8
+
+deriving instance BEq for HeaderBodyResponse
+
+inductive HeaderBody where
+  | request (value : HeaderBodyRequest)
+  | response (value : HeaderBodyResponse)
+
+deriving instance BEq for HeaderBody
+
+@[simp] def HeaderBody.Selected (flags : Flags) (v : HeaderBody) : Prop :=
+  match flags, v with
+  | .request v9, .request value => HeaderBodyRequest.Selected v9.target v9.has_rid value
+  | .response _, .response _ => True
+  | _, _ => False
+
+structure Header where
+  body : HeaderBody
+
+deriving instance BEq for Header
+
+@[simp] def Header.flags (v : Header) : Flags :=
+  (match v.body with
+    | .request v6 => (FlagsValue.request ({ target := (HeaderBodyRequestTarget.tag v6.target), has_rid := (HeaderBodyRequestRid.tag v6.rid), reserved := () } : FlagsValueRequest))
+    | .response v7 => (FlagsValue.response ({ reserved := () } : FlagsValueResponse)))
+
+@[simp] def Header.Selected (v : Header) : Prop :=
+  HeaderBody.Selected (Header.flags v) v.body
+
+theorem Header.virtual_fields_select (v : Header) : Header.Selected v := by
+  cases v with
+  | mk f0 =>
+    cases f0 <;> simp
+
+theorem Header.virtual_fields_determined (flags : Flags) (v : Header) : HeaderBody.Selected flags v.body -> flags = Header.flags v := by
+  intro h
+  cases v with
+  | mk f0 =>
+    cases f0 <;> cases flags <;> simp_all <;> (rename_i x; cases x; simp_all)
+
+
+def FlagsValueRequestTarget.encode_bits_m (self : FlagsValueRequestTarget) : Codec.EncodeBitsM Unit := do
+  let v0 := (Codec.ToInt.toIntVal (self))
+  if !((((decide (v0 ≥ (0 : Int)))) && ((decide (v0 ≤ (3 : Int)))))) then
+    throw (Codec.Error.thrown "ValueOutOfRange")
+  Codec.writeBits (v0) ((2 : Int)).toNat
+  pure ()
+
+def FlagsValueRequestTarget.encode_bits (self : FlagsValueRequestTarget) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValueRequestTarget.encode_bits_m self)
+
+def FlagsValueRequestTarget.decode_bits : Codec.BitsM FlagsValueRequestTarget := do
+  let v1 ← Codec.readBits ((2 : Int)).toNat
+  pure ((Codec.FromInt.fromIntVal (v1) : FlagsValueRequestTarget))
+
+def FlagsValueRequestHasRid.encode_bits_m (self : FlagsValueRequestHasRid) : Codec.EncodeBitsM Unit := do
+  let v0 := (Codec.ToInt.toIntVal (self))
+  if !((((decide (v0 ≥ (0 : Int)))) && ((decide (v0 ≤ (1 : Int)))))) then
+    throw (Codec.Error.thrown "ValueOutOfRange")
+  Codec.writeBits (v0) ((1 : Int)).toNat
+  pure ()
+
+def FlagsValueRequestHasRid.encode_bits (self : FlagsValueRequestHasRid) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValueRequestHasRid.encode_bits_m self)
+
+def FlagsValueRequestHasRid.decode_bits : Codec.BitsM FlagsValueRequestHasRid := do
+  let v1 ← Codec.readBits ((1 : Int)).toNat
+  pure ((((v1 != (0 : Int))) : FlagsValueRequestHasRid))
+
+def FlagsValueRequestReserved.encode_bits_m (self : FlagsValueRequestReserved) : Codec.EncodeBitsM Unit := do
+  Codec.writeZeroBits ((4 : Int)).toNat
+  pure ()
+
+def FlagsValueRequestReserved.encode_bits (self : FlagsValueRequestReserved) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValueRequestReserved.encode_bits_m self)
+
+def FlagsValueRequestReserved.decode_bits : Codec.BitsM FlagsValueRequestReserved := do
+  Codec.skipBits ((4 : Int)).toNat
+  pure (())
+
+def FlagsValueRequest.encode_bits_m (self : FlagsValueRequest) : Codec.EncodeBitsM Unit := do
+  FlagsValueRequestTarget.encode_bits_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((self).target)) : FlagsValueRequestTarget))
+  FlagsValueRequestHasRid.encode_bits_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((self).has_rid)) : FlagsValueRequestHasRid))
+  FlagsValueRequestReserved.encode_bits_m ((self).reserved)
+  pure ()
+
+def FlagsValueRequest.encode_bits (self : FlagsValueRequest) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValueRequest.encode_bits_m self)
+
+def FlagsValueRequest.decode_bits : Codec.BitsM FlagsValueRequest := do
+  let v0 ← FlagsValueRequestTarget.decode_bits
+  let v1 ← FlagsValueRequestHasRid.decode_bits
+  let v2 ← FlagsValueRequestReserved.decode_bits
+  pure (({ target := v0, has_rid := v1, reserved := v2 } : FlagsValueRequest))
+
+def FlagsValueResponseReserved.encode_bits_m (self : FlagsValueResponseReserved) : Codec.EncodeBitsM Unit := do
+  Codec.writeZeroBits ((7 : Int)).toNat
+  pure ()
+
+def FlagsValueResponseReserved.encode_bits (self : FlagsValueResponseReserved) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValueResponseReserved.encode_bits_m self)
+
+def FlagsValueResponseReserved.decode_bits : Codec.BitsM FlagsValueResponseReserved := do
+  Codec.skipBits ((7 : Int)).toNat
+  pure (())
+
+def FlagsValueResponse.encode_bits_m (self : FlagsValueResponse) : Codec.EncodeBitsM Unit := do
+  FlagsValueResponseReserved.encode_bits_m ((self).reserved)
+  pure ()
+
+def FlagsValueResponse.encode_bits (self : FlagsValueResponse) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValueResponse.encode_bits_m self)
+
+def FlagsValueResponse.decode_bits : Codec.BitsM FlagsValueResponse := do
+  let v0 ← FlagsValueResponseReserved.decode_bits
+  pure (({ reserved := v0 } : FlagsValueResponse))
+
+def FlagsValue.encode_bits_m (self : FlagsValue) : Codec.EncodeBitsM Unit := do
+  match (self) with
+  | .request v0 =>
+    Codec.writeBitPattern [false] false
+    FlagsValueRequest.encode_bits_m (v0)
+    pure ()
+  | .response v1 =>
+    Codec.writeBitPattern [true] false
+    FlagsValueResponse.encode_bits_m (v1)
+    pure ()
+  pure ()
+
+def FlagsValue.encode_bits (self : FlagsValue) : Except Codec.Error (List Bool) :=
+  Codec.runEncodeBits (FlagsValue.encode_bits_m self)
+
+def FlagsValue.decode_bits : Codec.BitsM FlagsValue := do
+  let v2 ← Codec.chooseBitPattern [([false], false), ([true], false)]
+  let v5 ← (match (v2) with
+    | 0 => (do
+      let v3 ← FlagsValueRequest.decode_bits
+      pure ((FlagsValue.request (v3))))
+    | 1 => (do
+      let v4 ← FlagsValueResponse.decode_bits
+      pure ((FlagsValue.response (v4))))
+    | _ => (do
+      throw Codec.Error.noArmMatched))
+  pure (v5)
+
+def Flags.encode_bytes_m (self : Flags) : Codec.EncodeBytesM Unit := do
+  let v0 ← MonadExcept.ofExcept (Codec.captureBits (do
+    FlagsValue.encode_bits_m (self)
+    pure ()))
+  let v1 := (Codec.bitsToBytes (v0))
+  if !((decide ((Int.ofNat (v0).length) ≤ (8 : Int)))) then
+    throw Codec.Error.exceedsFixedSize
+  Codec.writeBytes (v1)
+  Codec.writeBytes ((List.replicate (((1 : Int) - (Int.ofNat (v1).length))).toNat (0 : UInt8)))
+  pure ()
+
+def Flags.encode_bytes (self : Flags) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Flags.encode_bytes_m self)
+
+def Flags.decode_bytes : Codec.BytesM Flags := do
+  let v2 ← Codec.readBytes ((1 : Int)).toNat
+  let v5 ← Codec.mapErr Codec.Error.notEnoughData Codec.Error.exceedsFixedSize (do
+    let v4 ← MonadExcept.ofExcept (Codec.decodeFromBits ((Codec.bytesToBits (v2))) (do
+      let v3 ← FlagsValue.decode_bits
+      pure (v3)))
+    pure (v4))
+  pure ((v5).1)
+
+def U32be.encode_bytes_m (self : U32be) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 4 true
+  pure ()
+
+def U32be.encode_bytes (self : U32be) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U32be.encode_bytes_m self)
+
+def U32be.decode_bytes : Codec.BytesM U32be := do
+  let v0 ← Codec.readFixedInt 4 false true
+  pure ((Codec.FromInt.fromIntVal (v0) : U32be))
+
+def U8.encode_bytes_m (self : U8) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 1 true
+  pure ()
+
+def U8.encode_bytes (self : U8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U8.encode_bytes_m self)
+
+def U8.decode_bytes : Codec.BytesM U8 := do
+  let v0 ← Codec.readFixedInt 1 false true
+  pure ((Codec.FromInt.fromIntVal (v0) : U8))
+
+def HeaderBodyRequestTarget.encode_bytes_m (f_target : FlagsValueRequestTarget) (self : HeaderBodyRequestTarget) : Codec.EncodeBytesM Unit := do
+  let v0 := f_target
+  match (self) with
+  | .service v1 =>
+    if !(((v0) == (0))) then
+      throw (Codec.Error.other "variant of Header_body_request_target disagrees with its tag, which selects service")
+    U32be.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v1)) : U32be))
+    pure ()
+  | .cap v2 =>
+    if !(((v0) == (1))) then
+      throw (Codec.Error.other "variant of Header_body_request_target disagrees with its tag, which selects cap")
+    U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v2)) : U8))
+    pure ()
+  pure ()
+
+def HeaderBodyRequestTarget.encode_bytes (f_target : FlagsValueRequestTarget) (self : HeaderBodyRequestTarget) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (HeaderBodyRequestTarget.encode_bytes_m f_target self)
+
+def HeaderBodyRequestTarget.decode_bytes (f_target : FlagsValueRequestTarget) : Codec.BytesM HeaderBodyRequestTarget := do
+  let v3 := f_target
+  let v8 ← (do
+    let v7 ← (if (((v3) == (0))) then (do
+      let v6 ← U32be.decode_bytes
+      pure ((HeaderBodyRequestTarget.service (v6)))) else (do
+      let v5 ← (if (((v3) == (1))) then (do
+        let v4 ← U8.decode_bytes
+        pure ((HeaderBodyRequestTarget.cap (v4)))) else (do
+        throw Codec.Error.noArmMatched))
+      pure (v5)))
+    pure (v7))
+  pure (v8)
+
+def HeaderBodyRequestRid.encode_bytes_m (f_has_rid : FlagsValueRequestHasRid) (self : HeaderBodyRequestRid) : Codec.EncodeBytesM Unit := do
+  let v0 := f_has_rid
+  match (self) with
+  | .none =>
+    if !(((v0) == (false))) then
+      throw (Codec.Error.other "variant of Header_body_request_rid disagrees with its tag, which selects none")
+    pure ()
+  | .some v1 =>
+    if !(((v0) == (true))) then
+      throw (Codec.Error.other "variant of Header_body_request_rid disagrees with its tag, which selects some")
+    U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v1)) : U8))
+    pure ()
+  pure ()
+
+def HeaderBodyRequestRid.encode_bytes (f_has_rid : FlagsValueRequestHasRid) (self : HeaderBodyRequestRid) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (HeaderBodyRequestRid.encode_bytes_m f_has_rid self)
+
+def HeaderBodyRequestRid.decode_bytes (f_has_rid : FlagsValueRequestHasRid) : Codec.BytesM HeaderBodyRequestRid := do
+  let v2 := f_has_rid
+  let v6 ← (do
+    let v5 ← (if (((v2) == (false))) then (do
+      pure (HeaderBodyRequestRid.none)) else (do
+      let v4 ← (if (((v2) == (true))) then (do
+        let v3 ← U8.decode_bytes
+        pure ((HeaderBodyRequestRid.some (v3)))) else (do
+        throw Codec.Error.noArmMatched))
+      pure (v4)))
+    pure (v5))
+  pure (v6)
+
+def HeaderBodyRequest.encode_bytes_m (f_target : FlagsValueRequestTarget) (f_has_rid : FlagsValueRequestHasRid) (self : HeaderBodyRequest) : Codec.EncodeBytesM Unit := do
+  HeaderBodyRequestTarget.encode_bytes_m (f_target) ((self).target)
+  HeaderBodyRequestRid.encode_bytes_m (f_has_rid) ((self).rid)
+  pure ()
+
+def HeaderBodyRequest.encode_bytes (f_target : FlagsValueRequestTarget) (f_has_rid : FlagsValueRequestHasRid) (self : HeaderBodyRequest) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (HeaderBodyRequest.encode_bytes_m f_target f_has_rid self)
+
+def HeaderBodyRequest.decode_bytes (f_target : FlagsValueRequestTarget) (f_has_rid : FlagsValueRequestHasRid) : Codec.BytesM HeaderBodyRequest := do
+  let v0 ← HeaderBodyRequestTarget.decode_bytes (f_target)
+  let v1 ← HeaderBodyRequestRid.decode_bytes (f_has_rid)
+  pure (({ target := v0, rid := v1 } : HeaderBodyRequest))
+
+def HeaderBodyResponse.encode_bytes_m (self : HeaderBodyResponse) : Codec.EncodeBytesM Unit := do
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((self).«from»)) : U8))
+  pure ()
+
+def HeaderBodyResponse.encode_bytes (self : HeaderBodyResponse) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (HeaderBodyResponse.encode_bytes_m self)
+
+def HeaderBodyResponse.decode_bytes : Codec.BytesM HeaderBodyResponse := do
+  let v0 ← U8.decode_bytes
+  pure (({ «from» := v0 } : HeaderBodyResponse))
+
+def HeaderBody.encode_bytes_m (flags : Flags) (self : HeaderBody) : Codec.EncodeBytesM Unit := do
+  let v0 := flags
+  match (self) with
+  | .request v1 =>
+    match (v0) with
+    | .request v2 =>
+      HeaderBodyRequest.encode_bytes_m ((v2).target) ((v2).has_rid) (v1)
+      pure ()
+    | _ =>
+      throw (Codec.Error.other "variant of Header_body disagrees with its tag, which selects request")
+    pure ()
+  | .response v3 =>
+    match (v0) with
+    | .response v4 =>
+      HeaderBodyResponse.encode_bytes_m (v3)
+      pure ()
+    | _ =>
+      throw (Codec.Error.other "variant of Header_body disagrees with its tag, which selects response")
+    pure ()
+  pure ()
+
+def HeaderBody.encode_bytes (flags : Flags) (self : HeaderBody) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (HeaderBody.encode_bytes_m flags self)
+
+def HeaderBody.decode_bytes (flags : Flags) : Codec.BytesM HeaderBody := do
+  let v5 := flags
+  let v12 ← (do
+    let v11 ← (match (v5) with
+      | .request v9 => (do
+        let v10 ← HeaderBodyRequest.decode_bytes ((v9).target) ((v9).has_rid)
+        pure ((HeaderBody.request (v10))))
+      | _ => (do
+        let v8 ← (match (v5) with
+          | .response v6 => (do
+            let v7 ← HeaderBodyResponse.decode_bytes
+            pure ((HeaderBody.response (v7))))
+          | _ => (do
+            throw Codec.Error.noArmMatched))
+        pure (v8)))
+    pure (v11))
+  pure (v12)
+
+def Header.encode_bytes_m (self : Header) : Codec.EncodeBytesM Unit := do
+  Flags.encode_bytes_m ((match ((self).body) with | .request v0 => ((FlagsValue.request (({ target := (match ((v0).target) with | .service _ => (0) | .cap _ => (1)), has_rid := (match ((v0).rid) with | .none => (false) | .some _ => (true)), reserved := () } : FlagsValueRequest)))) | .response v1 => ((FlagsValue.response (({ reserved := () } : FlagsValueResponse))))))
+  HeaderBody.encode_bytes_m ((match ((self).body) with | .request v2 => ((FlagsValue.request (({ target := (match ((v2).target) with | .service _ => (0) | .cap _ => (1)), has_rid := (match ((v2).rid) with | .none => (false) | .some _ => (true)), reserved := () } : FlagsValueRequest)))) | .response v3 => ((FlagsValue.response (({ reserved := () } : FlagsValueResponse)))))) ((self).body)
+  pure ()
+
+def Header.encode_bytes (self : Header) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Header.encode_bytes_m self)
+
+def Header.decode_bytes : Codec.BytesM Header := do
+  let v4 ← Flags.decode_bytes
+  let v5 ← HeaderBody.decode_bytes (v4)
+  if !(((v4) == ((match (v5) with | .request v6 => ((FlagsValue.request (({ target := (match ((v6).target) with | .service _ => (0) | .cap _ => (1)), has_rid := (match ((v6).rid) with | .none => (false) | .some _ => (true)), reserved := () } : FlagsValueRequest)))) | .response v7 => ((FlagsValue.response (({ reserved := () } : FlagsValueResponse)))))))) then
+    throw (Codec.Error.virtualFieldMismatch "flags")
+  pure (({ body := v5 } : Header))
+
+
+end Pds

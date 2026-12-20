@@ -35,16 +35,14 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 	let __tagv = super::u8::deserialize_bytes(input)?;
 	let __tag = &__tagv;
 	let b_tag = __tag;
-	if *__tag == 0_u8 {
-		return Ok(Ty::None);
-	}
-	if *__tag == 2_u8 {
-		return Ok(Ty::Pair(super::u8_array_sized::deserialize_bytes(
+	match *__tag {
+		0_u8 => Ok(Ty::None),
+		2_u8 => Ok(Ty::Pair(super::u8_array_sized::deserialize_bytes(
 			input,
 			super::u8_array_sized::Args { count: b_tag },
-		)?));
+		)?)),
+		_ => Err(Error::from(NoArmMatched {}).into()),
 	}
-	Err(Error::from(NoArmMatched {}).into())
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

@@ -144,6 +144,17 @@ impl Expr {
 		}
 	}
 
+	pub fn as_value(&self) -> Option<&Value> {
+		match self {
+			Expr::Const(v) | Expr::Construct(_, Construction::Literal(v)) => Some(v),
+			_ => None,
+		}
+	}
+
+	pub fn as_const(&self) -> anyhow::Result<super::ConstVal> {
+		super::ConstVal::from_expr(self)
+	}
+
 	pub fn walk(&self, f: &mut dyn FnMut(&Expr)) {
 		f(self);
 		match self {

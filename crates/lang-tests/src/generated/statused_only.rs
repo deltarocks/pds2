@@ -17,29 +17,29 @@ pub fn debug_assert_tag(_0: &Ty, _tag: &super::U8) {
 	match *_0 {}
 }
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
+pub fn serialize_bytes(_0: &Ty, _output: &mut Output) -> super::BytesResult<()> {
 	match *_0 {}
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
 	let __tag = args.status_tag;
 	let b_tag = __tag;
-	if *__tag == 0_u8 {
-		match super::throw_unknown_kind::deserialize_bytes(
+	match *__tag {
+		0_u8 => match super::throw_unknown_kind::deserialize_bytes(
 			input,
 			super::throw_unknown_kind::Args {
 				value: &super::UnknownKind {
 					kind: (*b_tag).wrapping_add(100_u8),
 				},
 			},
-		)? {}
+		)? {},
+		_ => match super::throw_unknown_kind::deserialize_bytes(
+			input,
+			super::throw_unknown_kind::Args {
+				value: &super::UnknownKind { kind: 200_u8 },
+			},
+		)? {},
 	}
-	match super::throw_unknown_kind::deserialize_bytes(
-		input,
-		super::throw_unknown_kind::Args {
-			value: &super::UnknownKind { kind: 200_u8 },
-		},
-	)? {}
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

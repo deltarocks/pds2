@@ -1,0 +1,24 @@
+---
+source: crates/pds2/tests/constants.rs
+expression: generated
+---
+=== answer.rs ===
+pub type Ty = super::U8;
+
+pub fn value() -> Ty {
+	7_u8
+}
+
+=== pair.rs ===
+pub type Ty = [super::U8; 2];
+
+pub fn value() -> Ty {
+	[1_u8, 2_u8]
+}
+
+=== ns/inner.rs ===
+pub type Ty = super::super::U8;
+
+pub fn value() -> Ty {
+	1_u8
+}

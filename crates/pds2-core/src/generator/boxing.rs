@@ -20,11 +20,10 @@ pub fn visit_type(
 	match &types[id].kind {
 		TypeKind::Alias(t) => v.slot(&Ident::new("@alias"), t.target, Embed::Fixed),
 		TypeKind::Native(native) => {
-			if let Some((specializer, _)) = &native.specializer {
-				let Some(layout) = reg.layout_of(native) else {
-					bail!("no layout for specializer {specializer:?}");
-				};
-				layout.visit(native, v);
+			if let Some((specializer, _)) = &native.specializer
+				&& !reg.visit_layout(types, id, native, v)?
+			{
+				bail!("no layout for specializer {specializer:?}");
 			}
 		}
 	}

@@ -1,0 +1,17 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "file(&out, \"tests.rs\")"
+---
+use crate::pds::BytesInput;
+
+#[test]
+fn named() {
+	{
+		let bytes: [u8; 1] = [0x07];
+		let mut input = BytesInput::copy_from_slice(&bytes);
+		let value = super::plain::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::Plain { n: 7_u8 }, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::Plain { n: 7_u8 }, super::Plain { n: 7_u8 }, "decodes");
+}

@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/asn1.rs
+expression: e
+---
+in root::bad: deserialized(...) as Bad: sequence member a: u8 is not an ASN.1 type

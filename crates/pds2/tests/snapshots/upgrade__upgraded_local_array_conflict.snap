@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/upgrade.rs
+expression: e
+---
+root.pds: `array` is already defined in root.pds

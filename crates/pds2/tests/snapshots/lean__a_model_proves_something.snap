@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "format!(\"{e:#}\")"
+---
+the roots of `repr(lean::model)` hold no virtual field that feeds a tag, so nothing would be proved

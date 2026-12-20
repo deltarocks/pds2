@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/levels.rs
+expression: report
+---
+[array count self]
+checking reference levels: in T: d: argument count: ./n is an argument of its item and points at that item itself
+
+[union tag self]
+checking reference levels: in T: a: argument tag: ./n is an argument of its item and points at that item itself
+
+[pick arg self]
+checking reference levels: in T: p: argument k: ./$k names an argument of an item 1 deep in the def, only the def itself has arguments

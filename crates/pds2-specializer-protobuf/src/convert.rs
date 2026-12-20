@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::Write as _;
 
+use pds2_core::ast::{self, Block, Ident, Item, ItemArgs, Path, Statement, Value};
 use pds2_core::specializer::{RustDefault, TsDefault, output_root};
 use pds2_specializer_bytes::Bytes;
 
@@ -10,9 +10,21 @@ use protobuf_descriptor::{
 	FieldDescriptorProto, FileDescriptorProto, FileDescriptorSet, Label, Type,
 };
 
-const PRELUDE: &str = r#"
-import("specializer:protobuf", double, float, int64, uint64, int32, fixed64, fixed32, bool, string, bytes, uint32, sfixed32, sfixed64, sint32, sint64, message, enum);
-"#;
+const PRELUDE_IMPORTS: &[&str] = &[
+	"double", "float", "int64", "uint64", "int32", "fixed64", "fixed32", "bool", "string",
+	"bytes", "uint32", "sfixed32", "sfixed64", "sint32", "sint64", "message", "enum",
+];
+
+fn prelude_statement() -> Statement {
+	let mut args = ItemArgs::builder().arg(Value::String {
+		string: "specializer:protobuf".to_owned(),
+		is_block: false,
+	});
+	for name in PRELUDE_IMPORTS {
+		args = args.arg(Value::new_simple_item(*name));
+	}
+	Statement::simple(vec![Item::simple_builder("import").argsb(args).build().into()])
+}
 
 enum Kind<'a> {
 	Message(&'a DescriptorProto),
@@ -139,25 +151,31 @@ fn scalar(ty: &Type) -> Result<Option<&'static str>> {
 	}))
 }
 
-fn path(decl: &Decl) -> String {
-	let mut out = String::from("root");
-	for p in decl.package.iter().chain(std::iter::once(&decl.local)) {
-		out.push_str("::");
-		out.push_str(p);
+fn path(decl: &Decl) -> Path {
+	Path {
+		absolute: true,
+		path: decl.package.iter().map(|p| Ident::new(p)).collect(),
+		item: Ident::new(&decl.local),
 	}
-	out
 }
 
 fn field_type<'a>(
 	decls: &'a BTreeMap<String, Decl>,
 	f: &FieldDescriptorProto,
-) -> Result<(String, Option<&'a str>)> {
+) -> Result<(Path, Option<&'a str>)> {
 	let ty = f
 		.r#type
 		.as_ref()
 		.ok_or_else(|| anyhow!("field without a type"))?;
 	if let Some(s) = scalar(ty)? {
-		return Ok((format!("root::{s}"), None));
+		return Ok((
+			Path {
+				absolute: true,
+				path: Vec::new(),
+				item: Ident::new(s),
+			},
+			None,
+		));
 	}
 	let type_name = f
 		.type_name
@@ -202,24 +220,20 @@ fn collect_message_extensions<'a>(
 }
 
 fn message(
-	out: &mut String,
 	decls: &BTreeMap<String, Decl>,
 	local: &str,
 	msg: &DescriptorProto,
 	presence: Presence,
 	extensions: &[(String, &FieldDescriptorProto)],
-) -> Result<()> {
-	write!(out, "@implied yes\noutput() {{ ")?;
-	for (language, repr, codec) in [
-		output_root::<Bytes, RustDefault>(),
-		output_root::<Bytes, TsDefault>(),
-	] {
-		write!(
-			out,
-			"repr({language}::{repr}) {{ codec({codec}) {{ def({local}); }}; }}; "
-		)?;
-	}
-	write!(out, "}};\ndef({local}) => message {{")?;
+) -> Result<Vec<Statement>> {
+	let output = Statement::implied_output(
+		&[
+			output_root::<Bytes, RustDefault>(),
+			output_root::<Bytes, TsDefault>(),
+		],
+		&[Path::new_simple(Ident::new(local))],
+	);
+	let mut fields = Vec::new();
 	let mut taken = BTreeSet::new();
 	for f in &msg.field {
 		let fname = name(&f.name)?;
@@ -236,32 +250,46 @@ fn message(
 		let explicit = f.proto3_optional == Some(true)
 			|| matches!(f.r#type, Some(Type::TypeMessage | Type::TypeGroup));
 		let item = match oneof {
-			Some(g) => Item::Oneof(g),
-			None if matches!(f.label, Some(Label::LabelRequired)) => Item::Required,
+			Some(g) => ItemKind::Oneof(g),
+			None if matches!(f.label, Some(Label::LabelRequired)) => ItemKind::Required,
 			None => match overridden(
 				presence,
 				f.options.as_ref().and_then(|o| o.features.as_ref()),
 			)? {
-				Presence::Required => Item::Required,
-				Presence::Implicit if !explicit => Item::Implicit,
-				Presence::Implicit | Presence::Explicit => Item::Optional,
+				Presence::Required => ItemKind::Required,
+				Presence::Implicit if !explicit => ItemKind::Implicit,
+				Presence::Implicit | Presence::Explicit => ItemKind::Optional,
 			},
 		};
-		message_field(out, decls, fname, f, item)?;
+		fields.push(message_field(decls, fname, f, item)?);
 	}
 	for (full, f) in extensions {
 		let mut fname = full.trim_start_matches('.').replace('.', "_");
 		while !taken.insert(fname.clone()) {
 			fname.push('_');
 		}
-		message_field(out, decls, &fname, f, Item::Optional)
-			.with_context(|| format!("extension {full}"))?;
+		fields.push(
+			message_field(decls, &fname, f, ItemKind::Optional)
+				.with_context(|| format!("extension {full}"))?,
+		);
 	}
-	writeln!(out, "}};")?;
-	Ok(())
+	let def = Statement::simple(vec![
+		Item::simple_builder("def")
+			.argsb(ItemArgs::builder().arg(Value::new_simple_item(local)))
+			.build()
+			.into(),
+		Item::simple_builder("message")
+			.block(Block {
+				statements: fields,
+				..Default::default()
+			})
+			.build()
+			.into(),
+	]);
+	Ok(vec![output, def])
 }
 
-enum Item<'a> {
+enum ItemKind<'a> {
 	Required,
 	Implicit,
 	Optional,
@@ -269,61 +297,104 @@ enum Item<'a> {
 }
 
 fn message_field(
-	out: &mut String,
 	decls: &BTreeMap<String, Decl>,
 	fname: &str,
 	f: &FieldDescriptorProto,
-	item: Item,
-) -> Result<()> {
+	item: ItemKind,
+) -> Result<Statement> {
 	let number = f
 		.number
 		.ok_or_else(|| anyhow!("field {fname} without a number"))?;
 	let (ty, _) = field_type(decls, f).with_context(|| format!("field {fname}"))?;
-	if matches!(f.label, Some(Label::LabelRepeated)) {
-		write!(out, "repeated({fname}, number: {number}) => {ty};")?;
-		return Ok(());
+	let (head, group) = if matches!(f.label, Some(Label::LabelRepeated)) {
+		("repeated", None)
+	} else {
+		match item {
+			ItemKind::Required => ("field", None),
+			ItemKind::Implicit => ("implicit", None),
+			ItemKind::Optional => ("optional", None),
+			ItemKind::Oneof(g) => ("oneof", Some(g)),
+		}
+	};
+	let mut args = ItemArgs::builder()
+		.arg(Value::new_simple_item(fname))
+		.named("number", Value::Int(i128::from(number)));
+	if let Some(g) = group {
+		args = args.named(
+			"group",
+			Value::String {
+				string: g.to_owned(),
+				is_block: false,
+			},
+		);
 	}
-	match item {
-		Item::Required => write!(out, "field({fname}, number: {number}) => {ty};")?,
-		Item::Implicit => write!(out, "implicit({fname}, number: {number}) => {ty};")?,
-		Item::Optional => write!(out, "optional({fname}, number: {number}) => {ty};")?,
-		Item::Oneof(g) => write!(
-			out,
-			"oneof({fname}, number: {number}, group: \"{g}\") => {ty};"
-		)?,
-	}
-	Ok(())
+	Ok(Statement::simple(vec![
+		Item::simple_builder(head).argsb(args).build().into(),
+		Item::path_builder(ty).build().into(),
+	]))
 }
 
-fn enumeration(out: &mut String, local: &str, e: &EnumDescriptorProto) -> Result<()> {
-	write!(out, "def({local}) => enum(Tag: root::int32) {{")?;
+fn enumeration(local: &str, e: &EnumDescriptorProto) -> Result<Statement> {
+	let mut values = Vec::with_capacity(e.value.len());
 	for v in &e.value {
 		let vname = name(&v.name)?;
 		let number = v
 			.number
 			.ok_or_else(|| anyhow!("enum value {vname} without a number"))?;
-		write!(out, "value({vname}, number: {number});")?;
+		values.push(Statement::simple(vec![
+			Item::simple_builder("value")
+				.argsb(
+					ItemArgs::builder()
+						.arg(Value::new_simple_item(vname))
+						.named("number", Value::Int(i128::from(number))),
+				)
+				.build()
+				.into(),
+		]));
 	}
-	writeln!(out, "}};")?;
-	Ok(())
+	let tag = Path {
+		absolute: true,
+		path: Vec::new(),
+		item: Ident::new("int32"),
+	};
+	Ok(Statement::simple(vec![
+		Item::simple_builder("def")
+			.argsb(ItemArgs::builder().arg(Value::new_simple_item(local)))
+			.build()
+			.into(),
+		Item::simple_builder("enum")
+			.argsb(ItemArgs::builder().named("Tag", Item::path_builder(tag).build().into()))
+			.block(Block {
+				statements: values,
+				..Default::default()
+			})
+			.build()
+			.into(),
+	]))
 }
 
 #[derive(Default)]
 struct Namespace {
-	defs: Vec<String>,
+	defs: Vec<Statement>,
 	inner: BTreeMap<String, Namespace>,
 }
 
 impl Namespace {
-	fn emit(&self, out: &mut String) {
-		for d in &self.defs {
-			out.push_str(d);
+	fn into_statements(self) -> Vec<Statement> {
+		let mut statements = self.defs;
+		for (n, ns) in self.inner {
+			statements.push(Statement::simple(vec![
+				Item::simple_builder("namespace")
+					.argsb(ItemArgs::builder().arg(Value::new_simple_item(n.as_str())))
+					.block(Block {
+						statements: ns.into_statements(),
+						..Default::default()
+					})
+					.build()
+					.into(),
+			]));
 		}
-		for (n, ns) in &self.inner {
-			let _ = writeln!(out, "namespace({n}) {{");
-			ns.emit(out);
-			out.push_str("};\n");
-		}
+		statements
 	}
 }
 
@@ -393,29 +464,29 @@ pub fn convert(set: &FileDescriptorSet, roots: &[String]) -> Result<String> {
 	let mut root = Namespace::default();
 	for full in &reachable {
 		let decl = &decls[full];
-		let mut def = String::new();
-		match decl.kind {
+		let stmts = match decl.kind {
 			Kind::Message(m) => message(
-				&mut def,
 				&decls,
 				&decl.local,
 				m,
 				decl.presence,
 				extensions.get(full).map_or(&[], Vec::as_slice),
 			),
-			Kind::Enum(e) => enumeration(&mut def, &decl.local, e),
+			Kind::Enum(e) => enumeration(&decl.local, e).map(|s| vec![s]),
 		}
 		.with_context(|| format!("in {full}"))?;
 		let mut ns = &mut root;
 		for p in &decl.package {
 			ns = ns.inner.entry(p.clone()).or_default();
 		}
-		ns.defs.push(def);
+		ns.defs.extend(stmts);
 	}
 
-	let mut out = String::from(PRELUDE);
-	root.emit(&mut out);
-	let parsed =
-		pds2_core::ast::parse(&out).map_err(|e| anyhow!("generated pds does not parse: {e}"))?;
-	Ok(pds2_core::ast::format(&parsed))
+	let mut statements = vec![prelude_statement()];
+	statements.extend(root.into_statements());
+	Ok(ast::format(&Block {
+		attributes: Default::default(),
+		statements,
+		root: true,
+	}))
 }

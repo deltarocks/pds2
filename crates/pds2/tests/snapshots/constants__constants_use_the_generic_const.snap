@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/constants.rs
+expression: report
+---
+[missing value]
+root.pds: const needs a value: `const(name) => value`
+
+[multiple names]
+root.pds: const takes one name: `const(name) => value`
+
+[missing generic library]
+root.pds: `const(name) => value` needs the `generic` specializer library, which is not registered

@@ -141,33 +141,24 @@ pub fn analyze(
 	types: &TypeMap,
 	reg: &Registry,
 	boxed: &Boxed,
-	namespace: Option<&str>,
 	owned: Owned,
 ) -> Result<ViewSet> {
 	let converts = owned == Owned::Default;
 	let view = repr_name::<RustView>();
 	let declared = Ident::new(&view);
-	let prefix: Vec<&str> = namespace
-		.unwrap_or_default()
-		.split("::")
-		.filter(|s| !s.is_empty())
-		.collect();
 	let mut roots = Vec::new();
 	let mut names = BTreeMap::new();
 	for (id, def) in &types.0 {
-		let path: Vec<&str> = def.name.path.iter().map(|i| i.as_str()).collect();
-		let root = match namespace {
-			Some(_) => path.starts_with(&prefix),
-			None => def.reprs.contains_key(&declared),
-		};
-		if !root {
+		if !def.reprs.contains_key(&declared) {
 			continue;
 		}
 		roots.push(*id);
 		if matches!(def.kind, TypeKind::Alias(_)) {
-			let name = path[prefix.len()..]
+			let name = def
+				.name
+				.path
 				.iter()
-				.copied()
+				.map(Ident::as_str)
 				.chain([def.name.item.as_str()])
 				.collect::<Vec<_>>()
 				.join("_");
@@ -175,10 +166,7 @@ pub fn analyze(
 		}
 	}
 	if roots.is_empty() {
-		match namespace {
-			Some(namespace) => bail!("no types under namespace {namespace:?}"),
-			None => bail!("no def has `repr({view})`, though the schema outputs it"),
-		}
+		bail!("no def has `repr({view})`, though the schema outputs it");
 	}
 
 	let mut included = BTreeSet::new();

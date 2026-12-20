@@ -1,11 +1,15 @@
 use anyhow::{Result, anyhow, bail, ensure};
+#[cfg(not(prefer_ir))]
 use genco::lang::rust;
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
-use pds_bits_runtime::{BitSlice, BitVec, Output, csn1};
+use pds_bits_runtime::BitVec;
 use pds2_core::ast::Ident;
 use pds2_core::hir;
+#[cfg(not(prefer_ir))]
 use pds2_core::lang::js;
 use pds2_core::mir;
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::TsCx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,17 +29,12 @@ impl Pattern {
 	pub fn len(&self) -> usize {
 		self.bits.len()
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn lh(&self) -> bool {
 		self.lh
 	}
-	pub fn bitslice(&self) -> BitSlice<'_> {
-		self.bits.as_bitslice()
-	}
-	pub fn write(&self, out: &mut Output) {
-		match self.lh {
-			true => csn1::write_lh(out, self.bitslice()),
-			false => csn1::write_bits(out, self.bitslice()),
-		}
+	pub fn to_ir(&self) -> pds2_core::codec::BitPattern {
+		pds2_core::codec::BitPattern::new(self.bits.clone(), self.lh)
 	}
 	pub fn shown(&self) -> String {
 		let (zero, one) = if self.lh { ('L', 'H') } else { ('0', '1') };
@@ -44,6 +43,7 @@ impl Pattern {
 			.map(|b| if b { one } else { zero })
 			.collect()
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn literal(&self) -> rust::Tokens {
 		let text: String = self
 			.bits
@@ -52,15 +52,19 @@ impl Pattern {
 			.collect();
 		quote!($(rust::import("crate::pds::bits", "bits"))!($(quoted(text))))
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn writer(&self) -> rust::Tokens {
 		runtime(if self.lh { "write_lh" } else { "write_bits" })
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn chooser(&self) -> rust::Tokens {
 		runtime(if self.lh { "choose_lh" } else { "choose" })
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn acceptor(&self) -> rust::Tokens {
 		runtime(if self.lh { "accept_lh" } else { "accept" })
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn bits_u64(&self) -> Option<u64> {
 		if self.bits.len() > 64 {
 			return None;
@@ -71,6 +75,7 @@ impl Pattern {
 		}
 		Some(out)
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn ts_literal(&self) -> js::Tokens {
 		let text: String = self
 			.bits
@@ -83,20 +88,24 @@ impl Pattern {
 			quote!($(format!("0b1_{text}n")))
 		}
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn ts_writer(&self, ctx: &TsCx) -> js::Tokens {
 		let f = if self.lh { "write_lh" } else { "write_bits" };
 		quote!($(ctx.core.runtime("bits")).csn1.$f)
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn ts_chooser(&self, ctx: &TsCx) -> js::Tokens {
 		let f = if self.lh { "choose_lh" } else { "choose" };
 		quote!($(ctx.core.runtime("bits")).csn1.$f)
 	}
+	#[cfg(not(prefer_ir))]
 	pub fn ts_acceptor(&self, ctx: &TsCx) -> js::Tokens {
 		let f = if self.lh { "accept_lh" } else { "accept" };
 		quote!($(ctx.core.runtime("bits")).csn1.$f)
 	}
 }
 
+#[cfg(not(prefer_ir))]
 fn runtime(item: &str) -> rust::Tokens {
 	quote!($(rust::import("crate::pds::bits::csn1", item)))
 }
@@ -174,7 +183,7 @@ mod tests {
 		assert!(prefix_free(&[(&a, &one), (&b, &one)]).is_err());
 		assert_eq!(p(&[true, false, true], false).shown(), "101");
 		assert_eq!(p(&[false, true], true).shown(), "LH");
-		assert_eq!(p(&[true; 9], false).bitslice().len(), 9);
+		assert_eq!(p(&[true; 9], false).len(), 9);
 		assert!(Pattern::new(BitVec::default(), false).is_err());
 	}
 }

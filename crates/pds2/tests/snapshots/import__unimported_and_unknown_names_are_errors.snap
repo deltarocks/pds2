@@ -1,0 +1,12 @@
+---
+source: crates/pds2/tests/import.rs
+expression: errors
+---
+[unimported]
+root.pds: def(Top): path not found: B
+
+[unknown_export]
+root.pds: lib.pds does not declare `Nope`
+
+[duplicate_name]
+root.pds: `A` is already defined in root.pds

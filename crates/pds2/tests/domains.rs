@@ -22,12 +22,34 @@ fn err(body: &str) -> String {
 	format!("{:#}", compile(body).expect_err("should be rejected"))
 }
 
+fn render_output(out: &GeneratorOutput) -> String {
+	let mut entries: Vec<_> = out
+		.iter()
+		.map(|(p, s)| (p.to_string_lossy().into_owned(), s.as_str()))
+		.collect();
+	entries.sort_by(|a, b| a.0.cmp(&b.0));
+	entries
+		.into_iter()
+		.map(|(p, s)| format!("=== {p} ===\n{s}"))
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
 #[test]
 fn crossing_wires_needs_a_crossing_native() {
-	let e = err("def(Bad) => container { field(a) => uint8(size: 3); };");
-	assert!(e.contains("put `bits =>` before it"), "{e}");
-	let e = err("def(Bad) => bits_container { field(a) => u16be; };");
-	assert!(e.contains("put `octets =>` before it"), "{e}");
+	let report = [
+		(
+			"bits inside bytes",
+			err("def(Bad) => container { field(a) => uint8(size: 3); };"),
+		),
+		(
+			"bytes inside bits",
+			err("def(Bad) => bits_container { field(a) => u16be; };"),
+		),
+	]
+	.map(|(k, v)| format!("[{k}]\n{v}"))
+	.join("\n\n");
+	insta::assert_snapshot!(report);
 	compile(
 		"def(Fine) => container { field(a) => bits => bits_container { field(b) => octets => u16be; }; };",
 	)
@@ -42,8 +64,5 @@ fn typescript_generates_bits() {
 	.unwrap();
 	let mut out = GeneratorOutput::new();
 	pds2_core::generator::typescript::generator(&types, &mut out, &pds2::registry()).unwrap();
-	let has_bits_io = out
-		.values()
-		.any(|src| src.contains("bits.Input") && src.contains("bits.Output"));
-	assert!(has_bits_io, "expected bits.Input/Output in generated TS");
+	insta::assert_snapshot!(render_output(&out));
 }

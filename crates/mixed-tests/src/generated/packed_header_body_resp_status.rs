@@ -45,14 +45,11 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
 	input.expect(1)?;
-	let __tag = args.f_status;
-	if *__tag == 0_u8 {
-		return Ok(Ty::Ok(super::u8::deserialize_bytes(input)?));
+	match *args.f_status {
+		0_u8 => Ok(Ty::Ok(super::u8::deserialize_bytes(input)?)),
+		1_u8 => Ok(Ty::Err(super::u16be::deserialize_bytes(input)?)),
+		_ => Err(Error::from(NoArmMatched {}).into()),
 	}
-	if *__tag == 1_u8 {
-		return Ok(Ty::Err(super::u16be::deserialize_bytes(input)?));
-	}
-	Err(Error::from(NoArmMatched {}).into())
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: "format!(\"{e:#}\")"
+---
+the value has no type, write it as `root::Type(...)` or pass --type

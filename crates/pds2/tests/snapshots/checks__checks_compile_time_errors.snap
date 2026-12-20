@@ -1,0 +1,27 @@
+---
+source: crates/pds2/tests/checks.rs
+expression: "format_errors(&[(\"mismatch\",\nr#\"test(pairs) {\n\t\t\t\t\tval(sample) => Pair(a: 1, b: 300);\n\t\t\t\t\tequals(encodes, bytes(serialized(sample)), b\"\\x01\\x01\\x2d\");\n\t\t\t\t};\"#,),\n(\"untyped_roundtrips\", \"test(t) { roundtrips(r, b\\\"\\\\x01\\\"); };\"),\n(\"mismatched_types\", \"test(t) { equals(a, u8(1), u16be(1)); };\"),\n(\"unknown_statement\", \"test(t) { expect(a, u8(1)); };\"),\n(\"duplicate_check\",\n\"test(t) { equals(a, u8(1), u8(1)); equals(a, u8(2), u8(2)); };\",),\n(\"duplicate_test\",\n\"test(t) { equals(a, u8(1), u8(1)); }; test(t) { equals(b, u8(1), u8(1)); };\",),\n(\"empty_test\", \"test(t) {};\"),\n(\"unused_val\",\n\"test(t) { val(x) => u8(1); val(y) => u8(2); equals(a, x, u8(1)); };\",),])"
+---
+[mismatch]
+test(pairs) equals(encodes): b"\x01\x01," is not b"\x01\x01-"
+
+[untyped_roundtrips]
+test(t) roundtrips(r): Bytes([1]) needs a type, write it as `Type(...)`
+
+[mismatched_types]
+test(t) equals(a): 1 is a u8, 1 is a u16be
+
+[unknown_statement]
+root.pds: lowering custom definitions: in `test(t)`: unknown test statement "expect", a test holds `val`, `equals`, `roundtrips` and `rejects`
+
+[duplicate_check]
+root.pds: lowering custom definitions: in `test(t)`: check a declared twice
+
+[duplicate_test]
+root.pds: lowering custom definitions: in `test(t)`: test t is declared twice
+
+[empty_test]
+root.pds: lowering custom definitions: in `test(t)`: a test holds at least one check
+
+[unused_val]
+root.pds: lowering custom definitions: in `test(t)`: val y is never used

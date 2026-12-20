@@ -1,0 +1,50 @@
+---
+source: crates/pds2-core/src/dedup.rs
+expression: out
+---
+@specializer protodef::container
+def_native(container) {
+	body {
+		item(field) {
+			argument(name);
+
+			type(Value);
+		};
+	};
+};
+
+@encoding bytes::be @scalar u16 def_native(u16);
+
+@encoding bytes::be @scalar u8 def_native(u8);
+
+package(p1) {
+	def(d) => root::container {
+		field(e) => root::p1::s;
+	};
+
+	def(i) => root::container {
+		field(d) => root::p1::d;
+	};
+
+	def(s) => root::container {
+		field(leaf) => root::u8;
+
+		field(i) => root::p1::i;
+	};
+};
+
+package(p2) {
+	def(d) => root::container {
+		field(e) => root::p2::s;
+	};
+
+	def(i) => root::container {
+		field(d) => root::p2::d;
+	};
+
+	def(s) => root::container {
+		field(leaf) => root::u16;
+
+		field(i) => root::p2::i;
+	};
+};

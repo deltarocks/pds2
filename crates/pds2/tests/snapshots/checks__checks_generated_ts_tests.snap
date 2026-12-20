@@ -1,0 +1,29 @@
+---
+source: crates/pds2/tests/checks.rs
+expression: "ts[&PathBuf::from(\"tests.test.ts\")]"
+---
+import * as pds$Pair from "./Pair.ts";
+import { Input, Output } from "../pds.ts";
+import { assertEquals } from "@std/assert";
+
+Deno.test("pairs", () => {
+	{
+		const input = new Input(new Uint8Array([0x01, 0x01, 0x2c]));
+		assertEquals(pds$Pair.deserialize(input), { a: 1, b: 300 }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ a: 1, b: 300 }, { a: 1, b: 300 }, "decodes");
+	{
+		const value: pds$Pair.Ty = { a: 1, b: 300 };
+		const output = new Output();
+		pds$Pair.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x01, 0x01, 0x2c]), "sample: bytes::serialized");
+		assertEquals(pds$Pair.size_of(value), 3, "sample: bytes::serialized");
+	}
+	{
+		const input = new Input(new Uint8Array([0x01, 0x01, 0x2c]));
+		assertEquals(pds$Pair.deserialize(input), { a: 1, b: 300 }, "sample: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "sample: bytes::deserialized");
+	}
+	assertEquals({ a: 1, b: 300 }, { a: 1, b: 300 }, "sample");
+});

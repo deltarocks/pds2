@@ -1,42 +1,60 @@
-use anyhow::{Context as _, Result, anyhow, ensure};
+#[cfg(not(prefer_ir))]
+use anyhow::Context as _;
+use anyhow::{Result, anyhow, ensure};
+#[cfg(not(prefer_ir))]
 use genco::Tokens;
+#[cfg(not(prefer_ir))]
 use genco::lang::{Lang, Rust, rust};
+#[cfg(not(prefer_ir))]
 use genco::prelude::*;
 
 use pds2_core::ast::Ident;
+use pds2_core::codec::builder::{eq, not, unit};
+use pds2_core::codec::{
+	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrType, LoweringCx,
+	MirScope, Op, SizeCx,
+};
+#[cfg(not(prefer_ir))]
 use pds2_core::generator::layout::Layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir;
-use pds2_core::specializer::eval::{Args, Target, Val, const_eq};
-use pds2_core::specializer::expr::{Elaborator, ValueModel};
-use pds2_core::specializer::reflect::{list_of, use_of};
+use pds2_core::specializer::{AstHir, VALUE, ViewPolicy};
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::{
-	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, Names, StructCodegen, NativeCx, RustCodecCx, RustWireCodec,
-	NativeLayout, SlotVisitor, VALUE, ViewPolicy, construct_vec, into_view_vec, list_value, vec_of_value, view_vec,
-	visit_specialization, RustRepr, RustCx,
+	CodecCx, FunctionCodegen, NativeCx, RustCodecCx, RustCx, RustRepr, RustWireCodec,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
-impl ValueModel for Terminated {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &mir::Expr,
-	) -> Result<mir::Construction> {
-		list_value(cx, id, native, value)
+impl StructLowering for Terminated {
+	fn view_policy(&self) -> ViewPolicy {
+		ViewPolicy::Composite
+	}
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let elem = pds2_core::specializer::specialization_use(env.native, VALUE)
+			.ok_or_else(|| anyhow!("terminated array value"))?
+			.target;
+		if env.types.is_some() {
+			let end = end_of(env.native)?;
+			end.ty().ok_or_else(|| {
+				anyhow!("terminator `end` has no type, declare `argument(end) => <type>`")
+			})?;
+		}
+		Ok(StructIr::alias(Type::seq(Type::ref_indirect(
+			elem,
+			Some(Ident::new(VALUE)),
+		))))
 	}
 }
+
+pds2_core::delegate_layout_ir!(Terminated);
+pds2_core::delegate_value_model_ir!(Terminated);
+pds2_core::delegate_lean_struct_ir!(Terminated);
+pds2_core::delegate_rust_struct_ir!(Terminated);
+pds2_core::delegate_ts_struct_ir!(Terminated);
 
 pub struct Terminated;
 
-impl NativeLayout for Terminated {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		visit_specialization(native, VALUE, Embed::Indirect, v);
-	}
-}
-
+#[cfg(not(prefer_ir))]
 pub fn terminator<L: Lang>(core: &NativeCx<L>) -> Result<(TypeId, Tokens<L>)> {
 	let end = core
 		.native
@@ -53,68 +71,18 @@ pub fn terminator<L: Lang>(core: &NativeCx<L>) -> Result<(TypeId, Tokens<L>)> {
 	Ok((ty, (core.lower)(end, false)?))
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Terminated {
-	fn inline_ty(
-		&self,
-		_id: TypeId,
-		native: &mir::NativeType,
-		names: &dyn Names<Rust>,
-	) -> Option<rust::Tokens> {
-		vec_of_value(native, names)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		c: &mir::Construction,
-	) -> Result<rust::Tokens> {
-		construct_vec(cx, c)
-	}
-	fn view_policy(&self) -> ViewPolicy {
-		ViewPolicy::Composite
-	}
-	fn view_take(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn view_heap(&self, _native: &mir::NativeType) -> bool {
-		true
-	}
-	fn into_view(&self, ctx: &RustCx) -> Result<Option<rust::Tokens>> {
-		let value = ctx
-			.core
-			.specialization("Value")
-			.context("terminated array value")?;
-		Ok(Some(into_view_vec(ctx, value)))
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Terminated);
 
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Terminated {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Terminated {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let value = ctx
-			.core
-			.specialization("Value")
-			.context("terminated array value")?;
-		let ty = vec_of_value(ctx.core.native, ctx.core.names).context("terminated array type")?;
-		terminator(&ctx.core)?;
-		let this = &ctx.this();
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			pub type $this = $ty;
-
-			$(if ctx.converts => $(view_vec(ctx, value)))
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let value_use = ctx
 			.core
@@ -186,49 +154,103 @@ fn end_of(native: &mir::NativeType) -> Result<&mir::Expr> {
 		.ok_or_else(|| anyhow!("terminated array without `end`"))
 }
 
-impl Encoder for Terminated {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+impl CodecLowering for Terminated {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		pds2_core::specializer::specialization_use(native, "End")
 			.map_or(0, |e| cx.min_size(e.target))
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let end = cx.eval(end_of(v.native)?, &v.scope())?;
-		let mut terminator = Vec::new();
-		cx.encode(&end, &Args::new(), &mut terminator)
-			.context("end")?;
-		let value = use_of(v.native, VALUE)?;
-		for (i, item) in list_of(v.c)?.iter().enumerate() {
-			let mut buf = Vec::new();
-			cx.encode_use(value, item, &v.scope(), &mut buf)
-				.with_context(|| format!("item {i}"))?;
-			ensure!(
-				!buf.starts_with(&terminator),
-				"item {i} starts with the terminator {terminator:?}, reading would stop there"
-			);
-			out.extend(buf);
-		}
-		out.extend(terminator);
-		Ok(())
-	}
-
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<mir::Construction> {
-		let end = cx.eval(end_of(t.native)?, &t.scope())?;
-		let end_ty = end
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let end_expr = end_of(cx.native)?;
+		let end_ty = end_expr
 			.ty()
 			.ok_or_else(|| anyhow!("terminator `end` has no type"))?;
-		let value = use_of(t.native, VALUE)?;
-		let mut items = Vec::new();
-		loop {
-			let at = input.offset();
-			let next = cx.decode(end_ty, &Args::new(), input).context("end")?;
-			if const_eq(&next, &end) {
-				return Ok(mir::Construction::List(items));
-			}
-			input.rewind(at);
-			let item = cx
-				.decode_use(value, &t.scope(), input)
-				.with_context(|| format!("item {}", items.len()))?;
-			items.push(item);
-		}
+		let value = cx.specialization_use(VALUE)?;
+
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let end_val = cx.lower_mir(end_expr, &enc_scope)?;
+		let mut term_blk = enc.sub();
+		cx.encode_type(&mut term_blk, end_ty, end_val)?;
+		let term = enc.let_(
+			"term",
+			IrType::Bytes,
+			Op::CaptureEncode {
+				wire: pds2_core::specializer::Wire::Bytes,
+				body: term_blk.finish_unit(),
+			},
+		);
+		enc.for_each(
+			IrExpr::AsList(Box::new(IrExpr::SelfVal)),
+			"item",
+			IrType::Pds(value.target),
+			|b, item, _i| {
+				let mut item_blk = b.sub();
+				cx.encode_use(&mut item_blk, value, item, &enc_scope)?;
+				let buf = b.let_(
+					"buf",
+					IrType::Bytes,
+					Op::CaptureEncode {
+						wire: pds2_core::specializer::Wire::Bytes,
+						body: item_blk.finish_unit(),
+					},
+				);
+				b.guard(
+					not(IrExpr::StartsWith {
+						bytes: Box::new(buf.clone()),
+						prefix: Box::new(term.clone()),
+					}),
+					CodecError::message(
+						"item starts with the terminator, reading would stop there",
+					),
+				);
+				b.do_(Op::WriteBytes(buf));
+				Ok(())
+			},
+		)?;
+		enc.do_(Op::WriteBytes(term));
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let end_val = cx.lower_mir(end_expr, &dec_scope)?;
+		let items = dec.let_mut(
+			"items",
+			IrType::List(Box::new(IrType::Pds(value.target))),
+			IrExpr::Const(IrConst::EmptyList(IrType::Pds(value.target))),
+		);
+		let mut loop_blk = dec.sub();
+		let mut try_blk = loop_blk.sub();
+		let next = cx.decode_type(&mut try_blk, "next", end_ty)?;
+		let commit = eq(next, end_val);
+		let peeked = loop_blk.let_(
+			"peeked",
+			IrType::Tuple(vec![IrType::Bool, IrType::Unit]),
+			Op::TryCommit {
+				body: try_blk.finish(IrExpr::Tuple(vec![commit, unit()])),
+			},
+		);
+		let matched = IrExpr::TupleGet {
+			tuple: Box::new(peeked),
+			index: 0,
+		};
+		loop_blk.if_then(matched, |b| {
+			b.break_(unit());
+			Ok(())
+		})?;
+		let item = cx.decode_use(&mut loop_blk, "item", value, &dec_scope)?;
+		loop_blk.assign(
+			items,
+			IrExpr::ListPush {
+				list: Box::new(IrExpr::Var(items)),
+				item: Box::new(item),
+			},
+		);
+		dec.do_(Op::Loop {
+			body: loop_blk.finish_unit(),
+		});
+		let ret = IrExpr::Construct {
+			ty: cx.id,
+			kind: ConstructKind::ListExpr(Box::new(IrExpr::Var(items))),
+		};
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }

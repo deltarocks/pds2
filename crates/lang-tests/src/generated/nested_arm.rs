@@ -36,15 +36,13 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
 	input.expect(1)?;
-	let __tagv = super::u8::deserialize_bytes(input)?;
-	let __tag = &__tagv;
-	if *__tag == 0_u8 {
-		return Ok(Ty::Tagged(super::nested_arm_tagged::deserialize_bytes(
+	match super::u8::deserialize_bytes(input)? {
+		0_u8 => Ok(Ty::Tagged(super::nested_arm_tagged::deserialize_bytes(
 			input,
 			super::nested_arm_tagged::Args { k: args.k },
-		)?));
+		)?)),
+		__tagv => Ok(Ty::Default(__tagv)),
 	}
-	Ok(Ty::Default(__tagv))
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

@@ -155,7 +155,7 @@ impl Visitor for ReferenceCollector {
 			name = existing.clone();
 		} else {
 			let mut i = 0;
-			while self.params.contains(&name) || name.as_str() == "tag" {
+			while self.params.contains(&name) || matches!(name.as_str(), "tag" | "value") {
 				name = Ident::new(&format!("{}_{i}", r.name().as_str()));
 				i += 1;
 			}

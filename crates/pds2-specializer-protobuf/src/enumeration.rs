@@ -1,21 +1,29 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use genco::lang::{Rust, rust};
+#[cfg(not(prefer_ir))]
+use genco::lang::Rust;
+use genco::lang::rust;
 use genco::prelude::*;
-use pds2_core::lang::{JavaScript, js};
+#[cfg(not(prefer_ir))]
+use pds2_core::lang::JavaScript;
+use pds2_core::lang::js;
 
 use pds2_core::ast::Ident;
+use pds2_core::codec::{
+	Block, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrPattern, IrType, LoweringCx,
+	MirScope, Op, SizeCx,
+};
 use pds2_core::generator::common::scalar_of;
-use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, Value};
-use pds2_core::specializer::eval::{Target, Val, int_of};
+use pds2_core::specializer::eval::int_of;
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
+use pds2_core::specializer::{AstHir, NativeCx, RustCx, TsCx, specialization_use};
+#[cfg(not(prefer_ir))]
 use pds2_core::specializer::{
-	AstHir, CodecCx, Embed, FunctionCodegen, LowerCx, Members, StructCodegen, TsCx, NativeCx,
-	NativeLayout, SlotVisitor, specialization_use, RustRepr, RustCx, RustCodecCx, RustWireCodec,
-	TsCodecCx, TsDefault, TsWireCodec,
+	CodecCx, FunctionCodegen, RustCodecCx, RustRepr, RustWireCodec, TsCodecCx, TsDefault,
+	TsWireCodec,
 };
-use pds2_specializer_bytes::{Encoder, Encoding, Input};
+use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
 pub struct Enum;
 
@@ -77,43 +85,100 @@ impl AstHir for Enum {
 	}
 }
 
-impl NativeLayout for Enum {
-	fn visit(&self, native: &mir::NativeType, v: &mut dyn SlotVisitor) {
-		pds2_core::specializer::visit_specialization(native, TAG, Embed::Fixed, v);
+fn rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
+	let e = view_of(ctx.core.native)?;
+	let lits = literals(&ctx.core, &e)?;
+	let tag = e.tag.target;
+	let tag_ty = ctx.core.names.ty(tag);
+	let unknown = ctx.core.variant(e.unknown.as_str());
+	let v = |v: &Ident| ctx.core.variant(v.as_str());
+	let zero = (ctx.core.lower)(
+		&ctx.core.elab.build(tag, &Expr::Const(Value::Signed(0)))?,
+		false,
+	)?;
+	Ok(vec![
+		quote! {
+			impl Default for Ty {
+				fn default() -> Ty {
+					from_number($zero)
+				}
+			}
+		},
+		quote! {
+			pub fn number(_0: &Ty) -> $(&tag_ty) {
+				match _0 {
+					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => Ty::$(v(n)) => $lit,)
+					Ty::$(&unknown)(n) => *n,
+				}
+			}
+		},
+		quote! {
+			pub fn from_number(n: $(&tag_ty)) -> Ty {
+				match n {
+					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => $lit => Ty::$(v(n)),)
+					n => Ty::$(&unknown)(n),
+				}
+			}
+		},
+	])
+}
+
+fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
+	let e = view_of(ctx.core.native)?;
+	let lits = literals(&ctx.core, &e)?;
+	let tag_ty = ctx.core.names.ty(e.tag.target);
+	let v = |v: &Ident| ctx.core.variant(v.as_str());
+	Ok(vec![
+		quote! {
+			export function number(_0: Ty): $(&tag_ty) {
+				switch (_0) {
+					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
+						case $(quoted(v(n))):
+							return $lit;
+					)
+					default:
+						return _0;
+				}
+			}
+		},
+		quote! {
+			export function from_number(n: $(&tag_ty)): Ty {
+				switch (n) {
+					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
+						case $lit:
+							return $(quoted(v(n)));
+					)
+					default:
+						return n;
+				}
+			}
+		},
+	])
+}
+
+impl StructLowering for Enum {
+	fn is_nominal(&self) -> bool {
+		true
 	}
-	fn members(&self, native: &mir::NativeType) -> Members {
-		let Some(e) = view(native) else {
-			return Members::default();
-		};
-		Members {
-			variants: e
-				.values
-				.iter()
-				.map(|(v, _)| (*v).clone())
-				.chain([e.unknown.clone()])
-				.collect(),
-			..Default::default()
-		}
+	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
+		let e = view_of(env.native)?;
+		let mut variants: Vec<Variant> = e
+			.values
+			.iter()
+			.map(|(v, _)| Variant::unit((*v).clone()))
+			.collect();
+		variants.push(Variant::with_payload(
+			e.unknown,
+			Type::ref_fixed(e.tag.target, Some(Ident::new(TAG))),
+		));
+		Ok(StructIr::nominal(Type::sum(variants, SumRepr::UntaggedTs)))
 	}
 }
 
-fn number_of(cx: &Elaborator, e: &EnumView, c: &Construction) -> Result<Expr> {
-	match c {
-		Construction::Variant(n, payload) if *n == e.unknown => payload
-			.first()
-			.cloned()
-			.ok_or_else(|| anyhow!("unknown enum value without its number")),
-		Construction::Variant(n, _) => {
-			let (_, number) = e
-				.values
-				.iter()
-				.find(|(v, _)| *v == n)
-				.ok_or_else(|| anyhow!("no enum value {n:?}"))?;
-			cx.build(e.tag.target, &Expr::Const(Value::Signed(*number)))
-		}
-		c => bail!("enum is constructed from a value name, got {c:?}"),
-	}
-}
+pds2_core::delegate_layout_ir!(Enum);
+pds2_core::delegate_lean_struct_ir!(Enum);
+pds2_core::delegate_rust_struct_ir!(Enum, cast: "number", extra: rust_extra);
+pds2_core::delegate_ts_struct_ir!(Enum, cast: "number", extra: ts_extra);
 
 impl ValueModel for Enum {
 	fn construct(
@@ -171,39 +236,97 @@ impl ValueModel for Enum {
 			c => cx.construction_literal(c),
 		}
 	}
-	fn cast_value(&self, cx: &Elaborator, v: &Val, to: TypeId) -> Result<Expr> {
-		let e = view_of(v.native)?;
+	fn lower_cast(
+		&self,
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		to: TypeId,
+	) -> Result<IrExpr> {
+		let e = view_of(native)?;
 		ensure!(
 			cx.resolve(to) == cx.resolve(e.tag.target),
 			"{} can't be cast to {}",
-			cx.name(v.id),
+			cx.name(id),
 			cx.name(to)
 		);
-		number_of(cx, &e, v.c)
+		lower_enum_number(cx, &e, base)
 	}
 }
 
-impl Encoder for Enum {
-	fn min_size(&self, cx: &Encoding, _id: TypeId, native: &mir::NativeType) -> usize {
+fn lower_enum_number(cx: &LoweringCx, e: &EnumView, base: IrExpr) -> Result<IrExpr> {
+	let mut arms = Vec::with_capacity(e.values.len() + 1);
+	for (v, number) in &e.values {
+		let built = cx
+			.elab
+			.build(e.tag.target, &Expr::Const(Value::Signed(*number)))?;
+		arms.push((
+			IrPattern::Variant {
+				name: (*v).clone(),
+				payloads: vec![],
+			},
+			IrExpr::Const(IrConst::Pds(mir::ConstVal::from_expr(&built)?)),
+		));
+	}
+	let n_var = cx.fresh_var();
+	arms.push((
+		IrPattern::Variant {
+			name: e.unknown.clone(),
+			payloads: vec![IrPattern::Bind(n_var, IrType::Pds(e.tag.target))],
+		},
+		IrExpr::Var(n_var),
+	));
+	Ok(IrExpr::MatchExpr {
+		scrutinee: Box::new(base),
+		arms,
+	})
+}
+
+impl CodecLowering for Enum {
+	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		specialization_use(native, TAG).map_or(0, |t| cx.min_size(t.target))
 	}
-	fn encode(&self, cx: &Encoding, v: &Val, out: &mut Vec<u8>) -> Result<()> {
-		let e = view_of(v.native)?;
-		let n = number_of(cx.elab, &e, v.c)?;
-		cx.encode_use(e.tag, &n, &v.scope(), out)
-			.context("enum number")
-	}
-	fn decode(&self, cx: &Encoding, t: &Target, input: &mut Input) -> Result<Construction> {
-		let e = view_of(t.native)?;
-		let tag = cx
-			.decode_use(e.tag, &t.scope(), input)
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
+		let e = view_of(cx.native)?;
+		let enc_scope = MirScope::for_self(cx.id);
+		let mut enc = cx.block();
+		let n = lower_enum_number(cx, &e, IrExpr::SelfVal)?;
+		cx.encode_use(&mut enc, e.tag, n, &enc_scope)
 			.context("enum number")?;
-		let n = int_of(&tag)
-			.ok_or_else(|| anyhow!("enum number {} is not a number", describe(&tag)))?;
-		Ok(match e.values.iter().find(|(_, m)| *m == n) {
-			Some((v, _)) => Construction::Variant((*v).clone(), vec![]),
-			None => Construction::Variant(e.unknown.clone(), vec![tag]),
-		})
+
+		let dec_scope = MirScope::empty();
+		let mut dec = cx.block();
+		let tag = cx
+			.decode_use(&mut dec, "tag", e.tag, &dec_scope)
+			.context("enum number")?;
+		let num = dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(tag.clone())));
+		let mut arms = Vec::with_capacity(e.values.len() + 1);
+		for (v, m) in &e.values {
+			arms.push((
+				IrPattern::Const(IrConst::Int(*m)),
+				Block::ret(IrExpr::Construct {
+					ty: cx.id,
+					kind: ConstructKind::Variant((*v).clone(), vec![]),
+				}),
+			));
+		}
+		arms.push((
+			IrPattern::Wildcard,
+			Block::ret(IrExpr::Construct {
+				ty: cx.id,
+				kind: ConstructKind::Variant(e.unknown.clone(), vec![tag]),
+			}),
+		));
+		let ret = dec.let_(
+			"enum_val",
+			IrType::Pds(cx.id),
+			Op::Match {
+				scrutinee: num,
+				arms,
+			},
+		);
+		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
 	}
 }
 
@@ -223,46 +346,8 @@ fn literals<L: Lang>(core: &NativeCx<L>, e: &EnumView) -> Result<Vec<Tokens<L>>>
 		.collect()
 }
 
+#[cfg(not(prefer_ir))]
 impl Enum {
-	fn declaration(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		let e = view_of(ctx.core.native)?;
-		let lits = literals(&ctx.core, &e)?;
-		let tag = e.tag.target;
-		let names = ctx.core.names;
-		let unknown = ctx.core.variant(e.unknown.as_str());
-		let v = |v: &Ident| ctx.core.variant(v.as_str());
-		let tag_ty = names.ty(tag);
-		let zero = (ctx.core.lower)(&ctx.core.elab.build(tag, &Expr::Const(Value::Signed(0)))?, false)?;
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			#[derive(Debug, Clone, PartialEq)]
-			pub enum $(ctx.nominal()) {
-				$(for (n, _) in &e.values join($['\r']) => $(v(n)),)
-				$(&unknown)($(&tag_ty)),
-			}
-
-			impl Default for Ty {
-				fn default() -> Ty {
-					from_number($zero)
-				}
-			}
-
-			pub fn number(_0: &Ty) -> $(&tag_ty) {
-				match _0 {
-					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => Ty::$(v(n)) => $lit,)
-					Ty::$(&unknown)(n) => *n,
-				}
-			}
-
-			pub fn from_number(n: $(&tag_ty)) -> Ty {
-				match n {
-					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => $lit => Ty::$(v(n)),)
-					n => Ty::$(&unknown)(n),
-				}
-			}
-		})
-	}
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let e = view_of(ctx.core.native)?;
 		let tag = e.tag.target;
@@ -285,97 +370,28 @@ impl Enum {
 	}
 }
 
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Enum);
+
+#[cfg(not(prefer_ir))]
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enum {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())
 	}
 }
 
-impl<R: RustRepr> StructCodegen<Rust, R> for Enum {
-	fn nominal(&self) -> bool {
-		true
-	}
-	fn declare(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.declaration(ctx)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<rust::Tokens> {
-		let e = view_of(native)?;
-		let ty = cx.names.ty(id);
-		Ok(match c {
-			Construction::Variant(n, payload) if *n == e.unknown => {
-				let [n] = payload.as_slice() else {
-					bail!("unknown enum value without its number");
-				};
-				layout::call(
-					quote!($ty::$(cx.names.variant(id, e.unknown.as_str()))),
-					vec![(cx.lower)(n)?],
-				)
-			}
-			Construction::Variant(n, _) => quote!($ty::$(cx.names.variant(id, n.as_str()))),
-			c => bail!("enum is constructed from a value name, got {c:?}"),
-		})
-	}
-	fn cast(
-		&self,
-		cx: &LowerCx<Rust>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		value: rust::Tokens,
-		_to: TypeId,
-	) -> Result<rust::Tokens> {
-		Ok(quote!($(cx.names.item(id, "number"))($value)))
-	}
-}
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Enum);
 
+#[cfg(not(prefer_ir))]
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Enum {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		self.ts_codec_functions(&ctx.of_codec::<C>())
 	}
 }
 
+#[cfg(not(prefer_ir))]
 impl Enum {
-	fn ts_declaration(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		let e = view_of(ctx.core.native)?;
-		let lits = literals(&ctx.core, &e)?;
-		let tag = e.tag.target;
-		let names = ctx.core.names;
-		let tag_ty = names.ty(tag);
-		Ok(quote! {
-			$((ctx.code.args_struct)())
-
-			export type Ty =
-				$(for (v, _) in &e.values => | $(quoted(ctx.core.variant(v.as_str())))$['\r'])
-				| $(&tag_ty);
-
-			export function number(_0: Ty): $(&tag_ty) {
-				switch (_0) {
-					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
-						case $(quoted(ctx.core.variant(v.as_str()))):
-							return $lit;
-					)
-					default:
-						return _0;
-				}
-			}
-
-			export function from_number(n: $(&tag_ty)): Ty {
-				switch (n) {
-					$(for ((v, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
-						case $lit:
-							return $(quoted(ctx.core.variant(v.as_str())));
-					)
-					default:
-						return n;
-				}
-			}
-		})
-	}
 	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
 		let e = view_of(ctx.core.native)?;
 		let tag = e.tag.target;
@@ -395,40 +411,5 @@ impl Enum {
 				return $(names.sized(tag, quote!(number(_0))));
 			}
 		})
-	}
-}
-
-impl StructCodegen<JavaScript, TsDefault> for Enum {
-	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		self.ts_declaration(ctx)
-	}
-	fn construct(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		native: &mir::NativeType,
-		c: &Construction,
-	) -> Result<js::Tokens> {
-		let e = view_of(native)?;
-		Ok(match c {
-			Construction::Variant(n, payload) if *n == e.unknown => {
-				let [n] = payload.as_slice() else {
-					bail!("unknown enum value without its number");
-				};
-				(cx.lower)(n)?
-			}
-			Construction::Variant(n, _) => quote!($(quoted(cx.names.variant(id, n.as_str())))),
-			c => bail!("enum is constructed from a value name, got {c:?}"),
-		})
-	}
-	fn cast(
-		&self,
-		cx: &LowerCx<JavaScript>,
-		id: TypeId,
-		_native: &mir::NativeType,
-		value: js::Tokens,
-		_to: TypeId,
-	) -> Result<js::Tokens> {
-		Ok(quote!($(cx.names.item(id, "number"))($value)))
 	}
 }

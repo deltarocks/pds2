@@ -1,13 +1,4 @@
-#![allow(
-	non_camel_case_types,
-	non_snake_case,
-	dead_code,
-	unused_imports,
-	unused_variables,
-	unused_parens,
-	unreachable_patterns,
-	clippy::all
-)]
+#![allow(clippy::all)]
 
 pub mod generated;
 pub mod pds_native;

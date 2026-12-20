@@ -1,0 +1,15 @@
+---
+source: crates/pds2/tests/deserialize.rs
+expression: errors
+---
+[hex_as_text]
+in root::__pds2_value: text can't be written as Bytes([97, 98])
+
+[mixed_as_text]
+in root::__pds2_value: text can't be written as Bytes([97, 98])
+
+[unaligned_bits_as_raw]
+in root::__pds2_value: raw can't be written as Nibbles(NibbleVec { bytes: [176], remaining: true })
+
+[join_with_int]
+in root::__pds2_value: `..` joins strings, got [String("a"), Signed(1)]

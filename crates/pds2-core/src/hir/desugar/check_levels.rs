@@ -146,7 +146,16 @@ fn check_kind(
 	match kind {
 		TypeKind::Reference(r) => {
 			for (n, a) in &r.args {
-				check_expr(a, depth, true, bindings).with_context(|| format!("argument {n:?}"))?;
+				let pushed = n.as_str() == "assertion";
+				if pushed {
+					bindings.push((depth, vec![Ident::new("value")]));
+				}
+				let res =
+					check_expr(a, depth, true, bindings).with_context(|| format!("argument {n:?}"));
+				if pushed {
+					bindings.pop();
+				}
+				res?;
 			}
 			for (n, t) in &r.types {
 				check_kind(t, depth + 1, bindings).with_context(|| format!("type {n:?}"))?;
@@ -155,8 +164,16 @@ fn check_kind(
 		}
 		TypeKind::Native(n) => {
 			for (name, a) in &n.ref_args {
-				check_expr(a, depth, true, bindings)
-					.with_context(|| format!("argument {name:?}"))?;
+				let pushed = name.as_str() == "assertion";
+				if pushed {
+					bindings.push((depth, vec![Ident::new("value")]));
+				}
+				let res = check_expr(a, depth, true, bindings)
+					.with_context(|| format!("argument {name:?}"));
+				if pushed {
+					bindings.pop();
+				}
+				res?;
 			}
 			check_body(&n.body, depth, bindings)?;
 			check_nested(&n.fields, Some(&n.body), depth, bindings)?;

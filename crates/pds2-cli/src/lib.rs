@@ -181,14 +181,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 
 	let mut out = Default::default();
 	match &codegen {
-		Codegen::Rust(_) => rust::generate(
-			&mir,
-			&mut out,
-			reg,
-			None,
-			split.as_ref(),
-			&definitions,
-		)?,
+		Codegen::Rust(_) => rust::generate(&mir, &mut out, reg, split.as_ref(), &definitions)?,
 		Codegen::Lean => pds2_core::generator::lean::generate(&mir, &mut out, reg)?,
 		Codegen::ImportLibrary => {
 			out.insert(
@@ -328,7 +321,6 @@ fn namespace_docs(block: &ast::Block) -> BTreeMap<String, String> {
 }
 
 const VALUE_DEF: &str = "__pds2_value";
-const VALUE_IMPORT: &str = r#"import("specializer:bytes", deserialized as __pds2_deserialized);"#;
 
 fn root_block(loader: &FsLoader, root: &ModuleSpec) -> Result<ast::Block> {
 	let ModuleSpec::File(path) = root else {
@@ -343,7 +335,23 @@ pub enum Schema<'a> {
 	Text(&'a str),
 }
 
-fn compile_value(schema: Schema, value: &str, reg: &Registry) -> Result<(mir::TypeMap, mir::Expr)> {
+fn parse_type_call(ty: &str, arg: ast::Value) -> Result<ast::Value> {
+	let parsed = ast::parse_expr(ty).map_err(|e| anyhow!("parsing the type {ty:?}: {e}"))?;
+	let ast::Value::Item(mut item) = parsed else {
+		bail!("{ty:?} is not a type path");
+	};
+	if !item.args.is_empty() || !item.block.is_empty() {
+		bail!("{ty:?} is not a plain type path");
+	}
+	item.args = ast::ItemArgs::builder().arg(arg).build();
+	Ok(ast::Value::Item(item))
+}
+
+fn compile_value(
+	schema: Schema,
+	value: ast::Value,
+	reg: &Registry,
+) -> Result<(mir::TypeMap, mir::Expr)> {
 	let (loader, root, mut parsed): (Box<dyn SourceLoader>, _, _) = match schema {
 		Schema::File(path) => {
 			let (loader, root) = FsLoader::for_file(path)?;
@@ -356,9 +364,29 @@ fn compile_value(schema: Schema, value: &str, reg: &Registry) -> Result<(mir::Ty
 			ast::parse(text).map_err(|e| anyhow!("parsing the schema: {e}"))?,
 		),
 	};
-	let def = ast::parse(&format!("{VALUE_IMPORT} const({VALUE_DEF}) => {value};"))
-		.map_err(|e| anyhow!("{e}"))?;
-	parsed.statements.extend(def.statements);
+	parsed.statements.push(ast::Statement::simple(vec![
+		ast::Item::simple_builder("import")
+			.argsb(
+				ast::ItemArgs::builder()
+					.arg(ast::Value::String {
+						string: "specializer:bytes".to_owned(),
+						is_block: false,
+					})
+					.arg(ast::Value::Renamed(
+						ast::Path::new_simple(ast::Ident::new("deserialized")),
+						ast::Ident::new("__pds2_deserialized"),
+					)),
+			)
+			.build()
+			.into(),
+	]));
+	parsed.statements.push(ast::Statement::simple(vec![
+		ast::Item::simple_builder("const")
+			.argsb(ast::ItemArgs::builder().arg(ast::Value::new_simple_item(VALUE_DEF)))
+			.build()
+			.into(),
+		value,
+	]));
 	let types = mir::from_hir(
 		&parse_program(&root, Some(parsed), loader.as_ref(), reg)?.ns,
 		reg,
@@ -379,11 +407,11 @@ fn compile_value(schema: Schema, value: &str, reg: &Registry) -> Result<(mir::Ty
 pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> Result<Vec<u8>> {
 	let parsed = ast::parse_expr(value).map_err(|e| anyhow!("parsing the value: {e}"))?;
 	let value = match ty {
-		Some(ty) => format!("{ty}({value})"),
-		None if matches!(&parsed, ast::Value::Item(i) if !i.args.is_empty()) => value.to_owned(),
+		Some(ty) => parse_type_call(ty, parsed)?,
+		None if matches!(&parsed, ast::Value::Item(i) if !i.args.is_empty()) => parsed,
 		None => bail!("the value has no type, write it as `root::Type(...)` or pass --type"),
 	};
-	let (types, value) = compile_value(schema, &value, reg)?;
+	let (types, value) = compile_value(schema, value, reg)?;
 	let elab = Elaborator::new(&types, reg);
 	let serialized = mir::Callee {
 		library: Some(ast::Ident::new("bytes")),
@@ -396,9 +424,11 @@ pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> 
 }
 
 pub fn decode(schema: Schema, ty: &str, bytes: &[u8], reg: &Registry) -> Result<String> {
-	let bytes = ast::format_value(&ast::Value::Bytes(bytes.to_vec()));
-	let (types, value) =
-		compile_value(schema, &format!("{ty}(__pds2_deserialized({bytes}))"), reg)?;
+	let deserialized = ast::Item::simple_builder("__pds2_deserialized")
+		.argsb(ast::ItemArgs::builder().arg(ast::Value::Bytes(bytes.to_vec())))
+		.build()
+		.into();
+	let (types, value) = compile_value(schema, parse_type_call(ty, deserialized)?, reg)?;
 	let elab = Elaborator::new(&types, reg);
 	Ok(format!(
 		"{}\n",
