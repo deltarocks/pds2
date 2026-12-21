@@ -9,8 +9,6 @@ pub mod common;
 mod imports;
 pub mod layout;
 pub mod lean;
-pub mod lean_codec;
-pub mod lean_proofs;
 pub mod naming;
 pub mod recursion;
 pub(crate) mod requirements;

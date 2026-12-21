@@ -14,15 +14,13 @@ use crate::codec::opt::is_pure_expr;
 use crate::generator::common::{
 	block_diverges, block_is_fail, can_negate_cleanly, collect_byte_inspected_vars,
 	collect_pattern_vars, expr_uses_param, is_atomic_expr, is_bin_operand, is_logic_operand,
-	match_len_encode_stmt, negate_cmp, repeat_decode_min_size, resolve_alias, resolve_data_shape,
+	match_len_encode_stmt, negate_cmp, repeat_decode_min_size, resolve_alias, resolve_struct_ir,
 	scalar_of, var_used_in_size_stmts, var_used_in_stmts_or_expr,
 };
 use crate::hir::TypeId;
 use crate::mir::TypeKind;
-use crate::specializer::{
-	CodecCx, DataShape, Direction, EncodeCheck, EnumVariantShape, Scalar, SparseFieldKind, Wire,
-};
-use crate::specializer::RustCodecCx;
+use crate::specializer::{CodecCx, Direction, EncodeCheck, RustCodecCx, Scalar, Wire};
+use crate::struct_ir::{SparseField, StructIr, SumRepr, Type as StructType};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -200,8 +198,8 @@ struct VarInfo {
 pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 	let rt = CodecRuntime::new(ctx.core.elab);
 	let ir = rt.lower(ctx.core.id, ctx.codec())?;
-	let shape = resolve_data_shape(ctx.core.types, ctx.core.elab.reg, ctx.core.id);
-	let is_never = matches!(shape, DataShape::Never);
+	let sir = resolve_struct_ir(ctx.core.types, ctx.core.elab.reg, ctx.core.id);
+	let is_never = sir.is_never();
 
 	let (_, poutput, presult) = ctx.io();
 	let (poutput, presult) = (&poutput, &presult);
@@ -470,14 +468,14 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		}
 	}
 
-	fn shape(&self, id: TypeId) -> DataShape {
-		resolve_data_shape(self.ctx.core.types, self.ctx.core.elab.reg, id)
+	fn struct_ir(&self, id: TypeId) -> StructIr {
+		resolve_struct_ir(self.ctx.core.types, self.ctx.core.elab.reg, id)
 	}
 
 	fn unwrap_transparent(&self, mut id: TypeId) -> TypeId {
 		for _ in 0..16 {
 			let r = resolve_alias(self.ctx.core.types, id);
-			if let DataShape::Transparent(inner) = self.shape(r) {
+			if let Some(inner) = self.struct_ir(r).ty.as_transparent() {
 				id = inner;
 			} else {
 				return r;
@@ -500,12 +498,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				if self.ctx.core.types[*id].nominal {
 					return false;
 				}
-				match self.shape(*id) {
-					DataShape::Unit | DataShape::Never => true,
-					DataShape::Scalar(s) => s.is_number() || s == Scalar::Bool,
-					DataShape::Transparent(inner) => self.is_copy_ir(&IrType::Pds(inner)),
-					_ => false,
+				let sir = self.struct_ir(*id);
+				if sir.is_unit() || sir.is_never() {
+					return true;
 				}
+				if let Some(inner) = sir.ty.as_transparent() {
+					return self.is_copy_ir(&IrType::Pds(inner));
+				}
+				sir.ty
+					.as_scalar()
+					.is_some_and(|s| s.is_number() || s == Scalar::Bool)
 			}
 		}
 	}
@@ -583,7 +585,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 	}
 
 	fn is_map_type(&self, ty: &IrType) -> bool {
-		matches!(ty, IrType::Pds(id) if matches!(self.shape(*id), DataShape::Map { .. }))
+		matches!(ty, IrType::Pds(id) if self.struct_ir(*id).ty.as_map().is_some())
 	}
 
 	fn pds_error(&self, name: &str) -> rust::Tokens {
@@ -762,7 +764,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 	}
 
 	fn is_never_type(&self, ty: &IrType) -> bool {
-		matches!(ty, IrType::Pds(pid) if pid.is_valid() && matches!(self.shape(resolve_alias(self.ctx.core.types, *pid)), DataShape::Never))
+		matches!(ty, IrType::Pds(pid) if pid.is_valid() && self.struct_ir(resolve_alias(self.ctx.core.types, *pid)).is_never())
 	}
 
 	fn op_diverges(&self, op: &Op) -> bool {
@@ -1468,13 +1470,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		// Emit caller-side encode check (`check_count` / `debug_assert_tag`) when args are available
 		// and don't depend on unavailable `Param`s.
 		let mut prefix = Vec::new();
-		let target_shape = self.shape(call_ty);
-		let encode_check = match &target_shape {
-			DataShape::List { check, .. }
-			| DataShape::Bytes { check }
-			| DataShape::Enum { check, .. } => check.clone(),
-			_ => None,
-		};
+		let encode_check = self.struct_ir(call_ty).encode_check;
 		if let Some(check) = encode_check {
 			let arg_name = match &check {
 				EncodeCheck::CheckCount { arg } | EncodeCheck::AssertTag { arg } => arg,
@@ -2480,8 +2476,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				pats.iter().any(|p| matches!(p, IrPattern::Some(_)))
 					&& pats.iter().any(|p| matches!(p, IrPattern::None))
 			}
-			IrType::Pds(id) if id.is_valid() => match self.shape(*id) {
-				DataShape::Enum { variants, .. } => {
+			IrType::Pds(id) if id.is_valid() => match &self.struct_ir(*id).ty {
+				StructType::Sum {
+					variants,
+					repr: SumRepr::Tagged | SumRepr::UntaggedTs,
+					..
+				} if !variants.is_empty() => {
 					let matched: BTreeSet<&str> = pats
 						.iter()
 						.filter_map(|p| match p {
@@ -2491,7 +2491,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						.collect();
 					variants.iter().all(|v| matched.contains(v.name.as_str()))
 				}
-				DataShape::Option { .. } => {
+				StructType::Sum {
+					repr: SumRepr::Option,
+					..
+				} => {
 					pats.iter().any(|p| matches!(p, IrPattern::Wrap(_)))
 						&& pats.iter().any(|p| matches!(p, IrPattern::Variant { .. } | IrPattern::None))
 				}
@@ -2625,41 +2628,40 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					return self.emit_pattern(inner, scr_ty, scr_is_ref, guards, post_binds);
 				};
 				let resolved = resolve_alias(self.ctx.core.types, *id);
-				match self.shape(resolved) {
-					DataShape::Option { value, slot } => {
-						let slot_ident = Ident::new(slot);
-						let boxed = self.ctx.core.names.boxed(resolved, &slot_ident);
-						if boxed {
-							let raw = &self.fresh("box");
-							let deref_expr = if scr_is_ref {
-								quote!(&**$raw)
-							} else {
-								quote!(*$raw)
-							};
-							self.bind_unboxed_pattern(
-								inner,
-								&IrType::Pds(value),
-								scr_is_ref,
-								deref_expr,
-								guards,
-								post_binds,
-							)?;
-							Ok(quote!(Some($raw)))
+				let sir = self.struct_ir(resolved);
+				if let Some((value, slot)) = sir.ty.as_option_ref() {
+					let slot_ident = Ident::new(slot);
+					let boxed = self.ctx.core.names.boxed(resolved, &slot_ident);
+					if boxed {
+						let raw = &self.fresh("box");
+						let deref_expr = if scr_is_ref {
+							quote!(&**$raw)
 						} else {
-							let inner_tok = self.emit_pattern(
-								inner,
-								&IrType::Pds(value),
-								scr_is_ref,
-								guards,
-								post_binds,
-							)?;
-							Ok(quote!(Some($inner_tok)))
-						}
+							quote!(*$raw)
+						};
+						self.bind_unboxed_pattern(
+							inner,
+							&IrType::Pds(value),
+							scr_is_ref,
+							deref_expr,
+							guards,
+							post_binds,
+						)?;
+						Ok(quote!(Some($raw)))
+					} else {
+						let inner_tok = self.emit_pattern(
+							inner,
+							&IrType::Pds(value),
+							scr_is_ref,
+							guards,
+							post_binds,
+						)?;
+						Ok(quote!(Some($inner_tok)))
 					}
-					DataShape::Transparent(inner_id) => {
-						self.emit_pattern(inner, &IrType::Pds(inner_id), scr_is_ref, guards, post_binds)
-					}
-					_ => self.emit_pattern(inner, scr_ty, scr_is_ref, guards, post_binds),
+				} else if let Some(inner_id) = sir.ty.as_transparent() {
+					self.emit_pattern(inner, &IrType::Pds(inner_id), scr_is_ref, guards, post_binds)
+				} else {
+					self.emit_pattern(inner, scr_ty, scr_is_ref, guards, post_binds)
 				}
 			}
 			IrPattern::Variant { name, payloads } => {
@@ -2667,10 +2669,18 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					bail!("variant pattern on non-PDS type {scr_ty:?}");
 				};
 				let resolved = self.unwrap_transparent(*id);
-				match self.shape(resolved) {
-					DataShape::Option { .. } if name.as_str() == "none" => Ok(quote!(None)),
-					DataShape::Enum { variants, .. } => {
-						let vshape = variants
+				let sir = self.struct_ir(resolved);
+				match &sir.ty {
+					StructType::Sum {
+						repr: SumRepr::Option,
+						..
+					} if name.as_str() == "none" => Ok(quote!(None)),
+					StructType::Sum {
+						variants,
+						repr: SumRepr::Tagged | SumRepr::UntaggedTs,
+						..
+					} if !variants.is_empty() => {
+						let variant = variants
 							.iter()
 							.find(|v| v.name == *name)
 							.ok_or_else(|| {
@@ -2679,20 +2689,22 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 									self.ctx.core.types[resolved].name
 								)
 							})?;
-						let vname = rust_variant_name(self.ctx, resolved, vshape);
+						let vinfo = variant.payload_info().ok_or_else(|| {
+							anyhow!("unsupported variant payload in {:?}", variant.name)
+						})?;
+						let vname = self.ctx.core.names.variant(resolved, variant.name.as_str());
 						let ty_path = self.ctx.core.names.item(resolved, "Ty");
 						if payloads.is_empty() {
 							Ok(quote!($ty_path::$vname))
 						} else {
 							let last_idx = payloads.len() - 1;
-							let boxed_last = vshape
+							let boxed_last = vinfo
 								.slot
-								.as_ref()
 								.is_some_and(|s| self.ctx.core.names.boxed(resolved, s));
 							let mut p_toks = Vec::with_capacity(payloads.len());
 							for (i, p) in payloads.iter().enumerate() {
 								let pty = IrType::Pds(
-									vshape.payload_tys.get(i).copied().unwrap_or_default(),
+									vinfo.payload_tys.get(i).copied().unwrap_or_default(),
 								);
 								if i == last_idx && boxed_last {
 									if matches!(p, IrPattern::Wildcard) {
@@ -2736,15 +2748,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				};
 				let resolved = self.unwrap_transparent(*id);
 				let ty_path = self.ctx.core.names.item(resolved, "Ty");
-				let rec_fields: Vec<(Ident, TypeId)> = match self.shape(resolved) {
-					DataShape::Record { fields } => fields,
-					_ => match &self.ctx.core.types[resolved].kind {
+				let rec_fields: Vec<(Ident, TypeId)> = self
+					.struct_ir(resolved)
+					.ty
+					.record_fields()
+					.unwrap_or_else(|| match &self.ctx.core.types[resolved].kind {
 						TypeKind::Native(n) => {
 							n.fields.iter().map(|(n, t)| (n.clone(), t.target)).collect()
 						}
 						_ => vec![],
-					},
-				};
+					});
 				let mut f_toks = Vec::with_capacity(fields.len());
 				for (fname, fpat) in fields {
 					let fty = IrType::Pds(
@@ -3020,13 +3033,13 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					});
 				}
 				let resolved = self.unwrap_transparent(*ty);
-				let inner = match self.shape(resolved) {
-					DataShape::Scalar(Scalar::Bool) => {
+				let inner = match self.struct_ir(resolved).ty.as_scalar() {
+					Some(Scalar::Bool) => {
 						let v = self.emit_expr(val)?;
 						let owned = rust_bin(self.as_owned(v)?);
 						quote!($owned != 0)
 					}
-					DataShape::Scalar(s) if RustInt::from_scalar(s).is_some() => {
+					Some(s) if RustInt::from_scalar(s).is_some() => {
 						let target = RustInt::from_scalar(s).unwrap();
 						self.emit_int_as(val, target, false)?
 					}
@@ -3099,13 +3112,13 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					bail!("RecordField on non-PDS type {:?}", bv.ty);
 				};
 				let resolved = self.unwrap_transparent(owner);
-				let fty = match self.shape(resolved) {
-					DataShape::Record { fields } => fields
+				let fty = match self.struct_ir(resolved).ty.record_fields() {
+					Some(fields) => fields
 						.iter()
 						.find(|(n, _)| n == field)
 						.map(|(_, t)| *t)
 						.unwrap_or_default(),
-					_ => match &self.ctx.core.types[resolved].kind {
+					None => match &self.ctx.core.types[resolved].kind {
 						TypeKind::Native(n) => n
 							.fields
 							.iter()
@@ -3156,13 +3169,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					bail!("OptRecordField on non-PDS type {:?}", bv.ty);
 				};
 				let resolved = self.unwrap_transparent(owner);
-				let DataShape::SparseRecord { fields } = self.shape(resolved) else {
-					bail!(
-						"OptRecordField on non-SparseRecord {:?}",
-						self.ctx.core.types[resolved].name
-					);
-				};
-				let fshape = fields.iter().find(|f| f.name == *field).ok_or_else(|| {
+				let sir = self.struct_ir(resolved);
+				let fshape = sir.ty.find_sparse_field(field).ok_or_else(|| {
 					anyhow!(
 						"sparse field {field:?} not found on {:?}",
 						self.ctx.core.types[resolved].name
@@ -3170,8 +3178,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})?;
 				let bt = rust_recv(bv.tokens);
 				let boxed = self.ctx.core.names.boxed(resolved, field);
-				match &fshape.kind {
-					SparseFieldKind::Required | SparseFieldKind::Implicit { .. } => {
+				match fshape {
+					SparseField::Direct { ty: fty, .. } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						let tok = if boxed {
 							quote!(Some(&*$bt.$rf))
@@ -3180,11 +3188,11 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						};
 						Ok(Val {
 							tokens: tok,
-							ty: IrType::Option(Box::new(IrType::Pds(fshape.ty))),
+							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 							is_ref: true,
 						})
 					}
-					SparseFieldKind::Optional => {
+					SparseField::Optional { ty: fty } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						let tok = if boxed {
 							quote!($bt.$rf.as_deref())
@@ -3193,21 +3201,21 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						};
 						Ok(Val {
 							tokens: tok,
-							ty: IrType::Option(Box::new(IrType::Pds(fshape.ty))),
+							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 							is_ref: true,
 						})
 					}
-					SparseFieldKind::Repeated => {
+					SparseField::Repeated { ty: fty } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						Ok(Val {
 							tokens: quote!(Some(&$bt.$rf)),
 							ty: IrType::Option(Box::new(IrType::List(Box::new(IrType::Pds(
-								fshape.ty,
+								fty,
 							))))),
 							is_ref: true,
 						})
 					}
-					SparseFieldKind::Oneof { group } => {
+					SparseField::Oneof { group, ty: fty } => {
 						let gf = self.ctx.core.names.field(resolved, group.as_str());
 						let gty = self.ctx.core.names.item(
 							resolved,
@@ -3217,7 +3225,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						let inner = if boxed { quote!(&**__v) } else { quote!(__v) };
 						Ok(Val {
 							tokens: quote!(match &$bt.$gf { Some($gty::$vname(__v)) => Some($inner), _ => None }),
-							ty: IrType::Option(Box::new(IrType::Pds(fshape.ty))),
+							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 							is_ref: true,
 						})
 					}
@@ -3266,9 +3274,9 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let inner_ty = match &v.ty {
 					IrType::Pds(id) if id.is_valid() => {
 						let resolved = resolve_alias(self.ctx.core.types, *id);
-						match self.shape(resolved) {
-							DataShape::Transparent(inner) => IrType::Pds(inner),
-							_ => v.ty.clone(),
+						match self.struct_ir(resolved).ty.as_transparent() {
+							Some(inner) => IrType::Pds(inner),
+							None => v.ty.clone(),
 						}
 					}
 					_ => v.ty.clone(),
@@ -3302,10 +3310,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let scalar = match inner.ty {
 					IrType::Pds(id) if id.is_valid() => {
 						let unwrapped = self.unwrap_transparent(id);
-						match self.shape(unwrapped) {
-							DataShape::Scalar(s) => Some(s),
-							_ => scalar_of(self.ctx.core.types, unwrapped),
-						}
+						self.struct_ir(unwrapped)
+							.ty
+							.as_scalar()
+							.or_else(|| scalar_of(self.ctx.core.types, unwrapped))
 					}
 					_ => None,
 				};
@@ -3346,10 +3354,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let scalar = match inner.ty {
 					IrType::Pds(id) if id.is_valid() => {
 						let unwrapped = self.unwrap_transparent(id);
-						match self.shape(unwrapped) {
-							DataShape::Scalar(s) => Some(s),
-							_ => scalar_of(self.ctx.core.types, unwrapped),
-						}
+						self.struct_ir(unwrapped)
+							.ty
+							.as_scalar()
+							.or_else(|| scalar_of(self.ctx.core.types, unwrapped))
 					}
 					_ => None,
 				};
@@ -3406,8 +3414,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					IrType::Pds(id) if id.is_valid() => {
 						let id = *id;
 						let inner = self.unwrap_nominal_val(v);
-						match self.shape(resolve_alias(self.ctx.core.types, id)) {
-							DataShape::String | DataShape::Scalar(Scalar::String) => {
+						match self.struct_ir(resolve_alias(self.ctx.core.types, id)).ty.as_scalar() {
+							Some(Scalar::String) => {
 								let r = self.as_ref(inner);
 								Ok(Val {
 									tokens: quote!(($r).as_bytes().to_vec()),
@@ -4383,7 +4391,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 
 	fn emit_construct(&mut self, ty: TypeId, kind: &ConstructKind) -> Result<Val> {
 		let resolved = resolve_alias(self.ctx.core.types, ty);
-		let shape = self.shape(resolved);
+		let sir = self.struct_ir(resolved);
 		let inner = match kind {
 			ConstructKind::Literal(e) => {
 				if !ty.is_valid() {
@@ -4396,18 +4404,18 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						is_ref: false,
 					});
 				}
-				match shape {
-					DataShape::Scalar(Scalar::Bool) => {
+				match sir.ty.as_scalar() {
+					Some(Scalar::Bool) => {
 						let v = self.emit_expr(e)?;
 						let owned = rust_bin(self.as_owned(v)?);
 						quote!($owned != 0)
 					}
-					DataShape::Scalar(s) if RustInt::from_scalar(s).is_some() => {
+					Some(s) if RustInt::from_scalar(s).is_some() => {
 						let target = RustInt::from_scalar(s).unwrap();
 						self.emit_int_as(e, target, false)?
 					}
-					DataShape::Scalar(Scalar::F32) => self.emit_float_as(e, FloatTy::F32)?,
-					DataShape::Scalar(Scalar::F64) => self.emit_float_as(e, FloatTy::F64)?,
+					Some(Scalar::F32) => self.emit_float_as(e, FloatTy::F32)?,
+					Some(Scalar::F64) => self.emit_float_as(e, FloatTy::F64)?,
 					_ => {
 						let v = self.emit_expr(e)?;
 						self.as_owned(v)?
@@ -4417,19 +4425,18 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			ConstructKind::Wrap(e) => {
 				let v = self.emit_expr(e)?;
 				let owned = self.as_owned(v)?;
-				match shape {
-					DataShape::Option { slot, .. } => {
-						let slot_ident = Ident::new(slot);
-						let wrapped = self.ctx.core.names.slot_new(resolved, &slot_ident, owned);
-						quote!(Some($wrapped))
-					}
-					DataShape::Transparent(_) => owned,
-					_ => owned,
+				if let Some((_, slot)) = sir.ty.as_option_ref() {
+					let slot_ident = Ident::new(slot);
+					let wrapped = self.ctx.core.names.slot_new(resolved, &slot_ident, owned);
+					quote!(Some($wrapped))
+				} else {
+					owned
 				}
 			}
-			ConstructKind::Record(fields) => match shape {
-				DataShape::Unit => quote!(()),
-				_ => {
+			ConstructKind::Record(fields) => {
+				if sir.is_unit() {
+					quote!(())
+				} else {
 					let ty_path = self.ctx.core.names.item(resolved, "Ty");
 					let mut parts = Vec::with_capacity(fields.len());
 					for (fname, fexpr) in fields {
@@ -4441,18 +4448,15 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					}
 					quote!($ty_path { $(for p in parts join(, ) => $p) })
 				}
-			},
+			}
 			ConstructKind::SparseRecord(entries) => {
-				let DataShape::SparseRecord { fields } = &shape else {
-					bail!("ConstructKind::SparseRecord on {shape:?}");
-				};
 				let ty_path = self.ctx.core.names.item(resolved, "Ty");
 				let msg = self.fresh("msg");
 				let msg_ref = &msg;
 				let mut stmts = Vec::with_capacity(entries.len() + 2);
 				stmts.push(quote!(let mut $msg_ref = $ty_path::default();));
 				for (fname, fexpr) in entries {
-					let Some(fshape) = fields.iter().find(|f| f.name == *fname) else {
+					let Some(fshape) = sir.ty.find_sparse_field(fname) else {
 						bail!(
 							"sparse field {fname:?} not found on {:?}",
 							self.ctx.core.types[resolved].name
@@ -4460,8 +4464,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					};
 					let v = self.emit_expr(fexpr)?;
 					let opt_owned = self.as_owned(v)?;
-					match &fshape.kind {
-						SparseFieldKind::Required | SparseFieldKind::Implicit { .. } => {
+					match fshape {
+						SparseField::Direct { .. } => {
 							let rf = self.ctx.core.names.field(resolved, fname.as_str());
 							let val = self.ctx.core.names.slot_new(resolved, fname, quote!(__v));
 							stmts.push(quote! {
@@ -4470,7 +4474,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 								}
 							});
 						}
-						SparseFieldKind::Optional => {
+						SparseField::Optional { .. } => {
 							let rf = self.ctx.core.names.field(resolved, fname.as_str());
 							if self.ctx.core.names.boxed(resolved, fname) {
 								let val = self.ctx.core.names.slot_new(resolved, fname, quote!(__v));
@@ -4479,7 +4483,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 								stmts.push(quote!($msg_ref.$rf = $opt_owned;));
 							}
 						}
-						SparseFieldKind::Repeated => {
+						SparseField::Repeated { .. } => {
 							let rf = self.ctx.core.names.field(resolved, fname.as_str());
 							stmts.push(quote! {
 								if let Some(__v) = $opt_owned {
@@ -4487,7 +4491,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 								}
 							});
 						}
-						SparseFieldKind::Oneof { group } => {
+						SparseField::Oneof { group, .. } => {
 							let gf = self.ctx.core.names.field(resolved, group.as_str());
 							let gty = self.ctx.core.names.item(
 								resolved,
@@ -4506,13 +4510,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				stmts.push(quote!($msg_ref));
 				rust_block(quote!($(for s in stmts join($['\r']) => $s)))
 			}
-			ConstructKind::Variant(name, payloads) => match shape {
-				DataShape::Option { .. } if name.as_str() == "none" => quote!(None),
-				DataShape::Never => {
+			ConstructKind::Variant(name, payloads) => match &sir.ty {
+				StructType::Sum {
+					repr: SumRepr::Option,
+					..
+				} if name.as_str() == "none" => quote!(None),
+				StructType::Sum { variants, .. } if variants.is_empty() => {
 					let mut never_tok = None;
 					for p in payloads {
 						let pv = self.emit_expr(p)?;
-						if matches!(pv.ty, IrType::Pds(pid) if pid.is_valid() && matches!(self.shape(resolve_alias(self.ctx.core.types, pid)), DataShape::Never)) {
+						if self.is_never_type(&pv.ty) {
 							never_tok = Some(self.as_owned(pv)?);
 						}
 					}
@@ -4522,11 +4529,15 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						quote!(unreachable!())
 					}
 				}
-				DataShape::Enum { variants, .. } => {
-					let Some(vshape) = variants.iter().find(|v| v.name == *name) else {
+				StructType::Sum {
+					variants,
+					repr: SumRepr::Tagged | SumRepr::UntaggedTs,
+					..
+				} => {
+					let Some(variant) = variants.iter().find(|v| v.name == *name) else {
 						for p in payloads {
 							let pv = self.emit_expr(p)?;
-							if matches!(pv.ty, IrType::Pds(pid) if pid.is_valid() && matches!(self.shape(resolve_alias(self.ctx.core.types, pid)), DataShape::Never)) {
+							if self.is_never_type(&pv.ty) {
 								let nt = self.as_owned(pv)?;
 								return Ok(Val {
 									tokens: quote!(match $nt {}),
@@ -4540,7 +4551,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							self.ctx.core.types[resolved].name
 						);
 					};
-					let vname = rust_variant_name(self.ctx, resolved, vshape);
+					let vinfo = variant.payload_info().ok_or_else(|| {
+						anyhow!("unsupported variant payload in {:?}", variant.name)
+					})?;
+					let vname = self.ctx.core.names.variant(resolved, variant.name.as_str());
 					let ty_path = self.ctx.core.names.item(resolved, "Ty");
 					if payloads.is_empty() {
 						quote!($ty_path::$vname)
@@ -4551,7 +4565,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							let pv = self.emit_expr(p)?;
 							let owned = self.as_owned(pv)?;
 							let tok = if i == last_idx
-								&& let Some(slot) = &vshape.slot
+								&& let Some(slot) = vinfo.slot
 							{
 								self.ctx.core.names.slot_new(resolved, slot, owned)
 							} else {
@@ -4570,12 +4584,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					let iv = self.emit_expr(item)?;
 					toks.push(self.as_owned(iv)?);
 				}
-				self.finish_list_construct(&shape, quote!(vec![$(for t in toks join(, ) => $t)]))
+				self.finish_list_construct(&sir, quote!(vec![$(for t in toks join(, ) => $t)]))
 			}
 			ConstructKind::ListExpr(e) => {
 				let v = self.emit_expr(e)?;
 				let owned = self.as_owned(v)?;
-				self.finish_list_construct(&shape, owned)
+				self.finish_list_construct(&sir, owned)
 			}
 		};
 		let tokens = self.wrap_nominal(ty, inner);
@@ -4586,20 +4600,18 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		})
 	}
 
-	fn finish_list_construct(&self, shape: &DataShape, vec_tok: rust::Tokens) -> rust::Tokens {
-		match shape {
-			DataShape::FixedArray { len, boxed, .. } => {
-				if *boxed {
-					quote!(($vec_tok).into_boxed_slice().try_into().ok().expect("exact length"))
-				} else {
-					quote!(<[_; $(len.to_string())]>::try_from($vec_tok).ok().expect("exact length"))
-				}
+	fn finish_list_construct(&self, sir: &StructIr, vec_tok: rust::Tokens) -> rust::Tokens {
+		if let Some((_, len, boxed)) = sir.ty.as_fixed_array() {
+			if boxed {
+				quote!(($vec_tok).into_boxed_slice().try_into().ok().expect("exact length"))
+			} else {
+				quote!(<[_; $(len.to_string())]>::try_from($vec_tok).ok().expect("exact length"))
 			}
-			DataShape::Map { .. } => {
-				let btree = rust::import("std::collections", "BTreeMap");
-				quote!(($vec_tok).into_iter().collect::<$btree<_, _>>())
-			}
-			_ => vec_tok,
+		} else if sir.ty.as_map().is_some() {
+			let btree = rust::import("std::collections", "BTreeMap");
+			quote!(($vec_tok).into_iter().collect::<$btree<_, _>>())
+		} else {
+			vec_tok
 		}
 	}
 
@@ -4818,13 +4830,6 @@ fn const_int_of(expr: &IrExpr) -> Option<i128> {
 
 fn rust_block(body: rust::Tokens) -> rust::Tokens {
 	crate::generator::layout::block(vec![body])
-}
-
-fn rust_variant_name(ctx: &RustCodecCx, owner: TypeId, v: &EnumVariantShape) -> String {
-	match v.rust_name {
-		Some(raw) => raw.to_owned(),
-		None => ctx.core.names.variant(owner, v.name.as_str()),
-	}
 }
 
 fn rust_bit_pattern_literal(pat: &BitPattern) -> rust::Tokens {

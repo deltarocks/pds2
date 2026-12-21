@@ -416,67 +416,72 @@ pub fn resolved_scalar_of(
 	reg: &crate::specializer::Registry,
 	mut id: TypeId,
 ) -> Option<Scalar> {
+	use crate::struct_ir::{FloatWidth, Prim, SumRepr, Type};
 	let mut seen = BTreeSet::new();
 	while seen.insert(id) {
-		match resolve_data_shape(input, reg, id) {
-			crate::specializer::DataShape::Scalar(s) => return Some(s),
-			crate::specializer::DataShape::Transparent(inner) => id = inner,
+		let resolved = resolve_alias(input, id);
+		if let Some(s) = scalar_of(input, resolved) {
+			return Some(s);
+		}
+		match resolve_struct_ir(input, reg, resolved).ty {
+			Type::Ref { id: inner, .. } => id = inner,
+			Type::Prim(Prim::Int { scalar, .. }) => return Some(scalar),
+			Type::Prim(Prim::Float(FloatWidth::F32)) => return Some(Scalar::F32),
+			Type::Prim(Prim::Float(FloatWidth::F64)) => return Some(Scalar::F64),
+			Type::Sum {
+				repr: SumRepr::Bool,
+				..
+			} => return Some(Scalar::Bool),
 			_ => return None,
 		}
 	}
 	None
 }
 
-pub fn resolve_data_shape(
+pub fn resolve_struct_ir(
 	input: &TypeMap,
 	reg: &crate::specializer::Registry,
 	id: TypeId,
-) -> crate::specializer::DataShape {
-	use crate::specializer::DataShape;
+) -> crate::struct_ir::StructIr {
+	use crate::struct_ir::{Field, StructEnv, StructIr, Type};
 	if !id.is_valid() {
-		return DataShape::Unit;
+		return StructIr::alias(Type::unit());
 	}
 	let resolved = resolve_alias(input, id);
 	if input.is_void(resolved) {
-		return DataShape::Unit;
+		return StructIr::alias(Type::unit());
 	}
 	if reg.is_never(input, resolved) {
-		return DataShape::Never;
+		return StructIr::alias(Type::never());
 	}
 	let TypeKind::Native(n) = &input[resolved].kind else {
-		return DataShape::Unit;
+		return StructIr::alias(Type::unit());
 	};
-	if let Some((spec, _)) = &n.specializer {
-		if let Some(layout) = reg.layout_in(n.library.as_ref().map(Ident::as_str), spec.as_str()) {
-			let shape = layout.data_shape(input, reg, resolved, n);
-			if !matches!(shape, DataShape::Auto) {
-				return shape;
-			}
-		}
-		if let Some(lowering) =
+	if let Some((spec, _)) = &n.specializer
+		&& let Some(lowering) =
 			reg.struct_lowering_in(n.library.as_ref().map(Ident::as_str), spec.as_str())
-			&& let Ok(ir) = lowering.lower_struct(&crate::struct_ir::StructEnv::full(
-				input, reg, resolved, n,
-			))
-		{
-			return crate::struct_ir::struct_ir_to_data_shape(&ir, None);
-		}
+		&& let Ok(ir) = lowering.lower_struct(&StructEnv::full(input, reg, resolved, n))
+	{
+		return ir;
 	}
 	if let Some(s) = scalar_of(input, resolved) {
-		return DataShape::Scalar(s);
+		return StructIr::from_scalar(s);
 	}
 	if let Some((spec, _)) = &n.specializer
 		&& reg.is_transparent_of(n, spec.as_str())
 		&& let Some(inner) = crate::specializer::specialization_use(n, crate::specializer::VALUE)
 	{
-		return DataShape::Transparent(inner.target);
+		return StructIr::alias(Type::ref_fixed(inner.target, None));
 	}
 	if !n.fields.is_empty() {
-		return DataShape::Record {
-			fields: n.fields.iter().map(|(k, t)| (k.clone(), t.target)).collect(),
-		};
+		let fields = n
+			.fields
+			.iter()
+			.map(|(k, t)| Field::named(k.clone(), Type::ref_fixed(t.target, None)))
+			.collect();
+		return StructIr::nominal(Type::product(fields));
 	}
-	DataShape::Unit
+	StructIr::alias(Type::unit())
 }
 
 pub fn expr_uses_param(

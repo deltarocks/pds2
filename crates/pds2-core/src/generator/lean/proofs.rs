@@ -3,24 +3,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Result, anyhow, bail, ensure};
 use genco::prelude::*;
 
+use super::expr::{LeanEnv, PatternMode, Subst};
 use crate::ast::Ident;
 use crate::codec::{
 	Block, CodecError, CodecIr, ConstructKind, IrConst, IrExpr, IrPattern, IrType, IrVisitor, Op,
 	Stmt, VarId, walk_expr,
 };
 use crate::hir::TypeId;
-use crate::mir::{TypeKind, TypeMap, Value};
+use crate::mir::{TypeKind, Value};
 use crate::specializer::Registry;
-use crate::specializer::expr::Elaborator;
 use crate::specializer::model::{Tokens, ident, text};
 
-use super::lean_codec::LeanCodecEmitter;
-
 pub struct LeanProofEmitter<'a> {
-	pub types: &'a TypeMap,
+	pub env: LeanEnv<'a>,
 	pub reg: &'a Registry,
-	pub elab: &'a Elaborator<'a>,
-	pub names: &'a BTreeMap<TypeId, String>,
 	pub irs: &'a BTreeMap<TypeId, CodecIr>,
 	pub nominal_adts: &'a BTreeSet<TypeId>,
 	pub emit_selection: bool,
@@ -83,27 +79,9 @@ struct ContainerInfo<'a> {
 	selects: bool,
 }
 
-#[derive(Default)]
-struct Subst {
-	vars: BTreeMap<VarId, Tokens>,
-}
-
 impl<'a> LeanProofEmitter<'a> {
-	fn codec_emitter(&self) -> LeanCodecEmitter<'a> {
-		LeanCodecEmitter {
-			types: self.types,
-			reg: self.reg,
-			elab: self.elab,
-			names: self.names,
-		}
-	}
-
 	fn ty_name(&self, id: TypeId) -> Result<Tokens> {
-		self.names
-			.get(&id)
-			.or_else(|| self.names.get(&self.elab.resolve(id)))
-			.map(|n| text(n.clone()))
-			.ok_or_else(|| anyhow!("no Lean name for {}", self.types[id].name.readable_name()))
+		self.env.ty_name(id)
 	}
 
 	fn is_never_block(&self, blk: &Block) -> bool {
@@ -114,7 +92,7 @@ impl<'a> LeanProofEmitter<'a> {
 			};
 			match op {
 				Op::Fail(CodecError::Thrown { .. }) => return true,
-				Op::CallDecode { ty, .. } if self.reg.is_never(self.types, *ty) => return true,
+				Op::CallDecode { ty, .. } if self.reg.is_never(self.env.types, *ty) => return true,
 				Op::WithContext { body, .. } if self.is_never_block(body) => return true,
 				_ => {}
 			}
@@ -177,14 +155,14 @@ impl<'a> LeanProofEmitter<'a> {
 		else {
 			return None;
 		};
-		if self.elab.resolve(*ty) != expected_ty {
+		if self.env.elab.resolve(*ty) != expected_ty {
 			return None;
 		}
 		let child_call = blk.stmts.iter().find_map(|s| match s {
 			Stmt::Let {
 				op: Op::CallDecode { ty, args, .. },
 				..
-			} => Some((self.elab.resolve(*ty), args.as_slice())),
+			} => Some((self.env.elab.resolve(*ty), args.as_slice())),
 			_ => None,
 		});
 		Some((variant.clone(), payload.is_empty(), child_call))
@@ -312,7 +290,7 @@ impl<'a> LeanProofEmitter<'a> {
 					rest_thrown = true;
 					break;
 				}
-				Op::CallDecode { ty, .. } if self.reg.is_never(self.types, *ty) => {
+				Op::CallDecode { ty, .. } if self.reg.is_never(self.env.types, *ty) => {
 					rest_thrown = true;
 					break;
 				}
@@ -356,7 +334,7 @@ impl<'a> LeanProofEmitter<'a> {
 		else {
 			return None;
 		};
-		if self.elab.resolve(*ty) != id {
+		if self.env.elab.resolve(*ty) != id {
 			return None;
 		}
 		// Map decoded VarId -> (declared field TypeId, resolved child TypeId, args).
@@ -370,7 +348,7 @@ impl<'a> LeanProofEmitter<'a> {
 					op: Op::CallDecode { ty, args, .. },
 					..
 				} => {
-					decoded.insert(*var, (*decl_ty, self.elab.resolve(*ty), args.as_slice()));
+					decoded.insert(*var, (*decl_ty, self.env.elab.resolve(*ty), args.as_slice()));
 				}
 				Stmt::Do(Op::Guard {
 					err:
@@ -385,7 +363,7 @@ impl<'a> LeanProofEmitter<'a> {
 						&& let Some((decl_ty, _, _)) = decoded.get(v)
 					{
 						// Preserve the schema-declared field type (e.g. alias `Flags` rather than resolved `FlagsValue`).
-						let field_ty = match &self.types[id].kind {
+						let field_ty = match &self.env.types[id].kind {
 							TypeKind::Native(n) => n
 								.fields
 								.iter()
@@ -446,7 +424,7 @@ impl<'a> LeanProofEmitter<'a> {
 
 	fn params_tokens(&self, id: TypeId) -> Result<Tokens> {
 		let mut out = Tokens::new();
-		for (name, ty) in &self.types[id].params {
+		for (name, ty) in &self.env.types[id].params {
 			let n = ident(name.as_str());
 			let ty_tok = self.ty_name(*ty)?;
 			out.space();
@@ -456,177 +434,11 @@ impl<'a> LeanProofEmitter<'a> {
 	}
 
 	fn emit_pure_pattern(&self, pat: &IrPattern, binds: bool, ty: Option<TypeId>) -> Result<Tokens> {
-		let ce = self.codec_emitter();
-		Ok(match pat {
-			IrPattern::Wildcard => quote!(_),
-			IrPattern::Bind(_, _) if !binds => quote!(_),
-			IrPattern::Bind(v, _) => text(LeanCodecEmitter::var_name(*v)),
-			IrPattern::At(v, _, inner) => {
-				if !binds {
-					self.emit_pure_pattern(inner, false, ty)?
-				} else {
-					let var = text(LeanCodecEmitter::var_name(*v));
-					let sub = self.emit_pure_pattern(inner, true, ty)?;
-					quote!($var@($sub))
-				}
-			}
-			IrPattern::Const(c) => match c {
-				IrConst::Bool(b) => text(b.to_string()),
-				IrConst::Int(n) => {
-					if *n < 0 {
-						quote!(($(n.to_string())))
-					} else {
-						text(n.to_string())
-					}
-				}
-				IrConst::Discriminant(d) => quote!(.$(ident(d.as_str()))),
-				IrConst::Pds(e) => text(ce.pds_const(e)?),
-				other => bail!("unsupported pattern constant {other:?}"),
-			},
-			IrPattern::Wrap(inner) => self.emit_pure_pattern(inner, binds, ty)?,
-			IrPattern::Variant { name, payloads } => {
-				let head = ident(name.as_str());
-				if payloads.is_empty() {
-					// Check if the underlying inductive constructor carries a payload.
-					let needs_wild = ty.is_some_and(|t| {
-						let r = self.elab.resolve(t);
-						let TypeKind::Native(n) = &self.types[r].kind else {
-							return false;
-						};
-						n.fields
-							.iter()
-							.find(|(f, _)| f == name)
-							.is_some_and(|(_, fty)| !self.types.is_void(fty.target))
-					});
-					if needs_wild {
-						quote!(.$head _)
-					} else {
-						quote!(.$head)
-					}
-				} else {
-					let parts: Vec<Tokens> = payloads
-						.iter()
-						.map(|p| self.emit_pure_pattern(p, binds, None))
-						.collect::<Result<_>>()?;
-					quote!(.$head $(for p in parts join($[' ']) => $p))
-				}
-			}
-			IrPattern::Record { fields } => {
-				let parts: Vec<Tokens> = fields
-					.iter()
-					.map(|(n, p)| {
-						let fname = ident(n.as_str());
-						let pat = self.emit_pure_pattern(p, binds, None)?;
-						Ok(quote!($fname := $pat))
-					})
-					.collect::<Result<_>>()?;
-				quote!({ $(for p in parts join(, ) => $p), .. })
-			}
-			other => bail!("pattern {other:?} is not modelled"),
-		})
+		self.env.emit_pattern(pat, PatternMode::Proof { binds }, ty)
 	}
 
 	fn emit_pure_expr(&self, expr: &IrExpr, subst: &Subst) -> Result<Tokens> {
-		let ce = self.codec_emitter();
-		Ok(match expr {
-			IrExpr::Var(v) => match subst.vars.get(v) {
-				Some(s) => s.clone(),
-				None => text(LeanCodecEmitter::var_name(*v)),
-			},
-			IrExpr::Param(p) => text(ident(p.as_str())),
-			IrExpr::SelfVal => quote!(v),
-			IrExpr::Const(c) => match c {
-				IrConst::Unit => quote!(()),
-				IrConst::Bool(b) => text(b.to_string()),
-				IrConst::Int(n) => {
-					if *n < 0 {
-						quote!(($(n.to_string())))
-					} else {
-						text(n.to_string())
-					}
-				}
-				IrConst::Discriminant(d) => quote!(.$(ident(d.as_str()))),
-				IrConst::Pds(e) => text(ce.pds_const(e)?),
-				other => bail!("constant {other:?} is not modelled"),
-			},
-			IrExpr::Coerce { val, .. } => self.emit_pure_expr(val, subst)?,
-			IrExpr::Unwrap(inner) => self.emit_pure_expr(inner, subst)?,
-			IrExpr::RecordField { base, field } => {
-				let b = self.emit_pure_expr(base, subst)?;
-				let f = ident(field.as_str());
-				quote!($b.$f)
-			}
-			IrExpr::VirtualCall { ty, name, base, .. } => {
-				let t = self.ty_name(*ty)?;
-				let n = ident(name.as_str());
-				let b = self.emit_pure_expr(base, subst)?;
-				quote!(($t.$n $b))
-			}
-			IrExpr::Construct { ty, kind } => match kind {
-				ConstructKind::Literal(inner) => self.emit_pure_expr(inner, subst)?,
-				ConstructKind::Wrap(inner) => {
-					let v = self.emit_pure_expr(inner, subst)?;
-					if ce.is_option_type(*ty) {
-						quote!((Option.some $v))
-					} else {
-						v
-					}
-				}
-				ConstructKind::Variant(name, payloads) => {
-					let ty_name = self.ty_name(*ty)?;
-					if ce.is_option_type(*ty) && name.as_str() == "none" {
-						return Ok(quote!(Option.none));
-					}
-					let vname = ident(name.as_str());
-					if payloads.is_empty() {
-						quote!(($ty_name.$vname))
-					} else {
-						let parts: Vec<Tokens> = payloads
-							.iter()
-							.map(|e| self.emit_pure_expr(e, subst))
-							.collect::<Result<_>>()?;
-						quote!(($ty_name.$vname $(for p in parts join($[' ']) => $p)))
-					}
-				}
-				ConstructKind::Record(fields) => {
-					if fields.is_empty() && ce.is_empty_type(*ty) {
-						return Ok(quote!(()));
-					}
-					let ty_name = self.ty_name(*ty)?;
-					let parts: Vec<Tokens> = fields
-						.iter()
-						.map(|(n, e)| {
-							let fname = ident(n.as_str());
-							let val = self.emit_pure_expr(e, subst)?;
-							Ok(quote!($fname := $val))
-						})
-						.collect::<Result<_>>()?;
-					quote!(({ $(for p in parts join(, ) => $p) } : $ty_name))
-				}
-				ConstructKind::List(items) => {
-					let parts: Vec<Tokens> = items
-						.iter()
-						.map(|e| self.emit_pure_expr(e, subst))
-						.collect::<Result<_>>()?;
-					quote!([$(for p in parts join(, ) => $p)])
-				}
-				other => bail!("construction {other:?} is not modelled"),
-			},
-			IrExpr::MatchExpr { scrutinee, arms } => {
-				let scrut = self.emit_pure_expr(scrutinee, subst)?;
-				let mut arm_tokens = Vec::with_capacity(arms.len());
-				for (pat, rhs) in arms {
-					let p = self.emit_pure_pattern(pat, true, None)?;
-					let r = self.emit_pure_expr(rhs, subst)?;
-					arm_tokens.push(quote!(| $p => $r));
-				}
-				quote! {
-					(match $scrut with
-						$(for a in arm_tokens join($['\r']) => $a))
-				}
-			}
-			other => bail!("expression {other:?} is not modelled"),
-		})
+		self.env.emit_pure_expr(expr, subst)
 	}
 
 	fn emit_selected_call(
@@ -637,15 +449,15 @@ impl<'a> LeanProofEmitter<'a> {
 		subst: &Subst,
 	) -> Result<Tokens> {
 		let target_name = self.ty_name(target)?;
-		let mut arg_tokens = Vec::with_capacity(self.types[target].params.len());
-		for (param, _) in &self.types[target].params {
+		let mut arg_tokens = Vec::with_capacity(self.env.types[target].params.len());
+		for (param, _) in &self.env.types[target].params {
 			let (_, arg) = args
 				.iter()
 				.find(|(n, _)| n == param)
 				.ok_or_else(|| {
 					anyhow!(
 						"{} is used without {param:?}",
-						self.types[target].name.readable_name()
+						self.env.types[target].name.readable_name()
 					)
 				})?;
 			arg_tokens.push(self.emit_pure_expr(arg, subst)?);
@@ -768,8 +580,8 @@ impl<'a> LeanProofEmitter<'a> {
 						&& info.arms.iter().any(|a| matches!(a.raw, Some(Value::Bool(true))))
 				}
 				_ => {
-					let resolved = self.elab.resolve(info.tag_ty);
-					let all = match &self.types[resolved].kind {
+					let resolved = self.env.elab.resolve(info.tag_ty);
+					let all = match &self.env.types[resolved].kind {
 						TypeKind::Native(n) => n.fields.len(),
 						_ => 0,
 					};
@@ -968,7 +780,7 @@ impl<'a> LeanProofEmitter<'a> {
 		};
 		for vf in &info.virtuals {
 			let vname = ident(vf.name.as_str());
-			let ps: Vec<String> = self.types[id]
+			let ps: Vec<String> = self.env.types[id]
 				.params
 				.iter()
 				.map(|(p, _)| ident(p.as_str()))
@@ -993,7 +805,7 @@ impl<'a> LeanProofEmitter<'a> {
 				$(for p in parts join($[' ']$("/\\")$['\r']) => $p)
 		});
 
-		if !self.types[id].params.is_empty() || info.virtuals.is_empty() {
+		if !self.env.types[id].params.is_empty() || info.virtuals.is_empty() {
 			return Ok(quote!($(for item in items join($['\n']) => $item)));
 		}
 
@@ -1025,7 +837,7 @@ impl<'a> LeanProofEmitter<'a> {
 					.any(|(_, arg)| Self::expr_uses_var(arg, vf.var))
 			});
 			if read {
-				let is_adt = self.nominal_adts.contains(&self.elab.resolve(vf.ty));
+				let is_adt = self.nominal_adts.contains(&self.env.elab.resolve(vf.ty));
 				determined.push((vname, self.ty_name(vf.ty)?, is_adt));
 			}
 		}
@@ -1066,7 +878,7 @@ impl<'a> LeanProofEmitter<'a> {
 		let mut emitted: BTreeMap<TypeId, Tokens> = BTreeMap::new();
 
 		for &id in ordered {
-			let resolved = self.elab.resolve(id);
+			let resolved = self.env.elab.resolve(id);
 			if id != resolved {
 				continue;
 			}
