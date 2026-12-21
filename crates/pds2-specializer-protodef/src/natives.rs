@@ -134,6 +134,7 @@ fn lower_virtual_size(
 
 /// Packed named integers, MSB-first. Each field projects to the smallest native int
 /// that fits its bit width.
+#[derive(Clone, Copy)]
 pub struct Bitfield;
 
 pub struct BitfieldEntry {
@@ -251,11 +252,6 @@ impl StructLowering for Bitfield {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Bitfield);
-pds2_core::delegate_value_model_ir!(Bitfield);
-pds2_core::delegate_lean_struct_ir!(Bitfield);
-pds2_core::delegate_rust_struct_ir!(Bitfield);
-pds2_core::delegate_ts_struct_ir!(Bitfield);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Bitfield);
 
@@ -426,6 +422,7 @@ impl Upgrade for Bitfield {
 }
 
 /// A `Value`-typed integer projected to a set of named booleans, one per flag bit.
+#[derive(Clone, Copy)]
 pub struct Bitflags;
 
 impl AstHir for Bitflags {
@@ -488,14 +485,8 @@ fn bitflags_ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	}])
 }
 
-pds2_core::delegate_layout_ir!(Bitflags);
-pds2_core::delegate_lean_struct_ir!(Bitflags);
-#[cfg(prefer_ir)]
-pds2_core::delegate_rust_struct_ir!(Bitflags);
 #[cfg(not(prefer_ir))]
 pds2_core::delegate_rust_struct_ir!(Bitflags, extra: bitflags_rust_extra);
-#[cfg(prefer_ir)]
-pds2_core::delegate_ts_struct_ir!(Bitflags);
 #[cfg(not(prefer_ir))]
 pds2_core::delegate_ts_struct_ir!(Bitflags, extra: bitflags_ts_extra);
 #[cfg(prefer_ir)]
@@ -605,6 +596,7 @@ pub fn const_count(native: &mir::NativeType) -> Option<usize> {
 	usize::try_from(int_of(e)?).ok()
 }
 
+#[derive(Clone, Copy)]
 pub struct Array;
 
 fn array_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
@@ -676,23 +668,6 @@ impl StructLowering for Array {
 				.with_encode_check(check),
 		)
 	}
-}
-
-pds2_core::delegate_layout_ir!(Array);
-pds2_core::delegate_lean_struct_ir!(Array);
-pds2_core::delegate_rust_struct_ir!(Array, extra: array_rust_extra);
-pds2_core::delegate_ts_struct_ir!(Array, extra: array_ts_extra);
-
-impl ValueModel for Array {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		pds2_core::struct_ir::value::construct_with(self, cx, id, native, value)
-	}
 	fn lower_virtual_field(
 		&self,
 		cx: &LoweringCx,
@@ -705,6 +680,9 @@ impl ValueModel for Array {
 		lower_virtual_size(cx, base, id, native, name)
 	}
 }
+
+pds2_core::delegate_rust_struct_ir!(Array, extra: array_rust_extra);
+pds2_core::delegate_ts_struct_ir!(Array, extra: array_ts_extra);
 
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Array, RustDefault, RustShared);
@@ -967,6 +945,7 @@ impl Upgrade for Array {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct MapP;
 
 pub const KEY: &str = "Key";
@@ -989,11 +968,6 @@ impl StructLowering for MapP {
 	}
 }
 
-pds2_core::delegate_layout_ir!(MapP);
-pds2_core::delegate_value_model_ir!(MapP);
-pds2_core::delegate_lean_struct_ir!(MapP);
-pds2_core::delegate_rust_struct_ir!(MapP);
-pds2_core::delegate_ts_struct_ir!(MapP);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(MapP);
 
@@ -1149,6 +1123,7 @@ fn buffer_ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	Ok(items)
 }
 
+#[derive(Clone, Copy)]
 pub struct Buffer;
 
 impl StructLowering for Buffer {
@@ -1170,23 +1145,6 @@ impl StructLowering for Buffer {
 		});
 		Ok(StructIr::alias(Type::bytes()).with_encode_check(check))
 	}
-}
-
-pds2_core::delegate_layout_ir!(Buffer);
-pds2_core::delegate_lean_struct_ir!(Buffer);
-pds2_core::delegate_rust_struct_ir!(Buffer, extra: buffer_rust_extra);
-pds2_core::delegate_ts_struct_ir!(Buffer, extra: buffer_ts_extra);
-
-impl ValueModel for Buffer {
-	fn construct(
-		&self,
-		cx: &Elaborator,
-		id: TypeId,
-		native: &mir::NativeType,
-		value: &Expr,
-	) -> Result<Construction> {
-		pds2_core::struct_ir::value::construct_with(self, cx, id, native, value)
-	}
 	fn lower_virtual_field(
 		&self,
 		cx: &LoweringCx,
@@ -1199,6 +1157,9 @@ impl ValueModel for Buffer {
 		lower_virtual_size(cx, base, id, native, name)
 	}
 }
+
+pds2_core::delegate_rust_struct_ir!(Buffer, extra: buffer_rust_extra);
+pds2_core::delegate_ts_struct_ir!(Buffer, extra: buffer_ts_extra);
 
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Buffer, RustDefault, RustShared);
@@ -1305,6 +1266,7 @@ impl Upgrade for Buffer {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct OptionP;
 
 impl StructLowering for OptionP {
@@ -1324,11 +1286,6 @@ impl StructLowering for OptionP {
 	}
 }
 
-pds2_core::delegate_layout_ir!(OptionP);
-pds2_core::delegate_value_model_ir!(OptionP);
-pds2_core::delegate_lean_struct_ir!(OptionP);
-pds2_core::delegate_rust_struct_ir!(OptionP);
-pds2_core::delegate_ts_struct_ir!(OptionP);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(OptionP);
 
@@ -1424,6 +1381,7 @@ impl Upgrade for OptionP {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct PString;
 
 impl StructLowering for PString {
@@ -1437,11 +1395,6 @@ impl StructLowering for PString {
 	}
 }
 
-pds2_core::delegate_layout_ir!(PString);
-pds2_core::delegate_value_model_ir!(PString);
-pds2_core::delegate_lean_struct_ir!(PString);
-pds2_core::delegate_rust_struct_ir!(PString);
-pds2_core::delegate_ts_struct_ir!(PString);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(PString, RustDefault, RustShared);
 

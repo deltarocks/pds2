@@ -1,12 +1,14 @@
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use genco::Tokens;
+use genco::lang::Rust;
 
 use super::expr::{self, ValueModel};
 use super::repr::{
-	Codec, LeanModel, Repr, RustIo, RustRepr, RustWireCodec, TsDefault, TsIo, TsWireCodec, Wire,
-	WireCodec, repr_name,
+	Codec, LeanModel, Repr, RustDefault, RustIo, RustRepr, RustShared, RustView, RustWireCodec,
+	TsDefault, TsIo, TsWireCodec, Wire, WireCodec, repr_name,
 };
 use super::traits::{
 	AstHir, CodecFunctions, CodecList, Direction, Function, FunctionCodegen, Names, NativeLayout,
@@ -16,6 +18,7 @@ use crate::ast::Ident;
 use crate::definition::{BUILTIN_STATEMENTS, Definition};
 use crate::hir::TypeId;
 use crate::mir;
+use crate::struct_ir::{StructEnv, StructIrAdapter, StructLowering};
 
 #[derive(Default)]
 pub struct Facets {
@@ -26,11 +29,13 @@ pub struct Facets {
 	asthir: HashMap<String, Box<dyn AstHir>>,
 	layout: HashMap<String, Box<dyn NativeLayout>>,
 	codegens: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
+	default_codegens: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
 	functions: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
 	requirements: HashMap<(std::any::TypeId, String, Direction, String), Box<dyn Any>>,
 	value: HashMap<String, Box<dyn ValueModel>>,
+	default_value: HashMap<String, Box<dyn ValueModel>>,
 	codec_lowerings: HashMap<String, Vec<(&'static str, Box<dyn crate::codec::CodecLowering>)>>,
-	struct_lowerings: HashMap<String, Box<dyn crate::struct_ir::StructLowering>>,
+	struct_lowerings: HashMap<String, Arc<dyn StructLowering>>,
 }
 
 fn insert<T: ?Sized>(map: &mut HashMap<String, Box<T>>, facet: &str, name: &str, item: Box<T>) {
@@ -97,7 +102,10 @@ impl Facets {
 		insert(&mut self.value, "value model", name, Box::new(model));
 	}
 	pub fn value_model(&self, name: &str) -> Option<&dyn ValueModel> {
-		self.value.get(name).map(|b| b.as_ref())
+		self.value
+			.get(name)
+			.or_else(|| self.default_value.get(name))
+			.map(|b| b.as_ref())
 	}
 	pub fn register_asthir(&mut self, name: &str, specializer: impl AstHir + 'static) {
 		insert(&mut self.asthir, "specializer", name, Box::new(specializer));
@@ -111,19 +119,36 @@ impl Facets {
 	pub fn layout(&self, name: &str) -> Option<&dyn NativeLayout> {
 		self.layout.get(name).map(|b| b.as_ref())
 	}
+	fn insert_default_codegen<R: Repr>(
+		&mut self,
+		name: &str,
+		codegen: impl StructCodegen<R::Lang, R> + 'static,
+	) {
+		let codegen: Box<dyn StructCodegen<R::Lang, R>> = Box::new(codegen);
+		self.default_codegens
+			.insert((std::any::TypeId::of::<R>(), name.to_owned()), Box::new(codegen));
+	}
 	pub fn register_struct_lowering(
 		&mut self,
 		name: &str,
-		lowering: impl crate::struct_ir::StructLowering + 'static,
+		lowering: impl StructLowering + 'static,
 	) {
-		insert(
-			&mut self.struct_lowerings,
-			"struct lowering",
-			name,
-			Box::new(lowering),
+		let arc: Arc<dyn StructLowering> = Arc::new(lowering);
+		assert!(
+			self.struct_lowerings
+				.insert(name.to_owned(), Arc::clone(&arc))
+				.is_none(),
+			"struct lowering {name:?} is registered twice"
 		);
+		self.insert_default_codegen::<LeanModel>(name, StructIrAdapter(Arc::clone(&arc)));
+		self.insert_default_codegen::<RustDefault>(name, StructIrAdapter(Arc::clone(&arc)));
+		self.insert_default_codegen::<RustShared>(name, StructIrAdapter(Arc::clone(&arc)));
+		self.insert_default_codegen::<RustView>(name, StructIrAdapter(Arc::clone(&arc)));
+		self.insert_default_codegen::<TsDefault>(name, StructIrAdapter(Arc::clone(&arc)));
+		self.default_value
+			.insert(name.to_owned(), Box::new(StructIrAdapter(arc)));
 	}
-	pub fn struct_lowering(&self, name: &str) -> Option<&dyn crate::struct_ir::StructLowering> {
+	pub fn struct_lowering(&self, name: &str) -> Option<&dyn StructLowering> {
 		self.struct_lowerings.get(name).map(|b| b.as_ref())
 	}
 	pub fn register_codegen<R: Repr>(
@@ -139,9 +164,24 @@ impl Facets {
 			R::NAME
 		);
 	}
+	pub fn register_rust_codegen(
+		&mut self,
+		name: &str,
+		codegen: impl StructCodegen<Rust, RustDefault>
+		+ StructCodegen<Rust, RustShared>
+		+ StructCodegen<Rust, RustView>
+		+ Clone
+		+ 'static,
+	) {
+		self.register_codegen::<RustDefault>(name, codegen.clone());
+		self.register_codegen::<RustShared>(name, codegen.clone());
+		self.register_codegen::<RustView>(name, codegen);
+	}
 	pub fn codegen<R: Repr>(&self, name: &str) -> Option<&dyn StructCodegen<R::Lang, R>> {
+		let key = (std::any::TypeId::of::<R>(), name.to_owned());
 		self.codegens
-			.get(&(std::any::TypeId::of::<R>(), name.to_owned()))?
+			.get(&key)
+			.or_else(|| self.default_codegens.get(&key))?
 			.downcast_ref::<Box<dyn StructCodegen<R::Lang, R>>>()
 			.map(|b| b.as_ref())
 	}
@@ -169,6 +209,21 @@ impl Facets {
 			C::NAME,
 			Box::new(OfCodec(functions, std::marker::PhantomData::<(C, R)>)),
 		));
+	}
+	pub fn register_rust_functions<C>(
+		&mut self,
+		name: &str,
+		functions: impl FunctionCodegen<Rust, C, RustDefault>
+		+ FunctionCodegen<Rust, C, RustShared>
+		+ FunctionCodegen<Rust, C, RustView>
+		+ Clone
+		+ 'static,
+	) where
+		C: Codec<RustDefault> + Codec<RustShared> + Codec<RustView>,
+	{
+		self.register_functions::<C, RustDefault>(name, functions.clone());
+		self.register_functions::<C, RustShared>(name, functions.clone());
+		self.register_functions::<C, RustView>(name, functions);
 	}
 	pub fn register_requirement<C: Codec<R>, R: Repr>(
 		&mut self,
@@ -358,8 +413,13 @@ impl Registry {
 	pub fn is_never(&self, types: &mir::TypeMap, id: TypeId) -> bool {
 		match &types[id].kind {
 			mir::TypeKind::Native(native) => native.specializer.as_ref().is_some_and(|(name, _)| {
-				self.facets(library(native))
-					.is_some_and(|f| f.is_never(name.as_str()))
+				self.facets(library(native)).is_some_and(|f| {
+					f.is_never(name.as_str())
+						|| f.struct_lowering(name.as_str()).is_some_and(|l| {
+							l.lower_struct(&StructEnv::native_only(id, native))
+								.is_ok_and(|ir| ir.is_never())
+						})
+				})
 			}),
 			mir::TypeKind::Alias(_) => false,
 		}
@@ -452,39 +512,30 @@ impl Registry {
 	}
 	pub fn visit_layout(
 		&self,
-		types: &mir::TypeMap,
-		id: TypeId,
 		native: &mir::NativeType,
 		v: &mut dyn super::traits::SlotVisitor,
-	) -> anyhow::Result<bool> {
+	) -> bool {
 		if let Some(layout) = self.layout_of(native) {
 			layout.visit(native, v);
-			return Ok(true);
+			return true;
 		}
 		if let Some(lowering) = self.struct_lowering_of(native) {
-			let ir = lowering.lower_struct(&crate::struct_ir::StructEnv::full(
-				types, self, id, native,
-			))?;
-			crate::struct_ir::visit_struct_ir(&ir, v);
-			return Ok(true);
+			crate::struct_ir::layout::visit_with(lowering, native, v);
+			return true;
 		}
-		Ok(false)
+		false
 	}
 	pub fn members_of(
 		&self,
-		types: &mir::TypeMap,
-		id: TypeId,
+		_types: &mir::TypeMap,
+		_id: TypeId,
 		native: &mir::NativeType,
 	) -> super::traits::Members {
 		if let Some(layout) = self.layout_of(native) {
 			return layout.members(native);
 		}
-		if let Some(lowering) = self.struct_lowering_of(native)
-			&& let Ok(ir) = lowering.lower_struct(&crate::struct_ir::StructEnv::full(
-				types, self, id, native,
-			))
-		{
-			return crate::struct_ir::members_of_struct_ir(&ir);
+		if let Some(lowering) = self.struct_lowering_of(native) {
+			return crate::struct_ir::layout::members_with(lowering, native);
 		}
 		super::traits::Members::default()
 	}

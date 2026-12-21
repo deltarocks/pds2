@@ -312,8 +312,8 @@ impl<'a> LoweringCx<'a> {
 		let TypeKind::Native(native) = &self.types[id].kind else {
 			bail!("{} is not a native", self.name(id));
 		};
-		match self.reg.value_model_of(native) {
-			Some(model) => model.lower_field(self, base, id, native, field, scope),
+		match self.reg.struct_lowering_of(native) {
+			Some(lowering) => lowering.lower_field(self, base, id, native, field, scope),
 			None => Ok(IrExpr::RecordField {
 				base: Box::new(base),
 				field: field.clone(),
@@ -332,8 +332,8 @@ impl<'a> LoweringCx<'a> {
 		let TypeKind::Native(native) = &self.types[id].kind else {
 			bail!("{} is not a native", self.name(id));
 		};
-		match self.reg.value_model_of(native) {
-			Some(model) => model.lower_virtual_field(self, base, id, native, field, scope),
+		match self.reg.struct_lowering_of(native) {
+			Some(lowering) => lowering.lower_virtual_field(self, base, id, native, field, scope),
 			None => bail!("{} has no virtual field {field:?}", self.name(id)),
 		}
 	}
@@ -660,8 +660,8 @@ impl<'a> LoweringCx<'a> {
 		let TypeKind::Native(native) = &self.types[from_r].kind else {
 			bail!("{} can't be cast to {}", self.name(from_r), self.name(to));
 		};
-		match self.reg.value_model_of(native) {
-			Some(model) => model.lower_cast(self, lowered, from_r, native, to),
+		match self.reg.struct_lowering_of(native) {
+			Some(lowering) => lowering.lower_cast(self, lowered, from_r, native, to),
 			None => bail!("{} can't be cast to {}", self.name(from_r), self.name(to)),
 		}
 	}

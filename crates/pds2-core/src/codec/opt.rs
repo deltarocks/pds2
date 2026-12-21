@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::generator::common::var_used_in_stmts_or_expr;
-
+use super::analysis::{negate_cmp, var_used_in_stmts_or_expr};
 use super::ir::{
-	Block, CmpOp, CodecError, CodecIr, ConstructKind, IntBinOp, IrConst, IrExpr, IrPattern,
-	IrVisitor, Op, Stmt, VarId, walk_stmt,
+	Block, CodecError, CodecIr, ConstructKind, IntBinOp, IrConst, IrExpr, IrPattern, IrVisitor, Op,
+	Stmt, VarId, walk_stmt,
 };
 
 #[derive(Clone, Default)]
@@ -640,17 +639,6 @@ fn eval_int_bin(op: IntBinOp, a: i128, b: i128) -> Option<i128> {
 				None
 			}
 		}
-	}
-}
-
-fn negate_cmp(op: CmpOp) -> CmpOp {
-	match op {
-		CmpOp::Eq => CmpOp::Ne,
-		CmpOp::Ne => CmpOp::Eq,
-		CmpOp::Lt => CmpOp::Ge,
-		CmpOp::Le => CmpOp::Gt,
-		CmpOp::Gt => CmpOp::Le,
-		CmpOp::Ge => CmpOp::Lt,
 	}
 }
 

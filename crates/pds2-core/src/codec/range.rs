@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
 use crate::ast::Ident;
-use crate::generator::common::{resolve_alias, resolve_struct_ir, scalar_of};
+use crate::generator::common::{resolve_alias, scalar_of};
 use crate::hir::TypeId;
 use crate::mir::{Expr, TypeKind, TypeMap, Value};
 use crate::specializer::{Registry, Scalar};
+use crate::struct_ir::resolve_struct_ir;
 
+use super::analysis::negate_cmp;
 use super::ir::{
 	Block, CmpOp, IntBinOp, IrConst, IrExpr, IrType, IrVisitor, Op, Stmt, VarId, walk_op,
 	walk_stmt,
@@ -517,17 +519,6 @@ fn flip_cmp(op: CmpOp) -> CmpOp {
 		CmpOp::Le => CmpOp::Ge,
 		CmpOp::Gt => CmpOp::Lt,
 		CmpOp::Ge => CmpOp::Le,
-	}
-}
-
-fn negate_cmp(op: CmpOp) -> CmpOp {
-	match op {
-		CmpOp::Eq => CmpOp::Ne,
-		CmpOp::Ne => CmpOp::Eq,
-		CmpOp::Lt => CmpOp::Ge,
-		CmpOp::Le => CmpOp::Gt,
-		CmpOp::Gt => CmpOp::Le,
-		CmpOp::Ge => CmpOp::Lt,
 	}
 }
 

@@ -714,31 +714,80 @@ pub trait StructLowering {
 		false
 	}
 	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr>;
+	fn lower_field(
+		&self,
+		_cx: &crate::codec::LoweringCx,
+		base: crate::codec::IrExpr,
+		_id: TypeId,
+		_native: &mir::NativeType,
+		name: &Ident,
+		_scope: &crate::codec::MirScope,
+	) -> Result<crate::codec::IrExpr> {
+		Ok(crate::codec::IrExpr::RecordField {
+			base: Box::new(base),
+			field: name.clone(),
+		})
+	}
+	fn lower_virtual_field(
+		&self,
+		cx: &crate::codec::LoweringCx,
+		_base: crate::codec::IrExpr,
+		id: TypeId,
+		_native: &mir::NativeType,
+		name: &Ident,
+		_scope: &crate::codec::MirScope,
+	) -> Result<crate::codec::IrExpr> {
+		anyhow::bail!("{} has no virtual field {name:?}", cx.name(id))
+	}
+	fn lower_cast(
+		&self,
+		cx: &crate::codec::LoweringCx,
+		_base: crate::codec::IrExpr,
+		id: TypeId,
+		_native: &mir::NativeType,
+		to: TypeId,
+	) -> Result<crate::codec::IrExpr> {
+		anyhow::bail!("{} can't be cast to {}", cx.name(id), cx.name(to))
+	}
 }
 
-/// Resolve the `StructIr` for `id`, if its specializer implements `StructLowering`.
-pub fn resolve_struct_ir(
-	types: &mir::TypeMap,
-	reg: &Registry,
-	id: TypeId,
-) -> Result<Option<StructIr>> {
+/// Resolve the `StructIr` for `id`, falling back to scalar, transparent wrapper,
+/// plain record fields, or unit when no `StructLowering` is registered.
+pub fn resolve_struct_ir(types: &mir::TypeMap, reg: &Registry, id: TypeId) -> StructIr {
 	if !id.is_valid() {
-		return Ok(Some(StructIr::alias(Type::unit())));
+		return StructIr::alias(Type::unit());
 	}
 	let resolved = crate::generator::common::resolve_alias(types, id);
 	if types.is_void(resolved) {
-		return Ok(Some(StructIr::alias(Type::unit())));
+		return StructIr::alias(Type::unit());
 	}
 	if reg.is_never(types, resolved) {
-		return Ok(Some(StructIr::alias(Type::never())));
+		return StructIr::alias(Type::never());
 	}
-	let mir::TypeKind::Native(native) = &types[resolved].kind else {
-		return Ok(Some(StructIr::alias(Type::unit())));
+	let mir::TypeKind::Native(n) = &types[resolved].kind else {
+		return StructIr::alias(Type::unit());
 	};
-	if let Some(lowering) = reg.struct_lowering_of(native) {
-		return Ok(Some(
-			lowering.lower_struct(&StructEnv::full(types, reg, resolved, native))?,
-		));
+	if let Some(lowering) = reg.struct_lowering_of(n)
+		&& let Ok(ir) = lowering.lower_struct(&StructEnv::full(types, reg, resolved, n))
+	{
+		return ir;
 	}
-	Ok(None)
+	if let Some(s) = crate::generator::common::scalar_of(types, resolved) {
+		return StructIr::from_scalar(s);
+	}
+	if let Some((spec, _)) = &n.specializer
+		&& reg.is_transparent_of(n, spec.as_str())
+		&& let Some(inner) = crate::specializer::specialization_use(n, crate::specializer::VALUE)
+	{
+		return StructIr::alias(Type::ref_fixed(inner.target, None));
+	}
+	if !n.fields.is_empty() {
+		let fields = n
+			.fields
+			.iter()
+			.map(|(k, t)| Field::named(k.clone(), Type::ref_fixed(t.target, None)))
+			.collect();
+		return StructIr::nominal(Type::product(fields));
+	}
+	StructIr::alias(Type::unit())
 }

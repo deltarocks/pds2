@@ -26,6 +26,7 @@ use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, V
 use crate::natives::{invalid, no_view};
 use crate::pattern::{Pattern, lh_arg, pattern, prefix_free};
 
+#[derive(Clone, Copy)]
 pub struct Choice;
 
 pub struct Arm<'a> {
@@ -102,11 +103,6 @@ impl StructLowering for Choice {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Choice);
-pds2_core::delegate_value_model_ir!(Choice);
-pds2_core::delegate_lean_struct_ir!(Choice);
-pds2_core::delegate_rust_struct_ir!(Choice);
-pds2_core::delegate_ts_struct_ir!(Choice);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Choice);
 

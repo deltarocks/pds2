@@ -21,6 +21,7 @@ use pds2_core::specializer::{
 };
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
+#[derive(Clone, Copy)]
 pub struct Const;
 
 fn value_of<'c, L: Lang>(core: &NativeCx<'c, L>) -> Result<(&'c mir::Type, Tokens<L>)> {
@@ -68,9 +69,6 @@ impl StructLowering for Const {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Const);
-pds2_core::delegate_value_model_ir!(Const);
-pds2_core::delegate_lean_struct_ir!(Const);
 pds2_core::delegate_rust_struct_ir!(Const, extra: rust_extra);
 pds2_core::delegate_ts_struct_ir!(Const, extra: ts_extra);
 

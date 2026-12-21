@@ -152,7 +152,7 @@ pub fn emit_rust_ty(
 }
 
 pub fn inline_ty_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	id: TypeId,
 	native: &mir::NativeType,
 	names: &dyn Names<Rust>,
@@ -167,7 +167,7 @@ pub fn inline_ty_with(
 }
 
 pub fn view_borrows_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	types: &mir::TypeMap,
 	native: &mir::NativeType,
 ) -> bool {
@@ -185,7 +185,7 @@ pub fn view_borrows_with(
 	}
 }
 
-pub fn view_take_with(lowering: &impl StructLowering, native: &mir::NativeType) -> bool {
+pub fn view_take_with(lowering: &(impl StructLowering + ?Sized), native: &mir::NativeType) -> bool {
 	let Ok(ir) = lowering.lower_struct(&StructEnv::native_only(TypeId::default(), native)) else {
 		return false;
 	};
@@ -202,7 +202,7 @@ pub fn view_take_with(lowering: &impl StructLowering, native: &mir::NativeType) 
 	)
 }
 
-pub fn view_heap_with(lowering: &impl StructLowering, native: &mir::NativeType) -> bool {
+pub fn view_heap_with(lowering: &(impl StructLowering + ?Sized), native: &mir::NativeType) -> bool {
 	let Ok(ir) = lowering.lower_struct(&StructEnv::native_only(TypeId::default(), native)) else {
 		return false;
 	};
@@ -225,7 +225,7 @@ pub fn view_heap_with(lowering: &impl StructLowering, native: &mir::NativeType) 
 }
 
 pub fn into_view_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	ctx: &RustCx,
 ) -> Result<Option<rust::Tokens>> {
 	let ir = lowering.lower_struct(&StructEnv::full(
@@ -429,7 +429,7 @@ fn tuple_bind_name(name: Option<&Ident>, index: usize) -> String {
 }
 
 pub fn construct_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	cx: &LowerCx<Rust>,
 	id: TypeId,
 	native: &mir::NativeType,
@@ -651,12 +651,12 @@ pub fn cast_helper(
 	Ok(quote!($(cx.names.item(id, helper))($value)))
 }
 
-pub fn declare_with(lowering: &impl StructLowering, ctx: &RustCx) -> Result<rust::Tokens> {
+pub fn declare_with(lowering: &(impl StructLowering + ?Sized), ctx: &RustCx) -> Result<rust::Tokens> {
 	declare_with_extra(lowering, ctx, |_| Ok(Vec::new()))
 }
 
 pub fn declare_with_extra(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	ctx: &RustCx,
 	extra: impl FnOnce(&RustCx) -> Result<Vec<rust::Tokens>>,
 ) -> Result<rust::Tokens> {

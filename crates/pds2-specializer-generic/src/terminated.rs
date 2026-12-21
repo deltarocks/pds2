@@ -46,12 +46,7 @@ impl StructLowering for Terminated {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Terminated);
-pds2_core::delegate_value_model_ir!(Terminated);
-pds2_core::delegate_lean_struct_ir!(Terminated);
-pds2_core::delegate_rust_struct_ir!(Terminated);
-pds2_core::delegate_ts_struct_ir!(Terminated);
-
+#[derive(Clone, Copy)]
 pub struct Terminated;
 
 #[cfg(not(prefer_ir))]

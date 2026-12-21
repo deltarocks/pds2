@@ -25,6 +25,7 @@ use pds2_core::specializer::{
 };
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
+#[derive(Clone, Copy)]
 pub struct Enum;
 
 const TAG: &str = "Tag";
@@ -173,10 +174,25 @@ impl StructLowering for Enum {
 		));
 		Ok(StructIr::nominal(Type::sum(variants, SumRepr::UntaggedTs)))
 	}
+	fn lower_cast(
+		&self,
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		to: TypeId,
+	) -> Result<IrExpr> {
+		let e = view_of(native)?;
+		ensure!(
+			cx.resolve(to) == cx.resolve(e.tag.target),
+			"{} can't be cast to {}",
+			cx.name(id),
+			cx.name(to)
+		);
+		lower_enum_number(cx, &e, base)
+	}
 }
 
-pds2_core::delegate_layout_ir!(Enum);
-pds2_core::delegate_lean_struct_ir!(Enum);
 pds2_core::delegate_rust_struct_ir!(Enum, cast: "number", extra: rust_extra);
 pds2_core::delegate_ts_struct_ir!(Enum, cast: "number", extra: ts_extra);
 
@@ -235,23 +251,6 @@ impl ValueModel for Enum {
 			},
 			c => cx.construction_literal(c),
 		}
-	}
-	fn lower_cast(
-		&self,
-		cx: &LoweringCx,
-		base: IrExpr,
-		id: TypeId,
-		native: &mir::NativeType,
-		to: TypeId,
-	) -> Result<IrExpr> {
-		let e = view_of(native)?;
-		ensure!(
-			cx.resolve(to) == cx.resolve(e.tag.target),
-			"{} can't be cast to {}",
-			cx.name(id),
-			cx.name(to)
-		);
-		lower_enum_number(cx, &e, base)
 	}
 }
 

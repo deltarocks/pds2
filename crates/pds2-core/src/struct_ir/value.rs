@@ -11,7 +11,7 @@ use super::ir::{FloatWidth, Prim, SeqLen, StructEnv, StructIr, StructLowering, S
 
 /// Helper functions backing `delegate_value_model_ir!` (dispatched directly through `StructLowering`).
 pub fn construct_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	cx: &Elaborator,
 	id: TypeId,
 	native: &mir::NativeType,
@@ -22,7 +22,7 @@ pub fn construct_with(
 }
 
 pub fn unwrap_type_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	cx: &Elaborator,
 	id: TypeId,
 	native: &mir::NativeType,

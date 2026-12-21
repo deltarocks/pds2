@@ -9,7 +9,7 @@ use super::ir::{FloatWidth, Prim, StructEnv, StructIr, StructLowering, SumRepr, 
 
 /// Emit a Lean type declaration for any `StructLowering` implementor (used by `delegate_lean_struct_ir!`).
 pub fn emit_lean_struct(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	ctx: &NativeCx<Lean>,
 ) -> Result<Tokens> {
 	let ir = lowering.lower_struct(&StructEnv::full(
