@@ -18,6 +18,7 @@ use pds2_core::specializer::{
 };
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
+#[derive(Clone, Copy)]
 pub struct Throw;
 
 fn error_type(native: &mir::NativeType) -> Result<TypeId> {
@@ -35,11 +36,6 @@ impl StructLowering for Throw {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Throw);
-pds2_core::delegate_value_model_ir!(Throw);
-pds2_core::delegate_lean_struct_ir!(Throw);
-pds2_core::delegate_rust_struct_ir!(Throw);
-pds2_core::delegate_ts_struct_ir!(Throw);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Throw);
 

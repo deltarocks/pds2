@@ -7,20 +7,18 @@ use genco::prelude::*;
 use crate::ast::{BinOp, Ident};
 use crate::codec::{
 	BitPattern, Block, CmpOp, CodecError, CodecRuntime, ConstructKind, Endian, FloatTy, IntBinOp,
-	IntRange, IrConst, IrExpr, IrPattern, IrType, IrVisitor, Op, RangeEnv, Stmt, VarId, walk_expr,
-	walk_op, walk_stmt,
+	IntRange, IrConst, IrExpr, IrPattern, IrType, IrVisitor, Op, RangeEnv, Stmt, VarId,
+	block_diverges, block_is_fail, can_negate_cleanly, collect_byte_inspected_vars,
+	collect_pattern_vars, expr_uses_param, is_logic_operand, match_len_encode_stmt, negate_cmp,
+	repeat_decode_min_size, var_used_in_size_stmts, var_used_in_stmts_or_expr, walk_expr, walk_op,
+	walk_stmt,
 };
 use crate::codec::opt::is_pure_expr;
-use crate::generator::common::{
-	block_diverges, block_is_fail, can_negate_cleanly, collect_byte_inspected_vars,
-	collect_pattern_vars, expr_uses_param, is_atomic_expr, is_bin_operand, is_logic_operand,
-	match_len_encode_stmt, negate_cmp, repeat_decode_min_size, resolve_alias, resolve_struct_ir,
-	scalar_of, var_used_in_size_stmts, var_used_in_stmts_or_expr,
-};
+use crate::generator::common::{is_atomic_expr, is_bin_operand, resolve_alias, scalar_of};
 use crate::hir::TypeId;
 use crate::mir::TypeKind;
 use crate::specializer::{CodecCx, Direction, EncodeCheck, RustCodecCx, Scalar, Wire};
-use crate::struct_ir::{SparseField, StructIr, SumRepr, Type as StructType};
+use crate::struct_ir::{SparseField, StructIr, SumRepr, Type as StructType, resolve_struct_ir};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {

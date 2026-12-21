@@ -146,7 +146,7 @@ pub fn emit_ts_ty(names: &dyn Names<JavaScript>, id: TypeId, ty: &Type) -> js::T
 }
 
 pub fn inline_ty_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	id: TypeId,
 	native: &mir::NativeType,
 	names: &dyn Names<JavaScript>,
@@ -160,7 +160,7 @@ pub fn inline_ty_with(
 	Some(emit_ts_ty(names, id, &ir.ty))
 }
 
-pub fn nullable_with(lowering: &impl StructLowering, native: &mir::NativeType) -> bool {
+pub fn nullable_with(lowering: &(impl StructLowering + ?Sized), native: &mir::NativeType) -> bool {
 	lowering
 		.lower_struct(&StructEnv::native_only(TypeId::default(), native))
 		.is_ok_and(|ir| {
@@ -175,7 +175,7 @@ pub fn nullable_with(lowering: &impl StructLowering, native: &mir::NativeType) -
 }
 
 pub fn wraps_nullable_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	native: &mir::NativeType,
 	slot: &Ident,
 ) -> bool {
@@ -185,7 +185,7 @@ pub fn wraps_nullable_with(
 }
 
 pub fn check_ts_bool_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	types: &mir::TypeMap,
 	native: &mir::NativeType,
 	truthy: &Ident,
@@ -211,7 +211,7 @@ pub fn check_ts_bool_with(
 }
 
 pub fn construct_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	cx: &LowerCx<JavaScript>,
 	id: TypeId,
 	native: &mir::NativeType,
@@ -397,12 +397,12 @@ pub fn cast_helper(
 	Ok(quote!($(cx.names.item(id, helper))($value)))
 }
 
-pub fn declare_with(lowering: &impl StructLowering, ctx: &TsCx) -> Result<js::Tokens> {
+pub fn declare_with(lowering: &(impl StructLowering + ?Sized), ctx: &TsCx) -> Result<js::Tokens> {
 	declare_with_extra(lowering, ctx, |_| Ok(Vec::new()))
 }
 
 pub fn declare_with_extra(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	ctx: &TsCx,
 	extra: impl FnOnce(&TsCx) -> Result<Vec<js::Tokens>>,
 ) -> Result<js::Tokens> {

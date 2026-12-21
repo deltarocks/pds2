@@ -7,7 +7,7 @@ use super::ir::{StructEnv, StructIr, StructLowering, SumRepr, Type};
 pub const MAX_STACK_ARRAY: usize = 128;
 
 pub fn visit_with(
-	lowering: &impl StructLowering,
+	lowering: &(impl StructLowering + ?Sized),
 	native: &mir::NativeType,
 	v: &mut dyn SlotVisitor,
 ) {
@@ -16,7 +16,7 @@ pub fn visit_with(
 	}
 }
 
-pub fn members_with(lowering: &impl StructLowering, native: &mir::NativeType) -> Members {
+pub fn members_with(lowering: &(impl StructLowering + ?Sized), native: &mir::NativeType) -> Members {
 	lowering
 		.lower_struct(&StructEnv::native_only(TypeId::default(), native))
 		.map(|ir| members_of_struct_ir(&ir))

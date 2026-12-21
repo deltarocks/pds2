@@ -34,6 +34,7 @@ use pds2_core::specializer::{
 };
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
 
+#[derive(Clone, Copy)]
 pub struct Container;
 
 pub struct ContainerField<'a> {
@@ -115,12 +116,37 @@ impl StructLowering for Container {
 			.collect();
 		Ok(StructIr::nominal(Type::product(defs)))
 	}
+	fn lower_field(
+		&self,
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		name: &Ident,
+		scope: &MirScope,
+	) -> Result<IrExpr> {
+		let fields = view(native).ok_or_else(|| anyhow!("malformed container"))?;
+		let f = fields
+			.iter()
+			.find(|f| f.name == name)
+			.ok_or_else(|| anyhow!("{} has no field {name:?}", cx.name(id)))?;
+		match f.load_from {
+			Some(from) => {
+				let mut sub = scope.clone();
+				sub.self_val = Some((id, base));
+				let val = cx.lower_mir(from, &sub)?;
+				Ok(IrExpr::Coerce {
+					val: Box::new(val),
+					ty: f.ty.target,
+				})
+			}
+			None => Ok(IrExpr::RecordField {
+				base: Box::new(base),
+				field: name.clone(),
+			}),
+		}
+	}
 }
-
-pds2_core::delegate_layout_ir!(Container);
-pds2_core::delegate_lean_struct_ir!(Container);
-pds2_core::delegate_rust_struct_ir!(Container);
-pds2_core::delegate_ts_struct_ir!(Container);
 
 impl ValueModel for Container {
 	fn construct(
@@ -160,36 +186,6 @@ impl ValueModel for Container {
 			out.push((f.name.clone(), e));
 		}
 		Ok(Construction::Record(out))
-	}
-	fn lower_field(
-		&self,
-		cx: &LoweringCx,
-		base: IrExpr,
-		id: TypeId,
-		native: &mir::NativeType,
-		name: &Ident,
-		scope: &MirScope,
-	) -> Result<IrExpr> {
-		let fields = view(native).ok_or_else(|| anyhow!("malformed container"))?;
-		let f = fields
-			.iter()
-			.find(|f| f.name == name)
-			.ok_or_else(|| anyhow!("{} has no field {name:?}", cx.name(id)))?;
-		match f.load_from {
-			Some(from) => {
-				let mut sub = scope.clone();
-				sub.self_val = Some((id, base));
-				let val = cx.lower_mir(from, &sub)?;
-				Ok(IrExpr::Coerce {
-					val: Box::new(val),
-					ty: f.ty.target,
-				})
-			}
-			None => Ok(IrExpr::RecordField {
-				base: Box::new(base),
-				field: name.clone(),
-			}),
-		}
 	}
 }
 

@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod builder;
 pub mod eval;
 pub mod ir;
@@ -9,6 +10,7 @@ use anyhow::Result;
 use crate::hir::TypeId;
 use crate::mir;
 
+pub use analysis::*;
 pub use builder::{BlockBuilder, LoweringCx, MirScope};
 pub use eval::{BytesInput, CodecRuntime, IrVal, WireIo, val_eq, write_varint};
 pub use ir::*;

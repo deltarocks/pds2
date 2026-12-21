@@ -26,6 +26,7 @@ use pds2_core::struct_ir::{
 	Field, FieldDefault, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant,
 };
 
+#[derive(Clone, Copy)]
 pub struct Message;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -335,7 +336,6 @@ impl StructLowering for Message {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Message);
 pds2_core::delegate_rust_struct_ir!(Message, construct: construct_rust, extra: |_| Ok(Vec::new()));
 
 impl ValueModel for Message {

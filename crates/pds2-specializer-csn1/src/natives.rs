@@ -45,6 +45,7 @@ pub fn no_view(ctx: &RustCx) -> Result<()> {
 	Ok(())
 }
 
+#[derive(Clone, Copy)]
 pub struct Uint;
 
 pub(crate) struct UintShape {
@@ -119,10 +120,6 @@ impl StructLowering for Uint {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Uint);
-pds2_core::delegate_lean_struct_ir!(Uint);
-pds2_core::delegate_rust_struct_ir!(Uint);
-pds2_core::delegate_ts_struct_ir!(Uint);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Uint);
 
@@ -283,6 +280,7 @@ impl Uint {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct Optional;
 
 fn optional_patterns(native: &mir::NativeType) -> Result<(Pattern, Pattern)> {
@@ -312,11 +310,6 @@ impl StructLowering for Optional {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Optional);
-pds2_core::delegate_value_model_ir!(Optional);
-pds2_core::delegate_lean_struct_ir!(Optional);
-pds2_core::delegate_rust_struct_ir!(Optional);
-pds2_core::delegate_ts_struct_ir!(Optional);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Optional);
 
@@ -426,6 +419,7 @@ impl Optional {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct Repeated;
 
 fn repeated_patterns(native: &mir::NativeType) -> Result<(Pattern, Pattern)> {
@@ -450,11 +444,6 @@ impl StructLowering for Repeated {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Repeated);
-pds2_core::delegate_value_model_ir!(Repeated);
-pds2_core::delegate_lean_struct_ir!(Repeated);
-pds2_core::delegate_rust_struct_ir!(Repeated);
-pds2_core::delegate_ts_struct_ir!(Repeated);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Repeated);
 
@@ -560,6 +549,7 @@ impl Repeated {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct Fixed;
 
 impl AstHir for Fixed {}
@@ -573,11 +563,6 @@ impl StructLowering for Fixed {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Fixed);
-pds2_core::delegate_value_model_ir!(Fixed);
-pds2_core::delegate_lean_struct_ir!(Fixed);
-pds2_core::delegate_rust_struct_ir!(Fixed);
-pds2_core::delegate_ts_struct_ir!(Fixed);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Fixed);
 
@@ -653,6 +638,7 @@ impl Fixed {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct Spare;
 
 impl AstHir for Spare {}
@@ -666,11 +652,6 @@ impl StructLowering for Spare {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Spare);
-pds2_core::delegate_value_model_ir!(Spare);
-pds2_core::delegate_lean_struct_ir!(Spare);
-pds2_core::delegate_rust_struct_ir!(Spare);
-pds2_core::delegate_ts_struct_ir!(Spare);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Spare);
 
@@ -739,6 +720,7 @@ impl Spare {
 	}
 }
 
+#[derive(Clone, Copy)]
 pub struct Padded;
 
 fn padded_octets(native: &mir::NativeType) -> Result<Option<usize>> {
@@ -767,11 +749,6 @@ impl StructLowering for Padded {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Padded);
-pds2_core::delegate_value_model_ir!(Padded);
-pds2_core::delegate_lean_struct_ir!(Padded);
-pds2_core::delegate_rust_struct_ir!(Padded);
-pds2_core::delegate_ts_struct_ir!(Padded);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Padded);
 

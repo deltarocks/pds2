@@ -127,14 +127,25 @@ fn valued<S: Specializer + ValueModel>(reg: &mut Facets, name: &str, s: S) {
 	reg.register_value(name, s);
 }
 
-fn structured<S: Specializer + ValueModel + pds2_core::struct_ir::StructLowering + StructCodegen<pds2_core::lang::Lean, pds2_core::specializer::LeanModel>>(
+fn structured<
+	S: AstHir
+		+ FunctionCodegen<Rust, Der, RustDefault>
+		+ FunctionCodegen<Rust, Ber, RustDefault>
+		+ pds2_core::codec::CodecLowering
+		+ pds2_core::struct_ir::StructLowering
+		+ Clone
+		+ 'static,
+>(
 	reg: &mut Facets,
 	name: &str,
 	s: S,
 ) {
-	valued(reg, name, s.clone());
+	reg.register_asthir(name, s.clone());
 	reg.register_struct_lowering(name, s.clone());
-	reg.register_codegen::<pds2_core::specializer::LeanModel>(name, s);
+	reg.register_functions::<Der, pds2_core::specializer::RustDefault>(name, s.clone());
+	reg.register_functions::<Ber, pds2_core::specializer::RustDefault>(name, s.clone());
+	reg.register_codec_lowering(name, "der", s.clone());
+	reg.register_codec_lowering(name, "ber", s);
 }
 
 fn register_natives(reg: &mut Facets) {
@@ -155,32 +166,32 @@ fn register_natives(reg: &mut Facets) {
 	] {
 		valued(reg, name, Primitive { prim });
 	}
-	valued(
-		reg,
-		"asn1_null",
-		Primitive { prim: Prim::Null },
-	);
+	valued(reg, "asn1_null", Primitive { prim: Prim::Null });
 	valued(
 		reg,
 		"asn1_bit_string",
-		Primitive { prim: Prim::BitString },
+		Primitive {
+			prim: Prim::BitString,
+		},
 	);
+
 	structured(reg, "asn1_enumerated", Enumerated);
-	structured(reg, "asn1_sequence", Sequence { set: false });
-	structured(reg, "asn1_set", Sequence { set: true });
+	reg.register_codegen::<pds2_core::specializer::RustDefault>("asn1_enumerated", Enumerated);
+	reg.register_codegen::<pds2_core::specializer::RustShared>("asn1_enumerated", Enumerated);
+
+	for (name, set) in [("asn1_sequence", false), ("asn1_set", true)] {
+		let s = Sequence { set };
+		structured(reg, name, s);
+		reg.register_codegen::<pds2_core::specializer::RustDefault>(name, s);
+		reg.register_codegen::<pds2_core::specializer::RustShared>(name, s);
+		reg.register_value(name, s);
+	}
+
 	structured(reg, "asn1_sequence_of", SequenceOf { set: false });
 	structured(reg, "asn1_set_of", SequenceOf { set: true });
 	structured(reg, "asn1_choice", Choice);
-	structured(
-		reg,
-		"asn1_explicit",
-		Tagged { explicit: true },
-	);
-	structured(
-		reg,
-		"asn1_implicit",
-		Tagged { explicit: false },
-	);
+	structured(reg, "asn1_explicit", Tagged { explicit: true });
+	structured(reg, "asn1_implicit", Tagged { explicit: false });
 }
 
 const PRELUDE: &str = include_str!("../asn1.pds");

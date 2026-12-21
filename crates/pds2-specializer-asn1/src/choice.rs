@@ -74,11 +74,6 @@ impl StructLowering for Choice {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Choice);
-pds2_core::delegate_value_model_ir!(Choice);
-pds2_core::delegate_lean_struct_ir!(Choice);
-pds2_core::delegate_rust_struct_ir!(Choice);
-
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Choice {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>())

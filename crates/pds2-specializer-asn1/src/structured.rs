@@ -177,8 +177,6 @@ impl StructLowering for Sequence {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Sequence);
-pds2_core::delegate_lean_struct_ir!(Sequence);
 pds2_core::delegate_rust_struct_ir!(Sequence, extra: sequence_defaults);
 
 impl ValueModel for Sequence {
@@ -424,11 +422,6 @@ impl StructLowering for SequenceOf {
 		)
 	}
 }
-
-pds2_core::delegate_layout_ir!(SequenceOf);
-pds2_core::delegate_value_model_ir!(SequenceOf);
-pds2_core::delegate_lean_struct_ir!(SequenceOf);
-pds2_core::delegate_rust_struct_ir!(SequenceOf);
 
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for SequenceOf {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {

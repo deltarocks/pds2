@@ -33,41 +33,6 @@ pub trait ValueModel {
 	) -> Result<Expr> {
 		cx.construction_literal(c)
 	}
-	fn lower_field(
-		&self,
-		_cx: &crate::codec::LoweringCx,
-		base: crate::codec::IrExpr,
-		_id: TypeId,
-		_native: &mir::NativeType,
-		name: &Ident,
-		_scope: &crate::codec::MirScope,
-	) -> Result<crate::codec::IrExpr> {
-		Ok(crate::codec::IrExpr::RecordField {
-			base: Box::new(base),
-			field: name.clone(),
-		})
-	}
-	fn lower_virtual_field(
-		&self,
-		cx: &crate::codec::LoweringCx,
-		_base: crate::codec::IrExpr,
-		id: TypeId,
-		_native: &mir::NativeType,
-		name: &Ident,
-		_scope: &crate::codec::MirScope,
-	) -> Result<crate::codec::IrExpr> {
-		bail!("{} has no virtual field {name:?}", cx.name(id))
-	}
-	fn lower_cast(
-		&self,
-		cx: &crate::codec::LoweringCx,
-		_base: crate::codec::IrExpr,
-		id: TypeId,
-		_native: &mir::NativeType,
-		to: TypeId,
-	) -> Result<crate::codec::IrExpr> {
-		bail!("{} can't be cast to {}", cx.name(id), cx.name(to))
-	}
 	/// If this native transparently wraps a single inner type (e.g. `bits`, `padded`),
 	/// return that inner `TypeId` so pattern matching sees through it.
 	fn unwrap_type(&self, _cx: &Elaborator, _id: TypeId, _native: &mir::NativeType) -> Option<TypeId> {

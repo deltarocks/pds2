@@ -34,6 +34,7 @@ use pds2_core::specializer::{
 };
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
+#[derive(Clone, Copy)]
 pub struct Union;
 
 pub enum TagView<'a> {
@@ -443,10 +444,47 @@ impl StructLowering for Union {
 		};
 		Ok(StructIr::nominal(Type::sum(variants, SumRepr::Tagged)).with_encode_check(check))
 	}
+	fn lower_virtual_field(
+		&self,
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		name: &Ident,
+		_scope: &MirScope,
+	) -> Result<IrExpr> {
+		ensure!(
+			name.as_str() == "tag",
+			"{} has no virtual field {name:?}",
+			cx.name(id)
+		);
+		let body = lower_tag_of(cx, id, native, base.clone())?;
+		Ok(IrExpr::VirtualCall {
+			ty: id,
+			name: name.clone(),
+			base: Box::new(base),
+			body: Box::new(body),
+		})
+	}
+	fn lower_cast(
+		&self,
+		cx: &LoweringCx,
+		base: IrExpr,
+		id: TypeId,
+		native: &mir::NativeType,
+		to: TypeId,
+	) -> Result<IrExpr> {
+		let u = view(native).ok_or_else(|| anyhow!("malformed union"))?;
+		ensure!(
+			cx.resolve(u.tag_type) == cx.resolve(to),
+			"{} can't be cast to {}",
+			cx.name(id),
+			cx.name(to)
+		);
+		lower_tag_of(cx, id, native, base)
+	}
 }
 
-pds2_core::delegate_layout_ir!(Union);
-pds2_core::delegate_lean_struct_ir!(Union);
 pds2_core::delegate_rust_struct_ir!(Union, cast: "virtual_tag", extra: rust_extra);
 pds2_core::delegate_ts_struct_ir!(Union, cast: "virtual_tag", extra: ts_extra);
 
@@ -591,45 +629,6 @@ impl ValueModel for Union {
 				ArmMatch::Pattern(_) => None,
 			})
 			.collect()
-	}
-	fn lower_virtual_field(
-		&self,
-		cx: &LoweringCx,
-		base: IrExpr,
-		id: TypeId,
-		native: &mir::NativeType,
-		name: &Ident,
-		_scope: &MirScope,
-	) -> Result<IrExpr> {
-		ensure!(
-			name.as_str() == "tag",
-			"{} has no virtual field {name:?}",
-			cx.name(id)
-		);
-		let body = lower_tag_of(cx, id, native, base.clone())?;
-		Ok(IrExpr::VirtualCall {
-			ty: id,
-			name: name.clone(),
-			base: Box::new(base),
-			body: Box::new(body),
-		})
-	}
-	fn lower_cast(
-		&self,
-		cx: &LoweringCx,
-		base: IrExpr,
-		id: TypeId,
-		native: &mir::NativeType,
-		to: TypeId,
-	) -> Result<IrExpr> {
-		let u = view(native).ok_or_else(|| anyhow!("malformed union"))?;
-		ensure!(
-			cx.resolve(u.tag_type) == cx.resolve(to),
-			"{} can't be cast to {}",
-			cx.name(id),
-			cx.name(to)
-		);
-		lower_tag_of(cx, id, native, base)
 	}
 }
 

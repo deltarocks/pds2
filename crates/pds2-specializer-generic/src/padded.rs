@@ -25,6 +25,7 @@ use pds2_core::specializer::{
 };
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
+#[derive(Clone, Copy)]
 pub struct Padded;
 
 #[derive(Clone, Copy)]
@@ -66,11 +67,6 @@ impl StructLowering for Padded {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Padded);
-pds2_core::delegate_value_model_ir!(Padded);
-pds2_core::delegate_lean_struct_ir!(Padded);
-pds2_core::delegate_rust_struct_ir!(Padded);
-pds2_core::delegate_ts_struct_ir!(Padded);
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Padded);
 

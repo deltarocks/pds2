@@ -31,11 +31,6 @@ impl StructLowering for Tagged {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Tagged);
-pds2_core::delegate_value_model_ir!(Tagged);
-pds2_core::delegate_lean_struct_ir!(Tagged);
-pds2_core::delegate_rust_struct_ir!(Tagged);
-
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Tagged {
 	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 		self.codec_functions(&ctx.of_codec::<C, R>(), C::RULES)

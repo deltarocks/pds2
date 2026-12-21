@@ -75,18 +75,6 @@ impl StructLowering for Octets {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Bits);
-pds2_core::delegate_value_model_ir!(Bits);
-pds2_core::delegate_lean_struct_ir!(Bits);
-pds2_core::delegate_rust_struct_ir!(Bits);
-pds2_core::delegate_ts_struct_ir!(Bits);
-
-pds2_core::delegate_layout_ir!(Octets);
-pds2_core::delegate_value_model_ir!(Octets);
-pds2_core::delegate_lean_struct_ir!(Octets);
-pds2_core::delegate_rust_struct_ir!(Octets);
-pds2_core::delegate_ts_struct_ir!(Octets);
-
 #[cfg(not(prefer_ir))]
 fn codec_functions(
 	ctx: &RustCodecCx,

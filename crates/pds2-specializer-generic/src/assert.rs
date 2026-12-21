@@ -11,6 +11,7 @@ use pds2_core::specializer::reflect::use_of;
 use pds2_core::specializer::{AstHir, VALUE, specialization_use};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
+#[derive(Clone, Copy)]
 pub struct Assert;
 
 fn assertion_expr<'a>(native: &'a mir::NativeType) -> Result<&'a Expr> {
@@ -58,10 +59,6 @@ impl StructLowering for Assert {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Assert);
-pds2_core::delegate_value_model_ir!(Assert);
-pds2_core::delegate_lean_struct_ir!(Assert);
-
 impl CodecLowering for Assert {
 	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
 		specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target))
@@ -93,7 +90,5 @@ impl CodecLowering for Assert {
 	}
 }
 
-pds2_core::delegate_rust_struct_ir!(Assert);
 pds2_core::delegate_rust_codec_ir!(Assert);
-pds2_core::delegate_ts_struct_ir!(Assert);
 pds2_core::delegate_ts_codec_ir!(Assert);

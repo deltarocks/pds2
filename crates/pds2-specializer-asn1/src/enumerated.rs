@@ -86,9 +86,6 @@ impl StructLowering for Enumerated {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Enumerated);
-pds2_core::delegate_value_model_ir!(Enumerated);
-pds2_core::delegate_lean_struct_ir!(Enumerated);
 pds2_core::delegate_rust_struct_ir!(Enumerated, extra: rust_number_fn);
 
 impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enumerated {
