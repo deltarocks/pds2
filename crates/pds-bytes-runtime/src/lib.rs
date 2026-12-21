@@ -2,8 +2,8 @@
 
 use std::cell::Cell;
 use std::marker::PhantomData;
-use std::ops::Deref;
 use std::mem::{ManuallyDrop, MaybeUninit, align_of, size_of};
+use std::ops::Deref;
 use std::ptr::{self, copy_nonoverlapping};
 use std::{result, slice};
 
@@ -90,6 +90,9 @@ impl<'i> Input<'i> {
 			.expect("i8_slice returns N bytes"))
 	}
 }
+
+pub struct Offset(usize);
+
 impl<'i, B: Backing<'i>> Input<'i, B> {
 	pub fn over(data: B) -> Self {
 		Self {
@@ -423,15 +426,24 @@ mod tests {
 	fn shortfalls_record_how_many_bytes_the_input_needs() {
 		let input = Input::new(&[1, 2, 3]);
 		input.read().unwrap();
-		assert!(matches!(input.u8_slice(10), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
+		assert!(matches!(
+			input.u8_slice(10),
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
+		));
 		assert_eq!(input.needed(), 11);
 		input.u8_slice(2).unwrap();
-		assert!(matches!(input.peek(), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
+		assert!(matches!(
+			input.peek(),
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
+		));
 		assert_eq!(input.needed(), 4);
 		let input = Input::new(&[0; 8]);
 		input.read().unwrap();
 		input.expect(7).unwrap();
-		assert!(matches!(input.expect(3 * 4), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
+		assert!(matches!(
+			input.expect(3 * 4),
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
+		));
 		assert_eq!(input.needed(), 13);
 		assert_eq!(input.offset(), 1);
 	}
@@ -441,7 +453,10 @@ mod tests {
 		let input = Input::new(&[0x81, 0x02, 0x03]);
 		input.mask_next(0x7f);
 		assert_eq!(input.exact::<2>().unwrap(), [0x01, 0x02]);
-		assert!(matches!(input.exact::<2>(), Err(Error::NotEnoughData(crate::NotEnoughData {}))));
+		assert!(matches!(
+			input.exact::<2>(),
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
+		));
 		assert_eq!(input.needed(), 4);
 		assert_eq!(input.exact::<1>().unwrap(), [0x03]);
 	}
@@ -659,7 +674,10 @@ mod tests {
 				Ok(Track(&drops))
 			}
 		});
-		assert!(matches!(err, Err(Error::NotEnoughData(crate::NotEnoughData {}))));
+		assert!(matches!(
+			err,
+			Err(Error::NotEnoughData(crate::NotEnoughData {}))
+		));
 		assert_eq!(drops.get(), 2);
 
 		let ok = try_array::<usize, Error, 3>({

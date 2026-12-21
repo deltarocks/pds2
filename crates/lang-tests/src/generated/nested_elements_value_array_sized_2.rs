@@ -20,7 +20,6 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	input.expect(2)?;
 	try_array(|| super::nested_elements_value::deserialize_bytes(
 		input,
 		super::nested_elements_value::Args { k: args.k },

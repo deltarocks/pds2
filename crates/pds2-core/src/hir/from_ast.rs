@@ -560,6 +560,7 @@ impl Type {
 		let mut ts_bool: Option<Ident> = None;
 		let mut nominal = false;
 		let mut error = false;
+		let mut error_display: Option<String> = None;
 		let reprs: BTreeMap<Ident, Vec<Ident>> = BTreeMap::new();
 		let mut derives = Vec::new();
 		for stmt in block.statements {
@@ -605,6 +606,7 @@ impl Type {
 				}
 				"error" => {
 					ensure!(items.is_empty(), "error has no items");
+					error_display = item.args.arg(0, "error display")?;
 					item.args.verify_unused()?;
 					error = true;
 				}
@@ -663,6 +665,7 @@ impl Type {
 			ts_bool,
 			nominal,
 			error,
+			error_display,
 			reprs,
 		})
 	}
@@ -1224,6 +1227,7 @@ impl Namespace {
 								ts_bool: None,
 								nominal: false,
 								error: false,
+								error_display: None,
 								reprs: BTreeMap::new(),
 							}
 						}

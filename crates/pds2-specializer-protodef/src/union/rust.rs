@@ -8,7 +8,7 @@ use pds2_core::codec::CodecRuntime;
 use pds2_core::generator::layout;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::{
-	CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec,
+	CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, Scalar,
 };
 
 use super::{ArmMatch, TAG, TagView, Union, UnionView, arm_conds, binds_tag, view};
@@ -60,13 +60,13 @@ fn match_patterns(
 			if s.is_number()
 				&& !matches!(
 					s,
-					pds2_core::specializer::Scalar::F32 | pds2_core::specializer::Scalar::F64
+					Scalar::F32 | Scalar::F64
 				) =>
 		{
 			MatchKind::Copy
 		}
-		Some(pds2_core::specializer::Scalar::Bool) => MatchKind::Copy,
-		Some(pds2_core::specializer::Scalar::String) => MatchKind::Str,
+		Some(Scalar::Bool) => MatchKind::Copy,
+		Some(Scalar::String) => MatchKind::Str,
 		None => MatchKind::Ref,
 		_ => return Ok(None),
 	};
@@ -105,7 +105,7 @@ fn match_patterns(
 		};
 		pats.push(pat);
 	}
-	let exhaustive = matches!(scalar, Some(pds2_core::specializer::Scalar::Bool))
+	let exhaustive = matches!(scalar, Some(Scalar::Bool))
 		&& seen_true
 		&& seen_false
 		&& u.default.is_none();
@@ -154,7 +154,7 @@ impl Union {
 		let tag_ty = u.tag_type;
 		let tag_copy = names
 			.scalar(tag_ty)
-			.is_some_and(|s| s.is_number() || s == pds2_core::specializer::Scalar::Bool);
+			.is_some_and(|s| s.is_number() || s == Scalar::Bool);
 		let match_info = match_patterns(ctx, &u)?;
 		let conds = if match_info.is_some() {
 			Vec::new()

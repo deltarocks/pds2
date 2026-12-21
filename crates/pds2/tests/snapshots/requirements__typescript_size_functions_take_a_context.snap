@@ -19,16 +19,13 @@ export function serialize_bytes(_0: Ty, output: Output & RpcIds & RpcSizing): vo
 }
 
 export function deserialize_bytes(input: Input): Ty {
-	const __v0_n = pds$u8.deserialize_bytes(input);
-	const __v1_body = pds$blob.deserialize_bytes(input);
-	return { n: __v0_n, body: __v1_body };
+	const f_n = pds$u8.deserialize_bytes(input);
+	const f_body = pds$blob.deserialize_bytes(input);
+	return { n: f_n, body: f_body };
 }
 
 export function size_of_bytes(_0: Ty, context: RpcIds & RpcSizing): number {
-	let __size = 0;
-	__size += pds$u8.size_of_bytes(_0.n);
-	__size += pds$blob.size_of_bytes(_0.body, context);
-	return __size;
+	return pds$u8.size_of_bytes(_0.n) + pds$blob.size_of_bytes(_0.body, context);
 }
 
 export {
@@ -76,14 +73,12 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 }
 
 export function deserialize_bytes(input: Input): Ty {
-	const __v0_n = pds$u8.deserialize_bytes(input);
-	return { n: __v0_n };
+	const f_n = pds$u8.deserialize_bytes(input);
+	return { n: f_n };
 }
 
 export function size_of_bytes(_0: Ty): number {
-	let __size = 0;
-	__size += pds$u8.size_of_bytes(_0.n);
-	return __size;
+	return pds$u8.size_of_bytes(_0.n);
 }
 
 export {

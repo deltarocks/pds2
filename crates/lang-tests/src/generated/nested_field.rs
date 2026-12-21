@@ -37,7 +37,6 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	input.expect(1)?;
 	match *args.k {
 		1_u8 => Ok(Ty::One(super::u8::deserialize_bytes(input)?)),
 		2_u8 => Ok(Ty::Two(super::u16be::deserialize_bytes(input)?)),

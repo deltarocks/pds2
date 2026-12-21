@@ -3,6 +3,7 @@ use inflector::Inflector;
 use pds2_core::ast::{
 	self, BaseFieldRef, Block, FieldRefSegment, Ident, Item, ItemArgs, Statement,
 };
+use pds2_core::generator::common::sanitize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -362,32 +363,6 @@ fn upgrade_type_single(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::Value
 	Ok(v.remove(0))
 }
 
-/// Sanitize an arbitrary protodef key (`minecraft:foo`, `0`, `true`) into a valid ident.
-fn sanitize_ident(key: &str) -> String {
-	let mut out: String = key
-		.chars()
-		.map(|c| {
-			if c.is_ascii_alphanumeric() || c == '_' {
-				c
-			} else {
-				'_'
-			}
-		})
-		.collect();
-	if out.is_empty() {
-		out.push('_');
-	}
-	if out
-		.chars()
-		.next()
-		.map(|c| c.is_ascii_digit())
-		.unwrap_or(false)
-	{
-		out.insert(0, 'v');
-	}
-	out
-}
-
 // https://github.com/ProtoDef-io/node-protodef/blob/master/src/datatypes/compiler-conditional.js#L14
 fn key_int(key: &str) -> Option<i128> {
 	if let Ok(n) = key.parse::<i128>() {
@@ -445,7 +420,7 @@ fn bool_exhaustive(fields: &Map<String, Value>) -> bool {
 fn variant_stmt(name: &str, key: ast::Value, payload: Option<Vec<ast::Value>>) -> Statement {
 	let variant = Item::simple_builder("variant").argsb(
 		ItemArgs::builder()
-			.arg(ast::Value::new_simple_item(sanitize_ident(name).as_str()))
+			.arg(ast::Value::new_simple_item(sanitize(name).as_str()))
 			.named("match", key),
 	);
 	simple_stmt(match payload {
@@ -529,7 +504,7 @@ fn upgrade_mapper(obj: &Map<String, Value>, ctx: &mut UpgradeCtx) -> Result<Vec<
 			Item::simple_builder("variant")
 				.argsb(
 					ItemArgs::builder()
-						.arg(ast::Value::new_simple_item(sanitize_ident(name).as_str()))
+						.arg(ast::Value::new_simple_item(sanitize(name).as_str()))
 						.named("match", match_value(key)),
 				)
 				.build_values(),
@@ -576,7 +551,7 @@ pub fn merge_mapper_switch(
 			.ok_or_else(|| anyhow!("mapper mapping value should be string"))?;
 		let value = key_int(val).ok_or_else(|| anyhow!("mapper key {val:?} is not a number"))?;
 		values.insert(value);
-		let mut variant = sanitize_ident(name);
+		let mut variant = sanitize(name);
 		while !names.insert(variant.clone()) {
 			variant.push('_');
 		}
@@ -592,7 +567,7 @@ pub fn merge_mapper_switch(
 			continue;
 		};
 		if values.insert(value) {
-			let mut variant = sanitize_ident(key);
+			let mut variant = sanitize(key);
 			while !names.insert(variant.clone()) {
 				variant.push('_');
 			}
@@ -1060,11 +1035,13 @@ pub fn upgrade(mut value: Value, registry: &UpgradeRegistry) -> Result<ast::Bloc
 
 #[cfg(test)]
 mod tests {
+	use anyhow::{Result, anyhow};
+	use pds2_core::ast;
 	use serde_json::{Value, json};
 
 	use super::UpgradeRegistry;
 
-	fn upgrade(types: Value) -> anyhow::Result<String> {
+	fn upgrade(types: Value) -> Result<String> {
 		let mut reg = UpgradeRegistry::default();
 		crate::register_upgraders(&mut reg);
 		let mut all = json!({
@@ -1076,8 +1053,8 @@ mod tests {
 			.unwrap()
 			.extend(types.as_object().unwrap().clone());
 		let block = super::upgrade(json!({ "types": all }), &reg)?;
-		let out = pds2_core::ast::format(&block);
-		pds2_core::ast::parse(&out).map_err(|e| anyhow::anyhow!("{e}"))?;
+		let out = ast::format(&block);
+		ast::parse(&out).map_err(|e| anyhow!("{e}"))?;
 		Ok(out)
 	}
 

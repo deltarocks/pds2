@@ -6,16 +6,17 @@ use crate::pds::bits::{Input, Output};
 pub type Ty = ();
 
 pub fn serialize_bits(_0: &Ty, output: &mut Output) -> super::BitsResult<()> {
-	write_zeros(output, 2);
+	write_zeros(output, 2usize);
 	Ok(())
 }
 
 pub fn deserialize_bits(input: &mut Input) -> super::BitsResult<Ty> {
-	Ok(input.skip(2)?)
+	input.skip(2usize)?;
+	Ok(())
 }
 
 pub fn size_of_bits(_0: &Ty) -> usize {
-	2
+	2usize
 }
 
 pub use self::{

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
+use genco::fmt as gfmt;
 use genco::prelude::*;
 use heck::ToUpperCamelCase;
 
@@ -132,8 +133,8 @@ fn declare(
 	};
 	let decl = codegen.declare(&ctx)?;
 	let is_nominal = {
-		let fmt = genco::fmt::Config::from_lang::<Lean>();
-		let mut w = genco::fmt::FmtWriter::new(String::new());
+		let fmt = gfmt::Config::from_lang::<Lean>();
+		let mut w = gfmt::FmtWriter::new(String::new());
 		decl.format(&mut w.as_formatter(&fmt), &Default::default(), &Default::default())?;
 		let s = w.into_inner();
 		s.trim_start().starts_with("structure ") || s.trim_start().starts_with("inductive ")
@@ -150,8 +151,8 @@ fn declare(
 	{
 		// Transparent wrapper (e.g. `bits_to`, `padded`, `const`) inherits ADT-ness from its wrapped type.
 		let is_wrapper_abbrev = {
-			let fmt = genco::fmt::Config::from_lang::<Lean>();
-			let mut w = genco::fmt::FmtWriter::new(String::new());
+			let fmt = gfmt::Config::from_lang::<Lean>();
+			let mut w = gfmt::FmtWriter::new(String::new());
 			decl.format(&mut w.as_formatter(&fmt), &Default::default(), &Default::default())?;
 			let s = w.into_inner();
 			let inner_name = &names.0[&inner];
@@ -432,9 +433,9 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		$['\n']
 		end Pds
 	};
-	let fmt = genco::fmt::Config::from_lang::<Lean>()
-		.with_indentation(genco::fmt::Indentation::Space(2));
-	let mut writer = genco::fmt::FmtWriter::new(String::new());
+	let fmt = gfmt::Config::from_lang::<Lean>()
+		.with_indentation(gfmt::Indentation::Space(2));
+	let mut writer = gfmt::FmtWriter::new(String::new());
 	file.format_file(&mut writer.as_formatter(&fmt), &Default::default())?;
 	let out = writer.into_inner();
 	if !has_wire_codecs {

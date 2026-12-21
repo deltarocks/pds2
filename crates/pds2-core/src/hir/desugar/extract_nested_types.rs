@@ -125,6 +125,7 @@ impl Visitor for TypeReceiver<'_> {
 			ts_bool: None,
 			nominal: false,
 			error: false,
+			error_display: None,
 			reprs: BTreeMap::new(),
 		});
 		Ok(())

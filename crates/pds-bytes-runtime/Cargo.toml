@@ -11,3 +11,4 @@ bytes = ["dep:bytes"]
 [dependencies]
 bytes = { version = "1", optional = true }
 psm.workspace = true
+thiserror.workspace = true

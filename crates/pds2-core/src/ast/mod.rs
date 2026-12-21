@@ -5,7 +5,7 @@ use std::{
 	cell::RefCell,
 	collections::{BTreeMap, BTreeSet, HashSet},
 	convert::TryFrom,
-	fmt::Debug,
+	fmt,
 	iter,
 	rc::Rc,
 };
@@ -33,8 +33,8 @@ impl Ident {
 			.unwrap_or(false)
 	}
 }
-impl std::fmt::Display for Ident {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Ident {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str(&self.0)
 	}
 }
@@ -48,8 +48,8 @@ impl FormatInto<Rust> for &Ident {
 		quote_in!(*tokens => $(self.0.as_ref()))
 	}
 }
-impl Debug for Ident {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Ident {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let has_split = self.0.contains("::");
 		if has_split {
 			write!(f, "\"")?;
@@ -162,8 +162,8 @@ impl Path {
 	}
 }
 
-impl Debug for Path {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Path {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		if self.absolute {
 			write!(f, "root::")?;
 		}
@@ -236,8 +236,8 @@ impl FieldRefSegment {
 		}
 	}
 }
-impl Debug for FieldRefSegment {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FieldRefSegment {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			FieldRefSegment::Down { to, .. } => write!(f, "{:?}", to),
 			FieldRefSegment::Virtual(v) => write!(f, "@{:?}", v),
@@ -265,8 +265,8 @@ impl TryFrom<FieldRef> for BaseFieldRef {
 		Ok(value.path)
 	}
 }
-impl Debug for BaseFieldRef {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for BaseFieldRef {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		for (i, item) in self.0.iter().enumerate() {
 			if i != 0 {
 				write!(f, "/")?;
@@ -290,8 +290,8 @@ impl FieldRef {
 		Ok(parse::parse_reference(s)?)
 	}
 }
-impl Debug for FieldRef {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FieldRef {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		if self.up == 0 {
 			write!(f, ".")?
 		} else {
@@ -627,6 +627,17 @@ impl ParseValue for Value {
 		Ok(value)
 	}
 }
+impl ParseValue for String {
+	fn parse(value: Value) -> Result<Self> {
+		if value.is_unset() {
+			bail!("missing string");
+		}
+		match value {
+			Value::String { string, .. } => Ok(string),
+			_ => bail!("expected string"),
+		}
+	}
+}
 impl ParseValue for Item {
 	fn parse(value: Value) -> Result<Self> {
 		if value.is_unset() {
@@ -661,6 +672,12 @@ impl Item {
 	}
 	pub fn head_name(&self) -> Option<&str> {
 		(!self.name.absolute && self.name.path.is_empty()).then(|| self.name.item.as_str())
+	}
+	pub fn first_name(&self) -> Option<&str> {
+		match self.args.positional().first()? {
+			Value::Item(i) => Some(i.name.item.as_str()),
+			_ => None,
+		}
 	}
 }
 

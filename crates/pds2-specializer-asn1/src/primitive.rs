@@ -1,7 +1,10 @@
+use std::str::FromStr;
+
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds_bytes_runtime::asn1::{self, Kind};
+use pds2_core::codec::{CodecIr, CodecLowering, LoweringCx};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
@@ -57,24 +60,6 @@ pub(crate) enum Shape {
 	Any,
 }
 
-fn prim_ty(s: Scalar) -> &'static str {
-	match s {
-		Scalar::I8 => "i8",
-		Scalar::U8 => "u8",
-		Scalar::I16 => "i16",
-		Scalar::U16 => "u16",
-		Scalar::I32 => "i32",
-		Scalar::U32 => "u32",
-		Scalar::I64 => "i64",
-		Scalar::U64 => "u64",
-		Scalar::Bool => "bool",
-		Scalar::F32 => "f32",
-		Scalar::F64 => "f64",
-		Scalar::String => "String",
-		Scalar::Bytes => "Vec<u8>",
-	}
-}
-
 fn kind_name(k: Kind) -> &'static str {
 	match k {
 		Kind::Utf8 => "Utf8",
@@ -94,7 +79,7 @@ fn time_ty(prim: Prim) -> &'static str {
 	}
 }
 
-pub(crate) fn parsed<T: std::str::FromStr>(s: &str, name: &str) -> Result<T> {
+pub(crate) fn parsed<T: FromStr>(s: &str, name: &str) -> Result<T> {
 	s.parse()
 		.map_err(|_| anyhow!("{s:?} is not a valid {name}"))
 }
@@ -310,7 +295,7 @@ impl Primitive {
 		let ty = match shape {
 			Shape::Any | Shape::BigInteger | Shape::Octets => quote!(Vec<u8>),
 			Shape::Boolean => quote!(bool),
-			Shape::Integer(s) => quote!($(prim_ty(s))),
+			Shape::Integer(s) => quote!($(s.rust_type())),
 			Shape::Null => quote!(()),
 			Shape::BitString => quote!($(rust::import("crate::pds", "BitVec"))),
 			Shape::Oid => quote!($a::Oid),
@@ -350,7 +335,7 @@ impl Primitive {
 				size: quote!(1),
 			},
 			Shape::Integer(s) => {
-				let ty = prim_ty(s);
+				let ty = s.rust_type();
 				Body {
 					ser: quote!($a::write_integer(output, i128::from(*_0)); Ok(())),
 					de: quote!(Ok($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("IntegerOverflow")))?)),
@@ -411,8 +396,8 @@ impl Primitive {
 	}
 }
 
-impl pds2_core::codec::CodecLowering for Primitive {
-	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+impl CodecLowering for Primitive {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		use pds2_core::codec::{IrExpr, IrType, Op};
 		use crate::wire::{Asn1Op, extern_op};
 

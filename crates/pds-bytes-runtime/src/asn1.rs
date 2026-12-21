@@ -1,3 +1,6 @@
+use std::fmt;
+use std::str::FromStr;
+
 use crate::bitstring::low;
 use crate::{BitVec, Error, Input, Output, Result};
 
@@ -450,7 +453,7 @@ fn subidentifiers(bytes: &[u8]) -> Result<Vec<u128>> {
 	}
 }
 
-fn dotted(f: &mut std::fmt::Formatter<'_>, arcs: &[u128]) -> std::fmt::Result {
+fn dotted(f: &mut fmt::Formatter<'_>, arcs: &[u128]) -> fmt::Result {
 	for (i, arc) in arcs.iter().enumerate() {
 		if i > 0 {
 			f.write_str(".")?;
@@ -494,13 +497,13 @@ impl Oid {
 	}
 }
 
-impl std::fmt::Display for Oid {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Oid {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		dotted(f, &self.0)
 	}
 }
 
-impl std::str::FromStr for Oid {
+impl FromStr for Oid {
 	type Err = Error;
 	fn from_str(s: &str) -> Result<Oid> {
 		Oid::new(arcs(s)?)
@@ -529,13 +532,13 @@ impl RelativeOid {
 	}
 }
 
-impl std::fmt::Display for RelativeOid {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for RelativeOid {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		dotted(f, &self.0)
 	}
 }
 
-impl std::str::FromStr for RelativeOid {
+impl FromStr for RelativeOid {
 	type Err = Error;
 	fn from_str(s: &str) -> Result<RelativeOid> {
 		RelativeOid::new(arcs(s)?)
@@ -689,7 +692,7 @@ fn split_zone(b: &[u8]) -> Option<(&[u8], Zone)> {
 	Some((&b[..at], Zone::Offset(minutes)))
 }
 
-fn write_zone(f: &mut std::fmt::Formatter<'_>, zone: Zone) -> std::fmt::Result {
+fn write_zone(f: &mut fmt::Formatter<'_>, zone: Zone) -> fmt::Result {
 	match zone {
 		Zone::Local => Ok(()),
 		Zone::Utc => f.write_str("Z"),
@@ -705,7 +708,7 @@ fn two(b: &[u8], at: usize) -> Option<u8> {
 	u8::try_from(digits(b.get(at..at + 2)?)?).ok()
 }
 
-fn checked<T: std::fmt::Display>(v: T, valid: fn(&str, bool) -> bool) -> Result<T> {
+fn checked<T: fmt::Display>(v: T, valid: fn(&str, bool) -> bool) -> Result<T> {
 	match valid(&v.to_string(), true) {
 		true => Ok(v),
 		false => Err(Error::InvalidTime(crate::InvalidTime {})),
@@ -775,8 +778,8 @@ impl UtcTime {
 	}
 }
 
-impl std::fmt::Display for UtcTime {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for UtcTime {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(
 			f,
 			"{:02}{:02}{:02}{:02}{:02}",
@@ -789,7 +792,7 @@ impl std::fmt::Display for UtcTime {
 	}
 }
 
-impl std::str::FromStr for UtcTime {
+impl FromStr for UtcTime {
 	type Err = Error;
 	fn from_str(s: &str) -> Result<UtcTime> {
 		UtcTime::read(s, false)
@@ -889,8 +892,8 @@ impl GeneralizedTime {
 	}
 }
 
-impl std::fmt::Display for GeneralizedTime {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for GeneralizedTime {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(
 			f,
 			"{:04}{:02}{:02}{:02}",
@@ -906,7 +909,7 @@ impl std::fmt::Display for GeneralizedTime {
 	}
 }
 
-impl std::str::FromStr for GeneralizedTime {
+impl FromStr for GeneralizedTime {
 	type Err = Error;
 	fn from_str(s: &str) -> Result<GeneralizedTime> {
 		GeneralizedTime::read(s, false)

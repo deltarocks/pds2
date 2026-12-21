@@ -1,4 +1,5 @@
-use pds2_core::specializer::{Facets, Registry};
+use pds2_core::specializer::{Facets, Registry, TsDefault};
+use pds2_specializer_bytes::Bytes;
 
 pub mod container;
 mod natives;
@@ -16,43 +17,43 @@ use upgraders::*;
 fn register_facets(reg: &mut Facets) {
 	reg.register_asthir("container", Container);
 	reg.register_struct_lowering("container", Container);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("container", Container);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("container", Container);
+	reg.register_rust_functions::<Bytes>("container", Container);
+	reg.register_functions::<Bytes, TsDefault>("container", Container);
 	reg.register_value("container", Container);
 	reg.register_codec_lowering("container", "bytes", Container);
 
 	reg.register_asthir("union", Union);
 	reg.register_struct_lowering("union", Union);
 	reg.register_rust_codegen("union", Union);
-	reg.register_codegen::<pds2_core::specializer::TsDefault>("union", Union);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("union", Union);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("union", Union);
+	reg.register_codegen::<TsDefault>("union", Union);
+	reg.register_rust_functions::<Bytes>("union", Union);
+	reg.register_functions::<Bytes, TsDefault>("union", Union);
 	reg.register_value("union", Union);
 	reg.register_codec_lowering("union", "bytes", Union);
 
 	reg.register_asthir("array", Array);
 	reg.register_struct_lowering("array", Array);
 	reg.register_rust_codegen("array", Array);
-	reg.register_codegen::<pds2_core::specializer::TsDefault>("array", Array);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("array", Array);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("array", Array);
+	reg.register_codegen::<TsDefault>("array", Array);
+	reg.register_rust_functions::<Bytes>("array", Array);
+	reg.register_functions::<Bytes, TsDefault>("array", Array);
 	reg.register_codec_lowering("array", "bytes", Array);
 
 	reg.register_asthir("map", MapP);
 	reg.register_struct_lowering("map", MapP);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("map", MapP);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("map", MapP);
+	reg.register_rust_functions::<Bytes>("map", MapP);
+	reg.register_functions::<Bytes, TsDefault>("map", MapP);
 	reg.register_codec_lowering("map", "bytes", MapP);
 
 	reg.register_struct_lowering("option", OptionP);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("option", OptionP);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("option", OptionP);
+	reg.register_rust_functions::<Bytes>("option", OptionP);
+	reg.register_functions::<Bytes, TsDefault>("option", OptionP);
 	reg.register_codec_lowering("option", "bytes", OptionP);
 
 	reg.register_asthir("bitfield", Bitfield);
 	reg.register_struct_lowering("bitfield", Bitfield);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("bitfield", Bitfield);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("bitfield", Bitfield);
+	reg.register_rust_functions::<Bytes>("bitfield", Bitfield);
+	reg.register_functions::<Bytes, TsDefault>("bitfield", Bitfield);
 	reg.register_codec_lowering("bitfield", "bytes", Bitfield);
 
 	reg.register_asthir("bitflags", Bitflags);
@@ -60,23 +61,23 @@ fn register_facets(reg: &mut Facets) {
 	#[cfg(not(prefer_ir))]
 	{
 		reg.register_rust_codegen("bitflags", Bitflags);
-		reg.register_codegen::<pds2_core::specializer::TsDefault>("bitflags", Bitflags);
+		reg.register_codegen::<TsDefault>("bitflags", Bitflags);
 	}
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("bitflags", Bitflags);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("bitflags", Bitflags);
+	reg.register_rust_functions::<Bytes>("bitflags", Bitflags);
+	reg.register_functions::<Bytes, TsDefault>("bitflags", Bitflags);
 	reg.register_value("bitflags", Bitflags);
 	reg.register_codec_lowering("bitflags", "bytes", Bitflags);
 
 	reg.register_struct_lowering("buffer", Buffer);
 	reg.register_rust_codegen("buffer", Buffer);
-	reg.register_codegen::<pds2_core::specializer::TsDefault>("buffer", Buffer);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("buffer", Buffer);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("buffer", Buffer);
+	reg.register_codegen::<TsDefault>("buffer", Buffer);
+	reg.register_rust_functions::<Bytes>("buffer", Buffer);
+	reg.register_functions::<Bytes, TsDefault>("buffer", Buffer);
 	reg.register_codec_lowering("buffer", "bytes", Buffer);
 
 	reg.register_struct_lowering("pstring", PString);
-	reg.register_rust_functions::<pds2_specializer_bytes::Bytes>("pstring", PString);
-	reg.register_functions::<pds2_specializer_bytes::Bytes, pds2_core::specializer::TsDefault>("pstring", PString);
+	reg.register_rust_functions::<Bytes>("pstring", PString);
+	reg.register_functions::<Bytes, TsDefault>("pstring", PString);
 	reg.register_codec_lowering("pstring", "bytes", PString);
 }
 

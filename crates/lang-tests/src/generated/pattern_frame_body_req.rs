@@ -20,7 +20,6 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	input.expect(1)?;
 	let f_payload = super::pattern_frame_body_req_payload::deserialize_bytes(
 		input,
 		super::pattern_frame_body_req_payload::Args { f_sub: args.f_sub },

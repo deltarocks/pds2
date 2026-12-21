@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use pds_bits_runtime::BitVec;
 use pds2_core::ast::Ident;
+use pds2_core::codec::BitPattern;
 use pds2_core::hir;
 use pds2_core::mir;
 
@@ -18,11 +19,12 @@ impl Pattern {
 		);
 		Ok(Pattern { bits, lh })
 	}
+	#[cfg(any(not(prefer_ir), test))]
 	pub fn len(&self) -> usize {
 		self.bits.len()
 	}
-	pub fn to_ir(&self) -> pds2_core::codec::BitPattern {
-		pds2_core::codec::BitPattern::new(self.bits.clone(), self.lh)
+	pub fn to_ir(&self) -> BitPattern {
+		BitPattern::new(self.bits.clone(), self.lh)
 	}
 	pub fn shown(&self) -> String {
 		let (zero, one) = if self.lh { ('L', 'H') } else { ('0', '1') };
@@ -108,16 +110,8 @@ pub fn pattern(bits: BitVec, lh: bool) -> Result<Pattern> {
 	Pattern::new(bits, lh)
 }
 
-fn const_arg<'n>(native: &'n mir::NativeType, name: &str) -> Option<&'n hir::Value> {
-	native
-		.const_args
-		.iter()
-		.find(|(n, _)| n.as_str() == name)
-		.map(|(_, v)| v)
-}
-
 pub fn lh_arg(native: &mir::NativeType) -> Result<bool> {
-	match const_arg(native, "lh") {
+	match native.const_arg("lh") {
 		None => Ok(false),
 		Some(hir::Value::Bool(b)) => Ok(*b),
 		Some(v) => bail!("`lh` should be true or false, got {v:?}"),
@@ -125,7 +119,7 @@ pub fn lh_arg(native: &mir::NativeType) -> Result<bool> {
 }
 
 pub fn pattern_arg(native: &mir::NativeType, name: &str) -> Result<Pattern> {
-	match const_arg(native, name) {
+	match native.const_arg(name) {
 		Some(v) if let Some(b) = v.bits() => pattern(b, lh_arg(native)?),
 		Some(v) => bail!("`{name}` should be a bit string like 'b01, got {v:?}"),
 		None => bail!("`{name}` should be a constant bit string"),
@@ -133,7 +127,7 @@ pub fn pattern_arg(native: &mir::NativeType, name: &str) -> Result<Pattern> {
 }
 
 pub fn size_arg(native: &mir::NativeType, name: &str) -> Result<usize> {
-	match const_arg(native, name) {
+	match native.const_arg(name) {
 		Some(hir::Value::Number(n)) => {
 			usize::try_from(*n).map_err(|_| anyhow!("`{name}` should not be negative, got {n}"))
 		}

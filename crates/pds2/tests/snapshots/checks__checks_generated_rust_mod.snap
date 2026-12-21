@@ -96,15 +96,10 @@ pub use self::varint_too_long::Ty as VarintTooLong;
 pub use self::virtual_field_mismatch::Ty as VirtualFieldMismatch;
 pub use self::wire_type_mismatch::Ty as WireTypeMismatch;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BytesError {
-	Error(crate::pds::Error),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BytesError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BytesError {
@@ -358,16 +353,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
 		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
 	}
 }
-
-impl ::core::fmt::Display for BytesError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BytesError {}
 
 impl crate::pds::CodecError for BytesError {
 	fn is_not_enough_data(&self) -> bool {

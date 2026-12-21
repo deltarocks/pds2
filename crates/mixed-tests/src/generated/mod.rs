@@ -167,22 +167,6 @@ pub use self::virtual_field_mismatch::Ty as VirtualFieldMismatch;
 pub use self::void::Ty as Void;
 pub use self::wire_type_mismatch::Ty as WireTypeMismatch;
 
-impl ::core::fmt::Display for self::ValueOutOfRange {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("value does not fit its bits")
-	}
-}
-
-impl ::core::error::Error for self::ValueOutOfRange {}
-
-impl ::core::fmt::Display for self::FixedBitsMismatch {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("fixed bits do not match")
-	}
-}
-
-impl ::core::error::Error for self::FixedBitsMismatch {}
-
 impl self::ValueOutOfRange {
 	pub const ERROR_ID: u32 = 0x3b6dd4f2;
 	pub const ERROR_NAME: &'static str = "ValueOutOfRange";
@@ -193,29 +177,14 @@ impl self::FixedBitsMismatch {
 	pub const ERROR_NAME: &'static str = "FixedBitsMismatch";
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BitsError {
-	Error(crate::pds::Error),
-	FixedBitsMismatch(self::FixedBitsMismatch),
-	ValueOutOfRange(self::ValueOutOfRange),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BitsError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
-}
-
-impl ::core::convert::From<self::FixedBitsMismatch> for BitsError {
-	fn from(e: self::FixedBitsMismatch) -> Self {
-		Self::FixedBitsMismatch(e)
-	}
-}
-
-impl ::core::convert::From<self::ValueOutOfRange> for BitsError {
-	fn from(e: self::ValueOutOfRange) -> Self {
-		Self::ValueOutOfRange(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
+	#[error(transparent)]
+	FixedBitsMismatch(#[from] self::FixedBitsMismatch),
+	#[error(transparent)]
+	ValueOutOfRange(#[from] self::ValueOutOfRange),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BitsError {
@@ -470,18 +439,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BitsError {
 	}
 }
 
-impl ::core::fmt::Display for BitsError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-			Self::FixedBitsMismatch(e) => ::core::fmt::Display::fmt(e, f),
-			Self::ValueOutOfRange(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BitsError {}
-
 impl crate::pds::CodecError for BitsError {
 	fn is_not_enough_data(&self) -> bool {
 		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
@@ -490,29 +447,14 @@ impl crate::pds::CodecError for BitsError {
 
 pub type BitsResult<T, E = BitsError> = ::core::result::Result<T, E>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BytesError {
-	Error(crate::pds::Error),
-	FixedBitsMismatch(self::FixedBitsMismatch),
-	ValueOutOfRange(self::ValueOutOfRange),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BytesError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
-}
-
-impl ::core::convert::From<self::FixedBitsMismatch> for BytesError {
-	fn from(e: self::FixedBitsMismatch) -> Self {
-		Self::FixedBitsMismatch(e)
-	}
-}
-
-impl ::core::convert::From<self::ValueOutOfRange> for BytesError {
-	fn from(e: self::ValueOutOfRange) -> Self {
-		Self::ValueOutOfRange(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
+	#[error(transparent)]
+	FixedBitsMismatch(#[from] self::FixedBitsMismatch),
+	#[error(transparent)]
+	ValueOutOfRange(#[from] self::ValueOutOfRange),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BytesError {
@@ -766,18 +708,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
 		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
 	}
 }
-
-impl ::core::fmt::Display for BytesError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-			Self::FixedBitsMismatch(e) => ::core::fmt::Display::fmt(e, f),
-			Self::ValueOutOfRange(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BytesError {}
 
 impl crate::pds::CodecError for BytesError {
 	fn is_not_enough_data(&self) -> bool {

@@ -4,7 +4,7 @@ use genco::prelude::*;
 use pds2_core::ast::Ident;
 use pds2_core::codec::{
 	Block, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrPattern, IrType, LoweringCx,
-	MirScope, Op, SizeCx,
+	MirScope, Op,
 };
 use pds2_core::generator::common::scalar_of;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
@@ -273,9 +273,6 @@ fn lower_enum_number(cx: &LoweringCx, e: &EnumView, base: IrExpr) -> Result<IrEx
 }
 
 impl CodecLowering for Enum {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		specialization_use(native, TAG).map_or(0, |t| cx.min_size(t.target))
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let e = view_of(cx.native)?;
 		let enc_scope = MirScope::for_self(cx.id);

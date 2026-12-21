@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::{
 	ast::{BinOp, Ident},
 	hir::TypeId,
@@ -87,8 +89,8 @@ pub struct Callee {
 	pub name: Ident,
 }
 
-impl std::fmt::Display for Callee {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Callee {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		if let Some(library) = &self.library {
 			write!(f, "{}::", library.as_str())?;
 		}

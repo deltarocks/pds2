@@ -49,6 +49,7 @@ def_native(UnexpectedTag) {
 
 def_native(TrailingData) {
 	error;
+
 	field(remaining) => u64le;
 };
 
@@ -146,6 +147,7 @@ def_native(DefaultEncoded) {
 
 def_native(UnknownEnumValue) {
 	error;
+
 	field(value) => i64le;
 };
 
@@ -168,46 +170,85 @@ def_native(NonScalarTag) {
 def_native(Error) {
 	error {
 		nested(NotEnoughData);
+
 		nested(TooDeep);
+
 		nested(IntegerOverflow);
+
 		nested(VarintTooLong);
+
 		nested(InvalidLength);
+
 		nested(InvalidUtf8);
+
 		nested(NoArmMatched);
+
 		nested(ExceedsFixedSize);
+
 		nested(WireTypeMismatch);
+
 		nested(InvalidWireType);
+
 		nested(InvalidFieldNumber);
+
 		nested(UnexpectedTag);
+
 		nested(TrailingData);
+
 		nested(ExpectedConstructed);
+
 		nested(ExpectedPrimitive);
+
 		nested(NonMinimalTag);
+
 		nested(NonMinimalLength);
+
 		nested(IndefiniteLength);
+
 		nested(ReservedLength);
+
 		nested(IndefinitePrimitive);
+
 		nested(MalformedEndOfContents);
+
 		nested(ConstructedInDer);
+
 		nested(NonCanonicalBool);
+
 		nested(EmptyInteger);
+
 		nested(NonMinimalInteger);
+
 		nested(InvalidUnusedBits);
+
 		nested(NonZeroPaddingBits);
+
 		nested(EmptyOid);
+
 		nested(InvalidOid);
+
 		nested(InvalidOidText);
+
 		nested(NonMinimalSubidentifier);
+
 		nested(TruncatedSubidentifier);
+
 		nested(InvalidTime);
+
 		nested(InvalidCharacter);
+
 		nested(UnsortedSet);
+
 		nested(DefaultEncoded);
+
 		nested(UnknownEnumValue);
+
 		nested(TagMismatch);
+
 		nested(VirtualFieldMismatch);
+
 		nested(EmptyUnion);
+
 		nested(NonScalarTag);
 	};
 };
-

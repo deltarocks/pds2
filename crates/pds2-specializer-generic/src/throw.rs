@@ -1,6 +1,6 @@
 use anyhow::Result;
 use pds2_core::ast::Ident;
-use pds2_core::codec::{CodecError, CodecIr, CodecLowering, IrExpr, LoweringCx, SizeCx};
+use pds2_core::codec::{CodecError, CodecIr, CodecLowering, IrExpr, LoweringCx};
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::AstHir;
@@ -26,9 +26,6 @@ impl StructLowering for Throw {
 }
 
 impl CodecLowering for Throw {
-	fn min_size(&self, _cx: &SizeCx, _id: TypeId, _native: &mir::NativeType) -> usize {
-		0
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let err_ty = error_type(cx.native)?;
 		let mut enc = cx.block();

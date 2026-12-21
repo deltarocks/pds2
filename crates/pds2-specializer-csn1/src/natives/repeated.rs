@@ -3,9 +3,8 @@ use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_cmp, unit};
 use pds2_core::codec::{
 	CodecIr, CodecLowering, CmpOp, ConstructKind, IrConst, IrExpr, IrType, LoweringCx, MirScope,
-	Op, SizeCx,
+	Op,
 };
-use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::reflect::use_of;
 use pds2_core::specializer::{AstHir, VALUE};
@@ -39,9 +38,6 @@ impl StructLowering for Repeated {
 }
 
 impl CodecLowering for Repeated {
-	fn min_size(&self, _cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		repeated_patterns(native).map_or(0, |(_, end)| end.len())
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let (more, end) = repeated_patterns(cx.native)?;
 		let value = cx.specialization_use(VALUE)?;

@@ -1,5 +1,5 @@
-use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::any::{self, Any};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use genco::Tokens;
@@ -15,6 +15,7 @@ use super::traits::{
 	OfCodec, Parser, Requirement, StructCodegen,
 };
 use crate::ast::Ident;
+use crate::codec::CodecLowering;
 use crate::definition::{BUILTIN_STATEMENTS, Definition};
 use crate::hir::TypeId;
 use crate::mir;
@@ -22,19 +23,19 @@ use crate::struct_ir::{StructEnv, StructIrAdapter, StructLowering};
 
 #[derive(Default)]
 pub struct Facets {
-	transparent: std::collections::HashSet<String>,
-	never: std::collections::HashSet<String>,
-	repr_codecs: std::collections::BTreeSet<(String, &'static str)>,
+	transparent: HashSet<String>,
+	never: HashSet<String>,
+	repr_codecs: BTreeSet<(String, &'static str)>,
 	crossings: HashMap<String, &'static str>,
 	asthir: HashMap<String, Box<dyn AstHir>>,
 	layout: HashMap<String, Box<dyn NativeLayout>>,
-	codegens: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
-	default_codegens: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
-	functions: HashMap<(std::any::TypeId, String), Box<dyn Any>>,
-	requirements: HashMap<(std::any::TypeId, String, Direction, String), Box<dyn Any>>,
+	codegens: HashMap<(any::TypeId, String), Box<dyn Any>>,
+	default_codegens: HashMap<(any::TypeId, String), Box<dyn Any>>,
+	functions: HashMap<(any::TypeId, String), Box<dyn Any>>,
+	requirements: HashMap<(any::TypeId, String, Direction, String), Box<dyn Any>>,
 	value: HashMap<String, Box<dyn ValueModel>>,
 	default_value: HashMap<String, Box<dyn ValueModel>>,
-	codec_lowerings: HashMap<String, Vec<(&'static str, Box<dyn crate::codec::CodecLowering>)>>,
+	codec_lowerings: HashMap<String, Vec<(&'static str, Box<dyn CodecLowering>)>>,
 	struct_lowerings: HashMap<String, Arc<dyn StructLowering>>,
 }
 
@@ -126,7 +127,7 @@ impl Facets {
 	) {
 		let codegen: Box<dyn StructCodegen<R::Lang, R>> = Box::new(codegen);
 		self.default_codegens
-			.insert((std::any::TypeId::of::<R>(), name.to_owned()), Box::new(codegen));
+			.insert((any::TypeId::of::<R>(), name.to_owned()), Box::new(codegen));
 	}
 	pub fn register_struct_lowering(
 		&mut self,
@@ -157,7 +158,7 @@ impl Facets {
 		codegen: impl StructCodegen<R::Lang, R> + 'static,
 	) {
 		let codegen: Box<dyn StructCodegen<R::Lang, R>> = Box::new(codegen);
-		let key = (std::any::TypeId::of::<R>(), name.to_owned());
+		let key = (any::TypeId::of::<R>(), name.to_owned());
 		assert!(
 			self.codegens.insert(key, Box::new(codegen)).is_none(),
 			"codegen {name:?} is registered twice for {}",
@@ -178,7 +179,7 @@ impl Facets {
 		self.register_codegen::<RustView>(name, codegen);
 	}
 	pub fn codegen<R: Repr>(&self, name: &str) -> Option<&dyn StructCodegen<R::Lang, R>> {
-		let key = (std::any::TypeId::of::<R>(), name.to_owned());
+		let key = (any::TypeId::of::<R>(), name.to_owned());
 		self.codegens
 			.get(&key)
 			.or_else(|| self.default_codegens.get(&key))?
@@ -195,7 +196,7 @@ impl Facets {
 	) {
 		let list = self
 			.functions
-			.entry((std::any::TypeId::of::<R>(), name.to_owned()))
+			.entry((any::TypeId::of::<R>(), name.to_owned()))
 			.or_insert_with(|| Box::new(CodecList::<R>::new()))
 			.downcast_mut::<CodecList<R>>()
 			.expect("the list is keyed by its repr");
@@ -233,7 +234,7 @@ impl Facets {
 	) {
 		self.requirements
 			.entry((
-				std::any::TypeId::of::<R>(),
+				any::TypeId::of::<R>(),
 				C::NAME.to_owned(),
 				direction,
 				name.to_owned(),
@@ -251,7 +252,7 @@ impl Facets {
 	) -> &[Requirement<R::Lang>] {
 		self.requirements
 			.get(&(
-				std::any::TypeId::of::<R>(),
+				any::TypeId::of::<R>(),
 				codec.to_owned(),
 				direction,
 				name.to_owned(),
@@ -261,7 +262,7 @@ impl Facets {
 	}
 	pub fn functions<R: Repr>(&self, name: &str) -> &[(&'static str, Box<dyn CodecFunctions<R>>)] {
 		self.functions
-			.get(&(std::any::TypeId::of::<R>(), name.to_owned()))
+			.get(&(any::TypeId::of::<R>(), name.to_owned()))
 			.and_then(|list| list.downcast_ref::<CodecList<R>>())
 			.map_or(&[], Vec::as_slice)
 	}
@@ -340,7 +341,7 @@ pub struct Registry {
 impl Registry {
 	fn register_wire_codec<C: Codec<R> + WireCodec, R: Repr>(&mut self) {
 		let entry = (
-			std::any::TypeId::of::<R>(),
+			any::TypeId::of::<R>(),
 			C::WIRE,
 			<C as WireCodec>::NAME,
 		);
@@ -365,7 +366,7 @@ impl Registry {
 	pub fn wire_codecs<R: Repr>(&self, wire: Wire) -> Vec<&'static str> {
 		self.wire_codecs
 			.iter()
-			.filter(|(r, w, _)| *r == std::any::TypeId::of::<R>() && *w == wire)
+			.filter(|(r, w, _)| *r == any::TypeId::of::<R>() && *w == wire)
 			.map(|(_, _, c)| *c)
 			.collect()
 	}
@@ -390,7 +391,7 @@ impl Registry {
 	pub fn all_wire_codecs<R: Repr>(&self) -> Vec<&'static str> {
 		self.wire_codecs
 			.iter()
-			.filter(|(r, _, _)| *r == std::any::TypeId::of::<R>())
+			.filter(|(r, _, _)| *r == any::TypeId::of::<R>())
 			.map(|(_, _, c)| *c)
 			.collect()
 	}

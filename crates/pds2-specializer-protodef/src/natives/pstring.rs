@@ -5,11 +5,9 @@ use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op, SizeCx,
+	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op,
 };
 use pds2_core::generator::layout;
-use pds2_core::hir::TypeId;
-use pds2_core::mir;
 #[cfg(not(prefer_ir))]
 use pds2_core::specializer::RustRepr;
 #[cfg(prefer_ir)]
@@ -21,7 +19,7 @@ use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
 
-use super::{count_size, counted_min_size_ir, read_count, write_count};
+use super::{count_size, read_count, write_count};
 
 #[derive(Clone, Copy)]
 pub struct PString;
@@ -119,9 +117,6 @@ impl Upgrade for PString {
 }
 
 impl CodecLowering for PString {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		counted_min_size_ir(cx, native)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let count = cx.specialization_use("Count")?;
 

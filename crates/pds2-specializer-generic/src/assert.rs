@@ -3,12 +3,11 @@ use anyhow::{Result, anyhow, ensure};
 use pds2_core::ast::Ident;
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, LoweringCx, MirScope,
-	SizeCx,
 };
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::hir::{self, HirSpecializerCtx};
 use pds2_core::mir::{self, Expr};
 use pds2_core::specializer::reflect::use_of;
-use pds2_core::specializer::{AstHir, VALUE, specialization_use};
+use pds2_core::specializer::{AstHir, VALUE};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 #[derive(Clone, Copy)]
@@ -60,9 +59,6 @@ impl StructLowering for Assert {
 }
 
 impl CodecLowering for Assert {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target))
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let value_use = cx.specialization_use(VALUE)?;
 		let assertion = assertion_expr(cx.native)?;

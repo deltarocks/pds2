@@ -13,9 +13,10 @@ use crate::specializer::eval::{bits_of, width, wrap};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{Scalar, Wire};
 
+use super::CodecLowering;
+use super::analysis::block_min_decode_size;
 use super::builder::LoweringCx;
 use super::ir::*;
-use super::{CodecLowering, SizeCx};
 
 pub struct BytesInput<'b> {
 	bytes: &'b [u8],
@@ -364,7 +365,9 @@ impl<'a> Env<'a> {
 								}
 								IrVal::Option(None) => {}
 								other => {
-									bail!("sparse record field {n:?} expected Option, got {other:?}")
+									bail!(
+										"sparse record field {n:?} expected Option, got {other:?}"
+									)
 								}
 							}
 						}
@@ -445,7 +448,8 @@ impl<'a> Env<'a> {
 					.find(|(n, _)| n == field)
 					.map(|(_, v)| IrVal::Pds(v))
 					.ok_or_else(|| {
-						let owner = id.map_or_else(|| "record".to_owned(), |id| self.rt.elab.name(id));
+						let owner =
+							id.map_or_else(|| "record".to_owned(), |id| self.rt.elab.name(id));
 						anyhow!("{owner} has no field {field:?}")
 					})?
 			}
@@ -511,11 +515,21 @@ impl<'a> Env<'a> {
 				let x = self.eval_expr(lhs)?.as_int()?;
 				let y = self.eval_expr(rhs)?.as_int()?;
 				let r = match op {
-					IntBinOp::Add => x.checked_add(y).ok_or_else(|| anyhow!("{x} + {y} overflows"))?,
-					IntBinOp::Sub => x.checked_sub(y).ok_or_else(|| anyhow!("{x} - {y} overflows"))?,
-					IntBinOp::Mul => x.checked_mul(y).ok_or_else(|| anyhow!("{x} * {y} overflows"))?,
-					IntBinOp::Div => x.checked_div(y).ok_or_else(|| anyhow!("{x} / {y} overflows"))?,
-					IntBinOp::Rem => x.checked_rem(y).ok_or_else(|| anyhow!("{x} % {y} overflows"))?,
+					IntBinOp::Add => x
+						.checked_add(y)
+						.ok_or_else(|| anyhow!("{x} + {y} overflows"))?,
+					IntBinOp::Sub => x
+						.checked_sub(y)
+						.ok_or_else(|| anyhow!("{x} - {y} overflows"))?,
+					IntBinOp::Mul => x
+						.checked_mul(y)
+						.ok_or_else(|| anyhow!("{x} * {y} overflows"))?,
+					IntBinOp::Div => x
+						.checked_div(y)
+						.ok_or_else(|| anyhow!("{x} / {y} overflows"))?,
+					IntBinOp::Rem => x
+						.checked_rem(y)
+						.ok_or_else(|| anyhow!("{x} % {y} overflows"))?,
 					IntBinOp::NextMultipleOf => {
 						let (xu, yu) = (usize::try_from(x)?, usize::try_from(y)?);
 						i128::try_from(xu.next_multiple_of(yu))?
@@ -561,11 +575,19 @@ impl<'a> Env<'a> {
 			}
 			IrExpr::And(a, b) => {
 				let x = self.eval_expr(a)?.as_bool()?;
-				IrVal::Bool(if x { self.eval_expr(b)?.as_bool()? } else { false })
+				IrVal::Bool(if x {
+					self.eval_expr(b)?.as_bool()?
+				} else {
+					false
+				})
 			}
 			IrExpr::Or(a, b) => {
 				let x = self.eval_expr(a)?.as_bool()?;
-				IrVal::Bool(if x { true } else { self.eval_expr(b)?.as_bool()? })
+				IrVal::Bool(if x {
+					true
+				} else {
+					self.eval_expr(b)?.as_bool()?
+				})
 			}
 			IrExpr::Not(a) => IrVal::Bool(!self.eval_expr(a)?.as_bool()?),
 			IrExpr::Cond {
@@ -604,12 +626,7 @@ impl<'a> Env<'a> {
 				}
 				bail!("no match arm matched {val:?}")
 			}
-			IrExpr::LetExpr {
-				var,
-				val,
-				body,
-				..
-			} => {
+			IrExpr::LetExpr { var, val, body, .. } => {
 				let v = self.eval_expr(val)?;
 				let old = self.locals.insert(*var, v);
 				let res = self.eval_expr(body);
@@ -652,10 +669,9 @@ impl<'a> Env<'a> {
 						.get(i)
 						.cloned()
 						.ok_or_else(|| anyhow!("index {i} out of bounds for len {}", l.len()))?,
-					IrVal::Bytes(b) => IrVal::Int(i128::from(
-						*b.get(i)
-							.ok_or_else(|| anyhow!("byte index {i} out of bounds for len {}", b.len()))?,
-					)),
+					IrVal::Bytes(b) => IrVal::Int(i128::from(*b.get(i).ok_or_else(|| {
+						anyhow!("byte index {i} out of bounds for len {}", b.len())
+					})?)),
 					other => bail!("can't index {other:?}"),
 				}
 			}
@@ -665,12 +681,16 @@ impl<'a> Env<'a> {
 				match self.eval_expr(target)? {
 					IrVal::Bytes(b) => IrVal::Bytes(
 						b.get(s..e)
-							.ok_or_else(|| anyhow!("slice {s}..{e} out of bounds for len {}", b.len()))?
+							.ok_or_else(|| {
+								anyhow!("slice {s}..{e} out of bounds for len {}", b.len())
+							})?
 							.to_vec(),
 					),
 					IrVal::List(l) => IrVal::List(
 						l.get(s..e)
-							.ok_or_else(|| anyhow!("slice {s}..{e} out of bounds for len {}", l.len()))?
+							.ok_or_else(|| {
+								anyhow!("slice {s}..{e} out of bounds for len {}", l.len())
+							})?
 							.to_vec(),
 					),
 					other => bail!("can't slice {other:?}"),
@@ -765,7 +785,9 @@ impl<'a> Env<'a> {
 			},
 			IrExpr::Utf8Encode(e) => IrVal::Bytes(self.eval_expr(e)?.as_string()?.into_bytes()),
 			IrExpr::BitsToBytes(e) => IrVal::Bytes(self.eval_expr(e)?.as_bits()?.bytes().to_vec()),
-			IrExpr::BytesToBits(e) => IrVal::Bits(BitVec::from_bytes(self.eval_expr(e)?.as_bytes()?)),
+			IrExpr::BytesToBits(e) => {
+				IrVal::Bits(BitVec::from_bytes(self.eval_expr(e)?.as_bytes()?))
+			}
 			IrExpr::VirtualCall { body, .. } => self.eval_expr(body)?,
 			IrExpr::PdsList(e) => {
 				let items = self.eval_expr(e)?.as_list()?;
@@ -1096,9 +1118,7 @@ impl<'a> Env<'a> {
 				}
 			},
 			Op::WithContext { label, body } => {
-				return self
-					.eval_block(body, io)
-					.with_context(|| label.clone());
+				return self.eval_block(body, io).with_context(|| label.clone());
 			}
 			Op::NoteSkip(what) => {
 				self.rt.note_skip(what.clone());
@@ -1370,7 +1390,8 @@ impl<'a> Env<'a> {
 				endian,
 				val,
 			} => {
-				let bits = width(*scalar).ok_or_else(|| anyhow!("{scalar:?} has no fixed width"))?;
+				let bits =
+					width(*scalar).ok_or_else(|| anyhow!("{scalar:?} has no fixed width"))?;
 				let v = self.eval_expr(val)?;
 				let raw = match scalar {
 					Scalar::F32 => (v.as_float()? as f32).to_bits() as u64,
@@ -1392,7 +1413,8 @@ impl<'a> Env<'a> {
 				IrVal::Unit
 			}
 			Op::ReadFixed { scalar, endian } => {
-				let bits = width(*scalar).ok_or_else(|| anyhow!("{scalar:?} has no fixed width"))?;
+				let bits =
+					width(*scalar).ok_or_else(|| anyhow!("{scalar:?} has no fixed width"))?;
 				let bytes = match io {
 					WireIo::BytesDecode(input) => input.take((bits / 8) as usize)?,
 					_ => bail!("`ReadFixed` requires bytes decode input"),
@@ -1676,15 +1698,11 @@ impl<'a> CodecRuntime<'a> {
 		if let Some(known) = self.sizes.borrow().get(&(id, codec)) {
 			return known.unwrap_or(0);
 		}
-		let Ok((native, lowering)) = self.lowering(id, codec) else {
-			return 0;
-		};
 		self.sizes.borrow_mut().insert((id, codec), None);
-		let cx = SizeCx {
-			rt: self,
-			codec,
+		let n = match self.lower(id, codec) {
+			Ok(ir) => block_min_decode_size(self, codec, &ir.decode),
+			Err(_) => 0,
 		};
-		let n = lowering.min_size(&cx, id, native);
 		self.sizes.borrow_mut().insert((id, codec), Some(n));
 		n
 	}

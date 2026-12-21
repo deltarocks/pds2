@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::ast::Ident;
+use pds2_core::codec::{CodecIr, CodecLowering, LoweringCx};
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx};
 use pds2_core::mir::{self, Value};
@@ -117,8 +118,8 @@ impl Enumerated {
 	}
 }
 
-impl pds2_core::codec::CodecLowering for Enumerated {
-	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+impl CodecLowering for Enumerated {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		use pds2_core::codec::builder::int;
 		use pds2_core::codec::{
 			Block, CodecError, ConstructKind, IrConst, IrExpr, IrPattern, IrType, Op,

@@ -221,17 +221,10 @@ struct Def {
 	refs: Vec<String>,
 }
 
-fn first_name(item: &Item) -> Option<String> {
-	match item.args.positional().first()? {
-		Value::Item(i) => Some(i.name.item.as_str().to_owned()),
-		_ => None,
-	}
-}
-
 fn collect(block: &Block, ns: &mut Vec<String>, out: &mut BTreeMap<String, Def>) {
 	for stmt in &block.statements {
 		let Some(head) = stmt.head() else { continue };
-		let Some(name) = first_name(head) else {
+		let Some(name) = head.first_name().map(str::to_owned) else {
 			continue;
 		};
 		match head.head_name() {
@@ -355,9 +348,8 @@ fn alias(item: &str, target: Path) -> Statement {
 
 fn namespace_block<'b>(block: &'b mut Block, name: &str) -> &'b mut Block {
 	let found = block.statements.iter().position(|s| {
-		s.head().is_some_and(|h| {
-			h.head_name() == Some("namespace") && first_name(h).as_deref() == Some(name)
-		})
+		s.head()
+			.is_some_and(|h| h.head_name() == Some("namespace") && h.first_name() == Some(name))
 	});
 	let index = match found {
 		Some(i) => i,
@@ -383,7 +375,7 @@ fn rewrite(block: &mut Block, ns: &mut Vec<String>, replace: &BTreeMap<String, O
 			block.statements.push(stmt);
 			continue;
 		};
-		let Some(name) = first_name(head) else {
+		let Some(name) = head.first_name().map(str::to_owned) else {
 			block.statements.push(stmt);
 			continue;
 		};
@@ -429,7 +421,8 @@ pub fn deduplicate(mut block: Block) -> Result<Block> {
 		.enumerate()
 		.filter_map(|(i, s)| {
 			let head = s.head()?;
-			(head.head_name() == Some("package")).then(|| Some((i, first_name(head)?)))?
+			(head.head_name() == Some("package"))
+				.then(|| Some((i, head.first_name()?.to_owned())))?
 		})
 		.collect();
 	let defs: Vec<BTreeMap<String, Def>> = packages

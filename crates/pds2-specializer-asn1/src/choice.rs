@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, anyhow, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::ast::Ident;
+use pds2_core::codec::{CodecIr, CodecLowering, LoweringCx};
 use pds2_core::hir::HirSpecializerCtx;
 use pds2_core::mir;
 use pds2_core::specializer::{
@@ -120,8 +121,8 @@ impl Choice {
 	}
 }
 
-impl pds2_core::codec::CodecLowering for Choice {
-	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+impl CodecLowering for Choice {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		use pds2_core::codec::{
 			CodecError, ConstructKind, IrConst, IrExpr, IrPattern, IrType, MirScope, Op,
 		};

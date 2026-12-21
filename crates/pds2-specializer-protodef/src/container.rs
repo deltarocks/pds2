@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use pds2_core::ast::Ident;
 use pds2_core::codec::builder::eq;
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, MirScope, SizeCx,
+	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, MirScope,
 };
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap};
@@ -166,13 +166,6 @@ impl ValueModel for Container {
 }
 
 impl CodecLowering for Container {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		view(native)
-			.into_iter()
-			.flatten()
-			.map(|f| cx.min_size(f.ty.target))
-			.fold(0, usize::saturating_add)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let fields = view(cx.native).ok_or_else(|| anyhow!("malformed container"))?;
 

@@ -19,7 +19,7 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
-	input.expect(3)?;
+	input.expect(7)?;
 	let f_kind = super::u8::deserialize_bytes(input)?;
 	let f_rest = super::frame_rest::deserialize_bytes(input)?;
 	let f_packed = super::frame_packed::deserialize_bytes(input)?;

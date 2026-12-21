@@ -1,4 +1,5 @@
-use std::io::Write as _;
+use std::fs;
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 
 use anyhow::{Context as _, anyhow};
@@ -94,7 +95,7 @@ fn main() {
 				protocol,
 				snapshot,
 			}) => {
-				let data = std::fs::read_to_string(&from)?;
+				let data = fs::read_to_string(&from)?;
 				let parsed = serde_json::from_str(&data)?;
 				let mut upgraded =
 					pds2_specializer_protodef::upgrade(parsed, &pds2::minecraft_data_upgraders())?;
@@ -144,13 +145,13 @@ fn main() {
 					);
 				}
 				let to = to.unwrap_or_else(|| from.with_extension("pds"));
-				std::fs::write(&to, ast::format(&upgraded))?;
+				fs::write(&to, ast::format(&upgraded))?;
 				info!("wrote upgraded {}", to.display());
 			}
 			Opts::MinecraftData(MinecraftData::Survey { versions }) => {
 				let mut loaded = Vec::new();
 				for path in &versions {
-					let data = std::fs::read_to_string(path)?;
+					let data = fs::read_to_string(path)?;
 					let block =
 						ast::parse(&data).map_err(|e| anyhow!("{}: {e}", path.display()))?;
 					let name = path
@@ -163,7 +164,7 @@ fn main() {
 			}
 			Opts::MinecraftData(MinecraftData::Diff { old, new }) => {
 				let load = |path: &PathBuf| -> anyhow::Result<pds2::survey::Version> {
-					let data = std::fs::read_to_string(path)?;
+					let data = fs::read_to_string(path)?;
 					let block =
 						ast::parse(&data).map_err(|e| anyhow!("{}: {e}", path.display()))?;
 					let name = path
@@ -175,27 +176,27 @@ fn main() {
 				print!("{}", pds2::survey::diff(&load(&old)?, &load(&new)?));
 			}
 			Opts::Protobuf(Protobuf::Convert { from, root, to }) => {
-				let data = std::fs::read(&from)?;
+				let data = fs::read(&from)?;
 				let set = protobuf_descriptor::decode(&data)
 					.map_err(|e| anyhow!("decoding {}: {e:?}", from.display()))?;
-				std::fs::write(&to, pds2_specializer_protobuf::convert(&set, &root)?)?;
+				fs::write(&to, pds2_specializer_protobuf::convert(&set, &root)?)?;
 				info!("wrote {}", to.display());
 			}
 			Opts::Protobuf(Protobuf::Encode { schema, ty, value }) => {
 				let bytes = pds2_cli::encode(
 					pds2_cli::Schema::File(&schema),
 					ty.as_deref(),
-					&std::fs::read_to_string(&value)?,
+					&fs::read_to_string(&value)?,
 					&pds2::registry(),
 				)
 				.with_context(|| format!("encoding {}", value.display()))?;
-				std::io::stdout().write_all(&bytes)?;
+				io::stdout().write_all(&bytes)?;
 			}
 			Opts::Protobuf(Protobuf::Decode { schema, ty, value }) => {
 				let text = pds2_cli::decode(
 					pds2_cli::Schema::File(&schema),
 					&ty,
-					&std::fs::read(&value)?,
+					&fs::read(&value)?,
 					&pds2::registry(),
 				)
 				.with_context(|| format!("decoding {}", value.display()))?;

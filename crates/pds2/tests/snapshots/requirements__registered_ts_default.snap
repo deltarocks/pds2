@@ -16,16 +16,14 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 }
 
 export function deserialize_bytes(input: Input & Interned): Ty {
-	const __v0_name = pds$pstring_u8.deserialize_bytes(input);
-	const __v1_other = pds$pstring_u8.deserialize_bytes(input);
-	return { name: __v0_name, other: __v1_other };
+	const f_name = pds$pstring_u8.deserialize_bytes(input);
+	const f_other = pds$pstring_u8.deserialize_bytes(input);
+	return { name: f_name, other: f_other };
 }
 
 export function size_of_bytes(_0: Ty): number {
-	let __size = 0;
-	__size += pds$pstring_u8.size_of_bytes(_0.name);
-	__size += pds$pstring_u8.size_of_bytes(_0.other);
-	return __size;
+	return pds$pstring_u8.size_of_bytes(_0.name) +
+		pds$pstring_u8.size_of_bytes(_0.other);
 }
 
 export {

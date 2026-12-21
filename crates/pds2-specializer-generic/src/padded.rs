@@ -3,12 +3,12 @@ use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_bin, int_cmp, not};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CmpOp, ConstructKind, IntBinOp, IrExpr, IrType, LoweringCx,
-	MirScope, Op, SizeCx,
+	MirScope, Op,
 };
-use pds2_core::hir::{self, TypeId};
+use pds2_core::hir;
 use pds2_core::mir;
 use pds2_core::specializer::reflect::use_of;
-use pds2_core::specializer::{AstHir, VALUE, Wire, specialization_use};
+use pds2_core::specializer::{AstHir, VALUE, Wire};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 #[derive(Clone, Copy)]
@@ -54,14 +54,6 @@ impl StructLowering for Padded {
 }
 
 impl CodecLowering for Padded {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		let value = specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target));
-		match padding(native) {
-			Ok(Padding::To(octets)) => octets,
-			Ok(Padding::Multiple(of)) => value.next_multiple_of(of),
-			Err(_) => value,
-		}
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let pad_kind = padding(cx.native)?;
 		let value_use = cx.specialization_use(VALUE)?;

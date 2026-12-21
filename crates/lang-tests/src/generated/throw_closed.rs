@@ -13,7 +13,7 @@ pub fn serialize_bytes(_0: &Ty, _output: &mut Output) -> super::BytesResult<()> 
 }
 
 pub fn deserialize_bytes(_input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	Err(::core::clone::Clone::clone(args.value).into())
+	return Err(args.value.clone().into());
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

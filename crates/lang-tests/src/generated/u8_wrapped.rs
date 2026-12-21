@@ -19,7 +19,7 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	input.expect(2)?;
+	input.expect(1)?;
 	let f_choice = super::choice::deserialize_bytes(input, super::choice::Args { k: args.k })?;
 	let f_value = super::u8::deserialize_bytes(input)?;
 	Ok(Ty {

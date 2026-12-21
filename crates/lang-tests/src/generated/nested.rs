@@ -29,7 +29,7 @@ pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
 }
 
 pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResult<Ty> {
-	input.expect(10)?;
+	input.expect(2)?;
 	let f_field =
 		super::nested_field::deserialize_bytes(input, super::nested_field::Args { k: args.k })?;
 	let f_elements = super::nested_elements_value_array_sized_2::deserialize_bytes(

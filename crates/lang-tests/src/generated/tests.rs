@@ -2,6 +2,7 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::{Input, Output};
 use std::collections::BTreeMap;
+use std::fmt;
 
 #[test]
 fn alias_arguments() {
@@ -90,7 +91,7 @@ fn counted() {
 	{
 		let bytes: [u8; 2] = [0x05, 0x07];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -101,7 +102,7 @@ fn counted() {
 	{
 		let bytes: [u8; 1] = [0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -576,7 +577,7 @@ fn padding() {
 	{
 		let bytes: [u8; 20] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -587,7 +588,7 @@ fn padding() {
 	{
 		let bytes: [u8; 12] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x09];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -615,7 +616,7 @@ fn padding() {
 	{
 		let bytes: [u8; 11] = [0x09, 0x61, 0x62, 0x63, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -626,7 +627,7 @@ fn padding() {
 	{
 		let bytes: [u8; 13] = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -666,7 +667,7 @@ fn match_skips_thrown_arms() {
 	{
 		let bytes: [u8; 1] = [0x03];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -677,7 +678,7 @@ fn match_skips_thrown_arms() {
 	{
 		let bytes: [u8; 1] = [0x09];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -750,7 +751,7 @@ fn tag_binding() {
 	{
 		let bytes: [u8; 1] = [0x09];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -761,7 +762,7 @@ fn tag_binding() {
 	{
 		let bytes: [u8; 1] = [0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -772,7 +773,7 @@ fn tag_binding() {
 	{
 		let bytes: [u8; 2] = [0x01, 0x05];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -804,7 +805,7 @@ fn throws() {
 	{
 		let bytes: [u8; 1] = [0x09];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -832,7 +833,7 @@ fn throws() {
 	{
 		let bytes: [u8; 2] = [0x07, 0x05];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -843,7 +844,7 @@ fn throws() {
 	{
 		let bytes: [u8; 1] = [0x04];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -854,7 +855,7 @@ fn throws() {
 	{
 		let bytes: [u8; 2] = [0x03, 0x05];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -1163,7 +1164,7 @@ fn arguments() {
 	{
 		let bytes: [u8; 12] = [0x03, 0x05, 0x06, 0x07, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -1393,7 +1394,7 @@ fn tagged() {
 	{
 		let bytes: [u8; 2] = [0x08, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -1522,7 +1523,7 @@ fn blob() {
 			rest: vec![33_u8],
 		};
 		let mut output = Output::new();
-		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+		fn thrown<E: fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(()) => false,
@@ -1546,7 +1547,7 @@ fn fixed_arm() {
 	{
 		let value = super::FixedArm::Four(vec![1_u8, 2_u8, 3_u8]);
 		let mut output = Output::new();
-		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+		fn thrown<E: fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(()) => false,
@@ -1599,7 +1600,7 @@ fn mapped() {
 	{
 		let bytes: [u8; 9] = [0x02, 0x01, 0x61, 0x00, 0x01, 0x01, 0x61, 0x00, 0x02];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -1821,7 +1822,7 @@ fn branch() {
 	{
 		let bytes: [u8; 0] = [];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -1834,7 +1835,7 @@ fn branch() {
 	{
 		let bytes: [u8; 4] = [0x0a, 0x02, 0x10, 0x04];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -1906,7 +1907,7 @@ fn branch() {
 	{
 		let bytes: [u8; 14] = [0x0a, 0x02, 0x08, 0x01, 0x32, 0x02, 0x08, 0x02, 0x38, 0x05, 0x32, 0x02, 0x10, 0x01];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -2442,7 +2443,7 @@ fn endian_arrays() {
 	{
 		let bytes: [u8; 6] = [0x02, 0xff, 0x7f, 0x01, 0x02, 0xab];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -2525,7 +2526,7 @@ fn fixed_arrays() {
 	{
 		let bytes: [u8; 3] = [0x01, 0x02, 0x03];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -2639,7 +2640,7 @@ fn asserted() {
 	{
 		let bytes: [u8; 10] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -2650,7 +2651,7 @@ fn asserted() {
 	{
 		let bytes: [u8; 10] = [0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -2661,7 +2662,7 @@ fn asserted() {
 	{
 		let bytes: [u8; 10] = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
 		let mut input = Input::new(&bytes);
-		fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(_) => false,
@@ -2675,7 +2676,7 @@ fn asserted() {
 			data: vec![],
 		};
 		let mut output = Output::new();
-		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+		fn thrown<E: fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(()) => false,
@@ -2689,7 +2690,7 @@ fn asserted() {
 			data: vec![],
 		};
 		let mut output = Output::new();
-		fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+		fn thrown<E: fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
 			match result {
 				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
 				Ok(()) => false,

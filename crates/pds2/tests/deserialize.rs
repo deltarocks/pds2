@@ -1,6 +1,8 @@
 use anyhow::{Result, anyhow};
-
+use pds2_core::codec::CodecRuntime;
 use pds2_core::mir::{self, TypeMap};
+use pds2_core::specializer::expr::Elaborator;
+use pds2_core::{ast, hir};
 use protobuf_descriptor::generated::google::protobuf::FieldDescriptorProtoType;
 use protobuf_descriptor::generated::google::protobuf::file_descriptor_set as file_set;
 use protobuf_descriptor::pds::{Input, Output};
@@ -67,8 +69,8 @@ const FILE_SET: &str = "root::google::protobuf::FileDescriptorSet";
 
 fn constant(def: &str) -> Result<TypeMap> {
 	let reg = pds2::registry();
-	let ast = pds2_core::ast::parse(&format!("{DECL} {def}")).map_err(|e| anyhow!("{e}"))?;
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
+	let ast = ast::parse(&format!("{DECL} {def}")).map_err(|e| anyhow!("{e}"))?;
+	mir::from_hir(&hir::parse_ast(ast, &reg)?, &reg)
 }
 
 fn err(def: &str) -> String {
@@ -87,8 +89,8 @@ fn roundtrip(schema: &str, ty: &str, bytes: &[u8]) -> String {
 fn minimum_wire_sizes_are_known_at_compile_time() {
 	let reg = pds2::registry();
 	let types = constant("").unwrap();
-	let elab = pds2_core::specializer::expr::Elaborator::new(&types, &reg);
-	let rt = pds2_core::codec::CodecRuntime::new(&elab);
+	let elab = Elaborator::new(&types, &reg);
+	let rt = CodecRuntime::new(&elab);
 	let min = |name: &str| rt.min_size("bytes", elab.resolve_name(name).unwrap());
 	assert_eq!(min("u16"), 2);
 	assert_eq!(min("sint"), 1);
@@ -479,6 +481,6 @@ fn strings_join_and_promote() {
 			" const({name}) => Counted(deserialized({input}));"
 		));
 	}
-	let ast = pds2_core::ast::parse(&defs).unwrap();
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
+	let ast = ast::parse(&defs).unwrap();
+	mir::from_hir(&hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
 }

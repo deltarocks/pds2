@@ -16,7 +16,8 @@ export function serialize_bytes(_0: Ty, output: Output): void {
 }
 
 export function deserialize_bytes(input: Input): Ty {
-	return pds$bool_array_sized_3.deserialize_bytes(input);
+	const __v0_inner = pds$bool_array_sized_3.deserialize_bytes(input);
+	return __v0_inner;
 }
 
 export function size_of_bytes(_0: Ty): number {

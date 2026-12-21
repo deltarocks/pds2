@@ -1,5 +1,7 @@
 use anyhow::{Result, anyhow};
+use pds2_core::generator::{GeneratorOutput, rust, typescript};
 use pds2_core::mir::{self, TypeKind, TypeMap};
+use pds2_core::{ast, hir};
 
 const PRELUDE: &str = r#"import("specializer:bytes", u8, u16be);
 import("specializer:protodef", container, buffer, array, union);
@@ -7,8 +9,8 @@ import("specializer:protodef", container, buffer, array, union);
 
 fn compile(text: &str) -> Result<TypeMap> {
 	let reg = pds2::registry();
-	let ast = pds2_core::ast::parse(&format!("{PRELUDE}{text}")).map_err(|e| anyhow!("{e}"))?;
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
+	let ast = ast::parse(&format!("{PRELUDE}{text}")).map_err(|e| anyhow!("{e}"))?;
+	mir::from_hir(&hir::parse_ast(ast, &reg)?, &reg)
 }
 
 fn err(text: &str) -> String {
@@ -93,8 +95,8 @@ fn library_helpers_are_bound_by_aliases() {
 	let reg = pds2::registry();
 	let generate = |text: &str| -> Result<()> {
 		let types = compile(text)?;
-		let mut out = pds2_core::generator::GeneratorOutput::new();
-		pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &[])
+		let mut out = GeneratorOutput::new();
+		rust::generate(&types, &mut out, &reg, None, &[])
 	};
 	generate(
 		r#"import("specializer:protodef", option, protodef_option);
@@ -141,14 +143,14 @@ fn prelude_aliases_generate_under_their_names() {
 		};"#,
 	)
 	.unwrap();
-	let mut rust = pds2_core::generator::GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut rust, &reg, None, &[]).unwrap();
+	let mut rust = GeneratorOutput::new();
+	rust::generate(&types, &mut rust, &reg, None, &[]).unwrap();
 	let mut files: Vec<String> = rust
 		.keys()
 		.map(|p| p.to_string_lossy().into_owned())
 		.collect();
 	files.sort();
 	insta::assert_snapshot!(files.join("\n"));
-	let mut ts = pds2_core::generator::GeneratorOutput::new();
-	pds2_core::generator::typescript::generator(&types, &mut ts, &reg).unwrap();
+	let mut ts = GeneratorOutput::new();
+	typescript::generator(&types, &mut ts, &reg).unwrap();
 }

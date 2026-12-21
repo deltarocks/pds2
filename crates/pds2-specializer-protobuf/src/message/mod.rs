@@ -7,17 +7,24 @@ mod ts;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust as grust};
 use genco::prelude::*;
-use pds2_core::lang::{JavaScript, js};
+use pds2_core::lang::{JavaScript, Lean, js};
 
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::scalar_of;
 use pds2_core::generator::layout::{self, Layout};
+#[cfg(prefer_ir)]
+use pds2_core::generator::{rust as rust_gen, typescript as ts_gen};
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap, Value};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
+use pds2_core::specializer::model;
 #[cfg(prefer_ir)]
-use pds2_core::specializer::{CodecCx, FunctionCodegen, RustCx, RustRepr, RustWireCodec, TsWireCodec};
-use pds2_core::specializer::{AstHir, BoxCost, LowerCx, Scalar, StructCodegen, TsCx, TsDefault};
+use pds2_core::specializer::{
+	CodecCx, Direction, FunctionCodegen, RustCx, RustRepr, RustWireCodec, TsWireCodec,
+};
+use pds2_core::specializer::{
+	AstHir, BoxCost, LeanModel, LowerCx, NativeCx, Scalar, StructCodegen, TsCx, TsDefault,
+};
 use pds2_core::struct_ir::{
 	Field, FieldDefault, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant,
 };
@@ -499,7 +506,7 @@ impl ValueModel for Message {
 impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
 	fn functions(&self, ctx: &RustCx) -> Result<grust::Tokens> {
 		let codec_ctx = ctx.of_codec::<C, R>();
-		let mut out = pds2_core::generator::rust::codec::emit_functions(&codec_ctx)?;
+		let mut out = rust_gen::codec::emit_functions(&codec_ctx)?;
 		if ctx.requirements.input.is_empty()
 			&& ctx.requirements.output.is_empty()
 			&& ctx.requirements.size.is_empty()
@@ -544,8 +551,8 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
 impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Message {
 	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
 		let codec_ctx = ctx.of_codec::<C>();
-		codec_ctx.own_io(pds2_core::specializer::Direction::Input)?;
-		let mut out = pds2_core::generator::typescript::codec::emit_functions(&codec_ctx)?;
+		codec_ctx.own_io(Direction::Input)?;
+		let mut out = ts_gen::codec::emit_functions(&codec_ctx)?;
 		if ctx.requirements.input.is_empty()
 			&& ctx.requirements.output.is_empty()
 			&& ctx.requirements.size.is_empty()
@@ -664,17 +671,14 @@ impl StructCodegen<JavaScript, TsDefault> for Message {
 	}
 }
 
-impl StructCodegen<pds2_core::lang::Lean, pds2_core::specializer::LeanModel> for Message {
-	fn declare(
-		&self,
-		ctx: &pds2_core::specializer::NativeCx<pds2_core::lang::Lean>,
-	) -> Result<pds2_core::specializer::model::Tokens> {
+impl StructCodegen<Lean, LeanModel> for Message {
+	fn declare(&self, ctx: &NativeCx<Lean>) -> Result<model::Tokens> {
 		let fields = view(ctx.native).ok_or_else(|| anyhow!("malformed message"))?;
 		let name = ctx.names.ty(ctx.id);
-		let decls: Vec<pds2_core::specializer::model::Tokens> = fields
+		let decls: Vec<model::Tokens> = fields
 			.iter()
 			.map(|f| {
-				let fname = pds2_core::specializer::model::ident(f.name.as_str());
+				let fname = model::ident(f.name.as_str());
 				let fty = ctx.names.ty(f.ty.target);
 				match f.label {
 					Label::Required => quote!($fname : $fty),

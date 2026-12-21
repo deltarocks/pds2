@@ -109,35 +109,17 @@ pub use self::varu64::Ty as Varu64;
 pub use self::virtual_field_mismatch::Ty as VirtualFieldMismatch;
 pub use self::wire_type_mismatch::Ty as WireTypeMismatch;
 
-impl ::core::fmt::Display for self::MissingRequiredField {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		write!(f, "missing required field {}", &self.field)
-	}
-}
-
-impl ::core::error::Error for self::MissingRequiredField {}
-
 impl self::MissingRequiredField {
 	pub const ERROR_ID: u32 = 0xeca0849c;
 	pub const ERROR_NAME: &'static str = "MissingRequiredField";
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BytesError {
-	Error(crate::pds::Error),
-	MissingRequiredField(self::MissingRequiredField),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BytesError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
-}
-
-impl ::core::convert::From<self::MissingRequiredField> for BytesError {
-	fn from(e: self::MissingRequiredField) -> Self {
-		Self::MissingRequiredField(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
+	#[error(transparent)]
+	MissingRequiredField(#[from] self::MissingRequiredField),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BytesError {
@@ -391,17 +373,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
 		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
 	}
 }
-
-impl ::core::fmt::Display for BytesError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-			Self::MissingRequiredField(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BytesError {}
 
 impl crate::pds::CodecError for BytesError {
 	fn is_not_enough_data(&self) -> bool {

@@ -424,94 +424,6 @@ pub use self::window_text::Ty as WindowText;
 pub use self::wire_type_mismatch::Ty as WireTypeMismatch;
 pub use self::words::Ty as Words;
 
-impl ::core::fmt::Display for self::Closed {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("closed")
-	}
-}
-
-impl ::core::error::Error for self::Closed {}
-
-impl ::core::fmt::Display for self::UnknownKind {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		write!(f, "unknown kind {}", &self.kind)
-	}
-}
-
-impl ::core::error::Error for self::UnknownKind {}
-
-impl ::core::fmt::Display for self::OddByte {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		write!(f, "OddByte(byte={:?})", &self.byte)
-	}
-}
-
-impl ::core::error::Error for self::OddByte {}
-
-impl ::core::fmt::Display for self::MissingRequiredField {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		write!(f, "missing required field {}", &self.field)
-	}
-}
-
-impl ::core::error::Error for self::MissingRequiredField {}
-
-impl ::core::fmt::Display for self::LengthMismatch {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("length does not match count")
-	}
-}
-
-impl ::core::error::Error for self::LengthMismatch {}
-
-impl ::core::fmt::Display for self::LengthOverflow {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("length does not fit its count")
-	}
-}
-
-impl ::core::error::Error for self::LengthOverflow {}
-
-impl ::core::fmt::Display for self::DuplicateMapKey {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("duplicate map key")
-	}
-}
-
-impl ::core::error::Error for self::DuplicateMapKey {}
-
-impl ::core::fmt::Display for self::EmptyArray {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("array is empty")
-	}
-}
-
-impl ::core::error::Error for self::EmptyArray {}
-
-impl ::core::fmt::Display for self::ElementTopBitSet {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("element starts with its top bit set")
-	}
-}
-
-impl ::core::error::Error for self::ElementTopBitSet {}
-
-impl ::core::fmt::Display for self::InvalidPadding {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("non-zero padding")
-	}
-}
-
-impl ::core::error::Error for self::InvalidPadding {}
-
-impl ::core::fmt::Display for self::AssertionFailed {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		f.write_str("assertion failed")
-	}
-}
-
-impl ::core::error::Error for self::AssertionFailed {}
-
 impl self::Closed {
 	pub const ERROR_ID: u32 = 0xe73eb385;
 	pub const ERROR_NAME: &'static str = "Closed";
@@ -572,15 +484,10 @@ impl self::AssertionFailed {
 	pub const ERROR_NAME: &'static str = "AssertionFailed";
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BitsError {
-	Error(crate::pds::Error),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BitsError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
 }
 
 impl ::core::convert::From<crate::pds::stack::TooDeep> for BitsError {
@@ -588,16 +495,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BitsError {
 		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
 	}
 }
-
-impl ::core::fmt::Display for BitsError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BitsError {}
 
 impl crate::pds::CodecError for BitsError {
 	fn is_not_enough_data(&self) -> bool {
@@ -607,92 +504,32 @@ impl crate::pds::CodecError for BitsError {
 
 pub type BitsResult<T, E = BitsError> = ::core::result::Result<T, E>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BytesError {
-	Error(crate::pds::Error),
-	AssertionFailed(self::AssertionFailed),
-	Closed(self::Closed),
-	DuplicateMapKey(self::DuplicateMapKey),
-	ElementTopBitSet(self::ElementTopBitSet),
-	EmptyArray(self::EmptyArray),
-	InvalidPadding(self::InvalidPadding),
-	LengthMismatch(self::LengthMismatch),
-	LengthOverflow(self::LengthOverflow),
-	MissingRequiredField(self::MissingRequiredField),
-	OddByte(self::OddByte),
-	UnknownKind(self::UnknownKind),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BytesError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
-}
-
-impl ::core::convert::From<self::AssertionFailed> for BytesError {
-	fn from(e: self::AssertionFailed) -> Self {
-		Self::AssertionFailed(e)
-	}
-}
-
-impl ::core::convert::From<self::Closed> for BytesError {
-	fn from(e: self::Closed) -> Self {
-		Self::Closed(e)
-	}
-}
-
-impl ::core::convert::From<self::DuplicateMapKey> for BytesError {
-	fn from(e: self::DuplicateMapKey) -> Self {
-		Self::DuplicateMapKey(e)
-	}
-}
-
-impl ::core::convert::From<self::ElementTopBitSet> for BytesError {
-	fn from(e: self::ElementTopBitSet) -> Self {
-		Self::ElementTopBitSet(e)
-	}
-}
-
-impl ::core::convert::From<self::EmptyArray> for BytesError {
-	fn from(e: self::EmptyArray) -> Self {
-		Self::EmptyArray(e)
-	}
-}
-
-impl ::core::convert::From<self::InvalidPadding> for BytesError {
-	fn from(e: self::InvalidPadding) -> Self {
-		Self::InvalidPadding(e)
-	}
-}
-
-impl ::core::convert::From<self::LengthMismatch> for BytesError {
-	fn from(e: self::LengthMismatch) -> Self {
-		Self::LengthMismatch(e)
-	}
-}
-
-impl ::core::convert::From<self::LengthOverflow> for BytesError {
-	fn from(e: self::LengthOverflow) -> Self {
-		Self::LengthOverflow(e)
-	}
-}
-
-impl ::core::convert::From<self::MissingRequiredField> for BytesError {
-	fn from(e: self::MissingRequiredField) -> Self {
-		Self::MissingRequiredField(e)
-	}
-}
-
-impl ::core::convert::From<self::OddByte> for BytesError {
-	fn from(e: self::OddByte) -> Self {
-		Self::OddByte(e)
-	}
-}
-
-impl ::core::convert::From<self::UnknownKind> for BytesError {
-	fn from(e: self::UnknownKind) -> Self {
-		Self::UnknownKind(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
+	#[error(transparent)]
+	AssertionFailed(#[from] self::AssertionFailed),
+	#[error(transparent)]
+	Closed(#[from] self::Closed),
+	#[error(transparent)]
+	DuplicateMapKey(#[from] self::DuplicateMapKey),
+	#[error(transparent)]
+	ElementTopBitSet(#[from] self::ElementTopBitSet),
+	#[error(transparent)]
+	EmptyArray(#[from] self::EmptyArray),
+	#[error(transparent)]
+	InvalidPadding(#[from] self::InvalidPadding),
+	#[error(transparent)]
+	LengthMismatch(#[from] self::LengthMismatch),
+	#[error(transparent)]
+	LengthOverflow(#[from] self::LengthOverflow),
+	#[error(transparent)]
+	MissingRequiredField(#[from] self::MissingRequiredField),
+	#[error(transparent)]
+	OddByte(#[from] self::OddByte),
+	#[error(transparent)]
+	UnknownKind(#[from] self::UnknownKind),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BytesError {
@@ -946,27 +783,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
 		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
 	}
 }
-
-impl ::core::fmt::Display for BytesError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-			Self::AssertionFailed(e) => ::core::fmt::Display::fmt(e, f),
-			Self::Closed(e) => ::core::fmt::Display::fmt(e, f),
-			Self::DuplicateMapKey(e) => ::core::fmt::Display::fmt(e, f),
-			Self::ElementTopBitSet(e) => ::core::fmt::Display::fmt(e, f),
-			Self::EmptyArray(e) => ::core::fmt::Display::fmt(e, f),
-			Self::InvalidPadding(e) => ::core::fmt::Display::fmt(e, f),
-			Self::LengthMismatch(e) => ::core::fmt::Display::fmt(e, f),
-			Self::LengthOverflow(e) => ::core::fmt::Display::fmt(e, f),
-			Self::MissingRequiredField(e) => ::core::fmt::Display::fmt(e, f),
-			Self::OddByte(e) => ::core::fmt::Display::fmt(e, f),
-			Self::UnknownKind(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BytesError {}
 
 impl crate::pds::CodecError for BytesError {
 	fn is_not_enough_data(&self) -> bool {

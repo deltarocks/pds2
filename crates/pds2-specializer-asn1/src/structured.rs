@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::ast::Ident;
+use pds2_core::codec::{CodecIr, CodecLowering, LoweringCx};
 use pds2_core::generator::common::local;
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
@@ -9,6 +10,7 @@ use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::{
 	AstHir, BoxCost, CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, VALUE,
+	Wire,
 };
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
 
@@ -487,8 +489,8 @@ impl SequenceOf {
 	}
 }
 
-impl pds2_core::codec::CodecLowering for Sequence {
-	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+impl CodecLowering for Sequence {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		use pds2_core::codec::builder::{eq, int, int_cmp, not, unit};
 		use pds2_core::codec::{
 			Block, CodecError, CmpOp, ConstructKind, IrConst, IrExpr, IrPattern, IrType, MirScope,
@@ -525,7 +527,7 @@ impl pds2_core::codec::CodecLowering for Sequence {
 					"part",
 					IrType::Bytes,
 					Op::CaptureEncode {
-						wire: pds2_core::specializer::Wire::Bytes,
+						wire: Wire::Bytes,
 						body: part_blk.finish_unit(),
 					},
 				);
@@ -596,7 +598,7 @@ impl pds2_core::codec::CodecLowering for Sequence {
 				"content",
 				IrType::Bytes,
 				Op::CaptureEncode {
-					wire: pds2_core::specializer::Wire::Bytes,
+					wire: Wire::Bytes,
 					body: flat_cap.finish_unit(),
 				},
 			)
@@ -797,7 +799,7 @@ impl pds2_core::codec::CodecLowering for Sequence {
 			"decoded",
 			IrType::Tuple(vec![IrType::Pds(cx.id), IrType::INT]),
 			Op::DecodeFrom {
-				wire: pds2_core::specializer::Wire::Bytes,
+				wire: Wire::Bytes,
 				buf: content_bytes,
 				body: sub.finish(built),
 			},
@@ -810,8 +812,8 @@ impl pds2_core::codec::CodecLowering for Sequence {
 	}
 }
 
-impl pds2_core::codec::CodecLowering for SequenceOf {
-	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+impl CodecLowering for SequenceOf {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		use pds2_core::codec::builder::{int, int_cmp, unit};
 		use pds2_core::codec::{
 			Block, CodecError, CmpOp, ConstructKind, IrConst, IrExpr, IrPattern, IrType, MirScope,
@@ -843,7 +845,7 @@ impl pds2_core::codec::CodecLowering for SequenceOf {
 						"part",
 						IrType::Bytes,
 						Op::CaptureEncode {
-							wire: pds2_core::specializer::Wire::Bytes,
+							wire: Wire::Bytes,
 							body: cap.finish_unit(),
 						},
 					);
@@ -877,7 +879,7 @@ impl pds2_core::codec::CodecLowering for SequenceOf {
 				"content",
 				IrType::Bytes,
 				Op::CaptureEncode {
-					wire: pds2_core::specializer::Wire::Bytes,
+					wire: Wire::Bytes,
 					body: cap.finish_unit(),
 				},
 			)
@@ -979,7 +981,7 @@ impl pds2_core::codec::CodecLowering for SequenceOf {
 			"decoded",
 			IrType::Tuple(vec![IrType::Pds(cx.id), IrType::INT]),
 			Op::DecodeFrom {
-				wire: pds2_core::specializer::Wire::Bytes,
+				wire: Wire::Bytes,
 				buf: content_bytes,
 				body: sub.finish(built),
 			},

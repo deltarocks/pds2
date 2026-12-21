@@ -30,18 +30,13 @@ fn codec_error(codec: &str, thrown: &[(String, Tokens)], leaves: &[String]) -> T
 		.collect();
 	let all = &all;
 	quote! {
-		#[derive(Debug)]
+		#[derive(Debug, thiserror::Error)]
 		pub enum $error {
-			$(for (v, ty) in all join ($['\r']) => $v($ty),)
+			$(for (v, ty) in all join ($['\r']) =>
+				#[error(transparent)]
+				$v(#[from] $ty),
+			)
 		}
-
-		$(for (v, ty) in all join ($['\n']) =>
-			impl ::core::convert::From<$ty> for $error {
-				fn from(e: $ty) -> Self {
-					Self::$v(e)
-				}
-			}
-		)
 
 		$(for leaf in leaves join ($['\n']) =>
 			impl ::core::convert::From<crate::pds::$leaf> for $error {
@@ -56,16 +51,6 @@ fn codec_error(codec: &str, thrown: &[(String, Tokens)], leaves: &[String]) -> T
 				Self::$RUNTIME_ERROR($runtime::from(crate::pds::TooDeep {}))
 			}
 		}
-
-		impl ::core::fmt::Display for $error {
-			fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-				match self {
-					$(for (v, _) in all join ($['\r']) => Self::$v(e) => ::core::fmt::Display::fmt(e, f),)
-				}
-			}
-		}
-
-		impl ::core::error::Error for $error {}
 
 		impl $codec_error for $error {
 			fn is_not_enough_data(&self) -> bool {

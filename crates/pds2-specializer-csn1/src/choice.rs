@@ -2,9 +2,9 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use pds2_core::ast::Ident;
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrPattern, IrType,
-	LoweringCx, MirScope, Op, SizeCx,
+	LoweringCx, MirScope, Op,
 };
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::hir::{self, HirSpecializerCtx};
 use pds2_core::mir;
 use pds2_core::specializer::{AstHir, BoxCost, Projection};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
@@ -89,14 +89,6 @@ impl StructLowering for Choice {
 }
 
 impl CodecLowering for Choice {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		arms(native).map_or(0, |arms| {
-			arms.iter()
-				.map(|a| a.bits.len() + cx.min_size(a.ty.target))
-				.min()
-				.unwrap_or(0)
-		})
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let arms = arms(cx.native)?;
 

@@ -3,14 +3,11 @@ use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_cmp, not};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CmpOp, ConstructKind, IrConst, IrExpr, IrType, LoweringCx,
-	MirScope, Op, SizeCx,
+	MirScope, Op,
 };
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
-use pds2_core::mir;
 use pds2_core::specializer::{AstHir, VALUE, Wire, specialization_use};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
-
-use super::counted_min_size_ir;
 
 #[derive(Clone, Copy)]
 pub struct MapP;
@@ -55,9 +52,6 @@ impl AstHir for MapP {
 }
 
 impl CodecLowering for MapP {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		counted_min_size_ir(cx, native)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let count = cx.specialization_use("Count")?;
 		let key = cx.specialization_use(KEY)?;

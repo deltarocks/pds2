@@ -2,7 +2,8 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 use crate::pds::{Input, Output};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("closed")]
 pub struct Closed {}
 
 pub fn serialize_bytes(_0: &Ty, _output: &mut Output) -> super::BytesResult<()> {

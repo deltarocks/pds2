@@ -9,11 +9,13 @@ pub fn value() -> Ty {
 }
 
 pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
-	super::bool_array_sized_3::serialize_bytes(_0, output)
+	super::bool_array_sized_3::serialize_bytes(_0, output)?;
+	Ok(())
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
-	super::bool_array_sized_3::deserialize_bytes(input)
+	let __v0_inner = super::bool_array_sized_3::deserialize_bytes(input)?;
+	Ok(__v0_inner)
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

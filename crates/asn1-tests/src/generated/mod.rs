@@ -169,35 +169,17 @@ pub use self::varint_too_long::Ty as VarintTooLong;
 pub use self::virtual_field_mismatch::Ty as VirtualFieldMismatch;
 pub use self::wire_type_mismatch::Ty as WireTypeMismatch;
 
-impl ::core::fmt::Display for self::MissingRequiredField {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		write!(f, "missing required field {}", &self.field)
-	}
-}
-
-impl ::core::error::Error for self::MissingRequiredField {}
-
 impl self::MissingRequiredField {
 	pub const ERROR_ID: u32 = 0xeca0849c;
 	pub const ERROR_NAME: &'static str = "MissingRequiredField";
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BerError {
-	Error(crate::pds::Error),
-	MissingRequiredField(self::MissingRequiredField),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BerError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
-}
-
-impl ::core::convert::From<self::MissingRequiredField> for BerError {
-	fn from(e: self::MissingRequiredField) -> Self {
-		Self::MissingRequiredField(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
+	#[error(transparent)]
+	MissingRequiredField(#[from] self::MissingRequiredField),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BerError {
@@ -452,17 +434,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BerError {
 	}
 }
 
-impl ::core::fmt::Display for BerError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-			Self::MissingRequiredField(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BerError {}
-
 impl crate::pds::CodecError for BerError {
 	fn is_not_enough_data(&self) -> bool {
 		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
@@ -471,15 +442,10 @@ impl crate::pds::CodecError for BerError {
 
 pub type BerResult<T, E = BerError> = ::core::result::Result<T, E>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BytesError {
-	Error(crate::pds::Error),
-}
-
-impl ::core::convert::From<crate::pds::Error> for BytesError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for BytesError {
@@ -734,16 +700,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for BytesError {
 	}
 }
 
-impl ::core::fmt::Display for BytesError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for BytesError {}
-
 impl crate::pds::CodecError for BytesError {
 	fn is_not_enough_data(&self) -> bool {
 		matches!(self, Self::Error(e) if crate::pds::CodecError::is_not_enough_data(e))
@@ -752,22 +708,12 @@ impl crate::pds::CodecError for BytesError {
 
 pub type BytesResult<T, E = BytesError> = ::core::result::Result<T, E>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DerError {
-	Error(crate::pds::Error),
-	MissingRequiredField(self::MissingRequiredField),
-}
-
-impl ::core::convert::From<crate::pds::Error> for DerError {
-	fn from(e: crate::pds::Error) -> Self {
-		Self::Error(e)
-	}
-}
-
-impl ::core::convert::From<self::MissingRequiredField> for DerError {
-	fn from(e: self::MissingRequiredField) -> Self {
-		Self::MissingRequiredField(e)
-	}
+	#[error(transparent)]
+	Error(#[from] crate::pds::Error),
+	#[error(transparent)]
+	MissingRequiredField(#[from] self::MissingRequiredField),
 }
 
 impl ::core::convert::From<crate::pds::NotEnoughData> for DerError {
@@ -1021,17 +967,6 @@ impl ::core::convert::From<crate::pds::stack::TooDeep> for DerError {
 		Self::Error(crate::pds::Error::from(crate::pds::TooDeep {}))
 	}
 }
-
-impl ::core::fmt::Display for DerError {
-	fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-		match self {
-			Self::Error(e) => ::core::fmt::Display::fmt(e, f),
-			Self::MissingRequiredField(e) => ::core::fmt::Display::fmt(e, f),
-		}
-	}
-}
-
-impl ::core::error::Error for DerError {}
 
 impl crate::pds::CodecError for DerError {
 	fn is_not_enough_data(&self) -> bool {

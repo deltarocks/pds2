@@ -1,13 +1,13 @@
 use anyhow::{Context as _, Result, bail};
-use genco::lang::rust;
+use genco::lang::{Rust, rust};
+use pds2_core::codec::CodecRuntime;
 use pds2_core::hir::TypeId;
 use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir::{Construction, Expr, Value};
 use pds2_core::specializer::expr::{Elaborator, Traced, describe};
-use pds2_core::specializer::{CheckCx, Function, check};
+use pds2_core::specializer::{CheckCx, Function, Wire, WireCodec, check};
 
 use crate::Bytes;
-use pds2_core::specializer::WireCodec;
 
 fn codec_for<'a>(
 	cx: &'a Elaborator,
@@ -21,7 +21,7 @@ fn codec_for<'a>(
 	};
 	cx.reg
 		.codec_name(&name)
-		.filter(|c| cx.reg.codec_wire(c) == pds2_core::specializer::Wire::Bytes)
+		.filter(|c| cx.reg.codec_wire(c) == Wire::Bytes)
 		.with_context(|| format!("no codec {name:?} encodes bytes"))
 }
 
@@ -29,7 +29,7 @@ fn default_codec(cx: &Elaborator, ty: TypeId) -> Result<String> {
 	let is_bytes_codec = |codec: &str| {
 		cx.reg
 			.codec_name(codec)
-			.is_some_and(|c| cx.reg.codec_wire(c) == pds2_core::specializer::Wire::Bytes)
+			.is_some_and(|c| cx.reg.codec_wire(c) == Wire::Bytes)
 	};
 	let mut declared: Vec<&str> = cx.types()[ty]
 		.reprs
@@ -74,7 +74,7 @@ impl Function for Serialized {
 		};
 		let value = cx.elaborate(value.clone())?;
 		let codec = codec_for(cx, codec, value.ty())?;
-		let bytes = pds2_core::codec::CodecRuntime::new(cx)
+		let bytes = CodecRuntime::new(cx)
 			.encode_root(codec, &value)
 			.map_err(|e| cx.runtime_failure(e))
 			.context("serialized(...)")?;
@@ -82,7 +82,7 @@ impl Function for Serialized {
 	}
 	fn rust_check(
 		&self,
-		cx: &CheckCx<genco::lang::Rust>,
+		cx: &CheckCx<Rust>,
 		call: &Traced,
 	) -> Result<Option<rust::Tokens>> {
 		check::rust_serialized::<Bytes>(cx, call)
@@ -117,7 +117,7 @@ impl Function for Deserialized {
 			e => bail!("deserialized(...) takes bytes, got {}", describe(&e)),
 		};
 		let codec = codec_for(cx, codec, Some(ty))?;
-		let (value, skipped) = pds2_core::codec::CodecRuntime::new(cx)
+		let (value, skipped) = CodecRuntime::new(cx)
 			.decode_root(codec, ty, &bytes)
 			.map_err(|e| cx.runtime_failure(e))
 			.with_context(|| format!("deserialized(...) as {}", cx.name(ty)))?;
@@ -136,7 +136,7 @@ impl Function for Deserialized {
 	}
 	fn rust_check(
 		&self,
-		cx: &CheckCx<genco::lang::Rust>,
+		cx: &CheckCx<Rust>,
 		call: &Traced,
 	) -> Result<Option<rust::Tokens>> {
 		check::rust_deserialized::<Bytes>(cx, call)
