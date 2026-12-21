@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use pds2_core::generator::GeneratorOutput;
+use pds2_core::generator::{GeneratorOutput, rust};
 use pds2_core::mir::{self, TypeKind, TypeMap};
 use pds2_core::module::{ModuleSpec, Program, parse_program};
+use pds2_core::{ast, definition};
 
 const COMMON: &str = r#"
 	@scalar u8 @encoding bytes::be def_native(u8);
@@ -116,7 +117,7 @@ fn same_named_items_of_different_files_coexist() {
 	assert_eq!(field_targets(&types, "Top")[1].1, "ns_Foo");
 	assert_eq!(field_targets(&types, "Wrapper")[0].1, "ns_FooNested");
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
+	rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
 	insta::assert_snapshot!(snapshot_files(&out, &["ns/foo.rs", "ns/foo_nested.rs"]));
 }
@@ -267,7 +268,7 @@ fn codecs_share_types() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
+	rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
 	assert!(
 		!out.contains_key(&PathBuf::from("boolean.rs")),
@@ -290,7 +291,7 @@ fn every_prelude_compiles() {
 		"asn1",
 	] {
 		let prelude = reg.prelude(library).expect("the library has a prelude");
-		let block = pds2_core::ast::parse(prelude).unwrap();
+		let block = ast::parse(prelude).unwrap();
 		let names: Vec<String> = block
 			.statements
 			.iter()
@@ -298,7 +299,7 @@ fn every_prelude_compiles() {
 				let head = s.head()?;
 				matches!(head.head_name(), Some("def_native" | "def")).then_some(())?;
 				match head.args.positional().first()? {
-					pds2_core::ast::Value::Item(i) => Some(i.name.item.as_str().to_owned()),
+					ast::Value::Item(i) => Some(i.name.item.as_str().to_owned()),
 					_ => None,
 				}
 			})
@@ -411,9 +412,9 @@ fn tests_of_imported_files_follow_renamed_items() {
 	.unwrap();
 	let reg = pds2::registry();
 	let types = mir::from_hir(&program.ns, &reg).unwrap();
-	pds2_core::definition::check(&types, &program.definitions, &reg).unwrap();
+	definition::check(&types, &program.definitions, &reg).unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &program.definitions)
+	rust::generate(&types, &mut out, &reg, None, &program.definitions)
 		.unwrap();
 	insta::assert_snapshot!(out[&PathBuf::from("tests.rs")]);
 }
@@ -431,7 +432,7 @@ fn views_are_declared_by_the_schema() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
+	rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
 	assert!(!out.contains_key(&PathBuf::from("view/other.rs")));
 	insta::assert_snapshot!(snapshot_files(&out, &["view/named.rs"]));
@@ -448,7 +449,7 @@ fn shared_representation_reads_shared_buffers() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
+	rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
 	insta::assert_snapshot!(snapshot_files(&out, &["named.rs", "pstring_u8.rs"]));
 }
@@ -464,7 +465,7 @@ fn one_owned_representation_per_directory() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	let e = pds2_core::generator::rust::generate(
+	let e = rust::generate(
 		&types,
 		&mut out,
 		&pds2::registry(),
@@ -506,7 +507,7 @@ fn output_blocks_name_the_roots() {
 	])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
+	rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
 	let mut files = vec!["imported.rs", "inner/a.rs", "inner/b.rs"];
 	if out.contains_key(&PathBuf::from("unused.rs")) {
@@ -547,9 +548,9 @@ fn tests_follow_the_owned_representation() {
 	.unwrap();
 	let reg = pds2::registry();
 	let types = mir::from_hir(&program.ns, &reg).unwrap();
-	pds2_core::definition::check(&types, &program.definitions, &reg).unwrap();
+	definition::check(&types, &program.definitions, &reg).unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &program.definitions)
+	rust::generate(&types, &mut out, &reg, None, &program.definitions)
 		.unwrap();
 	insta::assert_snapshot!(snapshot_files(&out, &["tests.rs", "foo.rs"]));
 }
@@ -593,7 +594,7 @@ fn outputs_nest_in_namespaces() {
 	)])
 	.unwrap();
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &pds2::registry(), None, &[])
+	rust::generate(&types, &mut out, &pds2::registry(), None, &[])
 		.unwrap();
 	insta::assert_snapshot!(snapshot_files(&out, &["inner/a.rs", "outer.rs"]));
 }

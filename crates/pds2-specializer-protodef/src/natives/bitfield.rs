@@ -2,9 +2,9 @@ use anyhow::{Result, anyhow, bail, ensure};
 use pds2_core::ast::{self, Ident, Statement};
 use pds2_core::codec::builder::{in_range, int, int_range};
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, IrType, LoweringCx, Op, SizeCx,
+	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, IrType, LoweringCx, Op,
 };
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::hir::{self, HirSpecializerCtx};
 use pds2_core::mir;
 use pds2_core::specializer::{AstHir, Projection, Scalar, Wire};
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
@@ -192,10 +192,6 @@ impl Upgrade for Bitfield {
 }
 
 impl CodecLowering for Bitfield {
-	fn min_size(&self, _cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		bitfield_entries(&native.body)
-			.map_or(0, |e| (e.iter().map(|e| e.size).sum::<u32>() / 8) as usize)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let entries = bitfield_entries(&cx.native.body)?;
 		let total: u32 = entries.iter().map(|e| e.size).sum();

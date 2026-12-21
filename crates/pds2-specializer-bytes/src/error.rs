@@ -1,12 +1,11 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use genco::prelude::*;
 use pds2_core::ast::{self, Attributes, Block, Ident, Item, ItemArgs, Path, Statement, Value};
 use pds2_core::definition::{Definition, DefinitionUse, ExtraModule, LowerCtx, Lowered};
-use pds2_core::generator::GeneratorOutput;
-use pds2_core::generator::naming;
+use pds2_core::generator::common::{DisplayPart, parse_display_template};
 use pds2_core::generator::rust::DefinitionRustCtx;
+use pds2_core::generator::{GeneratorOutput, naming};
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{TypeKind, TypeMap};
 use pds2_core::specializer::Registry;
@@ -163,118 +162,6 @@ pub fn generate_typescript_plain(
 		));
 	}
 	Ok(())
-}
-
-fn parse_display_template(template: &str, fields: &[String]) -> Result<Vec<DisplayPart>> {
-	let mut parts = Vec::new();
-	let mut lit = String::new();
-	let mut chars = template.chars().peekable();
-	while let Some(c) = chars.next() {
-		match c {
-			'{' => {
-				if chars.peek() == Some(&'{') {
-					chars.next();
-					lit.push('{');
-					continue;
-				}
-				if !lit.is_empty() {
-					parts.push(DisplayPart::Literal(std::mem::take(&mut lit)));
-				}
-				let mut spec = String::new();
-				let mut closed = false;
-				for ch in chars.by_ref() {
-					if ch == '}' {
-						closed = true;
-						break;
-					}
-					spec.push(ch);
-				}
-				ensure!(closed, "unclosed `{{` in `@display` template");
-				let (name, debug) = if let Some(n) = spec.strip_suffix(":?") {
-					(n, true)
-				} else {
-					(spec.as_str(), false)
-				};
-				ensure!(
-					fields.iter().any(|f| f == name),
-					"`@display` references unknown field `{name}`"
-				);
-				parts.push(DisplayPart::Field {
-					name: name.to_owned(),
-					debug,
-				});
-			}
-			'}' => {
-				if chars.peek() == Some(&'}') {
-					chars.next();
-					lit.push('}');
-				} else {
-					bail!("unmatched `}}` in `@display` template");
-				}
-			}
-			other => lit.push(other),
-		}
-	}
-	if !lit.is_empty() {
-		parts.push(DisplayPart::Literal(lit));
-	}
-	Ok(parts)
-}
-
-enum DisplayPart {
-	Literal(String),
-	Field { name: String, debug: bool },
-}
-
-pub fn rust_display_body(
-	error_name: &str,
-	fields: &[(String, String)],
-	display: Option<&str>,
-) -> Result<genco::lang::rust::Tokens> {
-	let pds_names: Vec<String> = fields.iter().map(|(pds, _)| pds.clone()).collect();
-	if let Some(template) = display {
-		let parts = parse_display_template(template, &pds_names)?;
-		let mut fmt_str = String::new();
-		let mut args = Vec::new();
-		for part in parts {
-			match part {
-				DisplayPart::Literal(s) => {
-					for ch in s.chars() {
-						match ch {
-							'{' => fmt_str.push_str("{{"),
-							'}' => fmt_str.push_str("}}"),
-							c => fmt_str.push(c),
-						}
-					}
-				}
-				DisplayPart::Field { name, debug } => {
-					let rust_name = &fields
-						.iter()
-						.find(|(pds, _)| pds == &name)
-						.expect("validated by parse_display_template")
-						.1;
-					fmt_str.push_str(if debug { "{:?}" } else { "{}" });
-					args.push(quote!(&self.$rust_name));
-				}
-			}
-		}
-		if args.is_empty() {
-			return Ok(quote!(f.write_str($(quoted(fmt_str.as_str())))));
-		}
-		return Ok(quote!(write!(f, $(quoted(fmt_str.as_str())), $(for a in args join (, ) => $a))));
-	}
-	if fields.is_empty() {
-		return Ok(quote!(f.write_str($(quoted(error_name)))));
-	}
-	let fmt_fields = fields
-		.iter()
-		.map(|(pds, _)| format!("{pds}={{:?}}"))
-		.collect::<Vec<_>>()
-		.join(", ");
-	let fmt_str = format!("{error_name}({fmt_fields})");
-	let args: Vec<genco::lang::rust::Tokens> =
-		fields.iter().map(|(_, rust_name)| quote!(&self.$rust_name)).collect();
-	Ok(quote!(write!(f, $(quoted(fmt_str.as_str())), $(for a in args join (, ) => $a))))
 }
 
 pub fn js_string(s: &str) -> String {
@@ -437,10 +324,20 @@ impl Definition for ErrorDef {
 			path: ctx.namespace.to_vec(),
 			item: name.clone(),
 		};
+		let error_stmt = match &display {
+			Some(template) => Item::simple_builder("error")
+				.argsb(ItemArgs::builder().arg(Value::String {
+					string: template.clone(),
+					is_block: false,
+				}))
+				.build()
+				.into(),
+			None => Value::new_simple_item("error"),
+		};
 		let def_item = Item::simple_builder("def")
 			.argsb(ItemArgs::builder().arg(Value::new_simple_item(name.as_str())))
 			.block(Block {
-				statements: vec![Statement::simple(vec![Value::new_simple_item("error")])],
+				statements: vec![Statement::simple(vec![error_stmt])],
 				..Default::default()
 			})
 			.build();
@@ -499,45 +396,10 @@ impl Definition for ErrorDef {
 
 	fn generate_rust(
 		&self,
-		uses: &[&DefinitionUse],
-		ctx: &DefinitionRustCtx,
+		_uses: &[&DefinitionUse],
+		_ctx: &DefinitionRustCtx,
 	) -> Result<Vec<ExtraModule>> {
-		let mut out = Vec::new();
-		for u in uses {
-			let data = u.data::<ErrorData>()?;
-			if data.is_parent() {
-				continue;
-			}
-			let Ok(type_id) = ctx.type_id(&u.paths[0]) else {
-				continue;
-			};
-			let names = ctx.names_in(&u.namespace)?;
-			let ty = names.ty(type_id);
-			let field_names: Vec<(String, String)> = fields(ctx.types(), type_id, data)?
-				.into_iter()
-				.map(|name| {
-					let rust = names.field(type_id, &name);
-					(name, rust)
-				})
-				.collect();
-			let display_body =
-				rust_display_body(data.name.as_str(), &field_names, data.display.as_deref())
-					.with_context(|| format!("in error {}", data.full_name))?;
-			out.push(ExtraModule {
-				namespace: u.namespace.clone(),
-				tokens: quote! {
-					impl ::core::fmt::Display for $(&ty) {
-						fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-							$display_body
-						}
-					}
-
-					impl ::core::error::Error for $ty {}
-				},
-				file: None,
-			});
-		}
-		Ok(out)
+		Ok(Vec::new())
 	}
 
 	fn import_library(

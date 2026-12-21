@@ -1,15 +1,18 @@
 use anyhow::{Context as _, Result, bail};
+use genco::lang::{Rust, rust};
+use pds2_core::codec::CodecRuntime;
 use pds2_core::hir::TypeId;
+use pds2_core::lang::{JavaScript, js};
 use pds2_core::mir::{Construction, Expr, Value};
 use pds2_core::specializer::expr::{Elaborator, Traced, describe};
 use pds2_core::specializer::{
-	CheckCx, Function, Registry, RustDefault, RustIo, RustShared, RustView, RustWireCodec, TsIo,
-	TsWireCodec, Wire, check,
+	CheckCx, Codec, Function, LeanModel, Registry, RustDefault, RustIo, RustShared, RustView,
+	RustWireCodec, TsDefault, TsIo, TsWireCodec, Wire, WireCodec, check,
 };
 
 pub struct Bits;
 
-impl pds2_core::specializer::WireCodec for Bits {
+impl WireCodec for Bits {
 	const NAME: &'static str = "bits";
 	const WIRE: Wire = Wire::Bits;
 }
@@ -39,20 +42,20 @@ impl TsWireCodec for Bits {
 	};
 }
 
-impl pds2_core::specializer::Codec<pds2_core::specializer::RustDefault> for Bits {
-	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+impl Codec<RustDefault> for Bits {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
 }
 
-impl pds2_core::specializer::Codec<pds2_core::specializer::RustShared> for Bits {
-	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+impl Codec<RustShared> for Bits {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
 }
 
-impl pds2_core::specializer::Codec<pds2_core::specializer::RustView> for Bits {
-	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+impl Codec<RustView> for Bits {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
 }
 
-impl pds2_core::specializer::Codec<pds2_core::specializer::TsDefault> for Bits {
-	const NAME: &'static str = <Self as pds2_core::specializer::WireCodec>::NAME;
+impl Codec<TsDefault> for Bits {
+	const NAME: &'static str = <Self as WireCodec>::NAME;
 }
 
 pub struct Serialized;
@@ -63,23 +66,15 @@ impl Function for Serialized {
 			bail!("`bits::serialized(value)` takes one value");
 		};
 		let value = cx.elaborate(value.clone())?;
-		let bytes = pds2_core::codec::CodecRuntime::new(cx)
+		let bytes = CodecRuntime::new(cx)
 			.encode_root("bits", &value)
 			.context("bits::serialized(...)")?;
 		Ok(Some(Expr::Const(Value::Bytes(bytes))))
 	}
-	fn rust_check(
-		&self,
-		cx: &CheckCx<genco::lang::Rust>,
-		call: &Traced,
-	) -> Result<Option<genco::lang::rust::Tokens>> {
+	fn rust_check(&self, cx: &CheckCx<Rust>, call: &Traced) -> Result<Option<rust::Tokens>> {
 		check::rust_serialized::<Bits>(cx, call)
 	}
-	fn ts_check(
-		&self,
-		cx: &CheckCx<pds2_core::lang::JavaScript>,
-		call: &Traced,
-	) -> Result<Option<pds2_core::lang::js::Tokens>> {
+	fn ts_check(&self, cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
 		check::ts_serialized::<Bits>(cx, call)
 	}
 }
@@ -106,23 +101,15 @@ impl Function for Deserialized {
 			}
 			e => bail!("bits::deserialized(...) takes bytes, got {}", describe(&e)),
 		};
-		let (value, _) = pds2_core::codec::CodecRuntime::new(cx)
+		let (value, _) = CodecRuntime::new(cx)
 			.decode_root("bits", ty, &bytes)
 			.with_context(|| format!("bits::deserialized(...) as {}", cx.name(ty)))?;
 		Ok(Some(value))
 	}
-	fn rust_check(
-		&self,
-		cx: &CheckCx<genco::lang::Rust>,
-		call: &Traced,
-	) -> Result<Option<genco::lang::rust::Tokens>> {
+	fn rust_check(&self, cx: &CheckCx<Rust>, call: &Traced) -> Result<Option<rust::Tokens>> {
 		check::rust_deserialized::<Bits>(cx, call)
 	}
-	fn ts_check(
-		&self,
-		cx: &CheckCx<pds2_core::lang::JavaScript>,
-		call: &Traced,
-	) -> Result<Option<pds2_core::lang::js::Tokens>> {
+	fn ts_check(&self, cx: &CheckCx<JavaScript>, call: &Traced) -> Result<Option<js::Tokens>> {
 		check::ts_deserialized::<Bits>(cx, call)
 	}
 }
@@ -138,5 +125,5 @@ pub fn register(reg: &mut Registry) {
 		.set_wire(Wire::Bits)
 		.register_function("serialized", Serialized)
 		.register_function("deserialized", Deserialized);
-	library.register_repr_codec::<pds2_core::specializer::LeanModel>("bits");
+	library.register_repr_codec::<LeanModel>("bits");
 }

@@ -1,5 +1,7 @@
-use anyhow::Result;
 use std::{collections::HashMap, path::PathBuf};
+
+use anyhow::Result;
+use genco::{Tokens, fmt as gfmt};
 
 use crate::mir;
 use crate::specializer::Registry;
@@ -21,16 +23,16 @@ pub use layout::Layout;
 
 pub type GeneratorOutput = HashMap<PathBuf, String>;
 
-pub fn render<L: Layout>(tokens: &genco::Tokens<L>) -> genco::fmt::Result<String>
+pub fn render<L: Layout>(tokens: &Tokens<L>) -> gfmt::Result<String>
 where
 	L::Config: Default,
 {
-	let fmt = genco::fmt::Config::from_lang::<L>().with_indentation(genco::fmt::Indentation::Tab);
+	let fmt = gfmt::Config::from_lang::<L>().with_indentation(gfmt::Indentation::Tab);
 	let config = L::Config::default();
-	let mut file = genco::fmt::FmtWriter::new(String::new());
+	let mut file = gfmt::FmtWriter::new(String::new());
 	tokens.format_file(&mut file.as_formatter(&fmt), &config)?;
 	let file = file.into_inner();
-	let mut body = genco::fmt::FmtWriter::new(String::new());
+	let mut body = gfmt::FmtWriter::new(String::new());
 	tokens.format(&mut body.as_formatter(&fmt), &config, &L::Format::default())?;
 	let body = body.into_inner();
 	let head = file

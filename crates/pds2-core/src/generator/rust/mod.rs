@@ -729,28 +729,13 @@ fn emit(
 						.collect();
 					let members = &members;
 					quote! {
-						#[derive(Debug)]
+						#[derive(Debug, thiserror::Error)]
 						pub enum $name {
-							$(for (v, ty) in members join ($['\r']) => $v($ty),)
+							$(for (v, ty) in members join ($['\r']) =>
+								#[error(transparent)]
+								$v(#[from] $ty),
+							)
 						}
-
-						$(for (v, ty) in members join ($['\n']) =>
-							impl ::core::convert::From<$ty> for $name {
-								fn from(e: $ty) -> Self {
-									Self::$v(e)
-								}
-							}
-						)
-
-						impl ::core::fmt::Display for $name {
-							fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-								match self {
-									$(for (v, _) in members join ($['\r']) => Self::$v(e) => ::core::fmt::Display::fmt(e, f),)
-								}
-							}
-						}
-
-						impl ::core::error::Error for $name {}
 					}
 				}
 				_ => {

@@ -177,15 +177,18 @@ pub fn rust_serialized<C: RustCheckCodec>(
 			}
 		}
 		None => match &call.thrown {
-			Some(thrown) => quote! {
-				fn thrown<E: ::core::fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
-					match result {
-						Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
-						Ok(()) => false,
+			Some(thrown) => {
+				let fmt = rust::import("std", "fmt");
+				quote! {
+					fn thrown<E: $fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+						match result {
+							Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+							Ok(()) => false,
+						}
 					}
+					assert!(thrown($serialize(&value, &mut output), $((cx.lower)(thrown)?)), $(quoted(&message)));
 				}
-				assert!(thrown($serialize(&value, &mut output), $((cx.lower)(thrown)?)), $(quoted(&message)));
-			},
+			}
 			None => quote! {
 				assert!($serialize(&value, &mut output).is_err(), $(quoted(&message)));
 			},
@@ -233,15 +236,18 @@ pub fn rust_deserialized<C: RustCheckCodec>(
 			assert!($(&consumed), $(quoted(&message)));
 			assert_eq!(value, $((cx.lower)(value)?), $(quoted(&message)));
 		},
-		(Err(_), Some(thrown)) => quote! {
-			fn thrown<T, E: ::core::fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
-				match result {
-					Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
-					Ok(_) => false,
+		(Err(_), Some(thrown)) => {
+			let fmt = rust::import("std", "fmt");
+			quote! {
+				fn thrown<T, E: $fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+					match result {
+						Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+						Ok(_) => false,
+					}
 				}
+				assert!(thrown($deserialize(&mut input), $((cx.lower)(thrown)?)), $(quoted(&message)));
 			}
-			assert!(thrown($deserialize(&mut input), $((cx.lower)(thrown)?)), $(quoted(&message)));
-		},
+		}
 		(Err(_), None) => quote! {
 			let accepted = $deserialize(&mut input).is_ok() && $(&consumed);
 			assert!(!accepted, $(quoted(&message)));

@@ -551,3 +551,64 @@ pub fn is_bin_operand(s: &str, rust: bool) -> bool {
 	}
 	false
 }
+
+pub enum DisplayPart {
+	Literal(String),
+	Field { name: String, debug: bool },
+}
+
+pub fn parse_display_template(template: &str, fields: &[String]) -> Result<Vec<DisplayPart>> {
+	let mut parts = Vec::new();
+	let mut lit = String::new();
+	let mut chars = template.chars().peekable();
+	while let Some(c) = chars.next() {
+		match c {
+			'{' => {
+				if chars.peek() == Some(&'{') {
+					chars.next();
+					lit.push('{');
+					continue;
+				}
+				if !lit.is_empty() {
+					parts.push(DisplayPart::Literal(std::mem::take(&mut lit)));
+				}
+				let mut spec = String::new();
+				let mut closed = false;
+				for ch in chars.by_ref() {
+					if ch == '}' {
+						closed = true;
+						break;
+					}
+					spec.push(ch);
+				}
+				ensure!(closed, "unclosed `{{` in `@display` template");
+				let (name, debug) = if let Some(n) = spec.strip_suffix(":?") {
+					(n, true)
+				} else {
+					(spec.as_str(), false)
+				};
+				ensure!(
+					fields.iter().any(|f| f == name),
+					"`@display` references unknown field `{name}`"
+				);
+				parts.push(DisplayPart::Field {
+					name: name.to_owned(),
+					debug,
+				});
+			}
+			'}' => {
+				if chars.peek() == Some(&'}') {
+					chars.next();
+					lit.push('}');
+				} else {
+					bail!("unmatched `}}` in `@display` template");
+				}
+			}
+			other => lit.push(other),
+		}
+	}
+	if !lit.is_empty() {
+		parts.push(DisplayPart::Literal(lit));
+	}
+	Ok(parts)
+}

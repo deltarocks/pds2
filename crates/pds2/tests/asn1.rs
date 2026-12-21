@@ -3,8 +3,10 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 use pds2_core::codec::CodecRuntime;
 use pds2_core::mir::{self, TypeMap};
-use pds2_core::specializer::{Registry, WireCodec};
+use pds2_core::module::{FsLoader, parse_program};
 use pds2_core::specializer::expr::Elaborator;
+use pds2_core::specializer::{Registry, WireCodec};
+use pds2_core::{ast, hir};
 use pds2_specializer_asn1::{Ber, Der};
 
 const IMPORTS: &str = r#"import("specializer:asn1", choice, integer, any, sequence, set, explicit, implicit, octet_string, printable_string, object_identifier, utc_time, generalized_time, relative_oid, oid);
@@ -13,8 +15,8 @@ import("specializer:bytes", serialized, deserialized);"#;
 
 fn schema(reg: &Registry) -> Result<TypeMap> {
 	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../asn1-tests/asn1.pds");
-	let (loader, root) = pds2_core::module::FsLoader::for_file(&path)?;
-	let program = pds2_core::module::parse_program(&root, None, &loader, reg)?;
+	let (loader, root) = FsLoader::for_file(&path)?;
+	let program = parse_program(&root, None, &loader, reg)?;
 	mir::from_hir(&program.ns, reg)
 }
 
@@ -29,8 +31,8 @@ fn reencode<C: WireCodec>(ty: &str, bytes: &[u8]) -> Result<Vec<u8>> {
 
 fn compile(def: &str) -> Result<TypeMap> {
 	let reg = pds2::registry();
-	let ast = pds2_core::ast::parse(&format!("{IMPORTS} {def}")).map_err(|e| anyhow!("{e}"))?;
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
+	let ast = ast::parse(&format!("{IMPORTS} {def}")).map_err(|e| anyhow!("{e}"))?;
+	mir::from_hir(&hir::parse_ast(ast, &reg)?, &reg)
 }
 
 fn err(def: &str) -> String {

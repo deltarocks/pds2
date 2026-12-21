@@ -7,6 +7,8 @@ pub mod pds {
 
 #[cfg(test)]
 mod tests {
+	use std::fmt;
+
 	use crate::generated::x509::{self, Name, Time};
 	use crate::generated::{self as g};
 	use crate::pds::{Input, Output, asn1, stack};
@@ -20,7 +22,7 @@ mod tests {
 		Ok(v)
 	}
 
-	fn encode<T, E: std::fmt::Debug>(
+	fn encode<T, E: fmt::Debug>(
 		ser: fn(&T, &mut Output) -> Result<(), E>,
 		size: fn(&T) -> usize,
 		v: &T,

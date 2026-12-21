@@ -156,6 +156,7 @@ impl Definition {
 			ts_bool: hir.ts_bool.clone(),
 			nominal: hir.nominal,
 			error: hir.error,
+			error_display: hir.error_display.clone(),
 			reprs: hir.reprs.clone(),
 		})
 	}

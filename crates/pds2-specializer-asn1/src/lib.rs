@@ -1,9 +1,11 @@
 use genco::lang::Rust;
+use pds2_core::codec::CodecLowering;
 use pds2_core::specializer::expr::ValueModel;
 use pds2_core::specializer::{
-	AstHir, Codec, Facets, FunctionCodegen, NativeLayout, Registry, RustDefault, RustIo, RustShared, RustWireCodec,
-	StructCodegen, WireCodec,
+	AstHir, Codec, Facets, FunctionCodegen, NativeLayout, Registry, RustDefault, RustIo, RustShared,
+	RustWireCodec, StructCodegen, Wire, WireCodec,
 };
+use pds2_core::struct_ir::StructLowering;
 use pds2_specializer_bytes::register_codec;
 
 mod choice;
@@ -47,7 +49,7 @@ pub struct Der;
 
 impl WireCodec for Der {
 	const NAME: &'static str = "der";
-	const WIRE: pds2_core::specializer::Wire = pds2_core::specializer::Wire::Bytes;
+	const WIRE: Wire = Wire::Bytes;
 }
 
 impl Codec<RustDefault> for Der {
@@ -62,7 +64,7 @@ pub struct Ber;
 
 impl WireCodec for Ber {
 	const NAME: &'static str = "ber";
-	const WIRE: pds2_core::specializer::Wire = pds2_core::specializer::Wire::Bytes;
+	const WIRE: Wire = Wire::Bytes;
 }
 
 impl Codec<RustDefault> for Ber {
@@ -92,7 +94,7 @@ trait Specializer:
 	+ StructCodegen<Rust, RustShared>
 	+ FunctionCodegen<Rust, Der, RustDefault>
 	+ FunctionCodegen<Rust, Ber, RustDefault>
-	+ pds2_core::codec::CodecLowering
+	+ CodecLowering
 	+ Clone
 	+ 'static
 {
@@ -105,7 +107,7 @@ impl<S> Specializer for S where
 		+ StructCodegen<Rust, RustShared>
 		+ FunctionCodegen<Rust, Der, RustDefault>
 		+ FunctionCodegen<Rust, Ber, RustDefault>
-		+ pds2_core::codec::CodecLowering
+		+ CodecLowering
 		+ Clone
 		+ 'static
 {
@@ -114,10 +116,10 @@ impl<S> Specializer for S where
 fn specializer<S: Specializer>(reg: &mut Facets, name: &str, s: S) {
 	reg.register_asthir(name, s.clone());
 	reg.register_layout(name, s.clone());
-	reg.register_codegen::<pds2_core::specializer::RustDefault>(name, s.clone());
-	reg.register_codegen::<pds2_core::specializer::RustShared>(name, s.clone());
-	reg.register_functions::<Der, pds2_core::specializer::RustDefault>(name, s.clone());
-	reg.register_functions::<Ber, pds2_core::specializer::RustDefault>(name, s.clone());
+	reg.register_codegen::<RustDefault>(name, s.clone());
+	reg.register_codegen::<RustShared>(name, s.clone());
+	reg.register_functions::<Der, RustDefault>(name, s.clone());
+	reg.register_functions::<Ber, RustDefault>(name, s.clone());
 	reg.register_codec_lowering(name, "der", s.clone());
 	reg.register_codec_lowering(name, "ber", s);
 }
@@ -131,8 +133,8 @@ fn structured<
 	S: AstHir
 		+ FunctionCodegen<Rust, Der, RustDefault>
 		+ FunctionCodegen<Rust, Ber, RustDefault>
-		+ pds2_core::codec::CodecLowering
-		+ pds2_core::struct_ir::StructLowering
+		+ CodecLowering
+		+ StructLowering
 		+ Clone
 		+ 'static,
 >(
@@ -142,8 +144,8 @@ fn structured<
 ) {
 	reg.register_asthir(name, s.clone());
 	reg.register_struct_lowering(name, s.clone());
-	reg.register_functions::<Der, pds2_core::specializer::RustDefault>(name, s.clone());
-	reg.register_functions::<Ber, pds2_core::specializer::RustDefault>(name, s.clone());
+	reg.register_functions::<Der, RustDefault>(name, s.clone());
+	reg.register_functions::<Ber, RustDefault>(name, s.clone());
 	reg.register_codec_lowering(name, "der", s.clone());
 	reg.register_codec_lowering(name, "ber", s);
 }
@@ -176,14 +178,14 @@ fn register_natives(reg: &mut Facets) {
 	);
 
 	structured(reg, "asn1_enumerated", Enumerated);
-	reg.register_codegen::<pds2_core::specializer::RustDefault>("asn1_enumerated", Enumerated);
-	reg.register_codegen::<pds2_core::specializer::RustShared>("asn1_enumerated", Enumerated);
+	reg.register_codegen::<RustDefault>("asn1_enumerated", Enumerated);
+	reg.register_codegen::<RustShared>("asn1_enumerated", Enumerated);
 
 	for (name, set) in [("asn1_sequence", false), ("asn1_set", true)] {
 		let s = Sequence { set };
 		structured(reg, name, s);
-		reg.register_codegen::<pds2_core::specializer::RustDefault>(name, s);
-		reg.register_codegen::<pds2_core::specializer::RustShared>(name, s);
+		reg.register_codegen::<RustDefault>(name, s);
+		reg.register_codegen::<RustShared>(name, s);
 		reg.register_value(name, s);
 	}
 

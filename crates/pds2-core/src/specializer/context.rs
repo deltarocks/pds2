@@ -364,6 +364,9 @@ impl RustCx<'_> {
 		}
 	}
 	pub fn derive(&self) -> rust::Tokens {
+		self.derive_with(false, false)
+	}
+	pub fn derive_with(&self, default: bool, error: bool) -> rust::Tokens {
 		let extra = self
 			.core
 			.types
@@ -371,10 +374,21 @@ impl RustCx<'_> {
 			.get(&self.core.id)
 			.map(|d| d.derives.as_slice())
 			.unwrap_or_default();
-		if self.move_only {
-			return quote!(#[derive(Debug$(for d in extra => , $(d.as_str())))]);
+		let mut traits: Vec<rust::Tokens> = if self.move_only {
+			vec![quote!(Debug)]
+		} else {
+			vec![quote!(Debug), quote!(Clone), quote!(PartialEq)]
+		};
+		if default {
+			traits.push(quote!(Default));
 		}
-		quote!(#[derive(Debug, Clone, PartialEq$(for d in extra => , $(d.as_str())))])
+		for d in extra {
+			traits.push(quote!($(d.as_str())));
+		}
+		if error {
+			traits.push(quote!(thiserror::Error));
+		}
+		quote!(#[derive($(for t in traits join (, ) => $t))])
 	}
 	pub fn owned_this(&self) -> rust::Tokens {
 		self.core.names.owned(self.core.id)

@@ -6,7 +6,7 @@ use genco::prelude::*;
 use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op, SizeCx,
+	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op,
 };
 use pds2_core::hir::TypeId;
 use pds2_core::lang::js;
@@ -25,8 +25,8 @@ use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
 
 use super::{
-	arg_count, check_count_rust, check_count_ts, check_size, count_size, counted_min_size_ir,
-	lower_count_arg, lower_virtual_size, read_count, virtual_size, virtual_size_ts, write_count,
+	arg_count, check_count_rust, check_count_ts, check_size, count_size, lower_count_arg,
+	lower_virtual_size, read_count, virtual_size, virtual_size_ts, write_count,
 };
 
 fn buffer_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
@@ -197,9 +197,6 @@ impl Upgrade for Buffer {
 }
 
 impl CodecLowering for Buffer {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		counted_min_size_ir(cx, native)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let inline = cx.variant() == "inline";
 

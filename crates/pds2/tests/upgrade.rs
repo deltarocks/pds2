@@ -1,4 +1,8 @@
-use pds2_core::mir;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use pds2_core::generator::{GeneratorOutput, rust};
+use pds2_core::{ast, hir, mir};
 use serde_json::json;
 
 #[test]
@@ -22,22 +26,22 @@ fn upgraded_protocols_import_library_natives() {
 	});
 	let block =
 		pds2_specializer_protodef::upgrade(protocol, &pds2::minecraft_data_upgraders()).unwrap();
-	let text = pds2_core::ast::format(&block);
+	let text = ast::format(&block);
 	insta::assert_snapshot!(text);
 	let reg = pds2::registry();
-	let ast = pds2_core::ast::parse(&text).unwrap();
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
+	let ast = ast::parse(&text).unwrap();
+	mir::from_hir(&hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
 }
 
 fn upgraded(protocol: serde_json::Value) -> String {
 	let block =
 		pds2_specializer_protodef::upgrade(protocol, &pds2::minecraft_data_upgraders()).unwrap();
-	pds2_core::ast::format(&block)
+	ast::format(&block)
 }
 
 fn versions(v1: String, v2: String) -> anyhow::Result<mir::TypeMap> {
 	use pds2_core::module::{ModuleSpec, parse_program};
-	let files = std::collections::BTreeMap::from([
+	let files = BTreeMap::from([
 		(
 			"root.pds".to_owned(),
 			"@!deduplicate true\npackage(v1) { include(\"v1.pds\"); };\npackage(v2) { include(\"v2.pds\"); };\n"
@@ -93,12 +97,12 @@ fn local_natives_bind_their_helpers() {
 	}));
 	insta::assert_snapshot!(text);
 	let reg = pds2::registry();
-	let ast = pds2_core::ast::parse(&text).unwrap();
-	let types = mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
-	let mut out = pds2_core::generator::GeneratorOutput::new();
-	pds2_core::generator::rust::generate(&types, &mut out, &reg, None, &[]).unwrap();
+	let ast = ast::parse(&text).unwrap();
+	let types = mir::from_hir(&hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
+	let mut out = GeneratorOutput::new();
+	rust::generate(&types, &mut out, &reg, None, &[]).unwrap();
 	assert!(
-		out.contains_key(&std::path::PathBuf::from("buffer_inline_u8.rs")),
+		out.contains_key(&PathBuf::from("buffer_inline_u8.rs")),
 		"{:?}",
 		out.keys()
 	);

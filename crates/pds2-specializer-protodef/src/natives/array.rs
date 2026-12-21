@@ -7,7 +7,7 @@ use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CodecRuntime, CmpOp, ConstructKind, IrConst, IrExpr,
-	IrType, LoweringCx, MirScope, SizeCx,
+	IrType, LoweringCx, MirScope,
 };
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
@@ -29,8 +29,8 @@ use pds2_specializer_bytes::{Endian, fixed_numeric};
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
 
 use super::{
-	arg_count, check_count_rust, check_count_ts, check_size, count_size, counted_min_size_ir,
-	lower_count_arg, lower_virtual_size, read_count, virtual_size, virtual_size_ts, write_count,
+	arg_count, check_count_rust, check_count_ts, check_size, count_size, lower_count_arg,
+	lower_virtual_size, read_count, virtual_size, virtual_size_ts, write_count,
 };
 
 pub const MAX_STACK_ARRAY: usize = 128;
@@ -385,13 +385,6 @@ impl Upgrade for Array {
 }
 
 impl CodecLowering for Array {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		if let Some(n) = const_count(native) {
-			return specialization_use(native, VALUE)
-				.map_or(0, |v| n.saturating_mul(cx.min_size(v.target)));
-		}
-		counted_min_size_ir(cx, native)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let value = cx.specialization_use(VALUE)?;
 		let inline = cx.variant() == "inline";

@@ -18,7 +18,7 @@ use anyhow::{Result, bail, ensure};
 use genco::lang::rust;
 use genco::prelude::*;
 use pds2_core::ast::Ident;
-use pds2_core::codec::{IrExpr, LoweringCx, MirScope, SizeCx};
+use pds2_core::codec::{IrExpr, LoweringCx, MirScope};
 use pds2_core::generator::layout;
 use pds2_core::hir::TypeId;
 use pds2_core::lang::js;
@@ -26,7 +26,7 @@ use pds2_core::mir;
 #[cfg(not(prefer_ir))]
 use pds2_core::mir::Expr;
 use pds2_core::specializer::ts::int_as;
-use pds2_core::specializer::{RustCx, TsCx, param_ty, specialization_use};
+use pds2_core::specializer::{RustCx, TsCx, param_ty};
 
 pub(super) fn invalid(error: &str) -> rust::Tokens {
 	quote!(.map_err(|_| $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", error)) {})))
@@ -163,13 +163,6 @@ pub(super) fn lower_count_arg(cx: &LoweringCx, scope: &MirScope) -> Result<IrExp
 		return Ok(IrExpr::AsInt(Box::new(IrExpr::Param(Ident::new("count")))));
 	}
 	bail!("{} has no count argument", cx.name(cx.id))
-}
-
-pub(super) fn counted_min_size_ir(cx: &SizeCx, native: &mir::NativeType) -> usize {
-	match native.specializer.as_ref().map(|(_, v)| v.as_str()) {
-		Some("sized") => 0,
-		_ => specialization_use(native, "Count").map_or(0, |c| cx.min_size(c.target)),
-	}
 }
 
 #[cfg(not(prefer_ir))]

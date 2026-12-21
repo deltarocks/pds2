@@ -1,12 +1,12 @@
-use std::collections::BTreeMap;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{self, Path, PathBuf};
+use std::{fs, io, process};
 
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
-use pds2_core::generator::GeneratorTypes;
-use pds2_core::generator::rust;
+use pds2_core::definition;
 use pds2_core::generator::split::Split;
+use pds2_core::generator::{GeneratorTypes, lean, rust};
 use pds2_core::module::{FsLoader, ModuleSpec, NoFiles, SourceLoader, parse_program};
 use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::{Elaborator, source};
@@ -128,7 +128,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 			versions: to.as_deref().map(existing_versions).unwrap_or_default(),
 			prelude: match crate_prelude {
 				Some(file) => {
-					std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?
+					fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?
 				}
 				None => String::new(),
 			},
@@ -140,7 +140,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 					let (package, path) = m
 						.split_once('=')
 						.ok_or_else(|| anyhow!("--module {m:?} should be PACKAGE=PATH"))?;
-					Ok((package.to_owned(), std::path::absolute(path)?))
+					Ok((package.to_owned(), path::absolute(path)?))
 				})
 				.collect::<Result<_>>()?,
 		}),
@@ -173,7 +173,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 	}
 
 	let mir = mir::from_hir(&hir, reg)?;
-	pds2_core::definition::check(&mir, &definitions, reg)?;
+	definition::check(&mir, &definitions, reg)?;
 
 	if print_mir {
 		dbg!(&mir);
@@ -182,16 +182,16 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 	let mut out = Default::default();
 	match &codegen {
 		Codegen::Rust(_) => rust::generate(&mir, &mut out, reg, split.as_ref(), &definitions)?,
-		Codegen::Lean => pds2_core::generator::lean::generate(&mir, &mut out, reg)?,
+		Codegen::Lean => lean::generate(&mir, &mut out, reg)?,
 		Codegen::ImportLibrary => {
 			out.insert(
 				"import.pds".into(),
-				pds2_core::definition::import_library(&mir, &definitions, reg)?,
+				definition::import_library(&mir, &definitions, reg)?,
 			);
 		}
 		Codegen::Typescript => {
 			GeneratorTypes::Typescript.generator()(&mir, &mut out, reg)?;
-			pds2_core::definition::generate_typescript(&mir, &definitions, reg, &mut out)?;
+			definition::generate_typescript(&mir, &definitions, reg, &mut out)?;
 		}
 	}
 
@@ -199,14 +199,14 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 		return Ok(());
 	}
 	if let Some(to) = &to {
-		std::fs::create_dir_all(to)?;
+		fs::create_dir_all(to)?;
 	}
 	for (_file, value) in out {
 		let mut file = to.clone();
 		if let Some(file) = &mut file {
 			file.push(&_file);
 			if let Some(parent) = file.parent() {
-				std::fs::create_dir_all(parent)?;
+				fs::create_dir_all(parent)?;
 			}
 		}
 		let out = value; /*dprint_core::formatting::format(
@@ -232,7 +232,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 		let out = format!("{header}{out}");
 
 		if let Some(file) = file {
-			std::fs::write(&file, out)?;
+			fs::write(&file, out)?;
 		} else {
 			println!("{out}");
 		}
@@ -259,13 +259,13 @@ fn existing_versions(dir: &Path) -> BTreeMap<String, String> {
 			.trim();
 		Some(value.strip_prefix('"')?.strip_suffix('"')?.to_owned())
 	};
-	let Ok(entries) = std::fs::read_dir(dir) else {
+	let Ok(entries) = fs::read_dir(dir) else {
 		return BTreeMap::new();
 	};
 	entries
 		.flatten()
 		.filter_map(|entry| {
-			let text = std::fs::read_to_string(entry.path().join("Cargo.toml")).ok()?;
+			let text = fs::read_to_string(entry.path().join("Cargo.toml")).ok()?;
 			let package = text
 				.lines()
 				.skip_while(|l| l.trim() != "[package]")
@@ -281,7 +281,7 @@ fn existing_versions(dir: &Path) -> BTreeMap<String, String> {
 		.collect()
 }
 
-fn packages(block: &ast::Block) -> std::collections::BTreeSet<String> {
+fn packages(block: &ast::Block) -> BTreeSet<String> {
 	block
 		.statements
 		.iter()
@@ -437,7 +437,7 @@ pub fn decode(schema: Schema, ty: &str, bytes: &[u8], reg: &Registry) -> Result<
 }
 
 pub fn format(args: FormatArgs) -> Result<()> {
-	let data = std::fs::read_to_string(args.from)?;
+	let data = fs::read_to_string(args.from)?;
 	let parsed = ast::parse(&data)?;
 	print!("{}", ast::format(&parsed));
 	Ok(())
@@ -454,6 +454,6 @@ pub fn main(run: impl FnOnce() -> Result<()>) {
 		for ele in chain {
 			eprintln!("   at {ele}");
 		}
-		std::process::exit(1);
+		process::exit(1);
 	}
 }

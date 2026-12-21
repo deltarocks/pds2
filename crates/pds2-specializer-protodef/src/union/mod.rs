@@ -18,9 +18,9 @@ use pds2_core::generator::common::sanitize;
 use pds2_core::generator::layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap, Value};
-use pds2_core::specializer::expr::{Elaborator, ValueModel, value_eq};
+use pds2_core::specializer::expr::{Elaborator, ValueModel, describe, value_eq};
 use pds2_core::specializer::{
-	AstHir, BoxCost, CodeCx, EncodeCheck, NativeCx, Projection, RustCx, TsCx, ViewPolicy,
+	AstHir, BoxCost, CodeCx, EncodeCheck, NativeCx, Projection, RustCx, Scalar, TsCx, ViewPolicy,
 };
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
@@ -229,7 +229,7 @@ fn rust_extra(ctx: &RustCx) -> Result<Vec<rust_lang::Tokens>> {
 	let tag_ty = u.tag_type;
 	let tag_copy = names
 		.scalar(tag_ty)
-		.is_some_and(|s| s.is_number() || s == pds2_core::specializer::Scalar::Bool);
+		.is_some_and(|s| s.is_number() || s == Scalar::Bool);
 	let conds = arm_conds(&ctx.core, &ctx.code, &u)?;
 	let expose_tag = is_inline || (ctx.code.virtual_used)("tag") || !ctx.code.cast_to.is_empty();
 	let tag_value = |matcher: &ArmMatch| -> Result<rust_lang::Tokens> {
@@ -648,7 +648,7 @@ impl ValueModel for Union {
 			v => bail!(
 				"{} can't be written as {}",
 				cx.name(id),
-				pds2_core::specializer::expr::describe(v)
+				describe(v)
 			),
 		}
 	}

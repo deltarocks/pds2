@@ -1,37 +1,20 @@
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 
 use crate::ast::Ident;
+use crate::generator::common::{DisplayPart, parse_display_template};
 use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr};
 use crate::specializer::reflect;
 use crate::specializer::{
-	Embed, LowerCx, Names, RustCx, Scalar, ViewPolicy, byte_scalar, construct_vec, into_view_vec,
+	Embed, LowerCx, Names, RustCx, ViewPolicy, byte_scalar, construct_vec, into_view_vec,
 	list_items, view_vec,
 };
 
 use super::ir::{FloatWidth, Prim, SeqLen, StructEnv, StructIr, StructLowering, SumRepr, Type};
 use super::layout::MAX_STACK_ARRAY;
-
-fn scalar_rust_ty(s: Scalar) -> &'static str {
-	match s {
-		Scalar::I8 => "i8",
-		Scalar::U8 => "u8",
-		Scalar::I16 => "i16",
-		Scalar::U16 => "u16",
-		Scalar::I32 => "i32",
-		Scalar::U32 => "u32",
-		Scalar::I64 => "i64",
-		Scalar::U64 => "u64",
-		Scalar::Bool => "bool",
-		Scalar::F32 => "f32",
-		Scalar::F64 => "f64",
-		Scalar::String => "String",
-		Scalar::Bytes => "Vec<u8>",
-	}
-}
 
 fn wrap_slot(
 	names: &dyn Names<Rust>,
@@ -69,7 +52,7 @@ pub fn emit_rust_ty(
 	borrows_bytes: bool,
 ) -> rust::Tokens {
 	match ty {
-		Type::Prim(Prim::Int { scalar, .. }) => quote!($(scalar_rust_ty(*scalar))),
+		Type::Prim(Prim::Int { scalar, .. }) => quote!($(scalar.rust_type())),
 		Type::Prim(Prim::Float(FloatWidth::F32)) => quote!(f32),
 		Type::Prim(Prim::Float(FloatWidth::F64)) => quote!(f64),
 		Type::Prim(Prim::String) => {
@@ -708,14 +691,33 @@ pub fn declare_with_extra(
 						decls.push(quote!($(format!("// {} - virtual field", name.as_str()))));
 					}
 				}
-				let derive = if ir.derive_default && !ctx.view {
-					quote!(#[derive(Debug, Clone, PartialEq, Default)])
+				let def = &ctx.core.types[ctx.core.id];
+				let is_error = def.error && !ctx.view;
+				let derive = ctx.derive_with(ir.derive_default && !ctx.view, is_error);
+				let error_attr = if is_error {
+					let field_names: Vec<(String, String)> = fields
+						.iter()
+						.filter(|f| f.is_stored())
+						.filter_map(|f| {
+							let pds = f.name.as_ref()?.as_str().to_owned();
+							let rust = ctx.core.field(&pds);
+							Some((pds, rust))
+						})
+						.collect();
+					Some(
+						thiserror_attr(
+							def.name.item.as_str(),
+							&field_names,
+							def.error_display.as_deref(),
+						)
+						.with_context(|| format!("in error {}", def.name.readable_name()))?,
+					)
 				} else {
-					ctx.derive()
+					None
 				};
 				items.push(quote! {
 					$derive
-					pub struct $(ctx.nominal()) $(layout::block(decls))
+					$(if let Some(attr) = error_attr => $attr$['\r'])pub struct $(ctx.nominal()) $(layout::block(decls))
 				});
 				for (group, variants) in hoisted {
 					let vdecls = variants
@@ -785,6 +787,74 @@ pub fn declare_with_extra(
 	}
 
 	Ok(layout::paragraphs(items))
+}
+
+fn thiserror_attr(
+	error_name: &str,
+	fields: &[(String, String)],
+	display: Option<&str>,
+) -> Result<rust::Tokens> {
+	let pds_names: Vec<String> = fields.iter().map(|(pds, _)| pds.clone()).collect();
+	let mut fmt_str = String::new();
+	let mut extra_args: Vec<rust::Tokens> = Vec::new();
+	fn push_field(
+		fmt_str: &mut String,
+		extra_args: &mut Vec<rust::Tokens>,
+		rust_name: &str,
+		debug: bool,
+	) {
+		if rust_name.starts_with("r#") {
+			fmt_str.push_str(if debug { "{:?}" } else { "{}" });
+			extra_args.push(quote!(.$rust_name));
+		} else if debug {
+			fmt_str.push_str(&format!("{{{rust_name}:?}}"));
+		} else {
+			fmt_str.push_str(&format!("{{{rust_name}}}"));
+		}
+	}
+	if let Some(template) = display {
+		let parts = parse_display_template(template, &pds_names)?;
+		for part in parts {
+			match part {
+				DisplayPart::Literal(s) => {
+					for ch in s.chars() {
+						match ch {
+							'{' => fmt_str.push_str("{{"),
+							'}' => fmt_str.push_str("}}"),
+							c => fmt_str.push(c),
+						}
+					}
+				}
+				DisplayPart::Field { name, debug } => {
+					let rust_name = &fields
+						.iter()
+						.find(|(pds, _)| pds == &name)
+						.expect("validated by parse_display_template")
+						.1;
+					push_field(&mut fmt_str, &mut extra_args, rust_name, debug);
+				}
+			}
+		}
+	} else if fields.is_empty() {
+		fmt_str.push_str(error_name);
+	} else {
+		fmt_str.push_str(error_name);
+		fmt_str.push('(');
+		for (i, (pds, rust_name)) in fields.iter().enumerate() {
+			if i > 0 {
+				fmt_str.push_str(", ");
+			}
+			fmt_str.push_str(pds);
+			fmt_str.push('=');
+			push_field(&mut fmt_str, &mut extra_args, rust_name, true);
+		}
+		fmt_str.push(')');
+	}
+	if extra_args.is_empty() {
+		Ok(quote!(#[error($(quoted(fmt_str.as_str())))]))
+	} else {
+		Ok(quote!(#[error($(quoted(fmt_str.as_str())), $(for a in extra_args join (, ) => $a))]))
+	}
 }
 
 fn emit_variant_decl(

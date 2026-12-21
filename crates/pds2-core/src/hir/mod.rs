@@ -1,13 +1,16 @@
 use crate::ast::{BinOp, FieldRef, Float, Ident, Path};
 use crate::specializer::Registry;
 use pds_bytes_runtime::{BitVec, NibbleVec};
-use std::{cell::Cell, collections::BTreeMap};
+use std::{
+	cell::Cell,
+	collections::{BTreeMap, BTreeSet},
+	fmt,
+};
 mod from_ast;
 pub use crate::module::parse_program;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 pub use from_ast::{desugar, parse_ast};
 pub mod link;
-use std::collections::BTreeSet;
 mod desugar;
 pub use to_ast::to_ast;
 mod id_generator;
@@ -722,6 +725,7 @@ pub struct Type {
 	pub nominal: bool,
 	/// `error;` in the def block: the type is thrown
 	pub error: bool,
+	pub error_display: Option<String>,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
 }
 impl Traverse for Type {
@@ -766,8 +770,8 @@ impl Traverse for Type {
 	}
 }
 
-impl std::fmt::Debug for Type {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Type {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Type")
 			.field("id", &self._id.get())
 			.field("params", &self.params)
@@ -797,6 +801,7 @@ impl Type {
 			ts_bool: None,
 			nominal: false,
 			error: false,
+			error_display: None,
 			reprs: BTreeMap::new(),
 		}
 	}

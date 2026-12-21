@@ -6,7 +6,7 @@ mod value;
 pub use expr::{Callee, Construction, Expr, Pattern};
 pub use from_hir::from_hir;
 pub use value::{ConstKind, ConstVal, Value};
-use std::{cell::Cell, collections::BTreeMap, ops::Index};
+use std::{cell::Cell, collections::BTreeMap, fmt, ops::Index};
 mod pass;
 
 use crate::{
@@ -32,6 +32,7 @@ pub struct Definition {
 	pub ts_bool: Option<Ident>,
 	pub nominal: bool,
 	pub error: bool,
+	pub error_display: Option<String>,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
 }
 
@@ -66,6 +67,12 @@ pub struct NativeType {
 impl NativeType {
 	pub fn attr(&self, name: &str) -> Option<&[Ident]> {
 		self.attrs.get(&Ident::new(name)).map(Vec::as_slice)
+	}
+	pub fn const_arg(&self, name: &str) -> Option<&crate::hir::Value> {
+		self.const_args
+			.iter()
+			.find(|(n, _)| n.as_str() == name)
+			.map(|(_, v)| v)
 	}
 }
 
@@ -260,8 +267,8 @@ pub struct FieldItem {
 	pub local: Cell<bool>,
 }
 
-impl std::fmt::Debug for FieldItem {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FieldItem {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		if self.from.get().is_valid() {
 			write!(f, "<{:?}>", self.from.get())?;
 		}
@@ -276,8 +283,8 @@ impl std::fmt::Debug for FieldItem {
 #[derive(Clone)]
 pub struct Field(pub Vec<FieldItem>);
 
-impl std::fmt::Debug for Field {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Field {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(f, ".")?;
 		for item in &self.0 {
 			write!(f, "/{:?}", item)?;

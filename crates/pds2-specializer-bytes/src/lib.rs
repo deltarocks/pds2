@@ -1,16 +1,17 @@
 use anyhow::{Result, anyhow, bail, ensure};
+use pds2_core::ast;
 use pds2_core::codec::builder::{int, int_bin, int_cmp};
 use pds2_core::codec::{
 	CmpOp, CodecError, CodecIr, CodecLowering, Endian as IrEndian, FloatTy, IntBinOp, IntRange,
-	IrExpr, IrType, LoweringCx, Op, SizeCx,
+	IrConst, IrExpr, IrType, LoweringCx, Op,
 };
 use pds2_core::generator::common::scalar_of;
 use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::eval::width;
 use pds2_core::specializer::{
-	Codec, Facets, Registry, RustBacking, RustDefault, RustIo, RustShared, RustView, RustWireCodec,
-	Scalar, TsDefault, TsIo, TsWireCodec, Wire, WireCodec,
+	Codec, Facets, LeanModel, Parser, Registry, RustBacking, RustDefault, RustIo, RustShared,
+	RustView, RustWireCodec, Scalar, TsDefault, TsIo, TsWireCodec, Wire, WireCodec,
 };
 
 pub mod error;
@@ -158,16 +159,6 @@ impl ScalarEncoding {
 }
 
 impl CodecLowering for ScalarEncoding {
-	fn min_size(&self, cx: &SizeCx, id: TypeId, _native: &mir::NativeType) -> usize {
-		match self {
-			ScalarEncoding::Le | ScalarEncoding::Be => scalar_of(cx.types(), id)
-				.and_then(width)
-				.map_or(0, |bits| (bits / 8) as usize),
-			ScalarEncoding::Varint | ScalarEncoding::Varint64 | ScalarEncoding::Zigzag => 1,
-			ScalarEncoding::Raw => 0,
-		}
-	}
-
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let s = scalar_of(cx.types, cx.id).ok_or_else(|| {
 			anyhow!(
@@ -288,7 +279,7 @@ impl CodecLowering for ScalarEncoding {
 							endian: IrEndian::Le,
 							val: IrExpr::Var(v),
 						});
-						b.break_(IrExpr::Const(pds2_core::codec::IrConst::Unit));
+						b.break_(IrExpr::Const(IrConst::Unit));
 						Ok(())
 					},
 					|b| {
@@ -346,7 +337,7 @@ impl CodecLowering for ScalarEncoding {
 						int(0),
 					),
 					|b| {
-						b.break_(IrExpr::Const(pds2_core::codec::IrConst::Unit));
+						b.break_(IrExpr::Const(IrConst::Unit));
 						Ok(())
 					},
 				)?;
@@ -412,7 +403,7 @@ impl CodecLowering for ScalarEncoding {
 }
 
 fn register_facets(reg: &mut Facets) {
-	reg.register_repr_codec::<pds2_core::specializer::LeanModel>("bytes");
+	reg.register_repr_codec::<LeanModel>("bytes");
 	for e in ScalarEncoding::ALL {
 		reg.register_codec_lowering(e.name(), "bytes", e);
 	}
@@ -420,9 +411,9 @@ fn register_facets(reg: &mut Facets) {
 
 pub struct BytesFile;
 
-impl pds2_core::specializer::Parser for BytesFile {
-	fn parse(&self, data: &[u8]) -> Result<pds2_core::ast::Value> {
-		Ok(pds2_core::ast::Value::Bytes(data.to_vec()))
+impl Parser for BytesFile {
+	fn parse(&self, data: &[u8]) -> Result<ast::Value> {
+		Ok(ast::Value::Bytes(data.to_vec()))
 	}
 }
 

@@ -8,6 +8,7 @@ use pds2_core::codec::{
 };
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, TypeKind};
+use pds2_core::specializer::Wire as CodecWire;
 
 use super::{Label, Message, Plan, Wire, embedded_message, plan};
 
@@ -108,7 +109,7 @@ impl CodecLowering for Message {
 									"buf",
 									IrType::Bytes,
 									Op::CaptureEncode {
-										wire: pds2_core::specializer::Wire::Bytes,
+										wire: CodecWire::Bytes,
 										body: cap.finish_unit(),
 									},
 								);
@@ -138,7 +139,7 @@ impl CodecLowering for Message {
 									"buf",
 									IrType::Bytes,
 									Op::CaptureEncode {
-										wire: pds2_core::specializer::Wire::Bytes,
+										wire: CodecWire::Bytes,
 										body: cap.finish_unit(),
 									},
 								);
@@ -163,7 +164,7 @@ impl CodecLowering for Message {
 						"buf",
 						IrType::Bytes,
 						Op::CaptureEncode {
-							wire: pds2_core::specializer::Wire::Bytes,
+							wire: CodecWire::Bytes,
 							body: cap.finish_unit(),
 						},
 					);
@@ -191,7 +192,7 @@ impl CodecLowering for Message {
 							"buf",
 							IrType::Bytes,
 							Op::CaptureEncode {
-								wire: pds2_core::specializer::Wire::Bytes,
+								wire: CodecWire::Bytes,
 								body: cap.finish_unit(),
 							},
 						);
@@ -511,7 +512,7 @@ impl CodecLowering for Message {
 				"merged_dec",
 				IrType::Tuple(vec![IrType::Pds(f.ty.target), IrType::INT]),
 				Op::DecodeFrom {
-					wire: pds2_core::specializer::Wire::Bytes,
+					wire: CodecWire::Bytes,
 					buf: IrExpr::Var(buf_var),
 					body: sub.finish(v),
 				},

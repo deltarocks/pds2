@@ -1,9 +1,7 @@
 use anyhow::Result;
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, Op, SizeCx,
+	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, Op,
 };
-use pds2_core::hir::TypeId;
-use pds2_core::mir;
 use pds2_core::specializer::AstHir;
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
@@ -24,9 +22,6 @@ impl StructLowering for Fixed {
 }
 
 impl CodecLowering for Fixed {
-	fn min_size(&self, _cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		pattern_arg(native, "bits").map_or(0, |b| b.len())
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let bits = pattern_arg(cx.native, "bits")?;
 		let mut enc = cx.block();

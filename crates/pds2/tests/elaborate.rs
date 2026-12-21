@@ -1,5 +1,6 @@
 use anyhow::{Result, anyhow};
-
+use pds2_core::ast::{self, BinOp};
+use pds2_core::hir;
 use pds2_core::mir::{self, Expr, TypeKind, TypeMap, Value};
 
 const DECL: &str = r#"
@@ -33,8 +34,8 @@ const DECL: &str = r#"
 fn compile(body: &str) -> Result<TypeMap> {
 	let reg = pds2::registry();
 	let src = format!("{DECL} def(T) {{ export; }} => container {{ {body} }};");
-	let ast = pds2_core::ast::parse(&src).map_err(|e| anyhow!("{e}"))?;
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
+	let ast = ast::parse(&src).map_err(|e| anyhow!("{e}"))?;
+	mir::from_hir(&hir::parse_ast(ast, &reg)?, &reg)
 }
 
 fn error(body: &str) -> String {
@@ -43,8 +44,8 @@ fn error(body: &str) -> String {
 
 fn constant(def: &str) -> Result<TypeMap> {
 	let reg = pds2::registry();
-	let ast = pds2_core::ast::parse(&format!("{DECL} {def}")).map_err(|e| anyhow!("{e}"))?;
-	mir::from_hir(&pds2_core::hir::parse_ast(ast, &reg)?, &reg)
+	let ast = ast::parse(&format!("{DECL} {def}")).map_err(|e| anyhow!("{e}"))?;
+	mir::from_hir(&hir::parse_ast(ast, &reg)?, &reg)
 }
 
 #[test]
@@ -166,7 +167,7 @@ fn functions_inline_at_call_sites() {
 	)
 	.unwrap();
 	assert!(exprs(&types).iter().any(
-		|e| matches!(e, Expr::Binary(pds2_core::ast::BinOp::Mul, a, _) if a.as_field().is_some())
+		|e| matches!(e, Expr::Binary(BinOp::Mul, a, _) if a.as_field().is_some())
 	));
 	let types = with_fns(
 		"fn(add, a, b) => a + b; fn(twice, n) => add(n, n);",

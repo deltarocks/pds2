@@ -3,12 +3,11 @@ use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
 	Block, CodecIr, CodecLowering, CmpOp, ConstructKind, IrExpr, IrPattern, IrType, LoweringCx,
-	MirScope, Op, SizeCx,
+	MirScope, Op,
 };
-use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::reflect::use_of;
-use pds2_core::specializer::{AstHir, BoxCost, VALUE, specialization_use};
+use pds2_core::specializer::{AstHir, BoxCost, VALUE};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 use crate::pattern::{Pattern, pattern_arg, prefix_free};
@@ -44,13 +43,6 @@ impl StructLowering for Optional {
 }
 
 impl CodecLowering for Optional {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		let Ok((present, absent)) = optional_patterns(native) else {
-			return 0;
-		};
-		let value = specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target));
-		absent.len().min(present.len() + value)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let (present, absent) = optional_patterns(cx.native)?;
 		let value = cx.specialization_use(VALUE)?;

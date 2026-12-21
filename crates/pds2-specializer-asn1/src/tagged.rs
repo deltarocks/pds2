@@ -2,8 +2,9 @@ use anyhow::{Context as _, Result, anyhow};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
 use pds2_core::ast::Ident;
+use pds2_core::codec::{CodecIr, CodecLowering, LoweringCx};
 use pds2_core::specializer::{
-	AstHir, CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, VALUE,
+	AstHir, CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, VALUE, Wire,
 };
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
@@ -75,8 +76,8 @@ impl Tagged {
 	}
 }
 
-impl pds2_core::codec::CodecLowering for Tagged {
-	fn lower(&self, cx: &pds2_core::codec::LoweringCx) -> Result<pds2_core::codec::CodecIr> {
+impl CodecLowering for Tagged {
+	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		use pds2_core::codec::{ConstructKind, IrExpr, IrType, MirScope, Op};
 		use crate::wire::{Asn1Op, extern_op};
 
@@ -98,7 +99,7 @@ impl pds2_core::codec::CodecLowering for Tagged {
 			"inner",
 			IrType::Bytes,
 			Op::CaptureEncode {
-				wire: pds2_core::specializer::Wire::Bytes,
+				wire: Wire::Bytes,
 				body: cap.finish_unit(),
 			},
 		);
@@ -153,7 +154,7 @@ impl pds2_core::codec::CodecLowering for Tagged {
 			"decoded",
 			IrType::Tuple(vec![IrType::Pds(inner.target), IrType::INT]),
 			Op::DecodeFrom {
-				wire: pds2_core::specializer::Wire::Bytes,
+				wire: Wire::Bytes,
 				buf,
 				body: sub.finish(val),
 			},

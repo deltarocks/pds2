@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use pds2_core::ast::Ident;
 use pds2_core::codec::{
 	Block, CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrPattern, IrType,
-	LoweringCx, MirScope, Op, SizeCx,
+	LoweringCx, MirScope, Op,
 };
 use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, Expr};
@@ -98,24 +98,6 @@ fn build_decode_arm(
 }
 
 impl CodecLowering for Union {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		let Some(u) = view(native) else {
-			return 0;
-		};
-		let tag = match u.tag {
-			TagView::Inline(t) => cx.min_size(t.target),
-			TagView::External(_) => 0,
-		};
-		let payload = u
-			.arms
-			.iter()
-			.map(|(_, _, t)| *t)
-			.chain(u.default.map(|(_, t)| t))
-			.map(|t| cx.min_size(t.target))
-			.min()
-			.unwrap_or(0);
-		tag.saturating_add(payload)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let u = view(cx.native).ok_or_else(|| anyhow!("malformed union"))?;
 		let conds = cx.elab.exprs(cx.id)?;

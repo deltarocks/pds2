@@ -87,25 +87,134 @@ pub fn block_diverges(blk: &Block) -> bool {
 	}
 }
 
-pub fn repeat_decode_min_size(elab: &Elaborator, codec: &'static str, body: &Block) -> usize {
-	let rt = CodecRuntime::new(elab);
+fn eval_const_int(expr: &IrExpr, consts: &BTreeMap<VarId, i128>) -> Option<i128> {
+	match expr {
+		IrExpr::Var(v) => consts.get(v).copied(),
+		IrExpr::AsInt(inner) | IrExpr::Unwrap(inner) => eval_const_int(inner, consts),
+		other => const_int_of(other),
+	}
+}
+
+/// Statically compute a sound lower bound on the wire units (bytes or bits)
+/// consumed from the outer input stream by decoding `blk`.
+pub fn block_min_decode_size(rt: &CodecRuntime, codec: &'static str, blk: &Block) -> usize {
+	let mut consts = BTreeMap::new();
+	block_min_decode_inner(rt, codec, blk, &mut consts).0
+}
+
+fn block_min_decode_inner(
+	rt: &CodecRuntime,
+	codec: &'static str,
+	blk: &Block,
+	consts: &mut BTreeMap<VarId, i128>,
+) -> (usize, bool) {
 	let mut total = 0usize;
-	for stmt in &body.stmts {
-		let op = match stmt {
-			Stmt::Let { op, .. } | Stmt::Do(op) => op,
-			_ => continue,
-		};
-		match op {
-			Op::CallDecode { ty, codec: c, .. } if *c == codec => {
-				total = total.saturating_add(rt.min_size(codec, *ty));
+	for stmt in &blk.stmts {
+		match stmt {
+			Stmt::Break(_) | Stmt::Continue => return (total, true),
+			Stmt::LetMut { var, .. } | Stmt::Assign { var, .. } => {
+				consts.remove(var);
 			}
-			Op::WithContext { body: inner, .. } => {
-				total = total.saturating_add(repeat_decode_min_size(elab, codec, inner));
+			Stmt::Let { var, op, .. } => {
+				if let Op::Eval(e) = op
+					&& let Some(n) = eval_const_int(e, consts)
+				{
+					consts.insert(*var, n);
+				}
+				let (n, exits) = op_min_decode(rt, codec, op, consts);
+				total = total.saturating_add(n);
+				if exits {
+					return (total, true);
+				}
 			}
-			_ => {}
+			Stmt::Do(op) => {
+				let (n, exits) = op_min_decode(rt, codec, op, consts);
+				total = total.saturating_add(n);
+				if exits {
+					return (total, true);
+				}
+			}
 		}
 	}
-	total
+	(total, false)
+}
+
+fn op_min_decode(
+	rt: &CodecRuntime,
+	codec: &'static str,
+	op: &Op,
+	consts: &BTreeMap<VarId, i128>,
+) -> (usize, bool) {
+	match op {
+		Op::Fail(_) => (0, true),
+		Op::ReadFixed { scalar, .. } => (scalar_byte_width(*scalar).unwrap_or(0), false),
+		Op::ReadBytes(n) | Op::ReadBits(n) | Op::SkipBits(n) | Op::SubInput { len: n, .. } => (
+			eval_const_int(n, consts)
+				.and_then(|v| usize::try_from(v).ok())
+				.unwrap_or(0),
+			false,
+		),
+		Op::ChooseBitPattern(pats) => (pats.iter().map(|p| p.len()).min().unwrap_or(0), false),
+		Op::CallDecode { ty, codec: c, .. } if *c == codec => (rt.min_size(codec, *ty), false),
+		Op::WithContext { body, .. }
+		| Op::MapErr { body, .. }
+		| Op::MeasureRead { body }
+		| Op::TryCommit { body } => block_min_decode_inner(rt, codec, body, &mut consts.clone()),
+		Op::If {
+			cond,
+			then_blk,
+			else_blk,
+		} => match cond {
+			IrExpr::Const(IrConst::Bool(true)) => {
+				block_min_decode_inner(rt, codec, then_blk, &mut consts.clone())
+			}
+			IrExpr::Const(IrConst::Bool(false)) => {
+				block_min_decode_inner(rt, codec, else_blk, &mut consts.clone())
+			}
+			_ => {
+				let (tn, te) = block_min_decode_inner(rt, codec, then_blk, &mut consts.clone());
+				let (en, ee) = block_min_decode_inner(rt, codec, else_blk, &mut consts.clone());
+				(tn.min(en), te || ee)
+			}
+		},
+		Op::Match { arms, .. } => {
+			if arms.is_empty() {
+				return (0, true);
+			}
+			let mut min = usize::MAX;
+			let mut any_exit = false;
+			for (_, b) in arms {
+				let (n, e) = block_min_decode_inner(rt, codec, b, &mut consts.clone());
+				min = min.min(n);
+				any_exit |= e;
+			}
+			(min, any_exit)
+		}
+		Op::Loop { body } => {
+			let (n, _) = block_min_decode_inner(rt, codec, body, &mut consts.clone());
+			(n, false)
+		}
+		Op::Repeat { count, body, .. } => {
+			let Some(n) = eval_const_int(count, consts).and_then(|v| usize::try_from(v).ok())
+			else {
+				return (0, false);
+			};
+			if n == 0 {
+				return (0, false);
+			}
+			let (body_n, exits) = block_min_decode_inner(rt, codec, body, &mut consts.clone());
+			if exits {
+				(body_n, false)
+			} else {
+				(n.saturating_mul(body_n), false)
+			}
+		}
+		_ => (0, false),
+	}
+}
+
+pub fn repeat_decode_min_size(elab: &Elaborator, codec: &'static str, body: &Block) -> usize {
+	block_min_decode_size(&CodecRuntime::new(elab), codec, body)
 }
 
 /// Collect variables whose byte contents (not just length) are inspected in `root`,

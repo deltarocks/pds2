@@ -7,3 +7,4 @@ description = "Protobuf descriptor decoder"
 
 [dependencies]
 pds-bytes-runtime.workspace = true
+thiserror.workspace = true

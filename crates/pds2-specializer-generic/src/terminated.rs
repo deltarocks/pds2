@@ -3,9 +3,9 @@ use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{eq, not, unit};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrType, LoweringCx,
-	MirScope, Op, SizeCx,
+	MirScope, Op,
 };
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::hir::{self, HirSpecializerCtx};
 use pds2_core::mir;
 use pds2_core::specializer::{AstHir, VALUE, ViewPolicy, Wire, specialization_use};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
@@ -59,9 +59,6 @@ fn end_of(native: &mir::NativeType) -> Result<&mir::Expr> {
 }
 
 impl CodecLowering for Terminated {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		specialization_use(native, "End").map_or(0, |e| cx.min_size(e.target))
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let end_expr = end_of(cx.native)?;
 		let end_ty = end_expr

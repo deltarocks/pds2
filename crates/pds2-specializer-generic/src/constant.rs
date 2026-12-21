@@ -2,10 +2,8 @@ use anyhow::{Result, anyhow, ensure};
 use genco::lang::rust;
 use genco::prelude::*;
 use pds2_core::ast::Ident;
-use pds2_core::codec::{
-	CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, MirScope, SizeCx,
-};
-use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::codec::{CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, MirScope};
+use pds2_core::hir::{self, HirSpecializerCtx};
 use pds2_core::lang::js;
 use pds2_core::mir;
 use pds2_core::specializer::{AstHir, NativeCx, RustCx, TsCx, VALUE, specialization_use};
@@ -63,9 +61,6 @@ pds2_core::delegate_rust_struct_ir!(Const, extra: rust_extra);
 pds2_core::delegate_ts_struct_ir!(Const, extra: ts_extra);
 
 impl CodecLowering for Const {
-	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		specialization_use(native, VALUE).map_or(0, |v| cx.min_size(v.target))
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let value_use = cx.specialization_use(VALUE)?;
 		let mut enc = cx.block();

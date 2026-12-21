@@ -60,6 +60,23 @@ impl Scalar {
 	pub fn is_number(self) -> bool {
 		!matches!(self, Self::Bool | Self::String | Self::Bytes)
 	}
+	pub const fn rust_type(self) -> &'static str {
+		match self {
+			Self::I8 => "i8",
+			Self::U8 => "u8",
+			Self::I16 => "i16",
+			Self::U16 => "u16",
+			Self::I32 => "i32",
+			Self::U32 => "u32",
+			Self::I64 => "i64",
+			Self::U64 => "u64",
+			Self::Bool => "bool",
+			Self::F32 => "f32",
+			Self::F64 => "f64",
+			Self::String => "String",
+			Self::Bytes => "Vec<u8>",
+		}
+	}
 	pub fn parse(s: &str) -> Option<Self> {
 		Some(match s {
 			"bool" => Self::Bool,

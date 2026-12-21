@@ -3,129 +3,70 @@ source: crates/pds2/tests/requirements.rs
 expression: "snapshot_files(&out, &[\"framed.rs\", \"plain.rs\"])"
 ---
 === framed.rs ===
-use crate::pds::{Backing, Error, Input, InvalidLength, InvalidWireType, Output, Sizing, WireTypeMismatch};
+use crate::pds::protobuf::{expect, key_size, len, len_size, read_key, skip, write_key, write_len};
+use crate::pds::{Input, Output, Sizing};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Framed {
 	pub inner: super::Inner,
 }
 
-#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Sizing {
-	match Some(&_0.inner) {
-		Some(__v0_p) => {
-			super::varu32::serialize_bytes(&10u32, output)?;
-			let mut __len_0: usize = 0;
-			__len_0 += super::inner::size_of_bytes(__v0_p, output.sink_mut());
-			super::varu32::serialize_bytes(&(__len_0 as super::Varu32), output)?;
-			super::inner::serialize_bytes(__v0_p, output)?;
+fn deserialize_into_bytes(input: &mut Input, out: &mut Ty, check: bool) -> super::BytesResult<()> {
+	let mut seen = [false; 1];
+	let mut pending_0: Option<Vec<u8>> = None;
+	while input.remaining() > 0 {
+		let (number, wire) = read_key(input)?;
+		match number {
+			1 => {
+				expect(wire, 2)?;
+				pending_0
+					.get_or_insert_with(Vec::new)
+					.extend_from_slice(len(input)?.rest());
+				seen[0] = true;
+			}
+			_ => skip(input, wire)?,
 		}
-		None => {
-			return Err(Error::from(InvalidLength {}).into());
+	}
+	if let Some(bytes) = pending_0 {
+		let input = &mut Input::new(&bytes);
+		if check {
+			out.inner = super::inner::deserialize_bytes(input)?;
+		} else {
+			super::inner::deserialize_extend_bytes(input, &mut out.inner)?;
 		}
+	}
+	if check && let Some(missing) = seen.iter().position(|seen| !seen) {
+		const REQUIRED: [&str; 1] = ["inner"];
+		return Err(super::MissingRequiredField {
+			field: REQUIRED[missing].to_owned(),
+		}
+		.into());
 	}
 	Ok(())
 }
 
-#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
-pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
-	let mut __v2_f_inner: Option<super::Inner> = None::<super::Inner>;
-	let mut __v4_m_inner: Option<Vec<u8>> = None::<Vec<u8>>;
-	loop {
-		let __v15_rem = input.remaining() as u64;
-		if __v15_rem == 0 {
-			break;
-		}
-		let __v5_key_raw = super::varu32::deserialize_bytes(input)?;
-		let __v7_number = __v5_key_raw >> 3;
-		let __v8_wire = __v5_key_raw & 7;
-		match __v7_number {
-			1 => {
-				if __v8_wire != 2 {
-					return Err(Error::from(WireTypeMismatch {}).into());
-				}
-				let __v9_flen_raw = super::varu32::deserialize_bytes(input)?;
-				let __v11_chunk = input.u8_slice(__v9_flen_raw as usize)?.to_vec();
-				__v4_m_inner = Some({
-					let mut __c = __v4_m_inner.clone().unwrap_or_else(|| vec![]);
-					__c.extend_from_slice(&__v11_chunk);
-					__c
-				});
-			}
-			_ => {
-				match __v8_wire {
-					0 => {
-						let __v12_skip = super::varu64::deserialize_bytes(input)?;
-					}
-					1 => {
-						let _ = input.u8_slice(8usize)?.to_vec();
-					}
-					2 => {
-						let __v13_slen_raw = super::varu32::deserialize_bytes(input)?;
-						let _ = input.u8_slice(__v13_slen_raw as usize)?.to_vec();
-					}
-					5 => {
-						let _ = input.u8_slice(4usize)?.to_vec();
-					}
-					_ => {
-						return Err(Error::from(InvalidWireType {}).into());
-					}
-				}
-			}
-		}
-	}
-	match &__v4_m_inner {
-		Some(__v16_p) => {
-			let __v18_merged_dec = {
-				let __dec_buf_2 = __v16_p.clone();
-				let mut __dec_in_buf_0 = crate::pds::Input::new(&__dec_buf_2);
-				let __val = {
-					let __dec_in_1 = &mut __dec_in_buf_0;
-					(|| -> super::BytesResult<super::Inner> {
-						let __v17_inner = super::inner::deserialize_bytes(__dec_in_1)?;
-						Ok(__v17_inner)
-					})()
-				}?;
-				(__val, __dec_in_buf_0.offset() as u64)
-			};
-			if __v18_merged_dec.1 != (__v16_p.len() as u64) {
-				return Err(Error::from(InvalidLength {}).into());
-			}
-			__v2_f_inner = Some(__v18_merged_dec.0.clone());
-		}
-		None => {}
-	}
-	if __v2_f_inner.is_none() {
-		return Err((super::MissingRequiredField { field: String::from("inner") }).into());
-	}
-	Ok({
-		let mut __msg_3 = super::Framed::default();
-		if let Some(__v) = __v2_f_inner.clone() {
-			__msg_3.inner = __v;
-		}
-		__msg_3
-	})
+pub fn deserialize_extend_bytes(input: &mut Input, out: &mut Ty) -> super::BytesResult<()> {
+	deserialize_into_bytes(input, out, false)
 }
 
-#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
+pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
+	let mut out = Ty::default();
+	deserialize_into_bytes(input, &mut out, true)?;
+	Ok(out)
+}
+
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output) -> super::BytesResult<()> where S: Sizing {
+	write_key(output, 1, 2);
+	let size = super::inner::size_of_bytes(&_0.inner, output.sink_mut());
+	write_len(output, size);
+	super::inner::serialize_bytes(&_0.inner, output)?;
+	Ok(())
+}
+
 pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: Sizing {
-	let mut __size: usize = 0;
-	match Some(&_0.inner) {
-		Some(__v0_p) => {
-			__size += super::varu32::size_of_bytes(&10u32);
-			let __v1_buf = {
-				let mut __cap_sz_0: usize = 0;
-				__cap_sz_0 += super::inner::size_of_bytes(__v0_p, context);
-				__cap_sz_0
-			};
-			__size += super::varu32::size_of_bytes(&((__v1_buf as u64) as u32));
-			__size += __v1_buf;
-		}
-		None => {
-			unreachable!();
-		}
-	}
-	__size
+	let mut n = 0;
+	n += key_size(1) + len_size(super::inner::size_of_bytes(&_0.inner, context));
+	n
 }
 
 pub use self::{
@@ -143,23 +84,19 @@ pub struct Plain {
 	pub n: super::U8,
 }
 
-#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
 pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
 	super::u8::serialize_bytes(&_0.n, output)?;
 	Ok(())
 }
 
-#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
-	let __v0_n = super::u8::deserialize_bytes(input)?;
-	Ok(super::Plain { n: __v0_n })
+	input.expect(1)?;
+	let f_n = super::u8::deserialize_bytes(input)?;
+	Ok(Ty { n: f_n })
 }
 
-#[allow(unused_variables, unused_mut, unreachable_code, unreachable_patterns, clippy::all)]
 pub fn size_of_bytes(_0: &Ty) -> usize {
-	let mut __size: usize = 0;
-	__size += super::u8::size_of_bytes(&_0.n);
-	__size
+	super::u8::size_of_bytes(&_0.n)
 }
 
 pub use self::{

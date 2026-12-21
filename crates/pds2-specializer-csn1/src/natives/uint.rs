@@ -1,9 +1,8 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use pds2_core::codec::builder::{in_range, int, int_cmp};
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, CmpOp, IntRange, IrExpr, IrType, LoweringCx, Op, SizeCx,
+	CodecError, CodecIr, CodecLowering, CmpOp, IntRange, IrExpr, IrType, LoweringCx, Op,
 };
-use pds2_core::hir::TypeId;
 use pds2_core::mir;
 use pds2_core::specializer::eval::{signed, width};
 use pds2_core::specializer::{AstHir, Scalar};
@@ -68,9 +67,6 @@ impl StructLowering for Uint {
 }
 
 impl CodecLowering for Uint {
-	fn min_size(&self, _cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		uint_shape(native).map_or(0, |s| s.size as usize)
-	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let shape = uint_shape(cx.native)?;
 		let (lo, hi) = uint_range(&shape);
@@ -144,24 +140,6 @@ mod manual {
 	use super::{Uint, uint_range, uint_shape};
 	use crate::natives::no_view;
 
-	fn prim(s: Scalar) -> &'static str {
-		match s {
-			Scalar::I8 => "i8",
-			Scalar::U8 => "u8",
-			Scalar::I16 => "i16",
-			Scalar::U16 => "u16",
-			Scalar::I32 => "i32",
-			Scalar::U32 => "u32",
-			Scalar::I64 => "i64",
-			Scalar::U64 => "u64",
-			Scalar::Bool => "bool",
-			Scalar::F32 => "f32",
-			Scalar::F64 => "f64",
-			Scalar::String => "String",
-			Scalar::Bytes => "Vec<u8>",
-		}
-	}
-
 	impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Uint {
 		fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
 			self.codec_functions(&ctx.of_codec::<C, R>())
@@ -175,7 +153,7 @@ mod manual {
 			let (_, poutput, presult) = ctx.io();
 			let (poutput, presult) = (&poutput, &presult);
 			let n = &shape.size.to_string();
-			let ty = prim(shape.scalar);
+			let ty = shape.scalar.rust_type();
 			let fits = match shape.scalar {
 				Scalar::Bool => true,
 				s => Some(shape.size) == width(s),

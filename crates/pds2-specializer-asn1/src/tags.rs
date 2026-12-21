@@ -85,23 +85,15 @@ pub fn string_kind(native: &mir::NativeType) -> Result<StringKind> {
 	Ok(StringKind { number, kind })
 }
 
-fn const_arg<'n>(native: &'n mir::NativeType, name: &str) -> Option<&'n hir::Value> {
-	native
-		.const_args
-		.iter()
-		.find(|(n, _)| n.as_str() == name)
-		.map(|(_, v)| v)
-}
-
 pub fn tag_arg(native: &mir::NativeType) -> Result<Tag> {
-	let number = match const_arg(native, "number") {
+	let number = match native.const_arg("number") {
 		Some(hir::Value::Number(n)) => {
 			u32::try_from(*n).map_err(|_| anyhow!("tag number {n} is out of range"))?
 		}
 		Some(v) => bail!("tag `number` should be a number, got {v:?}"),
 		None => bail!("a tag needs a constant `number`"),
 	};
-	let class = match const_arg(native, "class") {
+	let class = match native.const_arg("class") {
 		None => Class::Context,
 		Some(hir::Value::UnionDescriminator(c)) => match c.as_str() {
 			"universal" => Class::Universal,

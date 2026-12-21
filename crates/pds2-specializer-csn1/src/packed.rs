@@ -211,24 +211,6 @@ fn rust_acc_ty(octets: usize) -> (&'static str, usize) {
 	}
 }
 
-fn rust_prim(s: Scalar) -> &'static str {
-	match s {
-		Scalar::I8 => "i8",
-		Scalar::U8 => "u8",
-		Scalar::I16 => "i16",
-		Scalar::U16 => "u16",
-		Scalar::I32 => "i32",
-		Scalar::U32 => "u32",
-		Scalar::I64 => "i64",
-		Scalar::U64 => "u64",
-		Scalar::Bool => "bool",
-		Scalar::F32 => "f32",
-		Scalar::F64 => "f64",
-		Scalar::String => "String",
-		Scalar::Bytes => "Vec<u8>",
-	}
-}
-
 fn mask_u64(bits: usize) -> u64 {
 	if bits >= 64 {
 		u64::MAX
@@ -425,7 +407,7 @@ fn rust_de_node(
 			} else {
 				quote!((__acc >> $(shift.to_string())) & $mask)
 			};
-			let prim = rust_prim(shape.scalar);
+			let prim = shape.scalar.rust_type();
 			let expr = match shape.scalar {
 				Scalar::Bool => quote!(($extracted) != 0),
 				s if signed(s) => {
