@@ -1,11 +1,16 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Result, bail};
 
 use crate::hir::TypeId;
-use crate::specializer::Wire;
 use crate::specializer::expr::Elaborator;
+use crate::specializer::{Scalar, Wire};
 
 use super::eval::CodecRuntime;
-use super::ir::{Block, CmpOp, IrExpr, IrPattern, IrVisitor, Op, Stmt, VarId, walk_expr, walk_op};
+use super::ir::{
+	Block, CmpOp, IrConst, IrExpr, IrPattern, IrVisitor, Op, Stmt, VarId, walk_expr, walk_op,
+	walk_stmt,
+};
 
 pub fn expr_uses_param(expr: &IrExpr, param_vars: &BTreeSet<VarId>) -> bool {
 	struct Finder<'a> {
@@ -320,4 +325,155 @@ pub fn is_logic_operand(expr: &IrExpr) -> bool {
 			| IrExpr::RecordField { .. }
 			| IrExpr::TupleGet { .. }
 	)
+}
+
+pub fn const_int_of(expr: &IrExpr) -> Option<i128> {
+	match expr {
+		IrExpr::Const(IrConst::Int(n)) => Some(*n),
+		IrExpr::Const(IrConst::Pds(cv)) => cv.unwrap_transparent().as_int(),
+		IrExpr::AsInt(inner) | IrExpr::Unwrap(inner) => const_int_of(inner),
+		_ => None,
+	}
+}
+
+pub fn scalar_byte_width(s: Scalar) -> Result<usize> {
+	Ok(match s {
+		Scalar::I8 | Scalar::U8 | Scalar::Bool => 1,
+		Scalar::I16 | Scalar::U16 => 2,
+		Scalar::I32 | Scalar::U32 | Scalar::F32 => 4,
+		Scalar::I64 | Scalar::U64 | Scalar::F64 => 8,
+		other => bail!("no fixed byte width for {other:?}"),
+	})
+}
+
+pub fn block_calls_bits_codec(blk: &Block) -> bool {
+	struct Finder(bool);
+	impl IrVisitor for Finder {
+		fn visit_op(&mut self, op: &Op) {
+			if self.0 {
+				return;
+			}
+			match op {
+				Op::CallEncode { codec: "bits", .. }
+				| Op::CallDecode { codec: "bits", .. }
+				| Op::WriteBitPattern(_)
+				| Op::ChooseBitPattern(_)
+				| Op::WriteCsn1Padding { .. }
+				| Op::WriteZeroBits(_)
+				| Op::SkipBits(_)
+				| Op::ReadRestBits => {
+					self.0 = true;
+				}
+				_ => walk_op(self, op),
+			}
+		}
+	}
+	let mut f = Finder(false);
+	blk.accept(&mut f);
+	f.0
+}
+
+pub fn collect_multi_use_vars(root: &Block) -> BTreeSet<VarId> {
+	struct Counter {
+		counts: BTreeMap<VarId, usize>,
+		in_loop_depth: usize,
+		decl_depth: BTreeMap<VarId, usize>,
+		multi: BTreeSet<VarId>,
+	}
+	impl IrVisitor for Counter {
+		fn visit_stmt(&mut self, stmt: &Stmt) {
+			match stmt {
+				Stmt::Let { var, op, .. } => {
+					self.visit_op(op);
+					self.decl_depth.insert(*var, self.in_loop_depth);
+				}
+				Stmt::LetMut { var, init, .. } => {
+					self.visit_expr(init);
+					self.decl_depth.insert(*var, self.in_loop_depth);
+				}
+				Stmt::Assign { var, val } => {
+					// `x = ListPush { list: Var(x), item }` lowers to `x.push(item)`, which doesn't move `x`.
+					if let IrExpr::ListPush { list, item } = val
+						&& matches!(list.as_ref(), IrExpr::Var(v) if *v == *var)
+					{
+						self.visit_expr(item);
+						return;
+					}
+					self.visit_expr(val);
+				}
+				_ => walk_stmt(self, stmt),
+			}
+		}
+		fn visit_op(&mut self, op: &Op) {
+			match op {
+				Op::ForEach {
+					list,
+					item,
+					index,
+					body,
+					..
+				} => {
+					self.visit_expr(list);
+					self.in_loop_depth += 1;
+					self.decl_depth.insert(*item, self.in_loop_depth);
+					self.decl_depth.insert(*index, self.in_loop_depth);
+					self.visit_block(body);
+					self.in_loop_depth -= 1;
+				}
+				Op::Repeat { count, index, body } => {
+					self.visit_expr(count);
+					self.in_loop_depth += 1;
+					self.decl_depth.insert(*index, self.in_loop_depth);
+					self.visit_block(body);
+					self.in_loop_depth -= 1;
+				}
+				Op::While { cond, body } => {
+					self.in_loop_depth += 1;
+					self.visit_expr(cond);
+					self.visit_block(body);
+					self.in_loop_depth -= 1;
+				}
+				Op::Loop { body } => {
+					self.in_loop_depth += 1;
+					self.visit_block(body);
+					self.in_loop_depth -= 1;
+				}
+				Op::PeekAndConsume { rest_var, body } => {
+					self.decl_depth.insert(*rest_var, self.in_loop_depth);
+					self.visit_block(body);
+				}
+				_ => walk_op(self, op),
+			}
+		}
+		fn visit_expr(&mut self, expr: &IrExpr) {
+			match expr {
+				IrExpr::Var(v) => {
+					let c = self.counts.entry(*v).or_insert(0);
+					*c += 1;
+					if *c >= 2
+						|| self
+							.decl_depth
+							.get(v)
+							.is_some_and(|&d| d < self.in_loop_depth)
+					{
+						self.multi.insert(*v);
+					}
+				}
+				IrExpr::LetExpr { var, val, body, .. } => {
+					self.visit_expr(val);
+					self.decl_depth.insert(*var, self.in_loop_depth);
+					self.visit_expr(body);
+				}
+				_ => walk_expr(self, expr),
+			}
+		}
+	}
+	let mut c = Counter {
+		counts: BTreeMap::new(),
+		in_loop_depth: 0,
+		decl_depth: BTreeMap::new(),
+		multi: BTreeSet::new(),
+	};
+	root.accept(&mut c);
+	c.multi
 }
