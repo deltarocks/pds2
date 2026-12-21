@@ -1,3 +1,7 @@
+mod codec;
+mod expr;
+mod proofs;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -5,18 +9,17 @@ use anyhow::{Context as _, Result, ensure};
 use genco::prelude::*;
 use heck::ToUpperCamelCase;
 
+use self::codec::{LEAN_CODEC_PRELUDE, LeanCodecEmitter, collect_for_proofs, collect_reachable};
+use self::expr::LeanEnv;
+use self::proofs::LeanProofEmitter;
 use super::GeneratorOutput;
-use super::lean_codec::{
-	LEAN_CODEC_PRELUDE, LeanCodecEmitter, collect_for_proofs, collect_reachable,
-};
-use super::lean_proofs::LeanProofEmitter;
 use crate::ast::Ident;
 use crate::hir::TypeId;
 use crate::lang::Lean;
 use crate::mir::{self, Expr, TypeKind, TypeMap};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::model::{Tokens, text};
-use crate::specializer::{LeanModel, Names, NativeCx, Registry, Scalar, repr_name};
+use crate::specializer::{LeanModel, Names, NativeCx, Registry, Scalar, Wire, repr_name};
 
 const RESERVED: &[&str] = &[
 	"Option", "Bool", "Nat", "Int", "Unit", "Prop", "Type", "True", "False", "UInt8", "UInt16",
@@ -140,7 +143,10 @@ fn declare(
 	} else if let Some(inner) = reg
 		.value_model_of(native)
 		.and_then(|m| m.unwrap_type(elab, id, native))
-		.or_else(|| crate::specializer::specialization_use(native, crate::specializer::VALUE).map(|t| t.target))
+		.or_else(|| {
+			crate::specializer::specialization_use(native, crate::specializer::VALUE)
+				.map(|t| t.target)
+		})
 	{
 		// Transparent wrapper (e.g. `bits_to`, `padded`, `const`) inherits ADT-ness from its wrapped type.
 		let is_wrapper_abbrev = {
@@ -336,13 +342,17 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		decl_blocks.insert(id, block);
 	}
 
+	let env = LeanEnv {
+		types,
+		elab: &elab,
+		names: &names,
+	};
+
 	let mut proof_blocks = if has_proof_codecs {
 		let proof_irs = collect_for_proofs(&elab, &roots, &lowered_irs)?;
 		let proof_emitter = LeanProofEmitter {
-			types,
+			env,
 			reg,
-			elab: &elab,
-			names: &names,
 			irs: &proof_irs,
 			nominal_adts: &nominal_adts,
 			emit_selection,
@@ -364,14 +374,9 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		}
 	}
 
-	let mut codec_section = String::new();
+	let mut codec_items: Vec<Tokens> = Vec::new();
 	if has_wire_codecs {
-		let emitter = LeanCodecEmitter {
-			types,
-			reg,
-			elab: &elab,
-			names: &names,
-		};
+		let emitter = LeanCodecEmitter { env };
 		for &id in &ordered {
 			let is_rec = recursive.contains(&id);
 			let resolved = elab.resolve(id);
@@ -379,21 +384,21 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 				if let TypeKind::Alias(t) = &types[id].kind
 					&& t.args.is_empty()
 				{
-					let alias_name = &names[&id];
-					let target_name = &names[&resolved];
+					let alias_name = text(names[&id].clone());
+					let target_name = text(names[&resolved].clone());
 					for &(_, codec) in wire_roots.iter().filter(|(r, _)| *r == id) {
 						if let Some(ir) = lowered_irs.get(&(resolved, codec)) {
-							let out_ty = match ir.wire {
-								crate::specializer::Wire::Bytes => "List UInt8",
-								crate::specializer::Wire::Bits => "List Bool",
+							let (out_ty, dec_m) = match ir.wire {
+								Wire::Bytes => ("List UInt8", "Codec.BytesM"),
+								Wire::Bits => ("List Bool", "Codec.BitsM"),
 							};
-							let dec_m = match ir.wire {
-								crate::specializer::Wire::Bytes => "Codec.BytesM",
-								crate::specializer::Wire::Bits => "Codec.BitsM",
-							};
-							codec_section.push_str(&format!(
-								"\ndef {alias_name}.encode_{codec} (self : {alias_name}) : Except Codec.Error ({out_ty}) :=\n  {target_name}.encode_{codec} self\n\ndef {alias_name}.decode_{codec} : {dec_m} {alias_name} :=\n  {target_name}.decode_{codec}\n"
-							));
+							codec_items.push(quote! {
+								def $(&alias_name).encode_$(codec) (self : $(&alias_name)) : Except Codec.Error ($out_ty) :=
+									$(&target_name).encode_$(codec) self
+								$['\n']
+								def $(&alias_name).decode_$(codec) : $dec_m $(&alias_name) :=
+									$(&target_name).decode_$(codec)
+							});
 						}
 					}
 				}
@@ -411,8 +416,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 							types[id].name.readable_name()
 						)
 					})?;
-				codec_section.push('\n');
-				codec_section.push_str(&emitted);
+				codec_items.push(emitted);
 			}
 		}
 	}
@@ -424,7 +428,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		$['\n']
 		$(if has_wire_codecs => $(text(LEAN_CODEC_PRELUDE))$['\n'])
 		$body
-		$(if !codec_section.is_empty() => $(text(codec_section)))
+		$(if !codec_items.is_empty() => $(for item in codec_items join($['\n']) => $item)$['\n'])
 		$['\n']
 		end Pds
 	};

@@ -19,11 +19,12 @@ use pds2_core::specializer::expr::{Elaborator, ValueModel};
 #[cfg(not(prefer_ir))]
 use pds2_core::specializer::{RustCodecCx, TsCodecCx};
 use pds2_core::specializer::{
-	AstHir, BoxCost, CodecCx, DataShape, FunctionCodegen, LowerCx, Registry, RustCx, RustRepr,
-	RustWireCodec, Scalar, SparseFieldKind, SparseFieldShape, StructCodegen, TsCx, TsDefault,
-	TsWireCodec,
+	AstHir, BoxCost, CodecCx, FunctionCodegen, LowerCx, RustCx, RustRepr, RustWireCodec, Scalar,
+	StructCodegen, TsCx, TsDefault, TsWireCodec,
 };
-use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
+use pds2_core::struct_ir::{
+	Field, FieldDefault, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant,
+};
 
 pub struct Message;
 
@@ -204,51 +205,6 @@ impl AstHir for Message {
 	}
 }
 
-fn message_data_shape(
-	types: &mir::TypeMap,
-	_reg: &Registry,
-	_id: TypeId,
-	native: &mir::NativeType,
-) -> DataShape {
-	let Some(fields) = view(native) else {
-		return DataShape::Auto;
-	};
-	let shapes = fields
-		.into_iter()
-		.map(|f| {
-			let kind = match f.label {
-				Label::Required => SparseFieldKind::Required,
-				Label::Implicit => {
-					let default_variant = match zero_of(types, f.ty.target).ok() {
-						Some(Zero::Enum(eid)) => match &types[eid].kind {
-							TypeKind::Native(en) => crate::enumeration::view(en).and_then(|ev| {
-								ev.values
-									.iter()
-									.find(|(_, n)| *n == 0)
-									.map(|(name, _)| (*name).clone())
-							}),
-							_ => None,
-						},
-						_ => None,
-					};
-					SparseFieldKind::Implicit { default_variant }
-				}
-				Label::Optional => SparseFieldKind::Optional,
-				Label::Repeated => SparseFieldKind::Repeated,
-				Label::Oneof(g) => SparseFieldKind::Oneof {
-					group: Ident::new(g),
-				},
-			};
-			SparseFieldShape {
-				name: f.name.clone(),
-				ty: f.ty.target,
-				kind,
-			}
-		})
-		.collect();
-	DataShape::SparseRecord { fields: shapes }
-}
-
 fn construct_rust(
 	cx: &LowerCx<Rust>,
 	id: TypeId,
@@ -309,11 +265,37 @@ impl StructLowering for Message {
 		let mut out = Vec::new();
 		for f in &fields {
 			match f.label {
-				Label::Required | Label::Implicit => {
+				Label::Required => {
 					out.push(Field::named(
 						f.name.clone(),
 						Type::ref_boxable(f.ty.target, f.name.clone(), BoxCost::Low),
 					));
+				}
+				Label::Implicit => {
+					let default = env
+						.types
+						.and_then(|types| match zero_of(types, f.ty.target).ok() {
+							Some(Zero::Enum(eid)) => match &types[eid].kind {
+								TypeKind::Native(en) => {
+									crate::enumeration::view(en).and_then(|ev| {
+										ev.values
+											.iter()
+											.find(|(_, n)| *n == 0)
+											.map(|(name, _)| FieldDefault::Variant((*name).clone()))
+									})
+								}
+								_ => None,
+							},
+							_ => None,
+						})
+						.unwrap_or(FieldDefault::Zero);
+					out.push(
+						Field::named(
+							f.name.clone(),
+							Type::ref_boxable(f.ty.target, f.name.clone(), BoxCost::Low),
+						)
+						.with_default(default),
+					);
 				}
 				Label::Optional => {
 					out.push(Field::named(
@@ -353,7 +335,7 @@ impl StructLowering for Message {
 	}
 }
 
-pds2_core::delegate_layout_ir!(Message, data_shape: message_data_shape);
+pds2_core::delegate_layout_ir!(Message);
 pds2_core::delegate_rust_struct_ir!(Message, construct: construct_rust, extra: |_| Ok(Vec::new()));
 
 impl ValueModel for Message {

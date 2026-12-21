@@ -174,25 +174,6 @@ impl AstHir for Union {
 	}
 }
 
-fn union_check(
-	_types: &TypeMap,
-	_reg: &pds2_core::specializer::Registry,
-	_id: TypeId,
-	native: &mir::NativeType,
-) -> Option<EncodeCheck> {
-	let u = view(native)?;
-	if u.arms.is_empty() && u.default.is_none() {
-		return None;
-	}
-	match u.tag {
-		TagView::External(f) => match f.0.first().map(|i| &i.segment) {
-			Some(FieldRefSegment::Arg(arg)) => Some(EncodeCheck::AssertTag { arg: arg.clone() }),
-			_ => None,
-		},
-		TagView::Inline(_) => None,
-	}
-}
-
 fn rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
 	let u = view(ctx.core.native).ok_or_else(|| anyhow!("malformed union"))?;
 	let input = ctx.core.types;
@@ -447,11 +428,24 @@ impl StructLowering for Union {
 			}
 			variants.push(Variant::with_payload(dname.clone(), Type::product(fields)));
 		}
-		Ok(StructIr::nominal(Type::sum(variants, SumRepr::Tagged)))
+		let check = if u.arms.is_empty() && u.default.is_none() {
+			None
+		} else {
+			match u.tag {
+				TagView::External(f) => match f.0.first().map(|i| &i.segment) {
+					Some(FieldRefSegment::Arg(arg)) => {
+						Some(EncodeCheck::AssertTag { arg: arg.clone() })
+					}
+					_ => None,
+				},
+				TagView::Inline(_) => None,
+			}
+		};
+		Ok(StructIr::nominal(Type::sum(variants, SumRepr::Tagged)).with_encode_check(check))
 	}
 }
 
-pds2_core::delegate_layout_ir!(Union, check: union_check);
+pds2_core::delegate_layout_ir!(Union);
 pds2_core::delegate_lean_struct_ir!(Union);
 pds2_core::delegate_rust_struct_ir!(Union, cast: "virtual_tag", extra: rust_extra);
 pds2_core::delegate_ts_struct_ir!(Union, cast: "virtual_tag", extra: ts_extra);

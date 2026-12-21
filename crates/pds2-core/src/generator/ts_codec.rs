@@ -12,17 +12,15 @@ use crate::codec::opt::is_pure_expr;
 use crate::generator::common::{
 	block_diverges, block_is_fail, can_negate_cleanly, collect_byte_inspected_vars,
 	collect_pattern_vars, expr_uses_param, is_atomic_expr, is_logic_operand,
-	match_len_encode_stmt, negate_cmp, repeat_decode_min_size, resolve_alias, resolve_data_shape,
+	match_len_encode_stmt, negate_cmp, repeat_decode_min_size, resolve_alias, resolve_struct_ir,
 	scalar_of, var_used_in_size_stmts, var_used_in_stmts_or_expr,
 };
 use crate::hir::TypeId;
 use crate::lang::js;
 use crate::mir::TypeKind;
 use crate::specializer::ts::typed_array;
-use crate::specializer::{
-	CodecCx, DataShape, Direction, EncodeCheck, EnumVariantShape, Scalar, SparseFieldKind,
-	TsCodecCx, Wire,
-};
+use crate::specializer::{CodecCx, Direction, EncodeCheck, Scalar, TsCodecCx, Wire};
+use crate::struct_ir::{FieldDefault, SparseField, StructIr, SumRepr, Type as StructType};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -96,8 +94,8 @@ struct VarInfo {
 pub fn emit_functions(ctx: &TsCodecCx) -> Result<js::Tokens> {
 	let rt = CodecRuntime::new(ctx.core.elab);
 	let ir = rt.lower(ctx.core.id, ctx.codec())?;
-	let shape = resolve_data_shape(ctx.core.types, ctx.core.elab.reg, ctx.core.id);
-	let is_never = matches!(shape, DataShape::Never);
+	let sir = resolve_struct_ir(ctx.core.types, ctx.core.elab.reg, ctx.core.id);
+	let is_never = sir.is_never();
 
 	let pinput = &ctx.input();
 	let poutput = &ctx.output();
@@ -293,14 +291,14 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 		}
 	}
 
-	fn shape(&self, id: TypeId) -> DataShape {
-		resolve_data_shape(self.ctx.core.types, self.ctx.core.elab.reg, id)
+	fn struct_ir(&self, id: TypeId) -> StructIr {
+		resolve_struct_ir(self.ctx.core.types, self.ctx.core.elab.reg, id)
 	}
 
 	fn unwrap_transparent(&self, mut id: TypeId) -> TypeId {
 		for _ in 0..16 {
 			let r = resolve_alias(self.ctx.core.types, id);
-			if let DataShape::Transparent(inner) = self.shape(r) {
+			if let Some(inner) = self.struct_ir(r).ty.as_transparent() {
 				id = inner;
 			} else {
 				return r;
@@ -347,7 +345,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 	}
 
 	fn is_map_type(&self, ty: &IrType) -> bool {
-		matches!(ty, IrType::Pds(id) if matches!(self.shape(*id), DataShape::Map { .. }))
+		matches!(ty, IrType::Pds(id) if self.struct_ir(*id).ty.as_map().is_some())
 	}
 
 	fn perror(&self) -> js::Tokens {
@@ -1151,13 +1149,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 		}
 
 		let mut prefix = Vec::new();
-		let target_shape = self.shape(call_ty);
-		let encode_check = match &target_shape {
-			DataShape::List { check, .. }
-			| DataShape::Bytes { check }
-			| DataShape::Enum { check, .. } => check.clone(),
-			_ => None,
-		};
+		let encode_check = self.struct_ir(call_ty).encode_check;
 		if let Some(check) = encode_check {
 			let arg_name = match &check {
 				EncodeCheck::CheckCount { arg } | EncodeCheck::AssertTag { arg } => arg,
@@ -2345,21 +2337,20 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					return self.emit_pattern(inner, subject, scr_ty, conds, binds);
 				};
 				let resolved = resolve_alias(self.ctx.core.types, *id);
-				match self.shape(resolved) {
-					DataShape::Option { value, slot } => {
-						conds.push(quote!($(&subject) !== null));
-						let slot_ident = Ident::new(slot);
-						let unwrapped = if self.ctx.core.names.boxed(resolved, &slot_ident) {
-							quote!(($subject).value)
-						} else {
-							subject
-						};
-						self.emit_pattern(inner, unwrapped, &IrType::Pds(value), conds, binds)
-					}
-					DataShape::Transparent(inner_id) => {
-						self.emit_pattern(inner, subject, &IrType::Pds(inner_id), conds, binds)
-					}
-					_ => self.emit_pattern(inner, subject, scr_ty, conds, binds),
+				let sir = self.struct_ir(resolved);
+				if let Some((value, slot)) = sir.ty.as_option_ref() {
+					conds.push(quote!($(&subject) !== null));
+					let slot_ident = Ident::new(slot);
+					let unwrapped = if self.ctx.core.names.boxed(resolved, &slot_ident) {
+						quote!(($subject).value)
+					} else {
+						subject
+					};
+					self.emit_pattern(inner, unwrapped, &IrType::Pds(value), conds, binds)
+				} else if let Some(inner_id) = sir.ty.as_transparent() {
+					self.emit_pattern(inner, subject, &IrType::Pds(inner_id), conds, binds)
+				} else {
+					self.emit_pattern(inner, subject, scr_ty, conds, binds)
 				}
 			}
 			IrPattern::Variant { name, payloads } => {
@@ -2367,17 +2358,22 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					bail!("variant pattern on non-PDS type {scr_ty:?}");
 				};
 				let resolved = self.unwrap_transparent(*id);
-				match self.shape(resolved) {
-					DataShape::Option { .. } if name.as_str() == "none" => {
+				let sir = self.struct_ir(resolved);
+				match &sir.ty {
+					StructType::Sum {
+						repr: SumRepr::Option,
+						..
+					} if name.as_str() == "none" => {
 						conds.push(quote!($subject === null));
 						Ok(())
 					}
-					DataShape::Enum {
+					StructType::Sum {
 						variants,
-						allow_ts_bool,
-						ts_untagged,
+						repr: repr @ (SumRepr::Tagged | SumRepr::UntaggedTs),
 						..
-					} => {
+					} if !variants.is_empty() => {
+						let allow_ts_bool = *repr == SumRepr::Tagged;
+						let ts_untagged = *repr == SumRepr::UntaggedTs;
 						if allow_ts_bool
 							&& let Some(truthy) = &self.ctx.core.types[resolved].ts_bool
 						{
@@ -2385,7 +2381,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							conds.push(quote!($subject === $expected));
 							return Ok(());
 						}
-						let vshape = variants
+						let variant = variants
 							.iter()
 							.find(|v| v.name == *name)
 							.ok_or_else(|| {
@@ -2394,7 +2390,10 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 									self.ctx.core.types[resolved].name
 								)
 							})?;
-						let kind = ts_variant_kind(self.ctx, resolved, vshape);
+						let vinfo = variant.payload_info().ok_or_else(|| {
+							anyhow!("unsupported variant payload in {:?}", variant.name)
+						})?;
+						let kind = self.ctx.core.names.variant(resolved, variant.name.as_str());
 						if ts_untagged {
 							if payloads.is_empty() {
 								conds.push(quote!($subject === $(quoted(kind))));
@@ -2403,7 +2402,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							conds.push(quote!(typeof $(&subject) !== "string"));
 							if let Some(p) = payloads.first() {
 								let pty = IrType::Pds(
-									vshape.payload_tys.first().copied().unwrap_or_default(),
+									vinfo.payload_tys.first().copied().unwrap_or_default(),
 								);
 								self.emit_pattern(
 									p,
@@ -2417,15 +2416,14 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						}
 						conds.push(quote!(($(&subject)).kind === $(quoted(kind))));
 						let last_idx = payloads.len().saturating_sub(1);
-						let boxed_last = vshape
+						let boxed_last = vinfo
 							.slot
-							.as_ref()
 							.is_some_and(|s| self.ctx.core.names.boxed(resolved, s));
 						for (i, p) in payloads.iter().enumerate() {
 							let pty = IrType::Pds(
-								vshape.payload_tys.get(i).copied().unwrap_or_default(),
+								vinfo.payload_tys.get(i).copied().unwrap_or_default(),
 							);
-							let fname = vshape
+							let fname = vinfo
 								.ts_fields
 								.get(i)
 								.copied()
@@ -2452,15 +2450,16 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					bail!("record pattern on non-PDS type {scr_ty:?}");
 				};
 				let resolved = self.unwrap_transparent(*id);
-				let rec_fields: Vec<(Ident, TypeId)> = match self.shape(resolved) {
-					DataShape::Record { fields } => fields,
-					_ => match &self.ctx.core.types[resolved].kind {
+				let rec_fields: Vec<(Ident, TypeId)> = self
+					.struct_ir(resolved)
+					.ty
+					.record_fields()
+					.unwrap_or_else(|| match &self.ctx.core.types[resolved].kind {
 						TypeKind::Native(n) => {
 							n.fields.iter().map(|(n, t)| (n.clone(), t.target)).collect()
 						}
 						_ => vec![],
-					},
-				};
+					});
 				for (fname, fpat) in fields {
 					let fty = IrType::Pds(
 						rec_fields
@@ -2641,8 +2640,8 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				}
 				let resolved = self.unwrap_transparent(*ty);
 				let vr = self.expr_range(val);
-				let inner = match self.shape(resolved) {
-					DataShape::Scalar(Scalar::Bool) => {
+				let inner = match self.struct_ir(resolved).ty.as_scalar() {
+					Some(Scalar::Bool) => {
 						let v = self.emit_expr(val)?;
 						let zero = match Self::val_ts_int(&v) {
 							Some(TsInt::BigInt) => quote!(0n),
@@ -2650,7 +2649,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						};
 						quote!(($(v.tokens) !== $zero))
 					}
-					DataShape::Scalar(Scalar::I64) => {
+					Some(Scalar::I64) => {
 						let vt = self.emit_int_as(val, TsInt::BigInt)?;
 						if vr.fits(IntRange::I64) {
 							vt
@@ -2658,7 +2657,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							quote!(BigInt.asIntN(64, $vt))
 						}
 					}
-					DataShape::Scalar(Scalar::U64) => {
+					Some(Scalar::U64) => {
 						let vt = self.emit_int_as(val, TsInt::BigInt)?;
 						if vr.fits(IntRange::U64) {
 							vt
@@ -2666,7 +2665,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							quote!(BigInt.asUintN(64, $vt))
 						}
 					}
-					DataShape::Scalar(s) if IntRange::from_scalar(s).is_some() => {
+					Some(s) if IntRange::from_scalar(s).is_some() => {
 						let sr = IntRange::from_scalar(s).unwrap();
 						if vr.fits(sr) {
 							self.emit_js_number(val)?
@@ -2746,13 +2745,13 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					bail!("RecordField on non-PDS type {:?}", bv.ty);
 				};
 				let resolved = self.unwrap_transparent(owner);
-				let fty = match self.shape(resolved) {
-					DataShape::Record { fields } => fields
+				let fty = match self.struct_ir(resolved).ty.record_fields() {
+					Some(fields) => fields
 						.iter()
 						.find(|(n, _)| n == field)
 						.map(|(_, t)| *t)
 						.unwrap_or_default(),
-					_ => match &self.ctx.core.types[resolved].kind {
+					None => match &self.ctx.core.types[resolved].kind {
 						TypeKind::Native(n) => n
 							.fields
 							.iter()
@@ -2779,49 +2778,44 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					bail!("OptRecordField on non-PDS type {:?}", bv.ty);
 				};
 				let resolved = self.unwrap_transparent(owner);
-				let DataShape::SparseRecord { fields } = self.shape(resolved) else {
-					bail!(
-						"OptRecordField on non-SparseRecord {:?}",
-						self.ctx.core.types[resolved].name
-					);
-				};
-				let fshape = fields.iter().find(|f| f.name == *field).ok_or_else(|| {
+				let sir = self.struct_ir(resolved);
+				let fshape = sir.ty.find_sparse_field(field).ok_or_else(|| {
 					anyhow!(
 						"sparse field {field:?} not found on {:?}",
 						self.ctx.core.types[resolved].name
 					)
 				})?;
 				let bt = js_atom(bv.tokens);
-				match &fshape.kind {
-					SparseFieldKind::Required | SparseFieldKind::Implicit { .. } => {
+				match fshape {
+					SparseField::Direct { ty: fty, .. } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						Ok(Val {
 							tokens: quote!($bt.$rf),
-							ty: IrType::Option(Box::new(IrType::Pds(fshape.ty))),
+							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 						})
 					}
-					SparseFieldKind::Optional => {
+					SparseField::Optional { ty: fty } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						Ok(Val {
 							tokens: quote!($bt.$rf ?? null),
-							ty: IrType::Option(Box::new(IrType::Pds(fshape.ty))),
+							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 						})
 					}
-					SparseFieldKind::Repeated => {
+					SparseField::Repeated { ty: fty } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						Ok(Val {
 							tokens: quote!($bt.$rf ?? null),
 							ty: IrType::Option(Box::new(IrType::List(Box::new(IrType::Pds(
-								fshape.ty,
+								fty,
 							))))),
 						})
 					}
-					SparseFieldKind::Oneof { group } => {
+					SparseField::Oneof { group, ty: fty } => {
 						let gf = self.ctx.core.names.field(resolved, group.as_str());
 						let vname = self.ctx.core.names.variant(resolved, field.as_str());
 						Ok(Val {
 							tokens: quote!($(&bt).$(&gf)?.kind === $(quoted(vname)) ? $bt.$gf.value : null),
-							ty: IrType::Option(Box::new(IrType::Pds(fshape.ty))),
+							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 						})
 					}
 				}
@@ -2865,9 +2859,9 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				let inner_ty = match &v.ty {
 					IrType::Pds(id) if id.is_valid() => {
 						let resolved = resolve_alias(self.ctx.core.types, *id);
-						match self.shape(resolved) {
-							DataShape::Transparent(inner) => IrType::Pds(inner),
-							_ => v.ty.clone(),
+						match self.struct_ir(resolved).ty.as_transparent() {
+							Some(inner) => IrType::Pds(inner),
+							None => v.ty.clone(),
 						}
 					}
 					_ => v.ty.clone(),
@@ -2887,10 +2881,11 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					}),
 					IrType::Pds(id) if id.is_valid() => {
 						let unwrapped = self.unwrap_transparent(*id);
-						let scalar = match self.shape(unwrapped) {
-							DataShape::Scalar(s) => Some(s),
-							_ => scalar_of(self.ctx.core.types, unwrapped),
-						};
+						let scalar = self
+							.struct_ir(unwrapped)
+							.ty
+							.as_scalar()
+							.or_else(|| scalar_of(self.ctx.core.types, unwrapped));
 						match scalar {
 							Some(Scalar::Bool) => Ok(Val {
 								tokens: quote!(($(v.tokens) ? 1 : 0)),
@@ -2935,7 +2930,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			IrExpr::AsBool(e) => {
 				let v = self.emit_expr(e)?;
 				let is_already_bool = matches!(v.ty, IrType::Bool)
-					|| matches!(v.ty, IrType::Pds(id) if id.is_valid() && matches!(self.shape(self.unwrap_transparent(id)), DataShape::Scalar(Scalar::Bool)));
+					|| matches!(v.ty, IrType::Pds(id) if id.is_valid() && self.struct_ir(self.unwrap_transparent(id)).ty.as_scalar() == Some(Scalar::Bool));
 				let tokens = if is_already_bool {
 					v.tokens
 				} else {
@@ -2966,8 +2961,8 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						})
 					}
 					IrType::Pds(id) if id.is_valid() => {
-						match self.shape(resolve_alias(self.ctx.core.types, *id)) {
-							DataShape::String | DataShape::Scalar(Scalar::String) => {
+						match self.struct_ir(resolve_alias(self.ctx.core.types, *id)).ty.as_scalar() {
+							Some(Scalar::String) => {
 								let enc = self.ctx.core.runtime("utf8_encode");
 								Ok(Val {
 									tokens: quote!($enc($(v.tokens))),
@@ -3888,14 +3883,14 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 
 	fn emit_construct(&mut self, ty: TypeId, kind: &ConstructKind) -> Result<Val> {
 		let resolved = resolve_alias(self.ctx.core.types, ty);
-		let shape = self.shape(resolved);
+		let sir = self.struct_ir(resolved);
 		let inner = match kind {
 			ConstructKind::Literal(e) => {
 				if !ty.is_valid() {
 					return self.emit_expr(e);
 				}
-				match shape {
-					DataShape::Scalar(Scalar::Bool) => {
+				match sir.ty.as_scalar() {
+					Some(Scalar::Bool) => {
 						let v = self.emit_expr(e)?;
 						let zero = match Self::val_ts_int(&v) {
 							Some(TsInt::BigInt) => quote!(0n),
@@ -3903,10 +3898,8 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						};
 						quote!(($(v.tokens) !== $zero))
 					}
-					DataShape::Scalar(Scalar::I64 | Scalar::U64) => {
-						self.emit_int_as(e, TsInt::BigInt)?
-					}
-					DataShape::Scalar(s) if s.is_number() && !matches!(s, Scalar::F32 | Scalar::F64) => {
+					Some(Scalar::I64 | Scalar::U64) => self.emit_int_as(e, TsInt::BigInt)?,
+					Some(s) if s.is_number() && !matches!(s, Scalar::F32 | Scalar::F64) => {
 						self.emit_js_number(e)?
 					}
 					_ => self.emit_expr(e)?.tokens,
@@ -3914,18 +3907,17 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			}
 			ConstructKind::Wrap(e) => {
 				let v = self.emit_expr(e)?;
-				match shape {
-					DataShape::Option { slot, .. } => {
-						let slot_ident = Ident::new(slot);
-						self.ctx.core.names.slot_new(resolved, &slot_ident, v.tokens)
-					}
-					DataShape::Transparent(_) => v.tokens,
-					_ => v.tokens,
+				if let Some((_, slot)) = sir.ty.as_option_ref() {
+					let slot_ident = Ident::new(slot);
+					self.ctx.core.names.slot_new(resolved, &slot_ident, v.tokens)
+				} else {
+					v.tokens
 				}
 			}
-			ConstructKind::Record(fields) => match shape {
-				DataShape::Unit => quote!(null),
-				_ => {
+			ConstructKind::Record(fields) => {
+				if sir.is_unit() {
+					quote!(null)
+				} else {
 					let mut parts = Vec::with_capacity(fields.len());
 					for (fname, fexpr) in fields {
 						let v = self.emit_expr(fexpr)?;
@@ -3935,18 +3927,15 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					}
 					quote!({ $(for p in parts join(, ) => $p) })
 				}
-			},
+			}
 			ConstructKind::SparseRecord(entries) => {
-				let DataShape::SparseRecord { fields } = &shape else {
-					bail!("ConstructKind::SparseRecord on {shape:?}");
-				};
 				let ty_name = self.ctx.core.names.ty(resolved);
 				let msg = self.fresh("msg");
 				let msg_ref = &msg;
 				let mut stmts = Vec::with_capacity(entries.len() + 2);
 				stmts.push(quote!(const $msg_ref: Partial<$(&ty_name)> = {};));
 				for (fname, fexpr) in entries {
-					let Some(fshape) = fields.iter().find(|f| f.name == *fname) else {
+					let Some(fshape) = sir.ty.find_sparse_field(fname) else {
 						bail!(
 							"sparse field {fname:?} not found on {:?}",
 							self.ctx.core.types[resolved].name
@@ -3954,10 +3943,27 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					};
 					let v = self.emit_expr(fexpr)?;
 					let vt = v.tokens;
-					match &fshape.kind {
-						SparseFieldKind::Required
-						| SparseFieldKind::Optional
-						| SparseFieldKind::Repeated => {
+					match fshape {
+						SparseField::Direct {
+							ty: fty,
+							default: Some(def),
+						} => {
+							let rf = self.ctx.core.names.field(resolved, fname.as_str());
+							let default_variant = match def {
+								FieldDefault::Variant(v) => Some(v),
+								FieldDefault::Zero => None,
+							};
+							let zero = self.ts_zero_default(fty, default_variant);
+							stmts.push(quote! {
+								{
+									const __v = $vt;
+									$msg_ref.$rf = __v !== null ? __v : $zero;
+								}
+							});
+						}
+						SparseField::Direct { default: None, .. }
+						| SparseField::Optional { .. }
+						| SparseField::Repeated { .. } => {
 							let rf = self.ctx.core.names.field(resolved, fname.as_str());
 							stmts.push(quote! {
 								{
@@ -3968,17 +3974,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 								}
 							});
 						}
-						SparseFieldKind::Implicit { default_variant } => {
-							let rf = self.ctx.core.names.field(resolved, fname.as_str());
-							let zero = self.ts_zero_default(fshape.ty, default_variant.as_ref());
-							stmts.push(quote! {
-								{
-									const __v = $vt;
-									$msg_ref.$rf = __v !== null ? __v : $zero;
-								}
-							});
-						}
-						SparseFieldKind::Oneof { group } => {
+						SparseField::Oneof { group, .. } => {
 							let gf = self.ctx.core.names.field(resolved, group.as_str());
 							let vname = self.ctx.core.names.variant(resolved, fname.as_str());
 							stmts.push(quote! {
@@ -3999,12 +3995,15 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					})()
 				}
 			}
-			ConstructKind::Variant(name, payloads) => match shape {
-				DataShape::Option { .. } if name.as_str() == "none" => quote!(null),
-				DataShape::Never => {
+			ConstructKind::Variant(name, payloads) => match &sir.ty {
+				StructType::Sum {
+					repr: SumRepr::Option,
+					..
+				} if name.as_str() == "none" => quote!(null),
+				StructType::Sum { variants, .. } if variants.is_empty() => {
 					for p in payloads {
 						let pv = self.emit_expr(p)?;
-						if matches!(pv.ty, IrType::Pds(pid) if pid.is_valid() && matches!(self.shape(resolve_alias(self.ctx.core.types, pid)), DataShape::Never)) {
+						if matches!(pv.ty, IrType::Pds(pid) if pid.is_valid() && self.struct_ir(resolve_alias(self.ctx.core.types, pid)).is_never()) {
 							return Ok(Val {
 								tokens: pv.tokens,
 								ty: IrType::Pds(ty),
@@ -4013,12 +4012,13 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					}
 					quote!(((() => { throw new Error("unreachable"); })() as never))
 				}
-				DataShape::Enum {
+				StructType::Sum {
 					variants,
-					allow_ts_bool,
-					ts_untagged,
+					repr: repr @ (SumRepr::Tagged | SumRepr::UntaggedTs),
 					..
 				} => {
+					let allow_ts_bool = *repr == SumRepr::Tagged;
+					let ts_untagged = *repr == SumRepr::UntaggedTs;
 					if allow_ts_bool
 						&& let Some(truthy) = &self.ctx.core.types[resolved].ts_bool
 					{
@@ -4028,10 +4028,10 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							ty: IrType::Pds(ty),
 						});
 					}
-					let Some(vshape) = variants.iter().find(|v| v.name == *name) else {
+					let Some(variant) = variants.iter().find(|v| v.name == *name) else {
 						for p in payloads {
 							let pv = self.emit_expr(p)?;
-							if matches!(pv.ty, IrType::Pds(pid) if pid.is_valid() && matches!(self.shape(resolve_alias(self.ctx.core.types, pid)), DataShape::Never)) {
+							if matches!(pv.ty, IrType::Pds(pid) if pid.is_valid() && self.struct_ir(resolve_alias(self.ctx.core.types, pid)).is_never()) {
 								return Ok(Val {
 									tokens: pv.tokens,
 									ty: IrType::Pds(ty),
@@ -4043,7 +4043,10 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							self.ctx.core.types[resolved].name
 						);
 					};
-					let kind = ts_variant_kind(self.ctx, resolved, vshape);
+					let vinfo = variant.payload_info().ok_or_else(|| {
+						anyhow!("unsupported variant payload in {:?}", variant.name)
+					})?;
+					let kind = self.ctx.core.names.variant(resolved, variant.name.as_str());
 					if ts_untagged {
 						if payloads.is_empty() {
 							quote!($(quoted(kind)))
@@ -4057,17 +4060,17 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							let pv = self.emit_expr(p)?;
 							let mut tok = pv.tokens;
 							if i == last_idx
-								&& let Some(elem) = vshape.ts_list_elem
+								&& let Some(elem) = vinfo.ts_list_elem
 								&& let Some(ta) = typed_array(self.ctx.core.names, elem)
 							{
 								tok = quote!(new $ta($tok));
 							}
 							if i == last_idx
-								&& let Some(slot) = &vshape.slot
+								&& let Some(slot) = vinfo.slot
 							{
 								tok = self.ctx.core.names.slot_new(resolved, slot, tok);
 							}
-							let fname = vshape.ts_fields.get(i).copied().unwrap_or("value");
+							let fname = vinfo.ts_fields.get(i).copied().unwrap_or("value");
 							parts.push(quote!($fname: $tok));
 						}
 						quote!({ $(for p in parts join(, ) => $p) })
@@ -4080,11 +4083,11 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				for item in items {
 					toks.push(self.emit_expr(item)?.tokens);
 				}
-				self.finish_list_construct(&shape, quote!([$(for t in toks join(, ) => $t)]))
+				self.finish_list_construct(&sir, quote!([$(for t in toks join(, ) => $t)]))
 			}
 			ConstructKind::ListExpr(e) => {
 				let v = self.emit_expr(e)?;
-				self.finish_list_construct(&shape, v.tokens)
+				self.finish_list_construct(&sir, v.tokens)
 			}
 		};
 		let tokens = self.brand_nominal(ty, inner);
@@ -4094,16 +4097,20 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 		})
 	}
 
-	fn finish_list_construct(&self, shape: &DataShape, arr_tok: js::Tokens) -> js::Tokens {
-		match shape {
-			DataShape::List { elem, .. } | DataShape::FixedArray { elem, .. } => {
-				match typed_array(self.ctx.core.names, *elem) {
-					Some(ta) => quote!(new $ta($arr_tok)),
-					None => arr_tok,
-				}
+	fn finish_list_construct(&self, sir: &StructIr, arr_tok: js::Tokens) -> js::Tokens {
+		if let Some(elem) = sir
+			.ty
+			.as_list()
+			.or_else(|| sir.ty.as_fixed_array().map(|(e, _, _)| e))
+		{
+			match typed_array(self.ctx.core.names, elem) {
+				Some(ta) => quote!(new $ta($arr_tok)),
+				None => arr_tok,
 			}
-			DataShape::Map { .. } => quote!(new Map($arr_tok)),
-			_ => arr_tok,
+		} else if sir.ty.as_map().is_some() {
+			quote!(new Map($arr_tok))
+		} else {
+			arr_tok
 		}
 	}
 
@@ -4130,10 +4137,15 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			let vname = self.ctx.core.names.variant(resolved, v.as_str());
 			quote!($(quoted(vname)))
 		} else {
-			let wide = match self.shape(resolved) {
-				DataShape::Enum { variants, .. } => variants
+			let wide = match &self.struct_ir(resolved).ty {
+				StructType::Sum {
+					variants,
+					repr: SumRepr::Tagged | SumRepr::UntaggedTs,
+					..
+				} => variants
 					.last()
-					.and_then(|v| v.payload_tys.first().copied())
+					.and_then(|v| v.payload_info())
+					.and_then(|vi| vi.payload_tys.first().copied())
 					.and_then(|t| scalar_of(self.ctx.core.types, t))
 					.is_some_and(|s| matches!(s, Scalar::I64 | Scalar::U64)),
 				_ => false,
@@ -4241,13 +4253,6 @@ fn const_int_of(expr: &IrExpr) -> Option<i128> {
 		IrExpr::Const(IrConst::Pds(cv)) => cv.unwrap_transparent().as_int(),
 		IrExpr::AsInt(inner) | IrExpr::Unwrap(inner) => const_int_of(inner),
 		_ => None,
-	}
-}
-
-fn ts_variant_kind(ctx: &TsCodecCx, owner: TypeId, v: &EnumVariantShape) -> String {
-	match v.ts_kind {
-		Some(raw) => raw.to_owned(),
-		None => ctx.core.names.variant(owner, v.name.as_str()),
 	}
 }
 

@@ -101,63 +101,6 @@ macro_rules! delegate_layout_ir {
 			fn members(&self, native: &$crate::mir::NativeType) -> $crate::specializer::Members {
 				$crate::struct_ir::layout::members_with(self, native)
 			}
-			fn data_shape(
-				&self,
-				types: &$crate::mir::TypeMap,
-				reg: &$crate::specializer::Registry,
-				id: $crate::hir::TypeId,
-				native: &$crate::mir::NativeType,
-			) -> $crate::specializer::DataShape {
-				$crate::struct_ir::layout::data_shape_with(self, types, reg, id, native)
-			}
-		}
-	};
-	($ty:ty, check: $check:expr $(,)?) => {
-		impl $crate::specializer::NativeLayout for $ty {
-			fn visit(
-				&self,
-				native: &$crate::mir::NativeType,
-				v: &mut dyn $crate::specializer::SlotVisitor,
-			) {
-				$crate::struct_ir::layout::visit_with(self, native, v);
-			}
-			fn members(&self, native: &$crate::mir::NativeType) -> $crate::specializer::Members {
-				$crate::struct_ir::layout::members_with(self, native)
-			}
-			fn data_shape(
-				&self,
-				types: &$crate::mir::TypeMap,
-				reg: &$crate::specializer::Registry,
-				id: $crate::hir::TypeId,
-				native: &$crate::mir::NativeType,
-			) -> $crate::specializer::DataShape {
-				$crate::struct_ir::layout::data_shape_with_check(
-					self, types, reg, id, native, $check,
-				)
-			}
-		}
-	};
-	($ty:ty, data_shape: $data_shape:expr $(,)?) => {
-		impl $crate::specializer::NativeLayout for $ty {
-			fn visit(
-				&self,
-				native: &$crate::mir::NativeType,
-				v: &mut dyn $crate::specializer::SlotVisitor,
-			) {
-				$crate::struct_ir::layout::visit_with(self, native, v);
-			}
-			fn members(&self, native: &$crate::mir::NativeType) -> $crate::specializer::Members {
-				$crate::struct_ir::layout::members_with(self, native)
-			}
-			fn data_shape(
-				&self,
-				types: &$crate::mir::TypeMap,
-				reg: &$crate::specializer::Registry,
-				id: $crate::hir::TypeId,
-				native: &$crate::mir::NativeType,
-			) -> $crate::specializer::DataShape {
-				($data_shape)(types, reg, id, native)
-			}
 		}
 	};
 }

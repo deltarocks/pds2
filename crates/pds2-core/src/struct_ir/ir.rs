@@ -6,6 +6,58 @@ use crate::hir::TypeId;
 use crate::mir;
 use crate::specializer::{BoxCost, Embed, Registry, Scalar, ViewPolicy};
 
+use super::layout::MAX_STACK_ARRAY;
+
+/// Caller-side wire encode check exposed by a native module (`check_count` / `debug_assert_tag`).
+#[derive(Debug, Clone)]
+pub enum EncodeCheck {
+	/// Target module exposes `check_count(&val, &arg)` (Rust) / `check_count(val, arg)` (TS).
+	CheckCount { arg: Ident },
+	/// Target module exposes `debug_assert_tag(&val, &arg)` (Rust) / `assert_tag(val, arg)` (TS).
+	AssertTag { arg: Ident },
+}
+
+/// Implicit default value for a field when omitted during sparse record construction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldDefault {
+	/// Scalar/numeric zero default (`0` / `0n` / `false` / `""` / empty bytes).
+	Zero,
+	/// Named enum variant whose wire value is `0`.
+	Variant(Ident),
+}
+
+/// View of a single field looked up in a `Type::Product` during sparse record access/construction.
+#[derive(Debug, Clone)]
+pub enum SparseField<'a> {
+	Direct {
+		ty: TypeId,
+		default: Option<&'a FieldDefault>,
+	},
+	Optional {
+		ty: TypeId,
+	},
+	Repeated {
+		ty: TypeId,
+	},
+	Oneof {
+		group: &'a Ident,
+		ty: TypeId,
+	},
+}
+
+/// Structural summary of a `Variant`'s payload for wire codec codegen.
+#[derive(Debug, Clone)]
+pub struct VariantPayload<'a> {
+	/// Boxing slot name on the last payload (`embed != Embed::Fixed`), if any.
+	pub slot: Option<&'a Ident>,
+	/// Payload PDS types in order matching `IrPattern::Variant::payloads`.
+	pub payload_tys: Vec<TypeId>,
+	/// Payload field names in TS object representation (`[]`, `["value"]`, `["tag", "value"]`, ...).
+	pub ts_fields: Vec<&'static str>,
+	/// If `Some(elem)`, the payload in TS is a typed-array/array of `elem`.
+	pub ts_list_elem: Option<TypeId>,
+}
+
 /// Language-neutral structural definition of a native type.
 ///
 /// Built from a 6-constructor closed algebraic type universe (`Type`),
@@ -22,6 +74,8 @@ pub struct StructIr {
 	pub derive_default: bool,
 	/// True if `RustView` (`&'i ...`) is supported for this type.
 	pub supports_view: bool,
+	/// Optional caller-side wire encode check (`check_count` / `debug_assert_tag`).
+	pub encode_check: Option<EncodeCheck>,
 }
 
 impl StructIr {
@@ -42,6 +96,7 @@ impl StructIr {
 			inline,
 			derive_default: false,
 			supports_view: true,
+			encode_check: None,
 		}
 	}
 
@@ -53,7 +108,20 @@ impl StructIr {
 			inline: false,
 			derive_default: false,
 			supports_view: true,
+			encode_check: None,
 		}
+	}
+
+	pub fn from_scalar(s: Scalar) -> Self {
+		let ty = match s {
+			Scalar::Bool => Type::bool(),
+			Scalar::String => Type::string(),
+			Scalar::Bytes => Type::bytes(),
+			Scalar::F32 => Type::Prim(Prim::Float(FloatWidth::F32)),
+			Scalar::F64 => Type::Prim(Prim::Float(FloatWidth::F64)),
+			other => Type::int(other, None),
+		};
+		Self::alias(ty)
 	}
 
 	pub fn with_inline(mut self, inline: bool) -> Self {
@@ -69,6 +137,21 @@ impl StructIr {
 	pub fn with_supports_view(mut self, supports_view: bool) -> Self {
 		self.supports_view = supports_view;
 		self
+	}
+
+	pub fn with_encode_check(mut self, check: Option<EncodeCheck>) -> Self {
+		self.encode_check = check;
+		self
+	}
+
+	/// True when this type represents the non-nominal unit type `()`.
+	pub fn is_unit(&self) -> bool {
+		!self.nominal && self.ty.is_unit()
+	}
+
+	/// True when this type represents the uninhabited never type (`0`).
+	pub fn is_never(&self) -> bool {
+		self.ty.is_never()
 	}
 }
 
@@ -148,6 +231,8 @@ pub struct Field {
 	pub ty: Type,
 	/// Non-stored virtual field comment (emitted as `// <name> - virtual field` in Rust structs).
 	pub comment_only: bool,
+	/// Implicit default when omitted during sparse record construction (e.g. protobuf implicit presence).
+	pub default: Option<FieldDefault>,
 }
 
 impl Field {
@@ -156,6 +241,7 @@ impl Field {
 			name: Some(name),
 			ty,
 			comment_only: false,
+			default: None,
 		}
 	}
 
@@ -164,7 +250,13 @@ impl Field {
 			name: Some(name),
 			ty: Type::unit(),
 			comment_only: true,
+			default: None,
 		}
+	}
+
+	pub fn with_default(mut self, default: FieldDefault) -> Self {
+		self.default = Some(default);
+		self
 	}
 
 	pub fn is_stored(&self) -> bool {
@@ -188,6 +280,64 @@ impl Variant {
 
 	pub fn with_payload(name: Ident, payload: Type) -> Self {
 		Self { name, payload }
+	}
+
+	/// Project this variant's payload to the slot/type/TS-field metadata needed by wire codec emitters.
+	pub fn payload_info(&self) -> Option<VariantPayload<'_>> {
+		match &self.payload {
+			Type::Product(fs) if fs.is_empty() => Some(VariantPayload {
+				slot: None,
+				payload_tys: vec![],
+				ts_fields: vec![],
+				ts_list_elem: None,
+			}),
+			Type::Ref { id, slot, embed } => Some(VariantPayload {
+				slot: (*embed != Embed::Fixed).then_some(slot.as_ref()).flatten(),
+				payload_tys: vec![*id],
+				ts_fields: vec!["value"],
+				ts_list_elem: None,
+			}),
+			Type::Seq { elem, .. } => match elem.as_ref() {
+				Type::Ref { id, .. } => Some(VariantPayload {
+					slot: None,
+					payload_tys: vec![],
+					ts_fields: vec!["value"],
+					ts_list_elem: Some(*id),
+				}),
+				_ => None,
+			},
+			Type::Product(fs) => {
+				let mut payload_tys = Vec::with_capacity(fs.len());
+				let mut ts_fields = Vec::with_capacity(fs.len());
+				let mut slot = None;
+				for f in fs {
+					let Type::Ref {
+						id,
+						slot: fslot,
+						embed,
+					} = &f.ty
+					else {
+						return None;
+					};
+					payload_tys.push(*id);
+					let label: &'static str = match f.name.as_ref().map(Ident::as_str) {
+						Some("tag") => "tag",
+						_ => "value",
+					};
+					ts_fields.push(label);
+					if *embed != Embed::Fixed && fslot.is_some() {
+						slot = fslot.as_ref();
+					}
+				}
+				Some(VariantPayload {
+					slot,
+					payload_tys,
+					ts_fields,
+					ts_list_elem: None,
+				})
+			}
+			_ => None,
+		}
 	}
 }
 
@@ -302,6 +452,10 @@ impl Type {
 		matches!(self, Self::Product(fields) if fields.is_empty())
 	}
 
+	pub fn is_never(&self) -> bool {
+		matches!(self, Self::Sum { variants, .. } if variants.is_empty())
+	}
+
 	pub fn is_bytes(&self) -> bool {
 		matches!(
 			self,
@@ -310,6 +464,28 @@ impl Type {
 				len: SeqLen::Dynamic,
 			} if matches!(elem.as_ref(), Self::Prim(Prim::Int { scalar: Scalar::U8, range: None }))
 		)
+	}
+
+	pub fn as_scalar(&self) -> Option<Scalar> {
+		match self {
+			Self::Prim(Prim::Int { scalar, .. }) => Some(*scalar),
+			Self::Prim(Prim::Float(FloatWidth::F32)) => Some(Scalar::F32),
+			Self::Prim(Prim::Float(FloatWidth::F64)) => Some(Scalar::F64),
+			Self::Prim(Prim::String) => Some(Scalar::String),
+			Self::Sum {
+				repr: SumRepr::Bool,
+				..
+			} => Some(Scalar::Bool),
+			t if t.is_bytes() => Some(Scalar::Bytes),
+			_ => None,
+		}
+	}
+
+	pub fn as_transparent(&self) -> Option<TypeId> {
+		match self {
+			Self::Ref { id, .. } => Some(*id),
+			_ => None,
+		}
 	}
 
 	/// If this type is a `SumRepr::Option` sum, return the inner `some` payload type.
@@ -322,6 +498,125 @@ impl Type {
 			} => variants.iter().find(|v| !v.payload.is_unit()).map(|v| &v.payload),
 			_ => None,
 		}
+	}
+
+	/// If this type is a `SumRepr::Option` wrapping a `Type::Ref`, return `(target_id, slot_name)`.
+	pub fn as_option_ref(&self) -> Option<(TypeId, &str)> {
+		match self.as_option() {
+			Some(Self::Ref { id, slot, .. }) => Some((
+				*id,
+				slot.as_ref().map_or("value", Ident::as_str),
+			)),
+			_ => None,
+		}
+	}
+
+	/// If this type is a non-bytes dynamic `Seq` of `Type::Ref`, return the element `TypeId`.
+	pub fn as_list(&self) -> Option<TypeId> {
+		if self.is_bytes() {
+			return None;
+		}
+		match self {
+			Self::Seq {
+				elem,
+				len: SeqLen::Dynamic,
+			} => match elem.as_ref() {
+				Self::Ref { id, .. } => Some(*id),
+				_ => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// If this type is a fixed-length `Seq` of `Type::Ref`, return `(elem_id, len, boxed)`.
+	pub fn as_fixed_array(&self) -> Option<(TypeId, usize, bool)> {
+		match self {
+			Self::Seq {
+				elem,
+				len: SeqLen::Fixed(n),
+			} => match elem.as_ref() {
+				Self::Ref { id, .. } => Some((*id, *n, *n > MAX_STACK_ARRAY)),
+				_ => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// If this type is a `Map` of `Type::Ref` key/value, return `(key_id, value_id)`.
+	pub fn as_map(&self) -> Option<(TypeId, TypeId)> {
+		match self {
+			Self::Map { key, value } => match (key.as_ref(), value.as_ref()) {
+				(Self::Ref { id: k, .. }, Self::Ref { id: v, .. }) => Some((*k, *v)),
+				_ => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// Stored `(name, TypeId)` pairs of a flat `Type::Product` (whose fields are `Type::Ref`).
+	pub fn record_fields(&self) -> Option<Vec<(Ident, TypeId)>> {
+		let Self::Product(fields) = self else {
+			return None;
+		};
+		let mut out = Vec::new();
+		for f in fields {
+			if !f.is_stored() {
+				continue;
+			}
+			let name = f.name.as_ref()?;
+			let Self::Ref { id, .. } = &f.ty else {
+				return None;
+			};
+			out.push((name.clone(), *id));
+		}
+		Some(out)
+	}
+
+	/// Look up a field (direct, optional, repeated, or inside a oneof group) in a `Type::Product`.
+	pub fn find_sparse_field(&self, name: &Ident) -> Option<SparseField<'_>> {
+		let Self::Product(fields) = self else {
+			return None;
+		};
+		for f in fields {
+			if !f.is_stored() {
+				continue;
+			}
+			if f.name.as_ref() == Some(name) {
+				return match &f.ty {
+					Self::Ref { id, .. } => Some(SparseField::Direct {
+						ty: *id,
+						default: f.default.as_ref(),
+					}),
+					Self::Sum {
+						repr: SumRepr::Option,
+						..
+					} => match f.ty.as_option() {
+						Some(Self::Ref { id, .. }) => Some(SparseField::Optional { ty: *id }),
+						_ => None,
+					},
+					Self::Seq {
+						elem,
+						len: SeqLen::Dynamic,
+					} => match elem.as_ref() {
+						Self::Ref { id, .. } => Some(SparseField::Repeated { ty: *id }),
+						_ => None,
+					},
+					_ => None,
+				};
+			}
+			if let Some(group) = &f.name
+				&& let Some(Self::Sum {
+					name: Some(_),
+					variants,
+					..
+				}) = f.ty.as_option()
+				&& let Some(v) = variants.iter().find(|v| v.name == *name)
+				&& let Self::Ref { id, .. } = &v.payload
+			{
+				return Some(SparseField::Oneof { group, ty: *id });
+			}
+		}
+		None
 	}
 
 	/// Extract the top-level boxing slot name if this type is a boxed-slot `Ref`.

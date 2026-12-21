@@ -157,7 +157,6 @@ theorem Header.virtual_fields_determined (flags : Flags) (v : Header) : HeaderBo
   | mk f0 =>
     cases f0 <;> cases flags <;> simp_all <;> (rename_i x; cases x; simp_all)
 
-
 def FlagsValueRequestTarget.encode_bits_m (self : FlagsValueRequestTarget) : Codec.EncodeBitsM Unit := do
   let v0 := (Codec.ToInt.toIntVal (self))
   if !((((decide (v0 ≥ (0 : Int)))) && ((decide (v0 ≤ (3 : Int)))))) then
@@ -330,10 +329,12 @@ def HeaderBodyRequestTarget.decode_bytes (f_target : FlagsValueRequestTarget) : 
   let v8 ← (do
     let v7 ← (if (((v3) == (0))) then (do
       let v6 ← U32be.decode_bytes
-      pure ((HeaderBodyRequestTarget.service (v6)))) else (do
+      pure ((HeaderBodyRequestTarget.service (v6))))
+    else (do
       let v5 ← (if (((v3) == (1))) then (do
         let v4 ← U8.decode_bytes
-        pure ((HeaderBodyRequestTarget.cap (v4)))) else (do
+        pure ((HeaderBodyRequestTarget.cap (v4))))
+      else (do
         throw Codec.Error.noArmMatched))
       pure (v5)))
     pure (v7))
@@ -360,10 +361,12 @@ def HeaderBodyRequestRid.decode_bytes (f_has_rid : FlagsValueRequestHasRid) : Co
   let v2 := f_has_rid
   let v6 ← (do
     let v5 ← (if (((v2) == (false))) then (do
-      pure (HeaderBodyRequestRid.none)) else (do
+      pure (HeaderBodyRequestRid.none))
+    else (do
       let v4 ← (if (((v2) == (true))) then (do
         let v3 ← U8.decode_bytes
-        pure ((HeaderBodyRequestRid.some (v3)))) else (do
+        pure ((HeaderBodyRequestRid.some (v3))))
+      else (do
         throw Codec.Error.noArmMatched))
       pure (v4)))
     pure (v5))
@@ -449,6 +452,5 @@ def Header.decode_bytes : Codec.BytesM Header := do
   if !(((v4) == ((match (v5) with | .request v6 => ((FlagsValue.request (({ target := (match ((v6).target) with | .service _ => (0) | .cap _ => (1)), has_rid := (match ((v6).rid) with | .none => (false) | .some _ => (true)), reserved := () } : FlagsValueRequest)))) | .response v7 => ((FlagsValue.response (({ reserved := () } : FlagsValueResponse)))))))) then
     throw (Codec.Error.virtualFieldMismatch "flags")
   pure (({ body := v5 } : Header))
-
 
 end Pds

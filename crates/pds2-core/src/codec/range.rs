@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use crate::ast::Ident;
-use crate::generator::common::{resolve_alias, resolve_data_shape, scalar_of};
+use crate::generator::common::{resolve_alias, resolve_struct_ir, scalar_of};
 use crate::hir::TypeId;
 use crate::mir::{Expr, TypeKind, TypeMap, Value};
-use crate::specializer::{DataShape, Registry, Scalar};
+use crate::specializer::{Registry, Scalar};
 
 use super::ir::{
 	Block, CmpOp, IntBinOp, IrConst, IrExpr, IrType, IrVisitor, Op, Stmt, VarId, walk_op,
@@ -451,7 +451,7 @@ pub fn value_range(types: &TypeMap, reg: &Registry, mut id: TypeId) -> Option<In
 				None => r,
 			});
 		}
-		if let DataShape::Transparent(inner) = resolve_data_shape(types, reg, id) {
+		if let Some(inner) = resolve_struct_ir(types, reg, id).ty.as_transparent() {
 			id = inner;
 			continue;
 		}
@@ -770,9 +770,9 @@ impl RangeEnv {
 			IrExpr::Unwrap(inner) => {
 				let id = self.pds_type_of(inner, types, reg)?;
 				let r = resolve_alias(types, id);
-				match resolve_data_shape(types, reg, r) {
-					DataShape::Transparent(inner_id) => Some(inner_id),
-					_ => Some(r),
+				match resolve_struct_ir(types, reg, r).ty.as_transparent() {
+					Some(inner_id) => Some(inner_id),
+					None => Some(r),
 				}
 			}
 			IrExpr::RecordField { base, field } => {
@@ -797,7 +797,7 @@ impl RangeEnv {
 	fn len_range(&self, target: &IrExpr, types: &TypeMap, reg: &Registry) -> IntRange {
 		if let Some(id) = self.pds_type_of(target, types, reg) {
 			let resolved = resolve_alias(types, id);
-			if let DataShape::FixedArray { len, .. } = resolve_data_shape(types, reg, resolved) {
+			if let Some((_, len, _)) = resolve_struct_ir(types, reg, resolved).ty.as_fixed_array() {
 				return IntRange::exact(len as i128);
 			}
 		}

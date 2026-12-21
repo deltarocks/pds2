@@ -76,7 +76,6 @@ structure ProtoMsg where
 
 deriving instance BEq for ProtoMsg
 
-
 def I16le.encode_bytes_m (self : I16le) : Codec.EncodeBytesM Unit := do
   Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 2 false
   pure ()
@@ -163,7 +162,8 @@ def U8Option.decode_bytes : Codec.BytesM U8Option := do
   let v2 := (Codec.ToInt.toIntVal (v1) != 0)
   let v4 ← (if (v2) then (do
     let v3 ← U8.decode_bytes
-    pure ((Option.some (v3) : U8Option))) else (do
+    pure ((Option.some (v3) : U8Option)))
+  else (do
     pure ((Option.none : U8Option))))
   pure (v4)
 
@@ -654,6 +654,5 @@ partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
       pure ()
     pure ()
   pure (({ id := v8, kind := v11, tags := ((if ((decide ((Int.ofNat (v15).length) > (0 : Int)))) then ((Option.some (v15))) else ((Option.none : Option (List (PdsString)))))).getD [] } : ProtoMsg))
-
 
 end Pds

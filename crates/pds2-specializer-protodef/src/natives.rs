@@ -19,9 +19,8 @@ use pds2_core::specializer::eval::int_of;
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::reflect::{self, record_of, use_of};
 use pds2_core::specializer::{
-	AstHir, BoxCost, CodecCx, Embed, EncodeCheck, FunctionCodegen, Projection, Registry,
-	RustCodecCx, RustCx, RustWireCodec, Scalar, TsCx, VALUE, ViewPolicy, byte_scalar, param_ty,
-	specialization_use,
+	AstHir, BoxCost, CodecCx, Embed, EncodeCheck, FunctionCodegen, Projection, RustCodecCx, RustCx,
+	RustWireCodec, Scalar, TsCx, VALUE, ViewPolicy, byte_scalar, param_ty, specialization_use,
 };
 #[cfg(prefer_ir)]
 use pds2_core::specializer::{RustDefault, RustShared, RustView};
@@ -608,19 +607,6 @@ pub fn const_count(native: &mir::NativeType) -> Option<usize> {
 
 pub struct Array;
 
-fn array_check(
-	_types: &mir::TypeMap,
-	_reg: &Registry,
-	_id: TypeId,
-	native: &mir::NativeType,
-) -> Option<EncodeCheck> {
-	(const_count(native).is_none() && reflect::native_variant(native) == "sized").then(|| {
-		EncodeCheck::CheckCount {
-			arg: Ident::new("count"),
-		}
-	})
-}
-
 fn array_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
 	let mut items = Vec::new();
 	if const_count(ctx.core.native).is_none() && ctx.core.variant.as_str() == "sized" {
@@ -682,14 +668,17 @@ impl StructLowering for Array {
 				len,
 			)));
 		}
-		Ok(StructIr::alias(Type::seq(Type::ref_indirect(
-			elem,
-			Some(Ident::new(VALUE)),
-		))))
+		let check = (variant == "sized").then(|| EncodeCheck::CheckCount {
+			arg: Ident::new("count"),
+		});
+		Ok(
+			StructIr::alias(Type::seq(Type::ref_indirect(elem, Some(Ident::new(VALUE)))))
+				.with_encode_check(check),
+		)
 	}
 }
 
-pds2_core::delegate_layout_ir!(Array, check: array_check);
+pds2_core::delegate_layout_ir!(Array);
 pds2_core::delegate_lean_struct_ir!(Array);
 pds2_core::delegate_rust_struct_ir!(Array, extra: array_rust_extra);
 pds2_core::delegate_ts_struct_ir!(Array, extra: array_ts_extra);
@@ -1136,17 +1125,6 @@ fn check_count_rust(ctx: &RustCx) -> Result<rust::Tokens> {
 	})
 }
 
-fn buffer_check(
-	_types: &mir::TypeMap,
-	_reg: &Registry,
-	_id: TypeId,
-	native: &mir::NativeType,
-) -> Option<EncodeCheck> {
-	(reflect::native_variant(native) == "sized").then(|| EncodeCheck::CheckCount {
-		arg: Ident::new("count"),
-	})
-}
-
 fn buffer_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
 	let mut items = Vec::new();
 	if ctx.core.variant.as_str() == "sized" {
@@ -1187,11 +1165,14 @@ impl StructLowering for Buffer {
 				v => bail!("unknown buffer overload: {v:?}"),
 			}
 		}
-		Ok(StructIr::alias(Type::bytes()))
+		let check = (variant == "sized").then(|| EncodeCheck::CheckCount {
+			arg: Ident::new("count"),
+		});
+		Ok(StructIr::alias(Type::bytes()).with_encode_check(check))
 	}
 }
 
-pds2_core::delegate_layout_ir!(Buffer, check: buffer_check);
+pds2_core::delegate_layout_ir!(Buffer);
 pds2_core::delegate_lean_struct_ir!(Buffer);
 pds2_core::delegate_rust_struct_ir!(Buffer, extra: buffer_rust_extra);
 pds2_core::delegate_ts_struct_ir!(Buffer, extra: buffer_ts_extra);
