@@ -6,7 +6,6 @@ mod padded;
 mod quote;
 mod terminated;
 mod throw;
-mod ts;
 
 pub use assert::Assert;
 pub use constant::Const;

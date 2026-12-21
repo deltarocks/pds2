@@ -1,36 +1,24 @@
-#[cfg(not(prefer_ir))]
-use anyhow::Context as _;
 use anyhow::{Result, anyhow, ensure};
-#[cfg(not(prefer_ir))]
-use genco::Tokens;
-#[cfg(not(prefer_ir))]
-use genco::lang::{Lang, Rust, rust};
-#[cfg(not(prefer_ir))]
-use genco::prelude::*;
-
 use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{eq, not, unit};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrType, LoweringCx,
 	MirScope, Op, SizeCx,
 };
-#[cfg(not(prefer_ir))]
-use pds2_core::generator::layout::Layout;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir;
-use pds2_core::specializer::{AstHir, VALUE, ViewPolicy};
-#[cfg(not(prefer_ir))]
-use pds2_core::specializer::{
-	CodecCx, FunctionCodegen, NativeCx, RustCodecCx, RustCx, RustRepr, RustWireCodec,
-};
+use pds2_core::specializer::{AstHir, VALUE, ViewPolicy, Wire, specialization_use};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
+
+#[derive(Clone, Copy)]
+pub struct Terminated;
 
 impl StructLowering for Terminated {
 	fn view_policy(&self) -> ViewPolicy {
 		ViewPolicy::Composite
 	}
 	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
-		let elem = pds2_core::specializer::specialization_use(env.native, VALUE)
+		let elem = specialization_use(env.native, VALUE)
 			.ok_or_else(|| anyhow!("terminated array value"))?
 			.target;
 		if env.types.is_some() {
@@ -43,85 +31,6 @@ impl StructLowering for Terminated {
 			elem,
 			Some(Ident::new(VALUE)),
 		))))
-	}
-}
-
-#[derive(Clone, Copy)]
-pub struct Terminated;
-
-#[cfg(not(prefer_ir))]
-pub fn terminator<L: Lang>(core: &NativeCx<L>) -> Result<(TypeId, Tokens<L>)> {
-	let end = core
-		.native
-		.ref_args
-		.iter()
-		.find(|(n, _)| n.as_str() == "end")
-		.map(|(_, e)| e)
-		.ok_or_else(|| {
-			anyhow!("terminated array needs `end`, declared as `argument(end) => <type>`")
-		})?;
-	let ty = end.ty().ok_or_else(|| {
-		anyhow!("terminator `end` has no type, declare `argument(end) => <type>`")
-	})?;
-	Ok((ty, (core.lower)(end, false)?))
-}
-
-#[cfg(prefer_ir)]
-pds2_core::delegate_rust_codec_ir!(Terminated);
-
-#[cfg(not(prefer_ir))]
-impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Terminated {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, R>())
-	}
-}
-
-#[cfg(not(prefer_ir))]
-impl Terminated {
-	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-		let value_use = ctx
-			.core
-			.specialization_use("Value")
-			.context("terminated array value")?;
-		let value = value_use.target;
-		let (end_ty, end) = terminator(&ctx.core)?;
-		let end = &if Rust::text(&end).contains(' ') {
-			quote!(($end))
-		} else {
-			end
-		};
-		let (_, poutput, presult) = ctx.io();
-		let (poutput, presult) = (&poutput, &presult);
-		let lt = &ctx.lt();
-		let this = &ctx.this();
-		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-				for e in _0.iter() {
-					$(ctx.core.names.serialize(value))(e, output)?;
-				}
-				$(ctx.core.names.serialize(end_ty))(&$end, output)
-			}
-
-			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
-				let mut out = Vec::new();
-				loop {
-					let at = input.offset();
-					if $(ctx.core.names.deserialize(end_ty))(input)? == $end {
-						return Ok(out);
-					}
-					input.rewind(at);
-					out.push($(ctx.deserialize_call(value_use))?);
-				}
-			}
-
-			pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
-				let mut n = $(ctx.core.names.sized(end_ty, quote!(&$end)));
-				for e in _0.iter() {
-					n += $(ctx.core.names.sized(value, quote!(e)));
-				}
-				n
-			}
-		})
 	}
 }
 
@@ -151,8 +60,7 @@ fn end_of(native: &mir::NativeType) -> Result<&mir::Expr> {
 
 impl CodecLowering for Terminated {
 	fn min_size(&self, cx: &SizeCx, _id: TypeId, native: &mir::NativeType) -> usize {
-		pds2_core::specializer::specialization_use(native, "End")
-			.map_or(0, |e| cx.min_size(e.target))
+		specialization_use(native, "End").map_or(0, |e| cx.min_size(e.target))
 	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let end_expr = end_of(cx.native)?;
@@ -170,7 +78,7 @@ impl CodecLowering for Terminated {
 			"term",
 			IrType::Bytes,
 			Op::CaptureEncode {
-				wire: pds2_core::specializer::Wire::Bytes,
+				wire: Wire::Bytes,
 				body: term_blk.finish_unit(),
 			},
 		);
@@ -185,7 +93,7 @@ impl CodecLowering for Terminated {
 					"buf",
 					IrType::Bytes,
 					Op::CaptureEncode {
-						wire: pds2_core::specializer::Wire::Bytes,
+						wire: Wire::Bytes,
 						body: item_blk.finish_unit(),
 					},
 				);
@@ -247,5 +155,160 @@ impl CodecLowering for Terminated {
 			kind: ConstructKind::ListExpr(Box::new(IrExpr::Var(items))),
 		};
 		Ok(cx.ir(enc.finish_unit(), dec.finish(ret)))
+	}
+}
+
+#[cfg(prefer_ir)]
+pds2_core::delegate_rust_codec_ir!(Terminated);
+#[cfg(prefer_ir)]
+pds2_core::delegate_ts_codec_ir!(Terminated);
+
+#[cfg(not(prefer_ir))]
+mod manual {
+	use anyhow::{Context as _, Result, anyhow};
+	use genco::Tokens;
+	use genco::lang::{Lang, Rust, rust};
+	use genco::prelude::*;
+	use pds2_core::generator::layout::Layout;
+	use pds2_core::hir::TypeId;
+	use pds2_core::lang::JavaScript;
+	use pds2_core::specializer::ts::{Ctx, Tokens as JsTokens, from_list, pds};
+	use pds2_core::specializer::{
+		CodecCx, FunctionCodegen, NativeCx, RustCodecCx, RustCx, RustRepr, RustWireCodec, Scalar,
+		TsCodecCx, TsDefault, TsWireCodec, VALUE,
+	};
+
+	use super::Terminated;
+
+	fn terminator<L: Lang>(core: &NativeCx<L>) -> Result<(TypeId, Tokens<L>)> {
+		let end = core
+			.native
+			.ref_args
+			.iter()
+			.find(|(n, _)| n.as_str() == "end")
+			.map(|(_, e)| e)
+			.ok_or_else(|| {
+				anyhow!("terminated array needs `end`, declared as `argument(end) => <type>`")
+			})?;
+		let ty = end.ty().ok_or_else(|| {
+			anyhow!("terminator `end` has no type, declare `argument(end) => <type>`")
+		})?;
+		Ok((ty, (core.lower)(end, false)?))
+	}
+
+	impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Terminated {
+		fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+			self.codec_functions(&ctx.of_codec::<C, R>())
+		}
+	}
+
+	impl Terminated {
+		fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+			let value_use = ctx
+				.core
+				.specialization_use("Value")
+				.context("terminated array value")?;
+			let value = value_use.target;
+			let (end_ty, end) = terminator(&ctx.core)?;
+			let end = &if Rust::text(&end).contains(' ') {
+				quote!(($end))
+			} else {
+				end
+			};
+			let (_, poutput, presult) = ctx.io();
+			let (poutput, presult) = (&poutput, &presult);
+			let lt = &ctx.lt();
+			let this = &ctx.this();
+			Ok(quote! {
+				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					for e in _0.iter() {
+						$(ctx.core.names.serialize(value))(e, output)?;
+					}
+					$(ctx.core.names.serialize(end_ty))(&$end, output)
+				}
+
+				pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+					let mut out = Vec::new();
+					loop {
+						let at = input.offset();
+						if $(ctx.core.names.deserialize(end_ty))(input)? == $end {
+							return Ok(out);
+						}
+						input.rewind(at);
+						out.push($(ctx.deserialize_call(value_use))?);
+					}
+				}
+
+				pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					let mut n = $(ctx.core.names.sized(end_ty, quote!(&$end)));
+					for e in _0.iter() {
+						n += $(ctx.core.names.sized(value, quote!(e)));
+					}
+					n
+				}
+			})
+		}
+	}
+
+	impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Terminated {
+		fn functions(&self, ctx: &Ctx) -> Result<JsTokens> {
+			self.ts_codec_functions(&ctx.of_codec::<C>())
+		}
+	}
+
+	impl Terminated {
+		fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<JsTokens> {
+			let value_use = ctx
+				.core
+				.specialization_use(VALUE)
+				.context("terminated array value")?;
+			let value = value_use.target;
+			let (end_ty, end) = terminator(&ctx.core)?;
+			let is_end = if ctx
+				.core
+				.names
+				.scalar(end_ty)
+				.is_some_and(|s| s != Scalar::Bytes)
+			{
+				let end = if JavaScript::text(&end).contains(' ') {
+					quote!(($(&end)))
+				} else {
+					quote!($(&end))
+				};
+				quote!($(ctx.core.names.deserialize(end_ty))(input) === $end)
+			} else {
+				quote!($(pds(ctx.core.names, "equal"))($(ctx.core.names.deserialize(end_ty))(input), $(&end)))
+			};
+			let (pinput, poutput) = (&ctx.input(), &ctx.output());
+			Ok(quote! {
+				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+					for (const e of _0) {
+						$(ctx.core.names.serialize(value))(e, output);
+					}
+					$(ctx.core.names.serialize(end_ty))($(&end), output);
+				}
+
+				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
+					const out: Array<$(ctx.core.names.ty(value))> = [];
+					for (;;) {
+						const at = input.offset;
+						if ($is_end) {
+							break;
+						}
+						input.rewind(at);
+						out.push($(ctx.deserialize_call(value_use)));
+					}
+					return $(from_list(ctx, value));
+				}
+
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+					let n = $(ctx.core.names.sized(end_ty, quote!($(&end))));
+					for (const e of _0) {
+						n += $(ctx.core.names.sized(value, quote!(e)));
+					}
+					return n;
+				}
+			})
+		}
 	}
 }

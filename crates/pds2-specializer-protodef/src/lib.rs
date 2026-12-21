@@ -2,7 +2,6 @@ use pds2_core::specializer::{Facets, Registry};
 
 pub mod container;
 mod natives;
-mod ts;
 pub mod union;
 pub mod upgrade;
 mod upgraders;

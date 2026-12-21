@@ -13,9 +13,7 @@ pub mod naming;
 pub mod recursion;
 pub(crate) mod requirements;
 pub mod rust;
-pub mod rust_codec;
 pub mod split;
-pub mod ts_codec;
 pub mod typescript;
 mod views;
 

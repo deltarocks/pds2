@@ -1,16 +1,8 @@
 use anyhow::{Result, anyhow, bail, ensure};
-#[cfg(not(prefer_ir))]
-use genco::lang::rust;
-#[cfg(not(prefer_ir))]
-use genco::prelude::*;
 use pds_bits_runtime::BitVec;
 use pds2_core::ast::Ident;
 use pds2_core::hir;
-#[cfg(not(prefer_ir))]
-use pds2_core::lang::js;
 use pds2_core::mir;
-#[cfg(not(prefer_ir))]
-use pds2_core::specializer::TsCx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
@@ -29,10 +21,6 @@ impl Pattern {
 	pub fn len(&self) -> usize {
 		self.bits.len()
 	}
-	#[cfg(not(prefer_ir))]
-	pub fn lh(&self) -> bool {
-		self.lh
-	}
 	pub fn to_ir(&self) -> pds2_core::codec::BitPattern {
 		pds2_core::codec::BitPattern::new(self.bits.clone(), self.lh)
 	}
@@ -43,71 +31,77 @@ impl Pattern {
 			.map(|b| if b { one } else { zero })
 			.collect()
 	}
-	#[cfg(not(prefer_ir))]
-	pub fn literal(&self) -> rust::Tokens {
-		let text: String = self
-			.bits
-			.iter()
-			.map(|b| if b { '1' } else { '0' })
-			.collect();
-		quote!($(rust::import("crate::pds::bits", "bits"))!($(quoted(text))))
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn writer(&self) -> rust::Tokens {
-		runtime(if self.lh { "write_lh" } else { "write_bits" })
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn chooser(&self) -> rust::Tokens {
-		runtime(if self.lh { "choose_lh" } else { "choose" })
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn acceptor(&self) -> rust::Tokens {
-		runtime(if self.lh { "accept_lh" } else { "accept" })
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn bits_u64(&self) -> Option<u64> {
-		if self.bits.len() > 64 {
-			return None;
-		}
-		let mut out = 0u64;
-		for bit in self.bits.iter() {
-			out = (out << 1) | u64::from(bit);
-		}
-		Some(out)
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn ts_literal(&self) -> js::Tokens {
-		let text: String = self
-			.bits
-			.iter()
-			.map(|b| if b { '1' } else { '0' })
-			.collect();
-		if self.bits.len() <= 31 {
-			quote!($(format!("0b1_{text}")))
-		} else {
-			quote!($(format!("0b1_{text}n")))
-		}
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn ts_writer(&self, ctx: &TsCx) -> js::Tokens {
-		let f = if self.lh { "write_lh" } else { "write_bits" };
-		quote!($(ctx.core.runtime("bits")).csn1.$f)
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn ts_chooser(&self, ctx: &TsCx) -> js::Tokens {
-		let f = if self.lh { "choose_lh" } else { "choose" };
-		quote!($(ctx.core.runtime("bits")).csn1.$f)
-	}
-	#[cfg(not(prefer_ir))]
-	pub fn ts_acceptor(&self, ctx: &TsCx) -> js::Tokens {
-		let f = if self.lh { "accept_lh" } else { "accept" };
-		quote!($(ctx.core.runtime("bits")).csn1.$f)
-	}
 }
 
 #[cfg(not(prefer_ir))]
-fn runtime(item: &str) -> rust::Tokens {
-	quote!($(rust::import("crate::pds::bits::csn1", item)))
+mod codegen {
+	use genco::lang::rust;
+	use genco::prelude::*;
+	use pds2_core::lang::js;
+	use pds2_core::specializer::TsCx;
+
+	use super::Pattern;
+
+	fn runtime(item: &str) -> rust::Tokens {
+		quote!($(rust::import("crate::pds::bits::csn1", item)))
+	}
+
+	impl Pattern {
+		pub fn lh(&self) -> bool {
+			self.lh
+		}
+		pub fn literal(&self) -> rust::Tokens {
+			let text: String = self
+				.bits
+				.iter()
+				.map(|b| if b { '1' } else { '0' })
+				.collect();
+			quote!($(rust::import("crate::pds::bits", "bits"))!($(quoted(text))))
+		}
+		pub fn writer(&self) -> rust::Tokens {
+			runtime(if self.lh { "write_lh" } else { "write_bits" })
+		}
+		pub fn chooser(&self) -> rust::Tokens {
+			runtime(if self.lh { "choose_lh" } else { "choose" })
+		}
+		pub fn acceptor(&self) -> rust::Tokens {
+			runtime(if self.lh { "accept_lh" } else { "accept" })
+		}
+		pub fn bits_u64(&self) -> Option<u64> {
+			if self.bits.len() > 64 {
+				return None;
+			}
+			let mut out = 0u64;
+			for bit in self.bits.iter() {
+				out = (out << 1) | u64::from(bit);
+			}
+			Some(out)
+		}
+		pub fn ts_literal(&self) -> js::Tokens {
+			let text: String = self
+				.bits
+				.iter()
+				.map(|b| if b { '1' } else { '0' })
+				.collect();
+			if self.bits.len() <= 31 {
+				quote!($(format!("0b1_{text}")))
+			} else {
+				quote!($(format!("0b1_{text}n")))
+			}
+		}
+		pub fn ts_writer(&self, ctx: &TsCx) -> js::Tokens {
+			let f = if self.lh { "write_lh" } else { "write_bits" };
+			quote!($(ctx.core.runtime("bits")).csn1.$f)
+		}
+		pub fn ts_chooser(&self, ctx: &TsCx) -> js::Tokens {
+			let f = if self.lh { "choose_lh" } else { "choose" };
+			quote!($(ctx.core.runtime("bits")).csn1.$f)
+		}
+		pub fn ts_acceptor(&self, ctx: &TsCx) -> js::Tokens {
+			let f = if self.lh { "accept_lh" } else { "accept" };
+			quote!($(ctx.core.runtime("bits")).csn1.$f)
+		}
+	}
 }
 
 pub fn pattern(bits: BitVec, lh: bool) -> Result<Pattern> {

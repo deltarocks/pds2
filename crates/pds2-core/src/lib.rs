@@ -19,7 +19,7 @@ pub mod __reexports {
 }
 
 /// Delegate Rust `FunctionCodegen` for a native specializer to the shared `CodecIr`
-/// code generator (`generator::rust_codec::emit_functions`).
+/// code generator (`generator::rust::codec::emit_functions`).
 ///
 /// - `delegate_rust_codec_ir!(MyType);` implements `FunctionCodegen<Rust, C, R>` for
 ///   all `R: RustRepr` and `C: RustWireCodec<R>`.
@@ -38,7 +38,7 @@ macro_rules! delegate_rust_codec_ir {
 				ctx: &$crate::specializer::RustCx,
 			) -> $crate::__reexports::anyhow::Result<$crate::__reexports::genco::lang::rust::Tokens>
 			{
-				$crate::generator::rust_codec::emit_functions(&ctx.of_codec::<C, R>())
+				$crate::generator::rust::codec::emit_functions(&ctx.of_codec::<C, R>())
 			}
 		}
 	};
@@ -57,7 +57,7 @@ macro_rules! delegate_rust_codec_ir {
 				) -> $crate::__reexports::anyhow::Result<
 					$crate::__reexports::genco::lang::rust::Tokens,
 				> {
-					$crate::generator::rust_codec::emit_functions(&ctx.of_codec::<C, $repr>())
+					$crate::generator::rust::codec::emit_functions(&ctx.of_codec::<C, $repr>())
 				}
 			}
 		)+
@@ -65,7 +65,7 @@ macro_rules! delegate_rust_codec_ir {
 }
 
 /// Delegate TypeScript `FunctionCodegen` for a native specializer to the shared `CodecIr`
-/// code generator (`generator::ts_codec::emit_functions`).
+/// code generator (`generator::typescript::codec::emit_functions`).
 #[macro_export]
 macro_rules! delegate_ts_codec_ir {
 	($ty:ty) => {
@@ -80,7 +80,7 @@ macro_rules! delegate_ts_codec_ir {
 				&self,
 				ctx: &$crate::specializer::TsCx,
 			) -> $crate::__reexports::anyhow::Result<$crate::lang::js::Tokens> {
-				$crate::generator::ts_codec::emit_functions(&ctx.of_codec::<C>())
+				$crate::generator::typescript::codec::emit_functions(&ctx.of_codec::<C>())
 			}
 		}
 	};

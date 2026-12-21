@@ -1,12 +1,6 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-#[cfg(not(prefer_ir))]
-use genco::lang::Rust;
 use genco::lang::rust;
 use genco::prelude::*;
-#[cfg(not(prefer_ir))]
-use pds2_core::lang::JavaScript;
-use pds2_core::lang::js;
-
 use pds2_core::ast::Ident;
 use pds2_core::codec::{
 	Block, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrPattern, IrType, LoweringCx,
@@ -14,15 +8,11 @@ use pds2_core::codec::{
 };
 use pds2_core::generator::common::scalar_of;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
+use pds2_core::lang::js;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::specializer::eval::int_of;
 use pds2_core::specializer::expr::{Elaborator, ValueModel, describe};
 use pds2_core::specializer::{AstHir, NativeCx, RustCx, TsCx, specialization_use};
-#[cfg(not(prefer_ir))]
-use pds2_core::specializer::{
-	CodecCx, FunctionCodegen, RustCodecCx, RustRepr, RustWireCodec, TsCodecCx, TsDefault,
-	TsWireCodec,
-};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
 #[derive(Clone, Copy)]
@@ -345,70 +335,79 @@ fn literals<L: Lang>(core: &NativeCx<L>, e: &EnumView) -> Result<Vec<Tokens<L>>>
 		.collect()
 }
 
-#[cfg(not(prefer_ir))]
-impl Enum {
-	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-		let e = view_of(ctx.core.native)?;
-		let tag = e.tag.target;
-		let names = ctx.core.names;
-		let (pinput, poutput, presult) = ctx.io();
-		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
-		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-				$(names.serialize(tag))(&number(_0), output)
-			}
-
-			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
-				Ok(from_number($(ctx.deserialize_call(e.tag))?))
-			}
-
-			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
-				$(names.sized(tag, quote!(&number(_0))))
-			}
-		})
-	}
-}
-
 #[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Enum);
-
-#[cfg(not(prefer_ir))]
-impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enum {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, R>())
-	}
-}
-
 #[cfg(prefer_ir)]
 pds2_core::delegate_ts_codec_ir!(Enum);
 
 #[cfg(not(prefer_ir))]
-impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Enum {
-	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		self.ts_codec_functions(&ctx.of_codec::<C>())
+mod manual {
+	use anyhow::Result;
+	use genco::lang::{Rust, rust};
+	use genco::prelude::*;
+	use pds2_core::lang::{JavaScript, js};
+	use pds2_core::specializer::{
+		CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, TsCodecCx, TsCx,
+		TsDefault, TsWireCodec,
+	};
+
+	use super::{Enum, view_of};
+
+	impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enum {
+		fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
+			self.codec_functions(&ctx.of_codec::<C, R>())
+		}
 	}
-}
 
-#[cfg(not(prefer_ir))]
-impl Enum {
-	fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
-		let e = view_of(ctx.core.native)?;
-		let tag = e.tag.target;
-		let names = ctx.core.names;
-		let pinput = &ctx.input();
-		let poutput = &ctx.output();
-		Ok(quote! {
-			export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
-				$(names.serialize(tag))(number(_0), output);
-			}
+	impl Enum {
+		fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
+			let e = view_of(ctx.core.native)?;
+			let tag = e.tag.target;
+			let names = ctx.core.names;
+			let (pinput, poutput, presult) = ctx.io();
+			let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
+			Ok(quote! {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					$(names.serialize(tag))(&number(_0), output)
+				}
 
-			export function $(ctx.func("deserialize"))(input: $pinput): Ty {
-				return from_number($(ctx.deserialize_call(e.tag)));
-			}
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
+					Ok(from_number($(ctx.deserialize_call(e.tag))?))
+				}
 
-			export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
-				return $(names.sized(tag, quote!(number(_0))));
-			}
-		})
+				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					$(names.sized(tag, quote!(&number(_0))))
+				}
+			})
+		}
+	}
+
+	impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Enum {
+		fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
+			self.ts_codec_functions(&ctx.of_codec::<C>())
+		}
+	}
+
+	impl Enum {
+		fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
+			let e = view_of(ctx.core.native)?;
+			let tag = e.tag.target;
+			let names = ctx.core.names;
+			let pinput = &ctx.input();
+			let poutput = &ctx.output();
+			Ok(quote! {
+				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+					$(names.serialize(tag))(number(_0), output);
+				}
+
+				export function $(ctx.func("deserialize"))(input: $pinput): Ty {
+					return from_number($(ctx.deserialize_call(e.tag)));
+				}
+
+				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
+					return $(names.sized(tag, quote!(number(_0))));
+				}
+			})
+		}
 	}
 }
