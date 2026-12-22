@@ -134,6 +134,7 @@ rule expr() -> Value = precedence!{
 	--
 	x:(@) _ "*" _ y:@ { Value::Binary(BinOp::Mul, Box::new(x), Box::new(y)) }
 	x:(@) _ "/" _ y:@ { Value::Binary(BinOp::Div, Box::new(x), Box::new(y)) }
+	x:(@) _ "%" _ y:@ { Value::Binary(BinOp::Rem, Box::new(x), Box::new(y)) }
 	--
 	"(" _ e:expr() _ ")" { e }
 	v:value() { v }

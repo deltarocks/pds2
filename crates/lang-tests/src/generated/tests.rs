@@ -2701,6 +2701,76 @@ fn asserted() {
 }
 
 #[test]
+fn packed_fields() {
+	{
+		let value = super::PackedBlock {
+			block: super::LegacyBlock {
+				id: 35_u16,
+				metadata: 14_u8,
+			},
+		};
+		let mut output = Output::new();
+		let expected: [u8; 2] = [0xbe, 0x04];
+		super::packed_block::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::packed_block::size_of_bytes(&value), 2, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![190_u8, 4_u8], vec![190_u8, 4_u8], "encodes");
+	{
+		let bytes: [u8; 2] = [0xbe, 0x04];
+		let mut input = Input::new(&bytes);
+		let value = super::packed_block::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::PackedBlock {
+			block: super::LegacyBlock {
+				id: 35_u16,
+				metadata: 14_u8,
+			},
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::PackedBlock {
+		block: super::LegacyBlock {
+			id: 35_u16,
+			metadata: 14_u8,
+		},
+	}, super::PackedBlock {
+		block: super::LegacyBlock {
+			id: 35_u16,
+			metadata: 14_u8,
+		},
+	}, "decodes");
+	{
+		let value = super::FlatSlot::Default(super::FlatSlotDefault {
+			count: 2_i8,
+			item: super::flat_item::FlatItem(300_i32),
+		});
+		let mut output = Output::new();
+		let expected: [u8; 3] = [0x2c, 0x01, 0x02];
+		super::flat_slot::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes_id: bytes::serialized");
+		assert_eq!(super::flat_slot::size_of_bytes(&value), 3, "encodes_id: bytes::serialized");
+	}
+	assert_eq!(vec![44_u8, 1_u8, 2_u8], vec![44_u8, 1_u8, 2_u8], "encodes_id");
+	{
+		let bytes: [u8; 3] = [0x2c, 0x01, 0x02];
+		let mut input = Input::new(&bytes);
+		let value = super::flat_slot::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes_id: bytes::deserialized");
+		assert_eq!(value, super::FlatSlot::Default(super::FlatSlotDefault {
+			count: 2_i8,
+			item: super::flat_item::FlatItem(300_i32),
+		}), "decodes_id: bytes::deserialized");
+	}
+	assert_eq!(super::FlatSlot::Default(super::FlatSlotDefault {
+		count: 2_i8,
+		item: super::flat_item::FlatItem(300_i32),
+	}), super::FlatSlot::Default(super::FlatSlotDefault {
+		count: 2_i8,
+		item: super::flat_item::FlatItem(300_i32),
+	}), "decodes_id");
+}
+
+#[test]
 fn computed_fields() {
 	{
 		let value = super::LegacySlot::Default(super::LegacySlotDefault {

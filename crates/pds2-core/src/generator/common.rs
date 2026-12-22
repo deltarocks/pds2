@@ -385,8 +385,17 @@ pub fn check_nominals(input: &TypeMap) -> Result<()> {
 		}
 		for e in def.exprs() {
 			let mut wrapped = None;
+			let mut cast = BTreeSet::new();
 			e.walk(&mut |e| {
-				if !matches!(e, Expr::Construct(..))
+				let explicit = match e {
+					Expr::Cast(inner, _) => {
+						cast.insert(std::ptr::from_ref::<Expr>(inner));
+						true
+					}
+					Expr::Typed(inner, _) => matches!(**inner, Expr::Cast(..)),
+					e => matches!(e, Expr::Construct(..)) || cast.contains(&std::ptr::from_ref(e)),
+				};
+				if !explicit
 					&& let Some(t) = e.ty().filter(|t| t.is_valid() && input[*t].nominal)
 				{
 					wrapped = Some(t);

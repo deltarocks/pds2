@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::prelude::*;
 use heck::ToSnakeCase as _;
 use rust::Tokens;
@@ -302,8 +302,36 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let from = e
 				.ty()
 				.ok_or_else(|| anyhow!("cast of an untyped expression"))?;
+			let wrapped = meta.types.nominal(from).is_some();
 			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).is_some_and(Scalar::is_number);
+			let nominal = meta.types.nominal(*to);
+			if wrapped || nominal.is_some() {
+				let mut x = sub(e)?;
+				if wrapped {
+					x = Ex::postfix(quote!($(x.at(Prec::Postfix)).0));
+				}
+				let plain = elab.resolve(*to);
+				if plain != from {
+					ensure!(
+						numeric(from) && numeric(plain),
+						"only numbers can be cast to and from a nominal type"
+					);
+					x = Ex::new(
+						quote!($(x.at(Prec::Cast)) as $(meta.ty(plain))),
+						Prec::Cast,
+					);
+				}
+				return Ok(match nominal {
+					Some(id) => {
+						let name = meta.nominal_name(id).with_context(|| {
+							format!("nominal {:?} has no type name", meta.types[id].name)
+						})?;
+						Ex::postfix(quote!($(meta.imported(id, name))($(x.t))))
+					}
+					None => x,
+				});
+			}
 			if numeric(from) && numeric(*to) {
 				Ex::new(
 					quote!($(sub(e)?.at(Prec::Cast)) as $(meta.ty(*to))),
@@ -326,7 +354,7 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				Some(Scalar::F32 | Scalar::F64) => {
 					let (left, right) = match op {
 						BinOp::Add | BinOp::Sub => (Prec::Sum, Prec::Product),
-						BinOp::Mul | BinOp::Div => (Prec::Product, Prec::Cast),
+						BinOp::Mul | BinOp::Div | BinOp::Rem => (Prec::Product, Prec::Cast),
 						_ => bail!("comparison lowered as arithmetic"),
 					};
 					Ex::new(quote!($(a.at(left)) $(op.symbol()) $(b.at(right))), left)
@@ -340,6 +368,7 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 						BinOp::Sub => "wrapping_sub",
 						BinOp::Mul => "wrapping_mul",
 						BinOp::Div => "wrapping_div",
+						BinOp::Rem => "wrapping_rem",
 						_ => bail!("comparison lowered as arithmetic"),
 					};
 					Ex::postfix(quote!($(a.at(Prec::Postfix)).$method($(b.t))))

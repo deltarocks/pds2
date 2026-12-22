@@ -4,8 +4,10 @@ import * as pds_BigFixedArrays from "./generated/BigFixedArrays.ts";
 import * as pds_Branch from "./generated/Branch.ts";
 import * as pds_EndianArrays from "./generated/EndianArrays.ts";
 import * as pds_FixedArrays from "./generated/FixedArrays.ts";
+import * as pds_FlatSlot from "./generated/FlatSlot.ts";
 import * as pds_LegacyCooldown from "./generated/LegacyCooldown.ts";
 import * as pds_LegacySlot from "./generated/LegacySlot.ts";
+import * as pds_PackedBlock from "./generated/PackedBlock.ts";
 import * as pds_Widened from "./generated/Widened.ts";
 import * as sample_flags from "./generated/sample_flags.ts";
 
@@ -160,4 +162,18 @@ Deno.test("computed fields are built from split wire fields", () => {
 	assertEquals(cooldown, { item: { id: 35, damage: 0 }, ticks: 9 });
 	assertThrows(() =>
 		pds_LegacyCooldown.serialize({ item: { id: 35, damage: 14 }, ticks: 9 }, new Output()), PdsError);
+});
+
+Deno.test("packed fields split into parts", () => {
+	const v = roundtrip(pds_PackedBlock, [0xbe, 0x04]);
+	assertEquals(v, { block: { id: 35, metadata: 14 } });
+	for (const bytes of [[0xff, 0xff, 0xff, 0xff, 0x0f], [0x80, 0x80, 0x80, 0x01]]) {
+		assertThrows(() => pds_PackedBlock.deserialize(new Input(new Uint8Array(bytes))), PdsError);
+	}
+	assertThrows(() => pds_PackedBlock.serialize({ block: { id: 35, metadata: 17 } }, new Output()), PdsError);
+});
+
+Deno.test("nominal types are cast from other encodings", () => {
+	const v = roundtrip(pds_FlatSlot, [44, 1, 2]);
+	assert(v.kind === "default" && v.value.item === 300 && v.value.count === 2);
 });

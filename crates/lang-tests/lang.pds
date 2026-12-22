@@ -9,6 +9,8 @@ output() {
 		codec(bytes) {
 			def(LegacyCooldown);
 			def(LegacySlot);
+			def(PackedBlock);
+			def(FlatSlot);
 			def(Evens);
 			def(Tree);
 			def(sample_flags);
@@ -22,6 +24,8 @@ output() {
 		codec(bytes) {
 			def(LegacyCooldown);
 			def(LegacySlot);
+			def(PackedBlock);
+			def(FlatSlot);
 			def(Tree);
 			def(sample_flags);
 			def(Blob);
@@ -36,6 +40,8 @@ output(view) {
 	repr(rust::view) {
 		codec(bytes) {
 			def(LegacySlot);
+			def(PackedBlock);
+			def(FlatSlot);
 			def(Tree);
 			def(Blob);
 			def(FixedArrays);
@@ -1130,6 +1136,45 @@ def(LegacySlot) {
 
 		computed_field(item, value: (id: ../$tag, damage: ./damage)) => LegacyItem;
 	};
+};
+
+def(LegacyBlock) => container {
+	field(id) => u16le;
+
+	field(metadata) => u8;
+};
+
+def(PackedBlock) {
+	export;
+} => container {
+	virtual_field(state, value: varint(./block/id) * 16 + varint(./block/metadata)) => varint;
+
+	computed_field(block, value: (id: u16le(./state / 16), metadata: u8(./state % 16))) => LegacyBlock;
+};
+
+def(FlatItem) {
+	nominal;
+} => varint;
+
+def(FlatSlot) {
+	export;
+} => union(Tag: i16le) {
+	variant(empty, match: -1);
+
+	default(value: i16le(./item)) => container {
+		field(count) => i8;
+
+		computed_field(item, value: FlatItem(../$tag)) => FlatItem;
+	};
+};
+
+test(packed_fields) {
+	val(block) => PackedBlock(block: (id: 35, metadata: 14));
+	equals(encodes, bytes(serialized(block)), b"\xbe\x04");
+	equals(decodes, PackedBlock(deserialized(b"\xbe\x04")), block);
+	val(slot) => FlatSlot(default: (count: 2, item: 300));
+	equals(encodes_id, bytes(serialized(slot)), b"\x2c\x01\x02");
+	equals(decodes_id, FlatSlot(deserialized(b"\x2c\x01\x02")), slot);
 };
 
 def(LegacyCooldown) {

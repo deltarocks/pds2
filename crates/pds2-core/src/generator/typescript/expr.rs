@@ -235,7 +235,13 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).filter(|s| s.is_number());
 			match (numeric(from), numeric(*to)) {
-				(Some(f), Some(t)) => numeric_cast(f, t, sub(e)?),
+				(Some(f), Some(t)) => {
+					let x = numeric_cast(f, t, sub(e)?);
+					match meta.types.nominal(*to) {
+						Some(id) => Ex::postfix(quote!(($(x.at(Prec::Unary)) as $(Names::ty(meta, id))))),
+						None => x,
+					}
+				}
 				_ => {
 					let (n, codegen) = native_codegen(meta, from)?;
 					Ex::postfix(codegen.cast(&cx, from, n, rec(e)?, *to)?)
@@ -255,7 +261,7 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let infix = |a: Ex, b: Ex| {
 				let (left, right) = match op {
 					BinOp::Add | BinOp::Sub => (Prec::Sum, Prec::Product),
-					BinOp::Mul | BinOp::Div => (Prec::Product, Prec::Unary),
+					BinOp::Mul | BinOp::Div | BinOp::Rem => (Prec::Product, Prec::Unary),
 					_ => unreachable!("comparison lowered as arithmetic"),
 				};
 				Ex::new(quote!($(a.at(left)) $(op.symbol()) $(b.at(right))), left)

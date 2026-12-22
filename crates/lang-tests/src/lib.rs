@@ -60,6 +60,36 @@ mod tests {
 	}
 
 	#[test]
+	fn packed_fields_split_into_parts() {
+		use crate::pds::Error;
+		use generated::{BytesError, packed_block as block};
+		let mut v = roundtrip(block::deserialize, block::serialize, &[0xbe, 0x04]).unwrap();
+		assert_eq!((v.block.id, v.block.metadata), (35, 14));
+		for bytes in [&[0xff, 0xff, 0xff, 0xff, 0x0f][..], &[0x80, 0x80, 0x80, 0x01]] {
+			assert!(matches!(
+				block::deserialize(&mut Input::new(bytes)),
+				Err(BytesError::Error(Error::VirtualFieldMismatch(_)))
+			));
+		}
+		v.block.metadata = 17;
+		assert!(matches!(
+			block::serialize(&v, &mut Output::new()),
+			Err(BytesError::Error(Error::VirtualFieldMismatch(_)))
+		));
+	}
+
+	#[test]
+	fn nominal_types_are_cast_from_other_encodings() {
+		use generated::{flat_item::FlatItem, flat_slot as slot};
+		let slot::Ty::Default(held) =
+			roundtrip(slot::deserialize, slot::serialize, &[44, 1, 2]).unwrap()
+		else {
+			panic!("a held item");
+		};
+		assert_eq!((held.item, held.count), (FlatItem(300), 2));
+	}
+
+	#[test]
 	fn values_the_wire_can_not_carry_are_rejected() {
 		use crate::pds::Error;
 		use generated::BytesError;

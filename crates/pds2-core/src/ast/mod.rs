@@ -312,6 +312,7 @@ pub enum BinOp {
 	Sub,
 	Mul,
 	Div,
+	Rem,
 	Eq,
 	Ne,
 	Lt,
@@ -339,7 +340,13 @@ impl BinOp {
 			BinOp::Le => a <= b,
 			BinOp::Gt => a > b,
 			BinOp::Ge => a >= b,
-			BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::And | BinOp::Or => {
+			BinOp::Add
+			| BinOp::Sub
+			| BinOp::Mul
+			| BinOp::Div
+			| BinOp::Rem
+			| BinOp::And
+			| BinOp::Or => {
 				return None;
 			}
 		})
@@ -358,6 +365,7 @@ impl BinOp {
 			BinOp::Sub => "-",
 			BinOp::Mul => "*",
 			BinOp::Div => "/",
+			BinOp::Rem => "%",
 		}
 	}
 	pub fn precedence(self) -> u8 {
@@ -366,7 +374,7 @@ impl BinOp {
 			BinOp::And => 1,
 			BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 2,
 			BinOp::Add | BinOp::Sub => 3,
-			BinOp::Mul | BinOp::Div => 4,
+			BinOp::Mul | BinOp::Div | BinOp::Rem => 4,
 		}
 	}
 	pub fn eval(self, a: i128, b: i128) -> Option<i128> {
@@ -375,6 +383,7 @@ impl BinOp {
 			BinOp::Sub => a.checked_sub(b),
 			BinOp::Mul => a.checked_mul(b),
 			BinOp::Div => a.checked_div(b),
+			BinOp::Rem => a.checked_rem(b),
 			BinOp::Eq
 			| BinOp::Ne
 			| BinOp::Lt

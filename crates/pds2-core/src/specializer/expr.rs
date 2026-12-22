@@ -923,12 +923,13 @@ impl Elaborator<'_> {
 		let from = e
 			.ty()
 			.ok_or_else(|| anyhow!("cast of an untyped expression"))?;
-		if self.resolve(from) == self.resolve(to) {
+		let same = self.resolve(from) == self.resolve(to);
+		if same && self.types.nominal(from) == self.types.nominal(to) {
 			return Ok(e);
 		}
 		let numeric = self.numeric(from).is_some() && self.numeric(to).is_some();
 		ensure!(
-			numeric || self.casts(from).contains(&to),
+			same || numeric || self.casts(from).contains(&to),
 			"{} can't be cast to {}",
 			self.name(from),
 			self.name(to)

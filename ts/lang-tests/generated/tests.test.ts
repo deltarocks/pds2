@@ -14,6 +14,8 @@ import * as pds$EndianArrays from "./EndianArrays.ts";
 import * as pds$FixedArm from "./FixedArm.ts";
 import * as pds$FixedArrays from "./FixedArrays.ts";
 import * as pds$Flags from "./Flags.ts";
+import type * as pds$FlatItem from "./FlatItem.ts";
+import * as pds$FlatSlot from "./FlatSlot.ts";
 import * as pds$Gated from "./Gated.ts";
 import type * as pds$Handle from "./Handle.ts";
 import * as pds$Handled from "./Handled.ts";
@@ -26,6 +28,7 @@ import * as pds$Mapped from "./Mapped.ts";
 import * as pds$Named from "./Named.ts";
 import * as pds$Optioned from "./Optioned.ts";
 import * as pds$Packed from "./Packed.ts";
+import * as pds$PackedBlock from "./PackedBlock.ts";
 import * as pds$PartialMatch from "./PartialMatch.ts";
 import * as pds$PatternFrame from "./PatternFrame.ts";
 import * as pds$Rebuilt from "./Rebuilt.ts";
@@ -1633,6 +1636,37 @@ Deno.test("asserted", () => {
 		const output = new Output();
 		assertThrows(() => pds$Asserted.serialize(value, output), "encodes_high: bytes::serialized");
 	}
+});
+
+Deno.test("packed_fields", () => {
+	{
+		const value: pds$PackedBlock.Ty = { block: { id: 35, metadata: 14 } };
+		const output = new Output();
+		pds$PackedBlock.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0xbe, 0x04]), "encodes: bytes::serialized");
+		assertEquals(pds$PackedBlock.size_of(value), 2, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([190, 4]), new Uint8Array([190, 4]), "encodes");
+	{
+		const input = new Input(new Uint8Array([0xbe, 0x04]));
+		assertEquals(pds$PackedBlock.deserialize(input), { block: { id: 35, metadata: 14 } }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ block: { id: 35, metadata: 14 } }, { block: { id: 35, metadata: 14 } }, "decodes");
+	{
+		const value: pds$FlatSlot.Ty = { kind: "default", value: { count: 2, item: (300 as pds$FlatItem.Ty) } };
+		const output = new Output();
+		pds$FlatSlot.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x2c, 0x01, 0x02]), "encodes_id: bytes::serialized");
+		assertEquals(pds$FlatSlot.size_of(value), 3, "encodes_id: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([44, 1, 2]), new Uint8Array([44, 1, 2]), "encodes_id");
+	{
+		const input = new Input(new Uint8Array([0x2c, 0x01, 0x02]));
+		assertEquals(pds$FlatSlot.deserialize(input), { kind: "default", value: { count: 2, item: (300 as pds$FlatItem.Ty) } }, "decodes_id: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes_id: bytes::deserialized");
+	}
+	assertEquals({ kind: "default", value: { count: 2, item: (300 as pds$FlatItem.Ty) } }, { kind: "default", value: { count: 2, item: (300 as pds$FlatItem.Ty) } }, "decodes_id");
 });
 
 Deno.test("computed_fields", () => {

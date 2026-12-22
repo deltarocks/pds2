@@ -26,10 +26,9 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 		damage: 0_i16,
 	};
 	let f_ticks = super::u8::deserialize_bytes(input)?;
-	debug_assert!(
-		f_id == f_item.id,
-		"virtual field id does not match its value source",
-	);
+	if f_id != f_item.id {
+		return Err(Error::from(VirtualFieldMismatch {}).into());
+	}
 	Ok(Ty {
 		item: f_item,
 		ticks: f_ticks,
