@@ -197,19 +197,18 @@ mod manual {
 					.slot_new(&value_slot, quote!($(ctx.deserialize_call(value_use))?));
 			let (_, poutput, presult) = ctx.io();
 			let (poutput, presult) = (&poutput, &presult);
-			let lt = &ctx.lt();
 			let this = &ctx.this();
 			if ctx.core.variant.as_str() == "external" {
 				let present = &ctx.core.arg("present");
 				return Ok(quote! {
-					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						if let Some(v) = _0 {
 							$(ctx.core.names.serialize(value))(v, output)?;
 						}
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 						Ok(if *args.$present {
 							Some($read_value)
 						} else {
@@ -217,7 +216,7 @@ mod manual {
 						})
 					}
 
-					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						match _0 {
 							Some(v) => $(ctx.core.names.sized(value, quote!(v))),
 							None => 0,
@@ -227,7 +226,7 @@ mod manual {
 			}
 			let boolean = ctx.core.helper("Present", Scalar::Bool)?;
 			Ok(quote! {
-				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					$(ctx.core.names.serialize(boolean))(&_0.is_some(), output)?;
 					if let Some(v) = _0 {
 						$(ctx.core.names.serialize(value))(v, output)?;
@@ -235,7 +234,7 @@ mod manual {
 					Ok(())
 				}
 
-				pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 					Ok(if $(ctx.core.names.deserialize(boolean))(input)? {
 						Some($read_value)
 					} else {
@@ -243,7 +242,7 @@ mod manual {
 					})
 				}
 
-				pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 					let mut n = $(ctx.core.names.sized(boolean, quote!(&_0.is_some())));
 					if let Some(v) = _0 {
 						n += $(ctx.core.names.sized(value, quote!(v)));

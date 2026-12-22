@@ -18,6 +18,7 @@ output() {
 			def(FixedArrays);
 			def(BigFixedArrays);
 			def(Shared);
+			def(Keyring);
 		};
 	};
 	repr(ts::default) {
@@ -48,8 +49,25 @@ output(view) {
 			def(BigFixedArrays);
 			def(Shared);
 			def(Named);
+			def(Keyring);
 		};
 	};
+};
+
+def_native(keyed) {
+	argument(key) => u8;
+	repr(rust::default) { codec(bytes) { input("crate::pds_native::KeyLength"); }; };
+	repr(rust::view) { codec(bytes) { input("crate::pds_native::KeyLength"); }; };
+};
+
+def(Keyring) => container {
+	field(name) => pstring(Count: u8);
+	field(count) => u8;
+	field(keys) => array(count: ../count) => union(Tag: u8) {
+		variant(plain, match: 0) => u16be;
+		default => keyed(key: ../$tag);
+	};
+	field(rest) => array(count: ../count) => u8;
 };
 
 @scalar i32 @encoding bytes::varint64 @protobuf varint

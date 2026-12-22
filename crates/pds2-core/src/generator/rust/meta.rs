@@ -22,7 +22,7 @@ use crate::generator::views;
 use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, TypeKind, TypeMap};
 use crate::specializer::{
-	Direction, IoRequirements, LowerCx, Names, Registry, RustCx, RustDefault, RustRepr,
+	Direction, IoRequirements, LowerCx, Names, Registry, RustBacking, RustCx, RustDefault, RustRepr,
 	RustShared, RustSignature, RustView, Scalar, StructCodegen, ViewPolicy, Wire, repr_name,
 };
 
@@ -130,6 +130,7 @@ pub(super) struct RustMeta<'a> {
 	pub(super) codecs: Rc<common::Codecs>,
 	pub(super) requirements: Rc<Requirements<'a, Rust>>,
 	pub(super) codec: Option<Rc<str>>,
+	pub(super) within: Option<TypeId>,
 }
 
 fn declared_bound(bound: &str) -> Tokens {
@@ -228,6 +229,7 @@ impl<'a> RustMeta<'a> {
 			codecs: Rc::new(codecs),
 			requirements: Rc::new(requirements),
 			codec: None,
+			within: None,
 		};
 		meta.carried(&owned.name())?;
 		Ok(meta)
@@ -254,8 +256,12 @@ impl<'a> RustMeta<'a> {
 		for (id, codec, direction) in required {
 			let carries = self
 				.reg
-				.rust_io(repr, self.reg.codec_wire(codec))
-				.is_some_and(|io| io.backing.is_some());
+				.rust_codec_io(repr, codec)
+				.is_some_and(|io| match io.backing {
+					Some(RustBacking::Shared { .. }) => true,
+					Some(RustBacking::Borrowed { .. }) => direction == Direction::Input,
+					None => false,
+				});
 			if carries {
 				continue;
 			}
@@ -277,6 +283,23 @@ impl<'a> RustMeta<'a> {
 			inlining: Rc::default(),
 			..self.clone()
 		}
+	}
+	pub(super) fn within(&self, id: TypeId) -> Self {
+		Self {
+			within: Some(id),
+			..self.at(self.home(id))
+		}
+	}
+	fn hands_plain_input(&self, callee: TypeId) -> bool {
+		let reads = |id| {
+			let codec = self.codecs.codec_for(id, self.codec.as_deref());
+			self.requirements.has(id, codec, Direction::Input)
+		};
+		let borrowed = || {
+			let io = self.reg.rust_codec_io(&self.repr(), self.codec.as_deref()?)?;
+			Some(matches!(io.backing?, RustBacking::Borrowed { .. }))
+		};
+		self.within.is_some_and(reads) && !reads(callee) && borrowed() == Some(true)
 	}
 	pub(super) fn at(&self, here: Loc) -> Self {
 		Self {
@@ -390,7 +413,7 @@ impl<'a> RustMeta<'a> {
 		self.requirements
 			.of(type_id, codec, self, &declared_bound)
 	}
-	pub(super) fn io(&self, type_id: TypeId) -> Result<RustSignature> {
+	pub(super) fn io(&self, type_id: TypeId, borrows: bool) -> Result<RustSignature> {
 		let (repr, wire) = (self.repr(), self.wire(type_id));
 		let io = self
 			.reg
@@ -404,6 +427,7 @@ impl<'a> RustMeta<'a> {
 				size: &bounds.size,
 			},
 			self.codec_item("Result"),
+			borrows,
 		))
 	}
 	fn codec_item(&self, item: &str) -> Tokens {
@@ -494,11 +518,19 @@ impl<'a> RustMeta<'a> {
 		)
 	}
 	pub(super) fn deserialize(&self, type_id: TypeId) -> Tokens {
-		self.codec_fn(
+		let function = self.codec_fn(
 			type_id,
 			&self.entry(type_id, "deserialize"),
 			self.codec.as_deref(),
-		)
+		);
+		if !self.hands_plain_input(type_id) {
+			return function;
+		}
+		let plain = match self.types[type_id].params.is_empty() {
+			true => import("crate::pds", "plain"),
+			false => import("crate::pds", "plain_with"),
+		};
+		quote!($plain($function))
 	}
 	fn entry(&self, type_id: TypeId, name: &str) -> String {
 		if self.guarded.contains(&type_id) {

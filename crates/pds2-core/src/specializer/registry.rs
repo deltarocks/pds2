@@ -331,7 +331,7 @@ impl std::ops::DerefMut for Library {
 pub struct Registry {
 	wire_codecs: Vec<(std::any::TypeId, Wire, &'static str)>,
 	codec_wires: HashMap<&'static str, Wire>,
-	rust_ios: HashMap<(String, Wire), RustIo>,
+	rust_ios: HashMap<(String, Wire), (&'static str, RustIo)>,
 	ts_ios: HashMap<Wire, TsIo>,
 	libraries: BTreeMap<String, Library>,
 	parsers: HashMap<String, Box<dyn Parser>>,
@@ -351,14 +351,22 @@ impl Registry {
 	}
 	pub fn register_rust_wire_codec<C: RustWireCodec<R>, R: RustRepr>(&mut self) {
 		self.register_wire_codec::<C, R>();
-		self.rust_ios.insert((repr_name::<R>(), C::WIRE), C::IO);
+		self.rust_ios.insert(
+			(repr_name::<R>(), C::WIRE),
+			(<C as WireCodec>::NAME, C::IO),
+		);
 	}
 	pub fn register_ts_wire_codec<C: TsWireCodec>(&mut self) {
 		self.register_wire_codec::<C, TsDefault>();
 		self.ts_ios.insert(C::WIRE, C::IO);
 	}
 	pub fn rust_io(&self, repr: &str, wire: Wire) -> Option<RustIo> {
-		self.rust_ios.get(&(repr.to_owned(), wire)).copied()
+		let (_, io) = self.rust_ios.get(&(repr.to_owned(), wire))?;
+		Some(*io)
+	}
+	pub fn rust_codec_io(&self, repr: &str, codec: &str) -> Option<RustIo> {
+		let (name, io) = self.rust_ios.get(&(repr.to_owned(), self.codec_wire(codec)))?;
+		(*name == codec).then_some(*io)
 	}
 	pub fn ts_io(&self, wire: Wire) -> Option<TsIo> {
 		self.ts_ios.get(&wire).copied()

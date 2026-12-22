@@ -214,17 +214,16 @@ mod manual {
 			};
 			let (_, poutput, presult) = ctx.io();
 			let (poutput, presult) = (&poutput, &presult);
-			let lt = &ctx.lt();
 			let this = &ctx.this();
 			Ok(quote! {
-				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					for e in _0.iter() {
 						$(ctx.core.names.serialize(value))(e, output)?;
 					}
 					$(ctx.core.names.serialize(end_ty))(&$end, output)
 				}
 
-				pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 					let mut out = Vec::new();
 					loop {
 						let at = input.offset();
@@ -236,7 +235,7 @@ mod manual {
 					}
 				}
 
-				pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 					let mut n = $(ctx.core.names.sized(end_ty, quote!(&$end)));
 					for e in _0.iter() {
 						n += $(ctx.core.names.sized(value, quote!(e)));

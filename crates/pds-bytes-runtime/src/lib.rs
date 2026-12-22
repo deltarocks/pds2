@@ -72,6 +72,22 @@ impl<'i> Input<'i> {
 	pub fn new(data: &'i [u8]) -> Self {
 		Self::over(data)
 	}
+}
+impl<'i, B: Backing<'i, Slice = &'i [u8]>> Input<'i, B> {
+	pub fn plain<T>(&self, read: impl FnOnce(&mut Input<'i>) -> T) -> T {
+		let mut input = Input {
+			data: self.data.slice(0, self.data.bytes().len()),
+			offset: self.offset.clone(),
+			mask: self.mask.clone(),
+			needed: self.needed.clone(),
+			backed: PhantomData,
+		};
+		let out = read(&mut input);
+		self.offset.set(input.offset.get());
+		self.mask.set(input.mask.get());
+		self.needed.set(input.needed.get());
+		out
+	}
 	pub fn i8_slice(&self, n: usize) -> Result<&'i [i8]> {
 		let b = self.u8_slice(n)?;
 		// SAFETY: `i8` has the same size, alignment, and validity invariants as `u8`.
@@ -89,6 +105,18 @@ impl<'i> Input<'i> {
 			.try_into()
 			.expect("i8_slice returns N bytes"))
 	}
+}
+
+pub fn plain<'i, B: Backing<'i, Slice = &'i [u8]>, T>(
+	read: impl FnOnce(&mut Input<'i>) -> T,
+) -> impl FnOnce(&mut Input<'i, B>) -> T {
+	|input| input.plain(read)
+}
+
+pub fn plain_with<'i, B: Backing<'i, Slice = &'i [u8]>, A, T>(
+	read: impl FnOnce(&mut Input<'i>, A) -> T,
+) -> impl FnOnce(&mut Input<'i, B>, A) -> T {
+	|input, args| input.plain(|input| read(input, args))
 }
 
 pub struct Offset(usize);

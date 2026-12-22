@@ -201,9 +201,15 @@ Rust a `&mut` of a type with the bound, in TypeScript a value of the type. A
 function that sizes a value while writing it takes the context from its output,
 so the output has to provide what `size` requires as well. The functions
 of every type whose encoding goes through the native require the same. A
-representation whose functions take one fixed input and output, as
-`rust::default` and `rust::view` do, rejects a requirement, and so does a
-`test` of such a type.
+codec whose functions take one fixed input and output, such as `der` or
+`bits`, rejects a requirement, and so does a `test` of such a type.
+
+`rust::default` and `rust::view` take a requirement of `input` only. The
+functions of the types that reach it are generic over the backing of their
+input, any that hands out plain slices (`Backing<'i, Slice = &'i [u8]>`) and
+has what is required. They pass a plain `Input` at the same offset to
+everything else, so other types and natives stay as they are. A native used
+from both representations lists its requirement for both.
 
 [source,pds]
 ----

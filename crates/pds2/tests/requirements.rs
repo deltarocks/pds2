@@ -142,16 +142,36 @@ fn a_requirement_belongs_to_its_repr() {
 }
 
 #[test]
-fn reprs_without_bounds_reject_requirements() {
-	let text = format!(
-		r#"output() {{ repr(rust::default) {{ codec(bytes) {{ def(Listed); }}; }}; }};
-		def_native(blob) {{
-			repr(rust::default) {{ codec(bytes) {{ input("crate::pds_native::SharedBacking"); }}; }};
-		}};
-		{TYPES}"#
-	);
-	let e = format!("{:#}", rust(&pds2::registry(), &text).expect_err("should be rejected"));
-	insta::assert_snapshot!(e);
+fn borrowed_inputs_are_generic_only_when_required() {
+	let text = |requirement: &str| {
+		format!(
+			r#"output() {{ repr(rust::default) {{ codec(bytes) {{ def(Listed); def(Plain); }}; }}; }};
+			output(view) {{ repr(rust::view) {{ codec(bytes) {{ def(Listed); def(Named); }}; }}; }};
+			def_native(blob) {{ {requirement} }};
+			{TYPES}
+			def(Named) => container {{ field(name) => pstring(Count: u8); field(body) => blob; field(n) => u8; field(row) => Row(n: ../n); }};
+			def(Row) {{ argument(n) => u8; }} => array(count: ./$n) => u8;"#
+		)
+	};
+	let files = [
+		"blob.rs",
+		"holder.rs",
+		"holder_array_inline_u8.rs",
+		"plain.rs",
+		"view/named.rs",
+		"view/pstring_u8.rs",
+	];
+	let required = rust(
+		&pds2::registry(),
+		&text(
+			r#"repr(rust::default) { codec(bytes) { input("crate::pds_native::Get"); }; };
+			repr(rust::view) { codec(bytes) { input("crate::pds_native::Get"); }; };"#,
+		),
+	)
+	.unwrap();
+	insta::assert_snapshot!("borrowed_required", snapshot_files(&required, &files));
+	let plain = rust(&pds2::registry(), &text("")).unwrap();
+	insta::assert_snapshot!("borrowed_plain", snapshot_files(&plain, &files));
 }
 
 #[test]

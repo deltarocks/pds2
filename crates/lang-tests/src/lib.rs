@@ -322,4 +322,47 @@ mod tests {
 		let _: &Box<[u16; 129]> = &big_view.le16;
 		assert_eq!(big_view, view::big_fixed_arrays::view(&big));
 	}
+
+	#[test]
+	fn natives_read_what_their_input_carries() {
+		use crate::pds::Backing;
+		use crate::pds_native::KeyLength;
+
+		struct Lengths<'i>(&'i [u8], usize);
+		impl<'i> Backing<'i> for Lengths<'i> {
+			type Slice = &'i [u8];
+			fn bytes(&self) -> &[u8] {
+				self.0
+			}
+			fn slice(&self, start: usize, end: usize) -> &'i [u8] {
+				&self.0[start..end]
+			}
+			fn of(&self, slice: &'i [u8]) -> Self {
+				Self(slice, self.1)
+			}
+		}
+		impl KeyLength for Lengths<'_> {
+			fn length(&self, _key: u8) -> usize {
+				self.1
+			}
+		}
+
+		let bytes = [1, b'a', 2, 7, 8, 9, 0, 1, 2, 5, 6];
+		let mut input = Input::over(Lengths(&bytes, 2));
+		let owned = generated::keyring::deserialize(&mut input).unwrap();
+		assert_eq!(input.remaining(), 0);
+		assert_eq!((owned.name.as_str(), &owned.rest[..]), ("a", &[5, 6][..]));
+		let mut out = Output::new();
+		generated::keyring::serialize(&owned, &mut out).unwrap();
+		assert_eq!(out.as_slice(), bytes);
+
+		let view = generated::view::keyring::deserialize(&mut Input::over(Lengths(&bytes, 2))).unwrap();
+		assert_eq!((view.name, view.rest), ("a", &[5, 6][..]));
+
+		let mut short = Input::over(Lengths(&bytes[..8], 2));
+		assert!(generated::keyring::deserialize(&mut short).is_err());
+		assert_eq!(short.needed(), 9);
+
+		generated::keyring::deserialize(&mut Input::new(&[0, 1, 7, 5])).unwrap();
+	}
 }

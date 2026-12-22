@@ -30,12 +30,14 @@ const BORROWED: RustIo = RustIo {
 	input: ("crate::pds", "Input"),
 	output: ("crate::pds", "Output"),
 	from_slice: "new",
-	backing: None,
+	backing: Some(RustBacking::Borrowed {
+		bound: ("crate::pds", "Backing"),
+	}),
 };
 
 const SHARED: RustIo = RustIo {
 	from_slice: "copy_from_slice",
-	backing: Some(RustBacking {
+	backing: Some(RustBacking::Shared {
 		bound: ("crate::pds", "Backing"),
 		over_slice: ("crate::pds", "BytesInput"),
 	}),

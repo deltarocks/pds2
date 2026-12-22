@@ -35,3 +35,41 @@ pub mod pds_even {
 		1
 	}
 }
+
+pub trait KeyLength {
+	fn length(&self, key: u8) -> usize;
+}
+
+impl KeyLength for &[u8] {
+	fn length(&self, _key: u8) -> usize {
+		0
+	}
+}
+
+pub mod pds_keyed {
+	use super::KeyLength;
+	use crate::generated::BytesResult;
+	use crate::pds::{Backing, Input, Output};
+
+	pub type Ty = Vec<u8>;
+
+	pub struct Args<'a> {
+		pub key: &'a u8,
+	}
+
+	pub fn serialize(_0: &Ty, output: &mut Output) -> BytesResult<()> {
+		output.write(_0);
+		Ok(())
+	}
+
+	pub fn deserialize<'i, B: Backing<'i, Slice = &'i [u8]> + KeyLength>(
+		input: &mut Input<'i, B>,
+		args: Args<'_>,
+	) -> BytesResult<Ty> {
+		Ok(input.u8_slice(input.backing().length(*args.key))?.to_vec())
+	}
+
+	pub fn size_of(_0: &Ty) -> usize {
+		_0.len()
+	}
+}
