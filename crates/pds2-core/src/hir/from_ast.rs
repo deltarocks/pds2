@@ -195,7 +195,7 @@ fn record(fields: Vec<(Ident, Value)>) -> Result<Expr> {
 	))
 }
 
-pub fn match_arms(mut item: Item) -> Result<(Value, Vec<(Pattern, Value)>)> {
+pub fn match_arms(item: Item) -> Result<(Value, Vec<(Pattern, Value)>)> {
 	let scrutinee: Value = item.args.arg(0, "match scrutinee")?;
 	item.args.verify_unused()?;
 	let mut arms = Vec::new();
