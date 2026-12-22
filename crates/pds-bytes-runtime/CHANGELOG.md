@@ -2,6 +2,16 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.2] 2026-12-22
+
+### Added features
+
+- Errors in pds core
+
+### Other changes
+
+- refactor: Deduplicate logic
+
 ## [v0.3.1] 2026-12-17
 
 ### Added features

@@ -2,6 +2,30 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.2] 2026-12-22
+
+### Added features
+
+#### Codec ir
+
+refactor: use codec ir for lean
+refactor: view rust repr
+refactor: use codec ir for rust
+refactor: struct ir
+
+### Other features
+
+- Errors in pds core
+
+### Other changes
+
+- refactor: Deduplicate logic
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.6
+- Updated `pds2-core` to 0.4.2
+
 ## [v0.2.1] 2026-12-17
 
 ### Added features

@@ -2,6 +2,12 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.4] 2026-12-22
+
+### Added features
+
+- Errors in pds core
+
 ## [v0.2.3] 2026-12-17
 
 ### Added features
