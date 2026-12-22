@@ -49,9 +49,9 @@ enum MinecraftData {
 	Diff { old: PathBuf, new: PathBuf },
 	/// Give number fields the named types a list assigns to their paths, in place
 	Name {
-		/// .pds file of `type(Name) => ["path", ...];` statements
+		/// .pds file of `type(Name) => ["path", ...];` and `join(Name, as: field) => [...];` statements
 		types: PathBuf,
-		/// .pds files of every version; a path none of them has is an error
+		/// .pds files of every version, named after it; a path none of them has is an error
 		#[arg(required = true)]
 		versions: Vec<PathBuf>,
 	},
@@ -181,8 +181,12 @@ fn main() {
 					let text = fs::read_to_string(&path)
 						.with_context(|| path.display().to_string())?;
 					let mut schema = ast::parse(&text)?;
+					let version = path
+						.file_stem()
+						.and_then(|s| s.to_str())
+						.ok_or_else(|| anyhow!("{} has no version in its name", path.display()))?;
 					named
-						.apply(&mut schema)
+						.apply(version, &mut schema)
 						.with_context(|| path.display().to_string())?;
 					let new = ast::format(&schema);
 					if new != text {
