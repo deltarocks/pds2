@@ -1,13 +1,14 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use pds2_core::ast::Ident;
+use pds2_core::ast::{BinOp, FieldRefSegment, Ident};
 use pds2_core::codec::builder::eq;
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, LoweringCx, MirScope,
+	CodecError, CodecIr, CodecLowering, ConstructKind, IrExpr, IrType, LoweringCx, MirScope,
 };
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
-use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap};
+use pds2_core::generator::common::scalar_of;
+use pds2_core::mir::{self, Construction, Expr, FieldItem, TypeKind, TypeMap};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
-use pds2_core::specializer::{AstHir, BoxCost, ViewPolicy};
+use pds2_core::specializer::{AstHir, BoxCost, Scalar, ViewPolicy};
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
 
 #[derive(Clone, Copy)]
@@ -17,6 +18,7 @@ pub struct ContainerField<'a> {
 	pub name: &'a Ident,
 	pub ty: &'a mir::Type,
 	pub load_from: Option<&'a Expr>,
+	pub computed: Option<&'a Expr>,
 }
 
 pub fn view(native: &mir::NativeType) -> Option<Vec<ContainerField<'_>>> {
@@ -30,7 +32,7 @@ pub fn view(native: &mir::NativeType) -> Option<Vec<ContainerField<'_>>> {
 		.zip(native.fields.iter())
 		.map(|(item, (name, ty))| {
 			let load_from = match item.kind.as_str() {
-				"field" => None,
+				"field" | "computed_field" => None,
 				"virtual_field" => Some(item.arg("value")?),
 				_ => return None,
 			};
@@ -38,6 +40,10 @@ pub fn view(native: &mir::NativeType) -> Option<Vec<ContainerField<'_>>> {
 				name,
 				ty,
 				load_from,
+				computed: match item.kind.as_str() {
+					"computed_field" => Some(item.arg("value")?),
+					_ => None,
+				},
 			})
 		})
 		.collect()
@@ -45,6 +51,160 @@ pub fn view(native: &mir::NativeType) -> Option<Vec<ContainerField<'_>>> {
 
 pub fn is_container(types: &TypeMap, id: TypeId) -> bool {
 	matches!(&types[id].kind, TypeKind::Native(n) if view(n).is_some())
+}
+
+fn downs(f: &mir::Field) -> Option<Vec<&Ident>> {
+	f.0.iter()
+		.map(|i| match &i.segment {
+			FieldRefSegment::Down { to, .. } => Some(to),
+			_ => None,
+		})
+		.collect()
+}
+
+fn written_from(e: &Expr, fields: &[ContainerField]) -> Result<Expr> {
+	let sub = |e: &Expr| written_from(e, fields).map(Box::new);
+	Ok(match e {
+		Expr::Field(f) => {
+			let virt = f.0.first().and_then(|i| match &i.segment {
+				FieldRefSegment::Down { to, .. } => fields
+					.iter()
+					.find(|s| s.name == to)
+					.and_then(|s| s.load_from),
+				_ => None,
+			});
+			match virt {
+				Some(from) => {
+					ensure!(f.0.len() == 1, "{f:?} reads a part of a virtual field");
+					from.clone()
+				}
+				None => e.clone(),
+			}
+		}
+		Expr::Construct(_, Construction::Literal(_)) => e.clone(),
+		Expr::Cast(e, to) => Expr::Cast(sub(e)?, *to),
+		Expr::Binary(op, a, b) => Expr::Binary(*op, sub(a)?, sub(b)?),
+		Expr::Compare(op, a, b, ty) => Expr::Compare(*op, sub(a)?, sub(b)?, *ty),
+		_ => bail!("a computed field takes references, numbers and arithmetic"),
+	})
+}
+
+fn computed_parts(
+	types: &TypeMap,
+	fields: &[ContainerField],
+	path: &mut Vec<FieldItem>,
+	value: &Expr,
+	out: &mut Vec<(Expr, Expr)>,
+) -> Result<()> {
+	if let Expr::Construct(id, Construction::Record(parts)) = value {
+		for (name, part) in parts {
+			let to = part
+				.ty()
+				.ok_or_else(|| anyhow!("{name:?} has no type"))?;
+			path.push(FieldItem {
+				from: (*id).into(),
+				segment: FieldRefSegment::Down {
+					to: name.clone(),
+					ignore_delegation: false,
+				},
+				to: to.into(),
+				local: false.into(),
+			});
+			computed_parts(types, fields, path, part, out)
+				.with_context(|| format!("{name:?}"))?;
+			path.pop();
+		}
+		return Ok(());
+	}
+	let ty = value.ty().ok_or_else(|| anyhow!("value has no type"))?;
+	ensure!(
+		scalar_of(types, ty).is_some_and(|s| s.is_number() || s == Scalar::Bool),
+		"a computed field is a number, a bool or a record of them"
+	);
+	let written = written_from(value, fields)?;
+	let stored = mir::Field(path.clone());
+	if let Expr::Field(f) = &written
+		&& downs(f).is_some_and(|f| Some(f) == downs(&stored))
+	{
+		return Ok(());
+	}
+	out.push((written, Expr::Field(stored)));
+	Ok(())
+}
+
+fn computed_checks(
+	types: &TypeMap,
+	holder: TypeId,
+	fields: &[ContainerField],
+) -> Result<Vec<(Ident, Expr, Expr)>> {
+	let mut out = Vec::new();
+	for (idx, f) in fields.iter().enumerate() {
+		let Some(value) = f.computed else {
+			continue;
+		};
+		let mut late = None;
+		value.walk(&mut |e| {
+			if let Expr::Field(r) = e
+				&& let Some(FieldRefSegment::Down { to, .. }) = r.0.first().map(|i| &i.segment)
+				&& !fields[..idx].iter().any(|s| s.name == to)
+			{
+				late = Some(to.clone());
+			}
+		});
+		if let Some(late) = late {
+			bail!(
+				"computed field {:?} uses {late:?}, which is not read before it",
+				f.name
+			);
+		}
+		let mut path = vec![FieldItem {
+			from: holder.into(),
+			segment: FieldRefSegment::Down {
+				to: f.name.clone(),
+				ignore_delegation: false,
+			},
+			to: f.ty.target.into(),
+			local: false.into(),
+		}];
+		let mut parts = Vec::new();
+		computed_parts(types, fields, &mut path, value, &mut parts)
+			.with_context(|| format!("computed field {:?}", f.name))?;
+		out.extend(parts.into_iter().map(|(a, b)| (f.name.clone(), a, b)));
+	}
+	Ok(out)
+}
+
+fn uses_argument(e: &Expr) -> bool {
+	let mut used = false;
+	e.walk(&mut |e| {
+		if let Expr::Field(f) = e
+			&& matches!(
+				f.0.first().map(|i| &i.segment),
+				Some(FieldRefSegment::Arg(_))
+			) {
+			used = true;
+		}
+	});
+	used
+}
+
+fn encode_checks(
+	types: &TypeMap,
+	holder: TypeId,
+	fields: &[ContainerField],
+) -> Result<Vec<Expr>> {
+	Ok(computed_checks(types, holder, fields)?
+		.into_iter()
+		.filter(|(_, written, _)| !uses_argument(written))
+		.map(|(_, written, stored)| {
+			Expr::Compare(
+				BinOp::Ne,
+				Box::new(stored),
+				Box::new(written),
+				TypeId::default(),
+			)
+		})
+		.collect())
 }
 
 impl AstHir for Container {
@@ -80,6 +240,9 @@ impl StructLowering for Container {
 	}
 	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
 		let fields = view(env.native).ok_or_else(|| anyhow!("malformed container"))?;
+		if let Some(types) = env.types {
+			computed_checks(types, TypeId::default(), &fields)?;
+		}
 		let defs = fields
 			.into_iter()
 			.map(|f| match f.load_from {
@@ -171,7 +334,19 @@ impl CodecLowering for Container {
 
 		let enc_scope = MirScope::for_self(cx.id);
 		let mut enc = cx.block();
-		for f in &fields {
+		for (name, written, stored) in computed_checks(cx.types, cx.id, &fields)? {
+			let got = cx.lower_mir(&stored, &enc_scope)?;
+			let expected = cx.lower_mir(&written, &enc_scope)?;
+			enc.guard(
+				eq(got.clone(), expected.clone()),
+				CodecError::VirtualFieldMismatch {
+					field: name,
+					got: Box::new(got),
+					expected: Box::new(expected),
+				},
+			);
+		}
+		for f in fields.iter().filter(|f| f.computed.is_none()) {
 			let val = cx
 				.lower_field(cx.id, IrExpr::SelfVal, f.name, &enc_scope)
 				.with_context(|| format!("field {:?}", f.name))?;
@@ -183,6 +358,14 @@ impl CodecLowering for Container {
 		let mut read: Vec<(Ident, IrExpr)> = Vec::new();
 		for f in &fields {
 			let scope = MirScope::empty().with_fields(read.clone());
+			if let Some(value) = f.computed {
+				let val = cx
+					.lower_mir(value, &scope)
+					.with_context(|| format!("computed field {:?}", f.name))?;
+				let val = dec.let_val(f.name.as_str(), IrType::Pds(f.ty.target), val);
+				read.push((f.name.clone(), val));
+				continue;
+			}
 			let val = cx
 				.decode_use(&mut dec, f.name.as_str(), f.ty, &scope)
 				.with_context(|| format!("field {:?}", f.name))?;
@@ -249,7 +432,7 @@ mod manual {
 	use crate::natives::sized_count;
 	use crate::union::{self, TagView, UnionView};
 
-	use super::{Container, ContainerField, view};
+	use super::{Container, ContainerField, encode_checks, view};
 
 	// For a container field that is an external-tag union, a debug-build check that
 	// the union variant agrees with the tag field it is keyed on.
@@ -360,7 +543,20 @@ mod manual {
 					Some(from) => (ctx.code.read)(from, false),
 				}
 			};
-			let serialize = fields.iter().map(|field| {
+			let on_wire: Vec<&ContainerField> =
+				fields.iter().filter(|f| f.computed.is_none()).collect();
+			let mismatches = encode_checks(ctx.core.types, ctx.core.id, &fields)?
+				.iter()
+				.map(|e| {
+					let cond = (ctx.core.lower)(e, false)?;
+					Ok(quote! {
+						if $cond {
+							return Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "VirtualFieldMismatch")) {}).into());
+						}
+					})
+				})
+				.collect::<Result<Vec<rust::Tokens>>>()?;
+			let serialize = on_wire.iter().map(|&field| {
 				let call = layout::call(
 					names.serialize(field.ty.target),
 					vec![value_of(field), quote!(output)],
@@ -371,8 +567,15 @@ mod manual {
 					quote!($call?;),
 				])
 			});
-			let deserialize = fields.iter().map(|field| {
+			let computed = fields
+				.iter()
+				.map(|f| f.computed.map(|e| (ctx.core.lower)(e, true)).transpose())
+				.collect::<Result<Vec<_>>>()?;
+			let deserialize = fields.iter().zip(computed).map(|(field, computed)| {
 				let name = local(field.name);
+				if let Some(value) = computed {
+					return layout::assign(quote!(let $name), value, 1, quote!(;));
+				}
 				let flat = ctx.deserialize_call(field.ty);
 				match layout::width(&flat) {
 					Some(w) if layout::TAB + "let  = ?;".len() + name.len() + w <= 100 => {
@@ -405,7 +608,7 @@ mod manual {
 					})
 					.collect(),
 			);
-			let sizes: Vec<rust::Tokens> = fields
+			let sizes: Vec<rust::Tokens> = on_wire
 				.iter()
 				.map(|field| {
 					let mut args = vec![value_of(field)];
@@ -420,18 +623,19 @@ mod manual {
 			} else {
 				layout::binary(sizes, "+", 100 - layout::TAB, quote!())
 			};
-			let out_param = if fields.is_empty() {
+			let out_param = if on_wire.is_empty() {
 				"_output"
 			} else {
 				"output"
 			};
-			let in_param = if fields.is_empty() && expect.is_none() {
+			let in_param = if on_wire.is_empty() && expect.is_none() {
 				"_input"
 			} else {
 				"input"
 			};
 			Ok(quote! {
 				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					$(for m in mismatches join($['\r']) => $m)
 					$(for s in serialize join($['\r']) => $s)
 					Ok(())
 				}
@@ -493,7 +697,27 @@ mod manual {
 			};
 			let stored: Vec<&ContainerField> =
 				fields.iter().filter(|f| f.load_from.is_none()).collect();
-			let serialize = fields.iter().map(|f| {
+			let on_wire: Vec<&ContainerField> =
+				fields.iter().filter(|f| f.computed.is_none()).collect();
+			let mismatches = encode_checks(ctx.core.types, ctx.core.id, &fields)?
+				.iter()
+				.map(|e| {
+					let cond = (ctx.core.lower)(e, false)?;
+					Ok(quote! {
+						if ($cond) {
+							throw new $perror.VirtualFieldMismatch.Error();
+						}
+					})
+				})
+				.collect::<Result<Vec<js::Tokens>>>()?;
+			let reads = fields
+				.iter()
+				.map(|f| match f.computed {
+					Some(e) => (ctx.core.lower)(e, true),
+					None => Ok(ctx.deserialize_call(f.ty)),
+				})
+				.collect::<Result<Vec<_>>>()?;
+			let serialize = on_wire.iter().map(|&f| {
 				let call = layout::call(
 					names.serialize(f.ty.target),
 					vec![value_of(f), quote!(output)],
@@ -516,7 +740,7 @@ mod manual {
 					.map(|f| layout::field(&fname(f), quote!($(local(f.name)))))
 					.collect(),
 			);
-			let sizes: Vec<js::Tokens> = fields
+			let sizes: Vec<js::Tokens> = on_wire
 				.iter()
 				.map(|f| {
 					let mut args = vec![value_of(f)];
@@ -533,12 +757,13 @@ mod manual {
 			};
 			Ok(quote! {
 				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+					$(for m in mismatches join($['\r']) => $m)
 					$(for s in serialize join($['\r']) => $s)
 				}
 
 				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
-					$(for f in fields.iter() join($['\r']) =>
-						const $(local(f.name)) = $(ctx.deserialize_call(f.ty));
+					$(for (f, read) in fields.iter().zip(reads) join($['\r']) =>
+						const $(local(f.name)) = $read;
 					)
 					$(for c in checks join($['\r']) => $c)
 					return $built;

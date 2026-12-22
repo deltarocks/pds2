@@ -202,9 +202,19 @@ impl Definition {
 					}
 					Self::resolve_type_use(self_id, sub, types, reg, &arm_locals, out)?;
 				}
-				for item in &native.body {
+				for (idx, item) in native.body.iter().enumerate() {
 					for (n, a) in &item.args {
-						Self::resolve_expr(self_id, types, reg, &empty, a)
+						let scope = match native.fields.get(idx) {
+							Some((_, held))
+								if union_tag_ty.is_some()
+									&& item.kind.as_str() == "default"
+									&& n.as_str() == "value" =>
+							{
+								held.target
+							}
+							_ => self_id,
+						};
+						Self::resolve_expr(scope, types, reg, &empty, a)
 							.with_context(|| format!("body item {:?} argument {n:?}", item.kind))?;
 					}
 				}

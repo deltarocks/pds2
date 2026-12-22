@@ -9,7 +9,7 @@ use pds2_core::module::{ModuleSpec, parse_program};
 
 const SCHEMA: &str = r#"import("specializer:bytes", u8, u16be, serialized, deserialized);
 import("specializer:protobuf", bytes);
-import("specializer:protodef", container);
+import("specializer:protodef", container, union);
 def(Pair) => container { field(a) => u8; field(b) => u16be; };
 "#;
 
@@ -161,4 +161,51 @@ fn a_thrown_arm_has_no_value_to_match() {
 			};
 		};"#);
 	insta::assert_snapshot!(e);
+}
+
+#[test]
+fn computed_values_are_checked_against_the_schema() {
+	let rust = |text: &str| {
+		let compiled = compile(text)?;
+		pds2_core::generator::rust::generate(
+			&compiled.0,
+			&mut GeneratorOutput::new(),
+			&pds2::registry(),
+			None,
+			&compiled.1,
+		)
+	};
+	let item = "def(Item) => container { field(id) => u8; field(damage) => u8; };";
+	for (body, expected) in [
+		(
+			"container { computed_field(item, value: (id: ./id, damage: 0)) => Item; virtual_field(id, value: ./item/id) => u8; }",
+			"not read before it",
+		),
+		(
+			"container { field(id) => u8; computed_field(item, value: (id: ./id)) => Item; }",
+			"needs field",
+		),
+		(
+			"container { field(from) => Item; computed_field(item, value: ./from) => Item; }",
+			"a number, a bool or a record of them",
+		),
+		(
+			"container { field(tag) => u8; field(v) => union(tag: ../tag) { variant(a, match: 0); default(value: ./id) => Item; }; }",
+			"writes its own tag",
+		),
+		(
+			"union(Tag: u8) { variant(a, match: 0); default(value: 3) => Item; }",
+			"computed from what the arm holds",
+		),
+		(
+			"union(Tag: u8) { variant(a, match: 0); default(value: ./nothing) => Item; }",
+			"field not found",
+		),
+	] {
+		let text = format!(
+			"output() {{ repr(rust::default) {{ codec(bytes) {{ def(T); }}; }}; }}; {item} def(T) => {body};"
+		);
+		let e = format!("{:#}", rust(&text).expect_err(body));
+		assert!(e.contains(expected), "{body}: {e}");
+	}
 }

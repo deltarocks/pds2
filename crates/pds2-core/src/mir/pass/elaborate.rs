@@ -97,10 +97,15 @@ fn expected(types: &TypeMap, def: &Definition) -> Vec<Option<TypeId>> {
 			};
 			for (idx, item) in n.body.iter().enumerate() {
 				for (arg_name, arg_expr) in &item.args {
-					let ty = if item.kind.as_str() == "virtual_field"
+					let ty = if matches!(item.kind.as_str(), "virtual_field" | "computed_field")
 						&& arg_name.as_str() == "value"
 					{
 						n.fields.get(idx).map(|(_, t)| t.target)
+					} else if item.kind.as_str() == "default"
+						&& arg_name.as_str() == "value"
+						&& !matches!(arg_expr, Expr::Const(_))
+					{
+						union_tag_ty
 					} else if item.kind.as_str() == "variant"
 						&& arg_name.as_str() == "match"
 						&& matches!(arg_expr, Expr::Pattern(_))

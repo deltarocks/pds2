@@ -358,7 +358,10 @@ impl BodyItemDecl {
 					);
 					let default = match items.len() {
 						0 => None,
-						1 => Some(const_value(items.remove(0)).context("argument default")?),
+						1 => match arg_value(items.remove(0)).context("argument default")? {
+							Expr::Const(v) => Some(v),
+							v => bail!("argument default should be a constant, got {v:?}"),
+						},
 						_ => bail!("argument {name:?} takes one default value"),
 					};
 					ensure!(

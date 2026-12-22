@@ -2,6 +2,8 @@
 source: crates/pds2-specializer-protodef/src/upgrade/mod.rs
 expression: out
 ---
+import("specializer:protodef", container, union);
+
 @specializer protodef::array
 def_native(array) {
 	type(Value);
@@ -19,21 +21,6 @@ def_native(array) {
 
 @encoding bytes::be @scalar bool def_native(bool);
 
-@specializer protodef::container
-def_native(container) {
-	body {
-		item(field) {
-			type(Value);
-		};
-
-		item(virtual_field) {
-			argument(value);
-
-			type(Value);
-		};
-	};
-};
-
 def(data) {
 	argument(compareTo) => varint;
 }
@@ -44,31 +31,6 @@ def(data) {
 };
 
 @encoding bytes::be @scalar i8 def_native(i8);
-
-@specializer protodef::union
-def_native(union) {
-	body {
-		item(variant) {
-			argument(match);
-
-			type(Value) => void;
-		};
-
-		item(default) {
-			anonymous;
-
-			type(Value) => void;
-		};
-	};
-
-	variant(external) {
-		argument(tag);
-	};
-
-	variant(inline) {
-		type(Tag);
-	};
-};
 
 @specializer protodef::option
 def_native(option) {

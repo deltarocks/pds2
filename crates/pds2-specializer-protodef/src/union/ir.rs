@@ -48,7 +48,12 @@ pub(super) fn lower_tag_of(
 		&& !cx.reg.is_never(cx.types, ty.target)
 	{
 		let tag_var = cx.fresh_var();
-		let payloads = if cx.types.is_void(ty.target) {
+		let mut tag = IrExpr::Var(tag_var);
+		let payloads = if let Some(value) = u.default_tag {
+			let scope = MirScope::with_self(ty.target, tag);
+			tag = cx.lower_mir(value, &scope).context("tag of default")?;
+			vec![IrPattern::Bind(tag_var, IrType::Pds(ty.target))]
+		} else if cx.types.is_void(ty.target) {
 			vec![IrPattern::Bind(tag_var, IrType::Pds(u.tag_type))]
 		} else {
 			vec![
@@ -61,7 +66,7 @@ pub(super) fn lower_tag_of(
 				name: def_name.clone(),
 				payloads,
 			},
-			IrExpr::Var(tag_var),
+			tag,
 		));
 	}
 	Ok(IrExpr::MatchExpr {
@@ -221,16 +226,14 @@ impl CodecLowering for Union {
 					)
 				} else {
 					let pv = cx.fresh_var();
-					(
-						vec![
-							IrPattern::Wildcard,
-							IrPattern::Bind(pv, IrType::Pds(ty.target)),
-						],
-						IrExpr::Var(pv),
-					)
+					let mut payloads = vec![IrPattern::Bind(pv, IrType::Pds(ty.target))];
+					if u.default_tag.is_none() {
+						payloads.insert(0, IrPattern::Wildcard);
+					}
+					(payloads, IrExpr::Var(pv))
 				};
 				let mut def_blk = enc.sub();
-				if is_external {
+				if is_external || u.default_tag.is_some() {
 					let mut cond_iter = conds.iter();
 					for (matcher, arm_name, _) in &u.arms {
 						match matcher {
@@ -301,7 +304,8 @@ impl CodecLowering for Union {
 		let dec_base_scope = dec_scope.with_var(Ident::new("tag"), dec_tag.clone());
 		let mut dec_else = match u.default {
 			Some((def_name, ty)) => {
-				build_decode_arm(cx, def_name, ty, Some(dec_tag.clone()), &dec_base_scope)?
+				let tag = u.default_tag.is_none().then(|| dec_tag.clone());
+				build_decode_arm(cx, def_name, ty, tag, &dec_base_scope)?
 			}
 			None => {
 				let mut eb = cx.block();

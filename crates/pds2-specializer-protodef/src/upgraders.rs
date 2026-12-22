@@ -7,7 +7,7 @@ use pds2_core::ast::{self, Ident, Statement};
 
 use crate::container::Container;
 use crate::upgrade::{
-	ContainerScope, NativeSig, NativeSigVariant, TagKind, Upgrade, UpgradeCtx, keys_fit, plan,
+	ContainerScope, NativeSig, TagKind, Upgrade, UpgradeCtx, keys_fit, plan,
 };
 
 macro_rules! trivial_upgrade {
@@ -110,13 +110,7 @@ impl Upgrade for Container {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("protodef::container".to_owned()),
-			default: NativeSigVariant {
-				accepts_body: Some(
-					"item(field) { type(Value); }; item(virtual_field) { argument(value); type(Value); };",
-				),
-				..Default::default()
-			},
+			library: Some("protodef"),
 			..Default::default()
 		}
 	}

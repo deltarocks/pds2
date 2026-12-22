@@ -355,6 +355,7 @@ impl Upgrade for Array {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
+			library: None,
 			specializer: Some("protodef::array".to_owned()),
 			is_void: false,
 			scalar: None,
