@@ -28,6 +28,8 @@ license = "MIT"
 edition = "2024"
 
 [workspace.dependencies]
+phf_generator = "0.13"
+phf_shared = "0.13"
 pds-bits-runtime = { path = "crates/pds-bits-runtime", version = "0.2.6" }
 pds-bytes-runtime = { path = "crates/pds-bytes-runtime", version = "0.3.2" }
 pds2-cli = { path = "crates/pds2-cli", version = "0.4.2" }
