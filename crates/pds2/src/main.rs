@@ -6,6 +6,7 @@ use anyhow::{Context as _, anyhow};
 use pds2_cli::CoreCommand;
 use pds2_cli::clap::{self, Parser, Subcommand};
 use pds2_core::ast;
+use pds2_specializer_minecraft_data::named::NamedTypes;
 use tracing::info;
 
 #[derive(Parser)]
@@ -46,6 +47,14 @@ enum MinecraftData {
 	},
 	/// List definition changes between two upgraded .pds files
 	Diff { old: PathBuf, new: PathBuf },
+	/// Give number fields the named types a list assigns to their paths, in place
+	Name {
+		/// .pds file of `type(Name) => ["path", ...];` statements
+		types: PathBuf,
+		/// .pds files of every version; a path none of them has is an error
+		#[arg(required = true)]
+		versions: Vec<PathBuf>,
+	},
 }
 
 #[derive(Subcommand)]
@@ -161,6 +170,33 @@ fn main() {
 					loaded.push(pds2::survey::load(&name, &block));
 				}
 				print!("{}", pds2::survey::report(&loaded));
+			}
+			Opts::MinecraftData(MinecraftData::Name { types, versions }) => {
+				let named = fs::read_to_string(&types)
+					.map_err(anyhow::Error::from)
+					.and_then(|t| NamedTypes::parse(&t))
+					.with_context(|| types.display().to_string())?;
+				let mut out = Vec::with_capacity(versions.len());
+				for path in versions {
+					let text = fs::read_to_string(&path)
+						.with_context(|| path.display().to_string())?;
+					let mut schema = ast::parse(&text)?;
+					named
+						.apply(&mut schema)
+						.with_context(|| path.display().to_string())?;
+					let new = ast::format(&schema);
+					if new != text {
+						out.push((path, new));
+					}
+				}
+				let unused: Vec<_> = named.unused().collect();
+				if !unused.is_empty() {
+					return Err(anyhow!("no version has {}", unused.join(", ")));
+				}
+				for (path, text) in out {
+					fs::write(&path, text)?;
+					info!("named types in {}", path.display());
+				}
 			}
 			Opts::MinecraftData(MinecraftData::Diff { old, new }) => {
 				let load = |path: &PathBuf| -> anyhow::Result<pds2::survey::Version> {
