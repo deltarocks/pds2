@@ -64,6 +64,14 @@ def_native(union) {
 @specializer protodef::option
 def_native(option) {
 	type(Value);
+
+	variant(external) {
+		argument(present) => Present;
+	};
+
+	variant(inline) {
+		default;
+	};
 };
 
 def(p) => container {

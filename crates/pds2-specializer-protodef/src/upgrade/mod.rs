@@ -63,6 +63,7 @@ pub struct NativeSigVariant {
 	/// whether the native receives a chained `=> T` element type (the `Value` generic)
 	pub value_generic: bool,
 	pub accepts_body: Option<&'static str>,
+	pub is_default: bool,
 }
 /// Discovered/declared signature of a native type, used to emit `def_native` blocks.
 #[derive(Default, Clone)]
@@ -762,6 +763,9 @@ pub fn upgrade_type(value: Value, ctx: &mut UpgradeCtx) -> Result<Vec<ast::Value
 
 fn native_variant(sig: &NativeSigVariant) -> Vec<Statement> {
 	let mut statements = Vec::new();
+	if sig.is_default {
+		statements.push(simple_stmt(Item::simple_builder("default").build_values()));
+	}
 	for arg in &sig.args {
 		let item = Item::simple_builder("argument")
 			.argsb(ItemArgs::builder().arg(ast::Value::new_simple_item(arg.as_str())));
@@ -1374,6 +1378,12 @@ fn declaration_key(statement: &Statement) -> String {
 		head.block
 			.statements
 			.retain(|s| s.head().and_then(|h| h.head_name()) != Some("throws"));
+		head.block.statements.sort_by_key(|s| {
+			s.head()
+				.filter(|h| h.head_name() == Some("variant"))
+				.and_then(|h| h.first_name())
+				.map(str::to_owned)
+		});
 	}
 	let block = Block {
 		attributes: Default::default(),

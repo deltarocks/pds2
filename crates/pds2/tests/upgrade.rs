@@ -86,6 +86,32 @@ fn upgraded_versions_share_imports_in_deduplicated_packages() {
 }
 
 #[test]
+fn generic_aliases_survive_deduplication() {
+	let version = |fields: &str| {
+		format!(
+			"import(\"specializer:bytes\", bool, u8);
+			import(\"specializer:protodef\", container);
+			@specializer protodef::option
+			def_native(option_native) {{ type(Present); type(Value); }};
+			def(maybe) {{ type(Value); names_target; }} => option_native(Present: bool) => Value;
+			def(Entry) => container {{ {fields} }};"
+		)
+	};
+	let types = versions(
+		version("field(a) => maybe => u8;"),
+		version("field(b) => maybe => bool;"),
+	)
+	.unwrap();
+	let names: Vec<String> = types.0.values().map(|d| d.name.readable_name()).collect();
+	assert!(names.contains(&"v2_Entry".to_owned()), "{names:?}");
+	versions(
+		version("field(a) => maybe => u8;"),
+		version("field(b) => u8;"),
+	)
+	.unwrap();
+}
+
+#[test]
 fn local_natives_bind_their_helpers() {
 	let text = upgraded(json!({
 		"types": {
