@@ -37,9 +37,14 @@ pub trait WireCodec: 'static {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct RustBacking {
-	pub bound: (&'static str, &'static str),
-	pub over_slice: (&'static str, &'static str),
+pub enum RustBacking {
+	Shared {
+		bound: (&'static str, &'static str),
+		over_slice: (&'static str, &'static str),
+	},
+	Borrowed {
+		bound: (&'static str, &'static str),
+	},
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +66,13 @@ pub struct RustSignature {
 	pub size_generics: rust::Tokens,
 	pub size_context: rust::Tokens,
 	pub size_where: rust::Tokens,
+}
+
+fn rust_generics(params: &[&str]) -> rust::Tokens {
+	if params.is_empty() {
+		return quote!();
+	}
+	quote!(<$(params.join(", "))>)
 }
 
 fn rust_where(param: &str, bounds: Vec<rust::Tokens>) -> rust::Tokens {
@@ -92,44 +104,67 @@ impl RustIo {
 		rust::import(self.output.0, self.output.1)
 	}
 	pub fn over_slice(&self) -> rust::Import {
-		let (module, name) = self.backing.map_or(self.input, |b| b.over_slice);
+		let (module, name) = match self.backing {
+			Some(RustBacking::Shared { over_slice, .. }) => over_slice,
+			_ => self.input,
+		};
 		rust::import(module, name)
 	}
 	pub fn signature(
 		&self,
 		requirements: IoRequirements<Rust>,
 		result: rust::Tokens,
+		borrows: bool,
 	) -> RustSignature {
-		let Some(backing) = self.backing else {
-			return RustSignature {
-				input: quote!($(self.input())),
-				output: quote!($(self.output())),
-				result,
-				de_generics: quote!(),
-				de_where: quote!(),
-				ser_generics: quote!(),
-				ser_where: quote!(),
-				size_generics: quote!(),
-				size_context: quote!(),
-				size_where: quote!(),
-			};
+		let life: &[&str] = if borrows { &["'i"] } else { &[] };
+		let (input, de_params, backing) = match self.backing {
+			Some(RustBacking::Shared { bound, .. }) => {
+				let bound = rust::import(bound.0, bound.1);
+				(
+					quote!($(self.input())<'static, B>),
+					vec!["B"],
+					vec![quote!($bound<'static>)],
+				)
+			}
+			Some(RustBacking::Borrowed { bound }) if !requirements.input.is_empty() => {
+				let bound = rust::import(bound.0, bound.1);
+				(
+					quote!($(self.input())<'i, B>),
+					vec!["'i", "B"],
+					vec![quote!($bound<'i, Slice = &'i [u8]>)],
+				)
+			}
+			_ => (
+				quote!($(self.input())$(rust_generics(life))),
+				life.to_vec(),
+				vec![],
+			),
+		};
+		let sinks = matches!(self.backing, Some(RustBacking::Shared { .. }));
+		let with_sink = |used: bool| {
+			let sink: &[&str] = if used { &["S"] } else { &[] };
+			rust_generics(&[life, sink].concat())
 		};
 		let sized = !requirements.size.is_empty();
-		let backing = rust::import(backing.bound.0, backing.bound.1);
 		RustSignature {
-			input: quote!($(self.input())<'static, B>),
-			output: quote!($(self.output())<S>),
+			input,
+			output: if sinks {
+				quote!($(self.output())<S>)
+			} else {
+				quote!($(self.output()))
+			},
 			result,
-			de_generics: quote!(<B>),
+			de_generics: rust_generics(&de_params),
 			de_where: rust_where(
 				"B",
-				std::iter::once(quote!($backing<'static>))
+				backing
+					.into_iter()
 					.chain(requirements.input.iter().cloned())
 					.collect(),
 			),
-			ser_generics: quote!(<S>),
+			ser_generics: with_sink(sinks),
 			ser_where: rust_where("S", requirements.output.to_vec()),
-			size_generics: if sized { quote!(<S>) } else { quote!() },
+			size_generics: with_sink(sized),
 			size_context: if sized { quote!(, context: &mut S) } else { quote!() },
 			size_where: rust_where("S", requirements.size.to_vec()),
 		}

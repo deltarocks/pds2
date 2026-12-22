@@ -125,7 +125,6 @@ impl Union {
 		let names = ctx.core.names;
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
-		let lt = &ctx.lt();
 		let this = &ctx.this();
 		let is_inline = matches!(u.tag, TagView::Inline(_));
 		let read_tag = match u.tag {
@@ -417,7 +416,7 @@ impl Union {
 		};
 		let out_param = if is_empty { "_output" } else { "output" };
 		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(if is_empty => match *_0 {})
 				$(if !is_empty {
 					$write_tag
@@ -425,12 +424,12 @@ impl Union {
 				})
 			}
 
-			pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 				$expect
 				$de_body
 			}
 
-			pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(if is_empty => match *_0 {})
 				$(if !is_empty => $size)
 			}

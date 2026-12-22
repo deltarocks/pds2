@@ -152,14 +152,18 @@ impl<'a> CodecCx<'a, Rust> for RustCodecCx<'_, 'a> {
 impl RustCodecCx<'_, '_> {
 	pub fn signature(&self) -> RustSignature {
 		self.io
-			.signature(self.cx.requirements, self.cx.core.names.result())
+			.signature(
+				self.cx.requirements,
+				self.cx.core.names.result(),
+				self.cx.view,
+			)
 	}
 	pub fn io(&self) -> (rust::Tokens, rust::Tokens, rust::Tokens) {
 		let signature = self.signature();
 		(signature.input, signature.output, signature.result)
 	}
 	pub fn input(&self) -> rust::Tokens {
-		quote!($(self.signature().input)$(self.cx.lt()))
+		self.signature().input
 	}
 	pub fn scratch_output(&self) -> Result<rust::Tokens> {
 		let core = &self.cx.core;

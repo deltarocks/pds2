@@ -532,7 +532,7 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
 			out.push();
 			out.push();
 			quote_in!(out =>
-				pub fn $ext_fn$lt$(codec_ctx.de_generics())($(for p in ext_params join(, ) => $p)) -> $presult<()>$(codec_ctx.de_where()) {
+				pub fn $ext_fn$(codec_ctx.de_generics())($(for p in ext_params join(, ) => $p)) -> $presult<()>$(codec_ctx.de_where()) {
 					let mut __buf = crate::pds::Output::new();
 					$ser_fn(out, &mut __buf)?;
 					__buf.write(&input.rest());

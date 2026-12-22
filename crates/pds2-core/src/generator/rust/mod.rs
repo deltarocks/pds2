@@ -26,7 +26,7 @@ use crate::hir::TypeId;
 use crate::mir::{self, Expr, Type, TypeKind};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{
-	CodeCx, IoRequirements, Names, NativeCx, Registry, RustCx, RustView, repr_name,
+	CodeCx, IoRequirements, Names, NativeCx, Registry, RustBacking, RustCx, RustView, repr_name,
 };
 
 pub use defs::DefinitionRustCtx;
@@ -377,26 +377,29 @@ fn native_functions(
 	let mut parts = Vec::new();
 	for codec in codec_set(meta, id).into_iter().flatten() {
 		let meta = &meta.with_codec(Some(codec));
-		let io = &meta.io(id)?;
+		let io = &meta.io(id, !Rust::text(lt).is_empty())?;
 		let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 		let raw = meta.reg.rust_io(&meta.repr(), meta.wire(id));
 		let any_lifetime = raw
-			.and_then(|raw| Some((raw.input(), raw.backing?)))
+			.and_then(|raw| match raw.backing? {
+				RustBacking::Shared { bound, .. } => Some((raw.input(), bound)),
+				RustBacking::Borrowed { .. } => None,
+			})
 			.filter(|_| meta.requirements(id).input.is_empty() && Rust::text(lt).is_empty());
 		let deserialize = match any_lifetime {
-			Some((input, backing)) => quote! {
-				pub fn deserialize_$codec<'i, B: $(import(backing.bound.0, backing.bound.1))<'i>>(input: &mut $input<'i, B>$(if has_args => , $args_param)) -> $presult<Ty> {
+			Some((input, bound)) => quote! {
+				pub fn deserialize_$codec<'i, B: $(import(bound.0, bound.1))<'i>>(input: &mut $input<'i, B>$(if has_args => , $args_param)) -> $presult<Ty> {
 					Ok(deserialize(input$(if has_args => , args))?)
 				}
 			},
 			None => quote! {
-				pub fn deserialize_$codec$lt$(&io.de_generics)(input: &mut $pinput$lt$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
+				pub fn deserialize_$codec$(&io.de_generics)(input: &mut $pinput$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
 					Ok(deserialize(input$(if has_args => , args))?)
 				}
 			},
 		};
 		parts.push(quote! {
-			pub fn serialize_$codec$lt$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+			pub fn serialize_$codec$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 				Ok(serialize(_0, output)?)
 			}
 
@@ -455,7 +458,7 @@ fn emit(
 			exports.insert(*id, false);
 			continue;
 		}
-		let meta = &meta.at(meta.home(*id));
+		let meta = &meta.within(*id);
 		let mut declared = false;
 		let has_args = !ty.params.is_empty();
 		let kind = view.map(|v| v.kind(*id));
@@ -522,14 +525,14 @@ fn emit(
 					let set = codec_set(meta, *id);
 					for codec in &set {
 						let meta = &meta.with_codec(*codec);
-						let io = &meta.io(*id)?;
+						let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 						parts.push(quote! {
 							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(_0: &Ty, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 								$(meta.serialize(target.target))(&_0.0, output)
 							}
 
-							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput$lt) -> $presult<Ty>$(&io.de_where) {
+							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput) -> $presult<Ty>$(&io.de_where) {
 								Ok($name($(meta.deserialize(target.target))(input)?))
 							}
 
@@ -556,18 +559,18 @@ fn emit(
 					let set = codec_set(meta, *id);
 					for codec in &set {
 						let meta = &meta.with_codec(*codec);
-						let io = &meta.io(*id)?;
+						let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))$lt$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 								$(meta.serialize(target.target))(_0, output)
 							}
 
-							pub fn $(codec_suffixed("deserialize", *codec))$lt$(&io.de_generics)(input: &mut $pinput$lt$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
+							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
 								$(layout::call(meta.deserialize(target.target), de_args.clone()))
 							}
 
-							pub fn $(codec_suffixed("size_of", *codec))$lt$(&io.size_generics)(_0: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
+							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(_0: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
 								$(meta.sized(target.target, quote!(_0)))
 							}
 						});
@@ -766,20 +769,20 @@ fn emit(
 			let mut parts = vec![def];
 			for codec in codec_set(meta, *id) {
 				let meta = &meta.with_codec(codec);
-				let io = &meta.io(*id)?;
+				let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 				let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 				let de_params = if has_args {
-					quote!(input: &mut $pinput$lt, $args_param)
+					quote!(input: &mut $pinput, $args_param)
 				} else {
-					quote!(input: &mut $pinput$lt)
+					quote!(input: &mut $pinput)
 				};
 				parts.push(quote! {
-					pub fn $(codec_suffixed("serialize_guarded", codec))$lt$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+					pub fn $(codec_suffixed("serialize_guarded", codec))$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 						$check()?;
 						$(codec_suffixed("serialize", codec))(_0, output)
 					}
 
-					pub fn $(codec_suffixed("deserialize_guarded", codec))$lt$(&io.de_generics)($(&de_params)) -> $presult<Ty$lt>$(&io.de_where) {
+					pub fn $(codec_suffixed("deserialize_guarded", codec))$(&io.de_generics)($(&de_params)) -> $presult<Ty$lt>$(&io.de_where) {
 						$check()?;
 						$(codec_suffixed("deserialize", codec))(input$(if has_args => , args))
 					}

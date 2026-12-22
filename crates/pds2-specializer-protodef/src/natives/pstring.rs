@@ -65,13 +65,13 @@ impl PString {
 				quote!(),
 			);
 			return Ok(quote! {
-				pub fn $(ctx.func("serialize"))<'i>$(ctx.ser_generics())(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					$(write_count(ctx, count)?)
 					output.write(_0.as_bytes());
 					Ok(())
 				}
 
-				pub fn $(ctx.func("deserialize"))<'i>$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>>$(ctx.de_where()) {
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>>$(ctx.de_where()) {
 					$(read_count(ctx, count))
 					$utf8
 				}

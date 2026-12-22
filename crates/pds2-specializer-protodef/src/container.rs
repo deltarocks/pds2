@@ -524,7 +524,6 @@ mod manual {
 			let names = ctx.core.names;
 			let (_, poutput, presult) = ctx.io();
 			let (poutput, presult) = (&poutput, &presult);
-			let lt = &ctx.lt();
 			let this = &ctx.this();
 			let stored: Vec<&ContainerField> =
 				fields.iter().filter(|f| f.load_from.is_none()).collect();
@@ -654,20 +653,20 @@ mod manual {
 				"input"
 			};
 			Ok(quote! {
-				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					$(for m in mismatches join($['\r']) => $m)
 					$(for s in serialize join($['\r']) => $s)
 					Ok(())
 				}
 
-				pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!($in_param: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!($in_param: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 					$expect
 					$(for d in deserialize join($['\r']) => $d)
 					$(for c in checks join($['\r']) => $c)
 					Ok($built)
 				}
 
-				pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 					$size
 				}
 			})

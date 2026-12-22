@@ -210,7 +210,6 @@ mod manual {
 			let value_use = ctx.core.specialization_use(VALUE).context("map value type")?;
 			let (key, value) = (key_use.target, value_use.target);
 			let count = ctx.core.specialization("Count").context("map count type")?;
-			let lt = &ctx.lt();
 			let this = &ctx.this();
 			let rt = CodecRuntime::new(ctx.core.elab);
 			let expect = match rt.min_size("bytes", key) + rt.min_size("bytes", value) {
@@ -221,7 +220,7 @@ mod manual {
 			let (_, poutput, presult) = ctx.io();
 			let (poutput, presult) = (&poutput, &presult);
 			Ok(quote! {
-				pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					$(write_count(ctx, count)?)
 					for (k, v) in _0.iter() {
 						$(ctx.core.names.serialize(key))(k, output)?;
@@ -230,7 +229,7 @@ mod manual {
 					Ok(())
 				}
 
-				pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<$this>$(ctx.de_where()) {
 					$(read_count(ctx, count))
 					$expect
 					let mut out = $(rust::import("std::collections", "BTreeMap"))::new();
@@ -244,7 +243,7 @@ mod manual {
 					Ok(out)
 				}
 
-				pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 					$(layout::assign(quote!(let mut n), count_size(ctx, count), 1, quote!(;)))
 					for (k, v) in _0.iter() {
 						n += $(ctx.core.names.sized(key, quote!(k)));

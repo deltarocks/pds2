@@ -154,7 +154,6 @@ impl Array {
 		let value = value_use.target;
 		let count_const = const_count(ctx.core.native);
 		let bytes = byte_scalar(ctx.core.types, value).filter(|_| ctx.view);
-		let lt = &ctx.lt();
 		let this = &ctx.this();
 		let bit_sized = ctx.wire.bit_sized();
 		let fixed = match bit_sized {
@@ -264,19 +263,19 @@ impl Array {
 					},
 				};
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
 						$(write_count(ctx, count)?)
 						$write_items
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
+					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$(read_count(ctx, count))
 						$read_items
 					}
 
-					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						$size_body
 					}
 				}
@@ -306,18 +305,18 @@ impl Array {
 					arg_count()
 				};
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
 						$write_items
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
+					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$read_count
 						$read_items
 					}
 
-					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						$size_body
 					}
 				}

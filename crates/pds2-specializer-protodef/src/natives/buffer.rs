@@ -110,7 +110,6 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Buffer {
 
 impl Buffer {
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-		let lt = &ctx.lt();
 		let this = &ctx.this();
 		let _ = ctx.core.helper("Byte", Scalar::U8)?;
 		let (_, poutput, presult) = ctx.io();
@@ -130,35 +129,35 @@ impl Buffer {
 			"inline" => {
 				let count = ctx.core.specialization("Count").context("buffer count type")?;
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$(write_count(ctx, count)?)
 						$write_bytes
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
+					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$(read_count(ctx, count))
 						$read_bytes
 					}
 
-					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						$(count_size(ctx, count)) + _0.len()
 					}
 				}
 			}
 			"sized" => {
 				quote! {
-					pub fn $(ctx.func("serialize"))$lt$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$write_bytes
 						Ok(())
 					}
 
-					pub fn $(ctx.func("deserialize"))$lt$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
+					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 						$(arg_count())
 						$read_bytes
 					}
 
-					pub fn $(ctx.func("size_of"))$lt$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 						_0.len()
 					}
 				}
