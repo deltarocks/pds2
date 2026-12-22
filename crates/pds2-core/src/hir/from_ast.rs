@@ -195,6 +195,27 @@ fn record(fields: Vec<(Ident, Value)>) -> Result<Expr> {
 	))
 }
 
+pub fn match_arms(item: Item) -> Result<(Value, Vec<(Pattern, Value)>)> {
+	let scrutinee: Value = item.args.arg(0, "match scrutinee")?;
+	item.args.verify_unused()?;
+	let mut arms = Vec::new();
+	for stmt in item.block.statements {
+		ensure!(
+			stmt.attributes.is_empty(),
+			"match arm does not accept attributes"
+		);
+		ensure!(
+			stmt.items.len() == 2,
+			"match arm must be `pattern => expression;`"
+		);
+		let mut it = stmt.items.into_iter();
+		let pat = parse_pattern(it.next().unwrap())?;
+		arms.push((pat, it.next().unwrap()));
+	}
+	ensure!(!arms.is_empty(), "match needs at least one arm");
+	Ok((scrutinee, arms))
+}
+
 pub fn arg_value(value: Value) -> Result<Expr> {
 	if has_pattern_syntax(&value) {
 		return Ok(Expr::Pattern(parse_pattern(value)?));
@@ -226,25 +247,12 @@ pub fn arg_value(value: Value) -> Result<Expr> {
 		Value::Item(item)
 			if !item.block.is_empty() && item.head_name() == Some("match") =>
 		{
-			let scrutinee: Value = item.args.arg(0, "match scrutinee")?;
-			item.args.verify_unused()?;
+			let (scrutinee, arms) = match_arms(item)?;
 			let scrutinee = arg_value(scrutinee).context("match scrutinee")?;
-			let mut arms = Vec::new();
-			for stmt in item.block.statements {
-				ensure!(
-					stmt.attributes.is_empty(),
-					"match arm does not accept attributes"
-				);
-				ensure!(
-					stmt.items.len() == 2,
-					"match arm must be `pattern => expression;`"
-				);
-				let mut it = stmt.items.into_iter();
-				let pat = parse_pattern(it.next().unwrap())?;
-				let rhs = arg_value(it.next().unwrap())?;
-				arms.push((pat, rhs));
-			}
-			ensure!(!arms.is_empty(), "match needs at least one arm");
+			let arms = arms
+				.into_iter()
+				.map(|(pat, rhs)| Ok((pat, arg_value(rhs)?)))
+				.collect::<Result<_>>()?;
 			Expr::Match(Box::new(scrutinee), arms)
 		}
 		Value::Item(item) if item.block.is_empty() && !item.args.is_empty() => {

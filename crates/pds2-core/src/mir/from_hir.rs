@@ -183,7 +183,7 @@ impl Field {
 }
 
 impl Pattern {
-	fn from_hir(hir: &hir::Pattern) -> Self {
+	pub fn from_hir(hir: &hir::Pattern) -> Self {
 		match hir {
 			hir::Pattern::Wildcard => Pattern::Wildcard,
 			hir::Pattern::Bind(name) => Pattern::Bind(name.clone(), TypeId::default()),

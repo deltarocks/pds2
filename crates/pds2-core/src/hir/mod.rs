@@ -9,7 +9,7 @@ use std::{
 mod from_ast;
 pub use crate::module::parse_program;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-pub use from_ast::{desugar, parse_ast};
+pub use from_ast::{desugar, match_arms, parse_ast};
 pub mod link;
 mod desugar;
 pub use to_ast::to_ast;
