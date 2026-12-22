@@ -138,6 +138,10 @@ impl<'a> LeanProofEmitter<'a> {
 			IrExpr::Const(IrConst::Int(n)) => Some(Value::Signed(*n)),
 			IrExpr::Const(IrConst::Discriminant(d)) => Some(Value::UnionDescriminator(d.clone())),
 			IrExpr::Const(IrConst::Pds(c)) => c.as_value().cloned(),
+			IrExpr::Construct {
+				kind: ConstructKind::Variant(v, fields),
+				..
+			} if fields.is_empty() => Some(Value::UnionDescriminator(v.clone())),
 			IrExpr::Coerce { val, .. } => Self::extract_raw_value(val),
 			_ => None,
 		}
