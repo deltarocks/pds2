@@ -2,9 +2,9 @@
 source: crates/pds2/tests/upgrade.rs
 expression: text
 ---
-import("specializer:bytes", bool, u8, varint, void);
+import("specializer:bytes", u8, varint, void);
 
-import("specializer:protodef", array, container);
+import("specializer:protodef", array, container, option);
 
 def(Entry) => container {
 	field(id) => varint;
@@ -15,20 +15,5 @@ def(Entry) => container {
 
 	field(rest) => restBuffer;
 };
-
-@specializer protodef::option
-def_native(option_native) {
-	type(Present);
-
-	type(Value);
-};
-
-def(option) {
-	type(Value);
-
-	names_target;
-}
-=> option_native(Present: bool)
-=> Value;
 
 @encoding bytes::raw @scalar bytes def_native(restBuffer);

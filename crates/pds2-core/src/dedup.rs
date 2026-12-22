@@ -332,17 +332,38 @@ fn rewrite_definition(stmt: &mut Statement, map: &dyn Fn(&Path) -> Option<Path>)
 	}
 }
 
-fn alias(item: &str, target: Path) -> Statement {
+fn type_parameters(stmt: &Statement) -> Vec<Statement> {
+	let Some(head) = stmt.head() else {
+		return Vec::new();
+	};
+	head.block
+		.statements
+		.iter()
+		.filter(|s| s.head().and_then(|i| i.head_name()) == Some("type"))
+		.cloned()
+		.collect()
+}
+
+fn alias(item: &str, target: Path, types: Vec<Statement>) -> Statement {
+	let mut bound = ItemArgs::builder();
+	for name in types.iter().filter_map(|s| s.head()?.first_name()) {
+		bound = bound.named(name, Value::new_simple_item(name));
+	}
+	let statements = if types.is_empty() {
+		vec![Statement::simple(vec![Value::new_simple_item("export")])]
+	} else {
+		types
+	};
 	let def = Item::simple_builder("def")
 		.argsb(ItemArgs::builder().arg(Value::new_simple_item(item)))
 		.block(Block {
-			statements: vec![Statement::simple(vec![Value::new_simple_item("export")])],
+			statements,
 			..Default::default()
 		})
 		.build();
 	Statement::simple(vec![
 		Value::Item(def),
-		Value::Item(Item::path_builder(target).build()),
+		Value::Item(Item::path_builder(target).args(bound.build()).build()),
 	])
 }
 
@@ -496,7 +517,8 @@ pub fn deduplicate(mut block: Block) -> Result<Block> {
 						.collect(),
 					item: Ident::new(&def.item),
 				};
-				replace[p].insert(full.clone(), Some(alias(&def.item, target)));
+				let types = type_parameters(&resolved(p, def));
+				replace[p].insert(full.clone(), Some(alias(&def.item, target, types)));
 			}
 		}
 	}
@@ -538,6 +560,18 @@ mod tests {
 			package("p1", "u8"),
 			package("p2", "u8")
 		);
+		let out = format(&deduplicate(parse(&schema).unwrap()).unwrap());
+		insta::assert_snapshot!(out);
+	}
+
+	#[test]
+	fn generic_definitions_keep_their_type_parameters() {
+		let generic = |name: &str| {
+			format!(
+				"package({name}) {{\n{NATIVES}@specializer protodef::array def_native(array) {{ type(Value); type(Count); }};\ndef(list) {{ type(Value); }} => array(Count: u8) => Value;\n}};\n"
+			)
+		};
+		let schema = format!("@!deduplicate true\n{}{}", generic("p1"), generic("p2"));
 		let out = format(&deduplicate(parse(&schema).unwrap()).unwrap());
 		insta::assert_snapshot!(out);
 	}

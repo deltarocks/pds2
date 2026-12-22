@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use anyhow::{Result, anyhow, bail};
 use pds2_core::ast::Ident;
 use pds2_core::codec::builder::bool_;
@@ -41,6 +43,23 @@ impl Upgrade for OptionP {
 				value_generic: true,
 				..Default::default()
 			},
+			variants: BTreeMap::from([
+				(
+					"inline".to_owned(),
+					NativeSigVariant {
+						is_default: true,
+						..Default::default()
+					},
+				),
+				(
+					"external".to_owned(),
+					NativeSigVariant {
+						args: BTreeSet::from(["present".to_owned()]),
+						arg_types: BTreeMap::from([("present".to_owned(), "Present")]),
+						..Default::default()
+					},
+				),
+			]),
 			..Default::default()
 		}
 	}

@@ -1,0 +1,40 @@
+---
+source: crates/pds2-core/src/dedup.rs
+expression: out
+---
+@specializer protodef::array
+def_native(array) {
+	type(Value);
+
+	type(Count);
+};
+
+@specializer protodef::container
+def_native(container) {
+	body {
+		item(field) {
+			argument(name);
+
+			type(Value);
+		};
+	};
+};
+
+@encoding bytes::be @scalar u16 def_native(u16);
+
+@encoding bytes::be @scalar u8 def_native(u8);
+
+package(p1) {
+	def(list) {
+		type(Value);
+	}
+	=> root::array(Count: root::u8)
+	=> Value;
+};
+
+package(p2) {
+	def(list) {
+		type(Value);
+	}
+	=> root::p1::list(Value: Value);
+};
