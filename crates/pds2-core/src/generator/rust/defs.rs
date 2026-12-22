@@ -77,6 +77,10 @@ impl<'a> DefinitionRustCtx<'a> {
 		Ok(from.path_to(&to, item))
 	}
 	fn namespace_dir(&self, namespace: &[Ident]) -> Result<Dir> {
+		if namespace.is_empty() {
+			let root = self.meta.layout.as_ref().map(|_| crate::generator::split::ROOT);
+			return Ok((root, vec![]));
+		}
 		if let (Some(layout), [only]) = (&self.meta.layout, namespace)
 			&& let Some(k) = layout
 				.crates
