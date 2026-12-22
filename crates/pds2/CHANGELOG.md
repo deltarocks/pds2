@@ -2,6 +2,42 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.2] 2026-12-22
+
+### Added features
+
+#### Codec ir
+
+refactor: use codec ir for lean
+refactor: view rust repr
+refactor: use codec ir for rust
+refactor: struct ir
+
+### Other features
+
+- Errors in pds core
+- Auto ir
+
+### Other changes
+
+- refactor: Drop DataShape in favor of ir
+- refactor: Deduplicate logic
+
+### Dependencies
+
+- Updated `pds2-cli` to 0.4.2
+- Updated `pds2-core` to 0.4.2
+- Updated `pds2-specializer-asn1` to 0.2.2
+- Updated `pds2-specializer-bifrostlink` to 0.3.2
+- Updated `pds2-specializer-bits` to 0.2.2
+- Updated `pds2-specializer-bytes` to 0.3.2
+- Updated `pds2-specializer-csn1` to 0.3.2
+- Updated `pds2-specializer-generic` to 0.3.2
+- Updated `pds2-specializer-minecraft-data` to 0.4.2
+- Updated `pds2-specializer-protobuf` to 0.3.2
+- Updated `pds2-specializer-protodef` to 0.3.2
+- Updated `protobuf-descriptor` to 0.3.2
+
 ## [v0.4.1] 2026-12-17
 
 ### Added features

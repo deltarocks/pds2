@@ -2,6 +2,41 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.2] 2026-12-22
+
+### Added features
+
+#### Codec ir
+
+refactor: use codec ir for lean
+refactor: view rust repr
+refactor: use codec ir for rust
+refactor: struct ir
+
+### Other features
+
+- Unodirectional pipes
+- Comparison operators
+- Errors in pds core
+- Option(present: $expr)
+- Auto ir
+
+### Bugfixes
+
+- An alias with arguments takes them in Rust
+- Lean exhausiveness check
+
+### Other changes
+
+- refactor: Drop DataShape in favor of ir
+- refactor: Split emitters
+- refactor: Deduplicate logic
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.6
+- Updated `pds-bytes-runtime` to 0.3.2
+
 ## [v0.4.1] 2026-12-17
 
 ### Added features
