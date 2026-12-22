@@ -112,7 +112,7 @@ fn analyze_node(
 			let mut out = Vec::with_capacity(fields.len());
 			for f in fields {
 				let off = cur?;
-				if f.load_from.is_some() || !f.ty.args.is_empty() || boxed(id, f.name) {
+				if f.load_from.is_some() || f.computed.is_some() || !f.ty.args.is_empty() || boxed(id, f.name) {
 					return None;
 				}
 				let (node, w) = analyze_node(types, boxed, f.ty.target, off, total_bits)?;

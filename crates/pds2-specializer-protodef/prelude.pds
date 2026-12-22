@@ -10,6 +10,10 @@ def_native(container) {
 			argument(value);
 			type(Value);
 		};
+		item(computed_field) {
+			argument(value);
+			type(Value);
+		};
 	};
 };
 
@@ -22,6 +26,7 @@ def_native(union) {
 		};
 		item(default) {
 			anonymous;
+			argument(value) => none;
 			type(Value) => void;
 		};
 	};

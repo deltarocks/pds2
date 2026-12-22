@@ -44,6 +44,44 @@ mod tests {
 	}
 
 	#[test]
+	fn computed_fields_are_built_from_split_wire_fields() {
+		use generated::legacy_slot as slot;
+		let bytes = [35, 0, 2, 14, 0];
+		let slot::Ty::Default(held) = roundtrip(slot::deserialize, slot::serialize, &bytes).unwrap()
+		else {
+			panic!("a held item");
+		};
+		assert_eq!((held.item.id, held.item.damage, held.count), (35, 14, 2));
+		assert!(matches!(
+			roundtrip(slot::deserialize, slot::serialize, &[255, 255]),
+			Some(slot::Ty::Empty)
+		));
+		assert_eq!(slot::size_of(&slot::Ty::Default(held)), bytes.len());
+	}
+
+	#[test]
+	fn values_the_wire_can_not_carry_are_rejected() {
+		use crate::pds::Error;
+		use generated::BytesError;
+		use generated::{legacy_cooldown as cooldown, legacy_slot as slot};
+		let mut v = roundtrip(cooldown::deserialize, cooldown::serialize, &[35, 0, 9]).unwrap();
+		assert_eq!((v.item.id, v.item.damage, v.ticks), (35, 0, 9));
+		v.item.damage = 14;
+		assert!(matches!(
+			cooldown::serialize(&v, &mut Output::new()),
+			Err(BytesError::Error(Error::VirtualFieldMismatch(_)))
+		));
+		let mut held = slot::deserialize(&mut Input::new(&[35, 0, 2, 14, 0])).unwrap();
+		if let slot::Ty::Default(held) = &mut held {
+			held.item.id = -1;
+		}
+		assert!(matches!(
+			slot::serialize(&held, &mut Output::new()),
+			Err(BytesError::Error(Error::TagMismatch(_)))
+		));
+	}
+
+	#[test]
 	fn functions_inline_like_written_expressions() {
 		use generated::scaled as t;
 		let mut bytes = vec![200];

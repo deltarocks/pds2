@@ -143,6 +143,10 @@ impl Union {
 		};
 		let write_tag = match u.tag {
 			TagView::External(_) => quote!(),
+			TagView::Inline(t) if u.default_tag.is_some() => quote! {
+				let __tag = &virtual_tag(_0);
+				$(names.serialize(t.target))(__tag, output)?;
+			},
 			TagView::Inline(t) => quote! {
 				$(names.serialize(t.target))(&virtual_tag(_0), output)?;
 			},
@@ -299,6 +303,28 @@ impl Union {
 				ser_arms.push(arm(quote!(Ty::$(&d)(_)), quote!(Ok(()))));
 				size_arms.push(size_arm(quote!(Ty::$(&d)(_)), quote!(0)));
 				quote!(Ok(Ty::$(&d)($tag_owned)))
+			} else if u.default_tag.is_some() {
+				let taken = arm_conds(&ctx.core, &ctx.code, &u)?
+					.into_iter()
+					.map(|cond| {
+						quote! {
+							if $(condition(cond)) {
+								return Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "TagMismatch")) {}).into());
+							}
+						}
+					})
+					.collect();
+				ser_arms.push(layout::arm(
+					quote!(Ty::$(&d)(__v)),
+					taken,
+					quote!($(names.serialize(dty.target))(__v, output)),
+					2,
+				));
+				size_arms.push(size_arm(
+					quote!(Ty::$(&d)(__v)),
+					quote!($(names.sized(dty.target, quote!(__v)))),
+				));
+				quote!(Ok($(layout::call(quote!(Ty::$(&d)), vec![dpay]))))
 			} else {
 				ser_arms.push(arm(
 					quote!(Ty::$(&d)(_, __v)),
@@ -330,8 +356,9 @@ impl Union {
 		};
 		let has_binds_tag = binds_tag(ctx.core.native);
 		let de_body = if let Some((kind, _, exhaustive)) = match_info {
+			let stores_tag = default.is_some() && u.default_tag.is_none();
 			let inline_bind_default =
-				!has_binds_tag && is_inline && default.is_some() && kind == MatchKind::Copy;
+				!has_binds_tag && is_inline && stores_tag && kind == MatchKind::Copy;
 			if !exhaustive {
 				let wild = if inline_bind_default {
 					quote!(__tagv)
@@ -340,7 +367,7 @@ impl Union {
 				};
 				de_match_arms.push(arm(wild, de_default));
 			}
-			let needs_prelude = has_binds_tag || (default.is_some() && !inline_bind_default);
+			let needs_prelude = has_binds_tag || (stores_tag && !inline_bind_default);
 			if needs_prelude {
 				let scrutinee = match kind {
 					MatchKind::Copy => quote!(*__tag),

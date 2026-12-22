@@ -18,6 +18,7 @@ def_native(container) {
     body {
         item(field) { type(Value); };
         item(virtual_field) { argument(value); type(Value); };
+        item(computed_field) { argument(value); type(Value); };
     };
 };
 ----
@@ -36,6 +37,34 @@ def(prefixed) => container {
 };
 ----
 
+== `computed_field(name, value: <expr>) => <type>`
+
+The opposite of `virtual_field`: stored in the decoded value but not on the wire.
+Reading builds it from fields before it, so parts lying apart on the wire make
+one value:
+
+[source,pds]
+----
+def(LegacyItem) => container { field(id) => i16be; field(damage) => i16be; };
+
+def(stack) => container {
+    virtual_field(id, value: ./item/id) => i16be;
+    field(count) => i8;
+    virtual_field(damage, value: ./item/damage) => i16be;
+    computed_field(item, value: (id: ./id, damage: ./damage)) => LegacyItem;
+};
+
+def(cooldown) => container {
+    virtual_field(id, value: ./item/id) => i16be;
+    computed_field(item, value: (id: ./id, damage: 0)) => LegacyItem;
+};
+----
+
+The value is a number, a `bool` or a record of them. Writing fails with
+`VirtualFieldMismatch` when the wire can't carry what is stored, above a cooldown
+of an item with damage. A part taken from an argument, such as `../$tag`, is not
+compared.
+
 == `union(tag: <ref>) { variant(...) ... }` / `union(Tag: <type>) { ... }`
 
 Tagged union. `tag:` references an existing field carrying the discriminant;
@@ -50,6 +79,22 @@ a union tag (by name or by its `match`), or that union's `default` holding the
 value. When the value can't construct the tag's type (a union tag whose arm for
 that value carries data), the tag is cast to its own `@tag` and compared there.
 A value that fits neither is a compile error.
+
+An inline union can compute the tag of its `default` arm, which then stores only
+its payload. `./` of that `value` is the payload. Writing fails with
+`TagMismatch` when the computed tag belongs to another arm:
+
+[source,pds]
+----
+def(slot) => union(Tag: i16be) {
+    variant(empty, match: -1);
+    default(value: ./item/id) => container {
+        field(count) => i8;
+        virtual_field(damage, value: ./item/damage) => i16be;
+        computed_field(item, value: (id: ../$tag, damage: ./damage)) => LegacyItem;
+    };
+};
+----
 
 The type of an arm sees the tag of its union as `../$tag`, whether the tag is
 read inline or taken from `tag`, and passes it on like any reference:
@@ -72,7 +117,7 @@ field(scaling) => union(Tag: varint) {
 def_native(union) {
     body {
         item(variant) { argument(match); type(Value) => void; };
-        item(default) { anonymous; type(Value) => void; };
+        item(default) { anonymous; argument(value) => none; type(Value) => void; };
     };
     variant(external) { argument(tag); };
     variant(inline) { type(Tag); };

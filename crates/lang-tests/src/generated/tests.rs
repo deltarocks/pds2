@@ -2699,3 +2699,22 @@ fn asserted() {
 		assert!(thrown(super::asserted::serialize_bytes(&value, &mut output), super::AssertionFailed {}), "encodes_high: bytes::serialized");
 	}
 }
+
+#[test]
+fn computed_fields() {
+	{
+		let value = super::LegacySlot::Default(super::LegacySlotDefault {
+			count: 2_i8,
+			item: super::LegacyItem {
+				id: 35_i16,
+				damage: 14_i16,
+			},
+		});
+		let mut output = Output::new();
+		let expected: [u8; 5] = [0x23, 0x00, 0x02, 0x0e, 0x00];
+		super::legacy_slot::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::legacy_slot::size_of_bytes(&value), 5, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![35_u8, 0_u8, 2_u8, 14_u8, 0_u8], vec![35_u8, 0_u8, 2_u8, 14_u8, 0_u8], "encodes");
+}

@@ -20,6 +20,7 @@ import * as pds$Handled from "./Handled.ts";
 import * as pds$Holders from "./Holders.ts";
 import * as pds$Kinded from "./Kinded.ts";
 import * as pds$LeScalars from "./LeScalars.ts";
+import * as pds$LegacySlot from "./LegacySlot.ts";
 import * as pds$Loop from "./Loop.ts";
 import * as pds$Mapped from "./Mapped.ts";
 import * as pds$Named from "./Named.ts";
@@ -1632,4 +1633,15 @@ Deno.test("asserted", () => {
 		const output = new Output();
 		assertThrows(() => pds$Asserted.serialize(value, output), "encodes_high: bytes::serialized");
 	}
+});
+
+Deno.test("computed_fields", () => {
+	{
+		const value: pds$LegacySlot.Ty = { kind: "default", value: { count: 2, item: { id: 35, damage: 14 } } };
+		const output = new Output();
+		pds$LegacySlot.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x23, 0x00, 0x02, 0x0e, 0x00]), "encodes: bytes::serialized");
+		assertEquals(pds$LegacySlot.size_of(value), 5, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([35, 0, 2, 14, 0]), new Uint8Array([35, 0, 2, 14, 0]), "encodes");
 });

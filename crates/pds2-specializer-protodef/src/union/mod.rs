@@ -4,14 +4,14 @@ mod rust;
 #[cfg(not(prefer_ir))]
 mod ts;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Lang, rust as rust_lang};
 use genco::prelude::*;
 use pds2_core::lang::js;
 
-use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
+use crate::upgrade::{NativeSig, Upgrade};
 use pds2_core::ast::{FieldRefSegment, Ident};
 use pds2_core::codec::{IrExpr, LoweringCx, MirScope};
 use pds2_core::generator::common::sanitize;
@@ -42,6 +42,7 @@ pub struct UnionView<'a> {
 	pub tag_type: TypeId,
 	pub arms: Vec<(ArmMatch<'a>, &'a Ident, &'a mir::Type)>,
 	pub default: Option<(&'a Ident, &'a mir::Type)>,
+	pub default_tag: Option<&'a Expr>,
 }
 
 pub(super) const TAG: &str = "__tag";
@@ -88,6 +89,7 @@ pub fn view(native: &mir::NativeType) -> Option<UnionView<'_>> {
 	};
 	let mut arms = Vec::new();
 	let mut default = None;
+	let mut default_tag = None;
 	for (item, (name, ty)) in native.body.iter().zip(native.fields.iter()) {
 		match item.kind.as_str() {
 			"variant" => {
@@ -98,7 +100,10 @@ pub fn view(native: &mir::NativeType) -> Option<UnionView<'_>> {
 				};
 				arms.push((matcher, name, ty));
 			}
-			"default" => default = Some((name, ty)),
+			"default" => {
+				default = Some((name, ty));
+				default_tag = item.arg("value").filter(|e| !matches!(e, Expr::Const(_)));
+			}
 			_ => return None,
 		}
 	}
@@ -107,6 +112,7 @@ pub fn view(native: &mir::NativeType) -> Option<UnionView<'_>> {
 		tag_type,
 		arms,
 		default,
+		default_tag,
 	})
 }
 
@@ -126,6 +132,22 @@ impl AstHir for Union {
 			.filter_map(|f| f.name.as_ref())
 			.map(Ident::as_str)
 			.collect();
+		if let Some(value) = ctx
+			.body
+			.iter()
+			.find(|f| f.kind.as_str() == "default")
+			.and_then(|f| f.args.get(&Ident::new("value")))
+			.filter(|v| !matches!(v, hir::Expr::Const(hir::Value::UnionDescriminator(n)) if n.as_str() == "none"))
+		{
+			ensure!(
+				!matches!(value, hir::Expr::Const(_)),
+				"the `value` of `default` is computed from what the arm holds"
+			);
+			ensure!(
+				ctx.variant.as_str() == "inline",
+				"`default` takes a `value` when the union writes its own tag, `Tag: <type>`"
+			);
+		}
 		let mut out = Projection::default();
 		for f in ctx.body {
 			let ty =
@@ -286,6 +308,8 @@ fn rust_extra(ctx: &RustCx) -> Result<Vec<rust_lang::Tokens>> {
 		if input.is_void(dty.target) {
 			vtag_arms.push(arm(quote!(Ty::$(&d)(__t)), tag_clone("__t")));
 			assert_arms.push(assert_arm(quote!(Ty::$(&d)(_)), quote!(true)));
+		} else if let Some(tag) = u.default_tag {
+			vtag_arms.push(arm(quote!(Ty::$(&d)(_0)), (ctx.core.lower)(tag, false)?));
 		} else {
 			vtag_arms.push(arm(quote!(Ty::$(&d)(__t, _)), tag_clone("__t")));
 			assert_arms.push(assert_arm(quote!(Ty::$(&d)(..)), quote!(true)));
@@ -413,7 +437,11 @@ fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	}
 	if let Some((dname, _)) = default {
 		let kind: js::Tokens = quote!($(quoted(ctx.core.variant(dname.as_str()))));
-		vtag.push(case(&kind, vec![quote!(return _0.tag;)]));
+		let tag = match u.default_tag {
+			Some(tag) => quote!(((_0) => $((ctx.core.lower)(tag, false)?))(_0.value)),
+			None => quote!(_0.tag),
+		};
+		vtag.push(case(&kind, vec![quote!(return $tag;)]));
 	}
 	if !is_inline {
 		items.push(quote! {
@@ -462,17 +490,23 @@ impl StructLowering for Union {
 		if let Some((dname, dty)) = u.default
 			&& !env.is_never(dty.target)
 		{
-			let mut fields = vec![Field::named(
-				Ident::new("tag"),
-				Type::ref_fixed(u.tag_type, Some(Ident::new("@tag"))),
-			)];
-			if !env.is_void(dty.target) {
-				fields.push(Field::named(
-					Ident::new("value"),
-					Type::ref_boxable(dty.target, dname.clone(), BoxCost::Low),
-				));
+			let value = Type::ref_boxable(dty.target, dname.clone(), BoxCost::Low);
+			if u.default_tag.is_some() {
+				ensure!(
+					!env.is_void(dty.target),
+					"the `value` of `default` is computed from what the arm holds, which is nothing"
+				);
+				variants.push(Variant::with_payload(dname.clone(), value));
+			} else {
+				let mut fields = vec![Field::named(
+					Ident::new("tag"),
+					Type::ref_fixed(u.tag_type, Some(Ident::new("@tag"))),
+				)];
+				if !env.is_void(dty.target) {
+					fields.push(Field::named(Ident::new("value"), value));
+				}
+				variants.push(Variant::with_payload(dname.clone(), Type::product(fields)));
 			}
-			variants.push(Variant::with_payload(dname.clone(), Type::product(fields)));
 		}
 		let check = if u.arms.is_empty() && u.default.is_none() {
 			None
@@ -539,29 +573,7 @@ impl Upgrade for Union {
 	}
 	fn sig(&self) -> NativeSig {
 		NativeSig {
-			specializer: Some("protodef::union".to_owned()),
-			default: NativeSigVariant {
-				accepts_body: Some(
-					"item(variant) { argument(match); type(Value) => void; }; item(default) { anonymous; type(Value) => void; };",
-				),
-				..Default::default()
-			},
-			variants: BTreeMap::from_iter([
-				(
-					"external".to_owned(),
-					NativeSigVariant {
-						args: BTreeSet::from_iter(["tag".to_owned()]),
-						..Default::default()
-					},
-				),
-				(
-					"inline".to_owned(),
-					NativeSigVariant {
-						generics: BTreeSet::from_iter(["Tag".to_owned()]),
-						..Default::default()
-					},
-				),
-			]),
+			library: Some("protodef"),
 			..Default::default()
 		}
 	}
@@ -625,6 +637,12 @@ impl ValueModel for Union {
 					);
 				};
 				if let Some((default, ty)) = u.default.filter(|(d, _)| d == &name) {
+					if u.default_tag.is_some() {
+						let payload = cx
+							.coerce(payload.clone(), ty.target)
+							.with_context(|| format!("variant {name:?}"))?;
+						return Ok(Construction::Variant(default.clone(), vec![payload]));
+					}
 					ensure!(
 						void(ty),
 						"a default carrying a value can't be written yet, {name:?} of {}",

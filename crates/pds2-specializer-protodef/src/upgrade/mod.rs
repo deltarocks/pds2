@@ -68,6 +68,8 @@ pub struct NativeSigVariant {
 /// Discovered/declared signature of a native type, used to emit `def_native` blocks.
 #[derive(Default, Clone)]
 pub struct NativeSig {
+	/// the library this native is always imported from, instead of being declared
+	pub library: Option<&'static str>,
 	/// `@specializer` name, if the native is specializer-backed
 	pub specializer: Option<String>,
 	/// the native carries no data (`is_void;`)
@@ -905,6 +907,13 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 					.get(k)
 					.ok_or_else(|| anyhow!("upgrader for native type {k} is not registered"))?;
 				let mut sig = sig.sig();
+				if let Some(library) = sig.library {
+					ctx.imports
+						.entry(library.to_owned())
+						.or_default()
+						.insert(k.to_owned());
+					continue;
+				}
 				let has_varint = types.get("varint").is_some_and(|v| v == "native");
 				if (ctx.counted || has_varint)
 					&& matches!(k, "array" | "buffer")

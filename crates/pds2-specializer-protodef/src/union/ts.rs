@@ -48,6 +48,10 @@ impl Union {
 		};
 		let write_tag = match u.tag {
 			TagView::External(_) => quote!(),
+			TagView::Inline(t) if u.default_tag.is_some() => quote! {
+				const __tag = virtual_tag(_0);
+				$(names.serialize(t.target))(__tag, output);
+			},
 			TagView::Inline(t) => quote! {
 				$(names.serialize(t.target))(virtual_tag(_0), output);
 			},
@@ -179,26 +183,33 @@ impl Union {
 				size.push(case(&kind, vec![quote!(return $(size_value(None)))]));
 				quote!(return { kind: $(&kind), tag: __tag };)
 			} else {
-				ser.push(case(
-					&kind,
-					vec![
-						quote!($(names.serialize(dty.target))(_0.value, output);),
-						quote!(return;),
-					],
-				));
+				let mut stmts = Vec::new();
+				if u.default_tag.is_some() {
+					for cond in arm_conds(&ctx.core, &ctx.code, &u)? {
+						stmts.push(quote! {
+							if ($cond) {
+								throw $(error("TagMismatch", ""));
+							}
+						});
+					}
+				}
+				stmts.push(quote!($(names.serialize(dty.target))(_0.value, output);));
+				stmts.push(quote!(return;));
+				ser.push(case(&kind, stmts));
 				size.push(case(
 					&kind,
 					vec![
 						quote!(return $(size_value(Some(quote!($(names.sized(dty.target, quote!(_0.value)))))))),
 					],
 				));
+				let mut parts = vec![quote!(kind: $(&kind))];
+				if u.default_tag.is_none() {
+					parts.push(quote!(tag: __tag));
+				}
+				parts.push(quote!(value: $(ctx.deserialize_call(dty))));
 				let built = layout::record_within(
 					quote!(),
-					vec![
-						quote!(kind: $(&kind)),
-						quote!(tag: __tag),
-						quote!(value: $(ctx.deserialize_call(dty))),
-					],
+					parts,
 					layout::TS_WIDTH - layout::TS_TAB - "return {  };".len(),
 				);
 				quote!(return $built;)
