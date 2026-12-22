@@ -48,6 +48,7 @@
                     craneLib.filterCargoSources path type
                     || lib.any (ext: lib.hasSuffix ext path) [
                       ".pds"
+                      ".lean"
                       ".der"
                       ".snap"
                     ];
