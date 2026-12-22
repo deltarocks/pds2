@@ -188,6 +188,18 @@ fn uses_argument(e: &Expr) -> bool {
 	used
 }
 
+fn uses_computed(e: &Expr, fields: &[ContainerField]) -> bool {
+	let mut used = false;
+	e.walk(&mut |e| {
+		if let Expr::Field(r) = e
+			&& let Some(FieldRefSegment::Down { to, .. }) = r.0.first().map(|i| &i.segment)
+		{
+			used |= fields.iter().any(|f| f.name == to && f.computed.is_some());
+		}
+	});
+	used
+}
+
 fn encode_checks(
 	types: &TypeMap,
 	holder: TypeId,
@@ -432,7 +444,7 @@ mod manual {
 	use crate::natives::sized_count;
 	use crate::union::{self, TagView, UnionView};
 
-	use super::{Container, ContainerField, encode_checks, view};
+	use super::{Container, ContainerField, encode_checks, uses_computed, view};
 
 	// For a container field that is an external-tag union, a debug-build check that
 	// the union variant agrees with the tag field it is keyed on.
@@ -589,7 +601,15 @@ mod manual {
 			});
 			let checks = fields.iter().filter_map(|field| {
 				let from = field.load_from?;
-				let cond = quote!($(local(field.name)) == $((ctx.operand)(from, true)));
+				let (got, expected) = (quote!($(local(field.name))), (ctx.operand)(from, true));
+				if uses_computed(from, &fields) {
+					return Some(quote! {
+						if $got != $expected {
+							return Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "VirtualFieldMismatch")) {}).into());
+						}
+					});
+				}
+				let cond = quote!($got == $expected);
 				let message = quoted(format!(
 					"virtual field {} does not match its value source",
 					field.name.as_str()

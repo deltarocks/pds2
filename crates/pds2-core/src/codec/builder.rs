@@ -556,6 +556,7 @@ impl<'a> LoweringCx<'a> {
 			BinOp::Sub => IntBinOp::Sub,
 			BinOp::Mul => IntBinOp::Mul,
 			BinOp::Div => IntBinOp::Div,
+			BinOp::Rem => IntBinOp::Rem,
 			_ => bail!("{} is not arithmetic", op.symbol()),
 		};
 		let res = IrExpr::IntBin {
@@ -628,6 +629,23 @@ impl<'a> LoweringCx<'a> {
 			});
 		};
 		let (from_r, to_r) = (self.resolve(from_ty), self.resolve(to));
+		let coerce = |val: IrExpr, ty| IrExpr::Coerce {
+			val: Box::new(val),
+			ty,
+		};
+		let lowered = match self.types.nominal(from_ty) {
+			Some(_) => coerce(lowered, from_r),
+			None => lowered,
+		};
+		if let Some(nominal) = self.types.nominal(to) {
+			let plain = self.convert(lowered, from_r, to_r)?;
+			return Ok(coerce(plain, nominal));
+		}
+		self.convert(lowered, from_r, to)
+	}
+
+	fn convert(&self, lowered: IrExpr, from_r: TypeId, to: TypeId) -> Result<IrExpr> {
+		let to_r = self.resolve(to);
 		if from_r == to_r {
 			return Ok(lowered);
 		}

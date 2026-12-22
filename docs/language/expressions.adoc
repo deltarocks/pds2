@@ -2,7 +2,7 @@
 :order: 4
 
 Argument values are expressions built from references and literals with `+`,
-`-`, `*` (usual precedence, parentheses for grouping) and explicit casts written
+`-`, `*`, `/`, `%` (usual precedence, parentheses for grouping) and explicit casts written
 `type(value)`:
 
 [source,pds]
@@ -26,7 +26,8 @@ A cast converts between numeric scalars, like Rust's `as`, or uses a conversion
 the source type provides, e.g. a union cast to its tag type reads `@tag`. A cast
 of a literal constructs a value of that type: `u16(0xffff)`.
 
-Integer arithmetic wraps on overflow in every generated language. Operators and
+Integer arithmetic wraps on overflow in every generated language, and `/` and `%`
+round toward zero. Operators and
 casts are not items, so they add no `../` level: references inside an
 expression resolve where the argument is written.
 

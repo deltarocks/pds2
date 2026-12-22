@@ -695,6 +695,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					BinOp::Sub => "-",
 					BinOp::Mul => "*",
 					BinOp::Div => "/",
+					BinOp::Rem => "%",
 					_ => bail!("unsupported float binop {op:?}"),
 				};
 				Ok(Val {

@@ -79,7 +79,9 @@ def(Switch) {
 
 An alias of a number, bool or opaque native with `nominal;` in its block is a type of its own:
 a tuple struct in Rust, a branded type in TypeScript. It is exported, and it
-can't be used in expressions, only stored and written as a literal.
+only takes part in an expression through an explicit cast: `Handle(../n)` makes one
+and `u16be(../handle)` reads its number. Otherwise it is stored and written as a
+literal.
 
 [source,pds]
 ----

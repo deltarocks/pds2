@@ -482,7 +482,14 @@ impl<'a> Env<'a> {
 			}
 			IrExpr::Coerce { val, ty } => {
 				let v = self.eval_expr(val)?.into_pds()?;
-				IrVal::Pds(ConstVal::from_expr(&self.rt.elab.typed(v, *ty)?)?)
+				let val = ConstVal::from_expr(&self.rt.elab.typed(v, *ty)?)?;
+				let types = self.rt.elab.types;
+				let unwrapped = val.ty.is_some_and(|t| types.nominal(t).is_some());
+				IrVal::Pds(match types.nominal(*ty) {
+					Some(nominal) => val.with_ty(nominal),
+					None if unwrapped => val.with_ty(self.rt.elab.resolve(*ty)),
+					None => val,
+				})
 			}
 			IrExpr::FloatBin { op, lhs, rhs } => {
 				let x = self.eval_expr(lhs)?.as_float()?;
@@ -492,6 +499,7 @@ impl<'a> Env<'a> {
 					BinOp::Sub => x - y,
 					BinOp::Mul => x * y,
 					BinOp::Div => x / y,
+					BinOp::Rem => x % y,
 					_ => bail!("{} is not float arithmetic", op.symbol()),
 				};
 				IrVal::Float(r)
