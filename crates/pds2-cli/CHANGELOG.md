@@ -2,6 +2,17 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.4] 2026-12-23
+
+### Other changes
+
+- refactor: Operations and typed calls instead of Rust code in the MIR
+- refactor: Drop remaining string builders
+
+### Dependencies
+
+- Updated `pds2-core` to 0.4.4
+
 ## [v0.4.3] 2026-12-23
 
 ### Dependencies
