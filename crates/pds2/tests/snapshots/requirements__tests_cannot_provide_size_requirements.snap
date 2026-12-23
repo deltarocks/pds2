@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/requirements.rs
+expression: "format!(\"{test_err:#}\")"
+---
+generating `test` definitions: test(named) encodes: bytes::serialized: Named requires `Sizing` of its size context, a test has no such size context to check it with

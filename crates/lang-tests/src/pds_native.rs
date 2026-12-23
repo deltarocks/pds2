@@ -46,8 +46,18 @@ impl KeyLength for &[u8] {
 	}
 }
 
+pub trait KeyMark {
+	fn mark(&self) -> &[u8];
+}
+
+impl KeyMark for () {
+	fn mark(&self) -> &[u8] {
+		&[]
+	}
+}
+
 pub mod pds_keyed {
-	use super::KeyLength;
+	use super::{KeyLength, KeyMark};
 	use crate::generated::BytesResult;
 	use crate::pds::{Backing, Input, Output};
 
@@ -57,7 +67,9 @@ pub mod pds_keyed {
 		pub key: &'a u8,
 	}
 
-	pub fn serialize(_0: &Ty, output: &mut Output) -> BytesResult<()> {
+	pub fn serialize<S: KeyMark>(_0: &Ty, output: &mut Output<S>) -> BytesResult<()> {
+		let mark = output.sink().mark().to_vec();
+		output.write(&mark);
 		output.write(_0);
 		Ok(())
 	}
@@ -69,7 +81,7 @@ pub mod pds_keyed {
 		Ok(input.u8_slice(input.backing().length(*args.key))?.to_vec())
 	}
 
-	pub fn size_of(_0: &Ty) -> usize {
-		_0.len()
+	pub fn size_of<S: KeyMark>(_0: &Ty, context: &mut S) -> usize {
+		context.mark().len() + _0.len()
 	}
 }

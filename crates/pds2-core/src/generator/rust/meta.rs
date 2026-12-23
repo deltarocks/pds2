@@ -257,11 +257,7 @@ impl<'a> RustMeta<'a> {
 			let carries = self
 				.reg
 				.rust_codec_io(repr, codec)
-				.is_some_and(|io| match io.backing {
-					Some(RustBacking::Shared { .. }) => true,
-					Some(RustBacking::Borrowed { .. }) => direction == Direction::Input,
-					None => false,
-				});
+				.is_some_and(|io| io.backing.is_some());
 			if carries {
 				continue;
 			}
@@ -290,16 +286,16 @@ impl<'a> RustMeta<'a> {
 			..self.at(self.home(id))
 		}
 	}
-	fn hands_plain_input(&self, callee: TypeId) -> bool {
-		let reads = |id| {
+	fn hands_plain(&self, callee: TypeId, direction: Direction) -> bool {
+		let requires = |id| {
 			let codec = self.codecs.codec_for(id, self.codec.as_deref());
-			self.requirements.has(id, codec, Direction::Input)
+			self.requirements.has(id, codec, direction)
 		};
 		let borrowed = || {
 			let io = self.reg.rust_codec_io(&self.repr(), self.codec.as_deref()?)?;
 			Some(matches!(io.backing?, RustBacking::Borrowed { .. }))
 		};
-		self.within.is_some_and(reads) && !reads(callee) && borrowed() == Some(true)
+		self.within.is_some_and(requires) && !requires(callee) && borrowed() == Some(true)
 	}
 	pub(super) fn at(&self, here: Loc) -> Self {
 		Self {
@@ -511,11 +507,15 @@ impl<'a> RustMeta<'a> {
 		self.imported(type_id, self.codec_name(type_id, name, codec))
 	}
 	pub(super) fn serialize(&self, type_id: TypeId) -> Tokens {
-		self.codec_fn(
+		let function = self.codec_fn(
 			type_id,
 			&self.entry(type_id, "serialize"),
 			self.codec.as_deref(),
-		)
+		);
+		if !self.hands_plain(type_id, Direction::Output) {
+			return function;
+		}
+		quote!($(import("crate::pds", "plain_output"))($function))
 	}
 	pub(super) fn deserialize(&self, type_id: TypeId) -> Tokens {
 		let function = self.codec_fn(
@@ -523,7 +523,7 @@ impl<'a> RustMeta<'a> {
 			&self.entry(type_id, "deserialize"),
 			self.codec.as_deref(),
 		);
-		if !self.hands_plain_input(type_id) {
+		if !self.hands_plain(type_id, Direction::Input) {
 			return function;
 		}
 		let plain = match self.types[type_id].params.is_empty() {
@@ -592,6 +592,12 @@ impl<'a> RustNames<'a> {
 	}
 	pub fn size_of(&self, id: TypeId) -> Tokens {
 		Names::size_of(&self.0, id)
+	}
+	pub fn requirements(&self, id: TypeId, direction: Direction) -> Vec<Tokens> {
+		let codec = self.0.codecs.codec_for(id, self.0.codec.as_deref());
+		self.0
+			.requirements
+			.list(id, codec, direction, &self.0, &declared_bound)
 	}
 	pub fn lower(&self, expr: &Expr) -> Result<Tokens> {
 		lower(&self.0, expr, false)

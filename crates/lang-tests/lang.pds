@@ -56,8 +56,20 @@ output(view) {
 
 def_native(keyed) {
 	argument(key) => u8;
-	repr(rust::default) { codec(bytes) { input("crate::pds_native::KeyLength"); }; };
-	repr(rust::view) { codec(bytes) { input("crate::pds_native::KeyLength"); }; };
+	repr(rust::default) {
+		codec(bytes) {
+			input("crate::pds_native::KeyLength");
+			output("crate::pds_native::KeyMark");
+			size("crate::pds_native::KeyMark");
+		};
+	};
+	repr(rust::view) {
+		codec(bytes) {
+			input("crate::pds_native::KeyLength");
+			output("crate::pds_native::KeyMark");
+			size("crate::pds_native::KeyMark");
+		};
+	};
 };
 
 def(Keyring) => container {

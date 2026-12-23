@@ -365,4 +365,35 @@ mod tests {
 
 		generated::keyring::deserialize(&mut Input::new(&[0, 1, 7, 5])).unwrap();
 	}
+
+	#[test]
+	fn natives_write_what_their_output_carries() {
+		use crate::pds_native::KeyMark;
+
+		struct Marks(&'static [u8]);
+		impl KeyMark for Marks {
+			fn mark(&self) -> &[u8] {
+				self.0
+			}
+		}
+
+		let bytes = [1, b'a', 1, 0, 0, 1, 5];
+		let owned = generated::keyring::deserialize(&mut Input::new(&bytes)).unwrap();
+		let mut plain = Output::with_sink(Marks(&[4]));
+		generated::keyring::serialize(&owned, &mut plain).unwrap();
+		assert_eq!(plain.as_slice(), bytes);
+
+		let bytes = [0, 1, 7, 5];
+		let owned = generated::keyring::deserialize(&mut Input::new(&bytes)).unwrap();
+		let mut marked = Output::with_sink(Marks(&[4, 4]));
+		generated::keyring::serialize(&owned, &mut marked).unwrap();
+		assert_eq!(marked.as_slice(), [0, 1, 7, 4, 4, 5]);
+		assert_eq!(generated::keyring::size_of(&owned, &mut Marks(&[4, 4])), 6);
+		assert_eq!(generated::keyring::size_of(&owned, &mut ()), 4);
+
+		let view = generated::view::keyring::deserialize(&mut Input::new(&bytes)).unwrap();
+		let mut marked = Output::with_sink(Marks(&[4]));
+		generated::view::keyring::serialize(&view, &mut marked).unwrap();
+		assert_eq!(marked.as_slice(), [0, 1, 7, 4, 5]);
+	}
 }

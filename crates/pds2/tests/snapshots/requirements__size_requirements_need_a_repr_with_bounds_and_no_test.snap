@@ -1,9 +1,0 @@
----
-source: crates/pds2/tests/requirements.rs
-expression: "format!(\"[rust_default]\\n{default_err:#}\\n\\n[test]\\n{test_err:#}\")"
----
-[rust_default]
-Holder requires `crate::pds_native::Sizing` of its size context, the bytes functions of rust::default can't require it
-
-[test]
-generating `test` definitions: test(named) encodes: bytes::serialized: Named requires `Sizing` of its size context, a test has no such size context to check it with

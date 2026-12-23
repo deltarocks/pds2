@@ -5,7 +5,7 @@ use crate::pds_native::pds_keyed;
 
 pub use pds_keyed::*;
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::KeyMark {
 	Ok(serialize(_0, output)?)
 }
 

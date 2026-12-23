@@ -19,7 +19,7 @@ pub fn virtual_size(_0: &Ty) -> super::U8 {
 	_0.len().try_into().unwrap_or_default()
 }
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
+pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::KeyMark {
 	for e in _0.iter() {
 		super::keyring_keys_value::serialize_bytes(e, output)?;
 	}
@@ -36,10 +36,10 @@ pub fn deserialize_bytes<'i, B>(input: &mut Input<'i, B>, args: Args<'_>) -> sup
 	Ok(out)
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
+pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: crate::pds_native::KeyMark {
 	let mut n = 0;
 	for e in _0.iter() {
-		n += super::keyring_keys_value::size_of_bytes(e);
+		n += super::keyring_keys_value::size_of_bytes(e, context);
 	}
 	n
 }
