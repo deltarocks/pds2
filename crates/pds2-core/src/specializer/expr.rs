@@ -33,6 +33,9 @@ pub trait ValueModel {
 	) -> Result<Expr> {
 		cx.construction_literal(c)
 	}
+	fn variant(&self, _native: &mir::NativeType, _name: &Ident) -> Option<(Ident, TypeId)> {
+		None
+	}
 	fn kept_tag(&self, _native: &mir::NativeType, _variant: &Ident) -> Option<TypeId> {
 		None
 	}
@@ -446,6 +449,9 @@ impl Elaborator<'_> {
 		let TypeKind::Native(n) = &self.types[id].kind else {
 			bail!("{} has no variants", self.name(id));
 		};
+		if let Some(found) = self.reg.value_model_of(n).and_then(|m| m.variant(n, name)) {
+			return Ok(found);
+		}
 		let found = n
 			.fields
 			.iter()

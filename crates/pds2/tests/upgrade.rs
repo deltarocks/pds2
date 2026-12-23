@@ -185,3 +185,28 @@ fn upgraded_numbers_are_imported_under_their_own_names() {
 	let names: Vec<_> = types.unwrap().0.values().map(|d| d.name.readable_name()).collect();
 	assert!(names.contains(&"i32be".to_owned()), "{names:?}");
 }
+
+#[test]
+fn natives_with_default_types_are_imported() {
+	let text = upgraded(json!({
+		"types": {
+			"varint": "native",
+			"u8": "native",
+			"container": "native",
+			"registryEntryHolder": "native",
+			"registryEntryHolderSet": "native",
+			"Entry": ["container", [
+				{ "name": "holder", "type": ["registryEntryHolder", {
+					"baseName": "id", "otherwise": { "name": "data", "type": "u8" }
+				}] },
+				{ "name": "set", "type": ["registryEntryHolderSet", {
+					"base": { "name": "name", "type": "u8" }, "otherwise": { "name": "ids", "type": "varint" }
+				}] }
+			]]
+		}
+	}));
+	assert!(!text.contains("def_native"), "{text}");
+	let reg = pds2::registry();
+	let ast = ast::parse(&text).unwrap();
+	mir::from_hir(&hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
+}
