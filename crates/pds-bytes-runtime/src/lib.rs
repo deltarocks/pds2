@@ -429,6 +429,9 @@ impl<S> Output<S> {
 	pub fn write(&mut self, v: &[u8]) {
 		self.out.extend_from_slice(v);
 	}
+	pub fn insert(&mut self, at: usize, v: &[u8]) {
+		self.out.splice(at..at, v.iter().copied());
+	}
 	pub fn into_inner(self) -> Vec<u8> {
 		self.out
 	}
