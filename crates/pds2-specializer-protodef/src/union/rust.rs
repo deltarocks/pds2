@@ -7,6 +7,7 @@ use pds2_core::ast::FieldRefSegment;
 use pds2_core::codec::CodecRuntime;
 use pds2_core::generator::layout;
 use pds2_core::mir::{self, Construction, Expr, Value};
+use pds2_core::struct_ir::resolve_struct_ir;
 use pds2_core::specializer::{
 	CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, Scalar,
 };
@@ -54,7 +55,12 @@ fn match_patterns(
 	if ctx.code.exprs.len() != u.arms.len() {
 		return Ok(None);
 	}
-	let scalar = ctx.core.names.scalar(u.tag_type);
+	let types = ctx.core.types;
+	let scalar = ctx.core.names.scalar(u.tag_type).or_else(|| {
+		resolve_struct_ir(types, ctx.core.elab.reg, u.tag_type).ty.as_scalar().filter(|s| {
+			*s == Scalar::String && types.nominal(u.tag_type).is_none()
+		})
+	});
 	let kind = match scalar {
 		Some(s)
 			if s.is_number()

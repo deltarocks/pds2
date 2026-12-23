@@ -491,3 +491,25 @@ def(Blobs) => array(Count: u8) => blob;"#
 	assert!(e("least(2); least(3);", "").contains("`least` is stated twice"));
 	assert!(e("reads(Raw);", "").contains("only `codec(work)` of `repr(lean::model)`"));
 }
+
+#[test]
+fn string_tags_are_compared_in_place() {
+	let out = rust(
+		&pds2::registry(),
+		r#"
+import("specializer:protodef", union);
+output() { repr(rust::default) { codec(bytes) { def(Recipe); }; }; };
+def(Recipe) => container {
+	virtual_field(type, value: ./data/@tag) => pstring(Count: u8);
+	field(data) => union(tag: ../type) {
+		variant(shaped, match: "crafting_shaped") => u8;
+		variant(shapeless, match: "crafting_shapeless") => u8;
+	};
+};"#,
+	)
+	.unwrap();
+	let text: String = out.values().map(|file| file.to_string()).collect();
+	assert!(text.contains(r#"*__tag == "crafting_shaped""#));
+	assert!(text.contains("match args.r#type.as_str() {"));
+	assert!(!text.contains("== String::from"));
+}
