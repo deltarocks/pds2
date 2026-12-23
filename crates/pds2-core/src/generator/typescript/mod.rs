@@ -2,12 +2,14 @@ pub mod codec;
 mod expr;
 mod meta;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
 use genco::prelude::*;
 
 use crate::ast::Ident;
+use crate::definition::{self, DefinitionUse};
 use crate::generator::{GeneratorOutput, common, layout};
 use crate::hir::TypeId;
 use crate::lang::js;
@@ -24,7 +26,30 @@ use expr::{
 };
 use meta::{Tokens, TsMeta};
 
+pub type TypescriptFiles = BTreeMap<PathBuf, js::Tokens>;
+
 pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()> {
+	generate(input, output, reg, &[])
+}
+
+pub fn generate(
+	input: &mir::TypeMap,
+	output: &mut GeneratorOutput,
+	reg: &Registry,
+	definitions: &[DefinitionUse],
+) -> Result<()> {
+	let mut files = types(input, reg)?;
+	definition::generate_typescript(input, definitions, reg, &mut files)?;
+	for (path, tokens) in files {
+		let text = crate::generator::render(&tokens)
+			.with_context(|| format!("formatting {}", path.display()))?;
+		output.insert(path, text);
+	}
+	Ok(())
+}
+
+fn types(input: &mir::TypeMap, reg: &Registry) -> Result<TypescriptFiles> {
+	let mut files = TypescriptFiles::new();
 	common::check_nominals(input)?;
 	let root = TsMeta::new(input, reg)?;
 	let virtuals_used = common::virtuals_used(input);
@@ -204,10 +229,7 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 				}
 			},
 		};
-		output.insert(
-			root.modules.file(*id, "ts").into(),
-			crate::generator::render(&body).expect("formatting should succeed"),
-		);
+		files.insert(root.modules.file(*id, "ts").into(), body);
 	}
 
 	for (path, children) in root.modules.dirs(input.0.keys().copied()) {
@@ -226,12 +248,9 @@ pub fn generator(input: &mir::TypeMap, output: &mut GeneratorOutput, reg: &Regis
 		} else {
 			format!("{}/mod.ts", stems.join("/"))
 		};
-		output.insert(
-			file.into(),
-			crate::generator::render(&index).expect("formatting should succeed"),
-		);
+		files.insert(file.into(), index);
 	}
-	Ok(())
+	Ok(files)
 }
 
 fn plain_names(codec: &str) -> Tokens {
@@ -247,8 +266,7 @@ fn plain_names(codec: &str) -> Tokens {
 fn test_value(meta: &TsMeta, e: &Expr) -> Result<Tokens> {
 	Ok(match e {
 		Expr::Const(Value::Bytes(b)) => {
-			let bytes: Vec<String> = b.iter().map(|b| format!("{b:#04x}")).collect();
-			quote!(new Uint8Array([$(bytes.join(", "))]))
+			quote!(new Uint8Array([$(for b in b join(, ) => $(format!("{b:#04x}")))]))
 		}
 		Expr::Const(Value::String(s)) => quote!($(quoted(s.as_str()))),
 		Expr::Const(Value::Bool(b)) => quote!($(b.to_string())),

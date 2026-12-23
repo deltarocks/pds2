@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use anyhow::{Context as _, Result, bail, ensure};
+use genco::prelude::*;
 use heck::ToUpperCamelCase;
 
 use crate::codec::{
@@ -12,6 +12,7 @@ use crate::hir::TypeId;
 use crate::mir::TypeKind;
 use crate::specializer::{Element, Wire, WorkShape};
 use crate::specializer::expr::Elaborator;
+use crate::specializer::model::Tokens;
 
 use super::memory::Memory;
 
@@ -997,62 +998,61 @@ pub fn lean_name(readable: &str) -> String {
 		.collect()
 }
 
-fn write_shape(out: &mut String, shape: &Shape) {
+fn write_shape(out: &mut Tokens, shape: &Shape) {
 	match shape {
-		Shape::Read(n) => write!(out, ".read {n}"),
-		Shape::Take | Shape::Rest => write!(out, ".take"),
-		Shape::Native(i) => write!(out, ".native {i}"),
-		Shape::Skip | Shape::Alloc(_) | Shape::Grow { .. } => write!(out, ".skip"),
-		Shape::Fail => write!(out, ".fail"),
-		Shape::Peek { steps, .. } => write!(out, ".peek {steps}"),
+		Shape::Read(n) => quote_in!(*out => .read $(*n)),
+		Shape::Take | Shape::Rest => quote_in!(*out => .take),
+		Shape::Native(i) => quote_in!(*out => .native $(*i)),
+		Shape::Skip | Shape::Alloc(_) | Shape::Grow { .. } => quote_in!(*out => .skip),
+		Shape::Fail => quote_in!(*out => .fail),
+		Shape::Peek { steps, .. } => quote_in!(*out => .peek $(*steps)),
 		Shape::Again(_) => unreachable!("settled before"),
-		Shape::Call(i) => write!(out, ".call {i}"),
-		Shape::Seq(a, b) | Shape::Alt(a, b) => {
-			out.push_str(match shape {
-				Shape::Seq(..) => ".seq (",
-				_ => ".alt (",
-			});
-			write_shape(out, a);
-			out.push_str(") (");
-			write_shape(out, b);
-			out.push(')');
-			Ok(())
+		Shape::Call(i) => quote_in!(*out => .call $(*i)),
+		Shape::Seq(a, b) => {
+			quote_in!(*out => .seq ($(ref o => write_shape(o, a))) ($(ref o => write_shape(o, b))))
+		}
+		Shape::Alt(a, b) => {
+			quote_in!(*out => .alt ($(ref o => write_shape(o, a))) ($(ref o => write_shape(o, b))))
 		}
 		Shape::Many {
 			least, limit, item, ..
 		} => {
-			match limit {
-				Some(n) => write!(out, ".many {least} (some {n}) ("),
-				None => write!(out, ".many {least} none ("),
-			}
-			.expect("a string");
-			write_shape(out, item);
-			out.push(')');
-			Ok(())
+			quote_in!(*out => .many $(*least) $(most(*limit)) ($(ref o => write_shape(o, item))))
 		}
-		Shape::Sub(inner) | Shape::Twice(inner) => {
-			out.push_str(match shape {
-				Shape::Sub(_) => ".sub (",
-				_ => ".twice (",
-			});
-			write_shape(out, inner);
-			out.push(')');
-			Ok(())
-		}
+		Shape::Sub(inner) => quote_in!(*out => .sub ($(ref o => write_shape(o, inner)))),
+		Shape::Twice(inner) => quote_in!(*out => .twice ($(ref o => write_shape(o, inner)))),
 	}
-	.expect("a string");
 }
 
-pub(super) fn write_table(out: &mut String, items: &[String], at: usize, stride: usize) {
+pub(super) fn most(limit: Option<u64>) -> Tokens {
+	match limit {
+		Some(n) => quote!((some $n)),
+		None => quote!(none),
+	}
+}
+
+pub(super) fn table(items: &[Tokens]) -> Tokens {
+	let mut out = Tokens::new();
+	write_table(&mut out, items, 0, 1);
+	out
+}
+
+fn write_table(out: &mut Tokens, items: &[Tokens], at: usize, stride: usize) {
 	let Some(item) = items.get(at) else {
-		out.push_str(".leaf");
+		quote_in!(*out => .leaf);
 		return;
 	};
-	out.push_str("(.node ");
-	write_table(out, items, at + stride, 2 * stride);
-	write!(out, " {item} ").expect("a string");
-	write_table(out, items, at + 2 * stride, 2 * stride);
-	out.push(')');
+	quote_in! { *out =>
+		(.node $(ref o => write_table(o, items, at + stride, 2 * stride)) $item $(ref o => write_table(o, items, at + 2 * stride, 2 * stride)))
+	}
+}
+
+pub(super) fn pair(ok: i128, error: i128) -> Tokens {
+	quote!($("⟨")$ok, $error$("⟩"))
+}
+
+pub(super) fn doc(name: &str) -> Tokens {
+	quote!($("/--") $(name.replace("-/", "")) $("-/"))
 }
 
 pub(super) fn scan<'a, 'r>(
@@ -1131,75 +1131,89 @@ pub(super) fn scan<'a, 'r>(
 	Ok((work, root_indexes))
 }
 
-pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<String> {
+pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<Tokens> {
 	let (work, root_indexes) = scan(elab, roots, None)?;
 	work.check(elab)?;
 	let (slope, bounds) = work.smallest()?;
 	Ok(write(&work, &root_indexes, slope, &bounds))
 }
 
-fn write(work: &Work, roots: &[(&String, usize)], slope: i128, bounds: &[Bound]) -> String {
-	let mut out = String::new();
-	let line = |out: &mut String, text: String| {
-		out.push_str(&text);
-		out.push('\n');
-	};
-	out.push('\n');
+fn write(work: &Work, roots: &[(&String, usize)], slope: i128, bounds: &[Bound]) -> Tokens {
+	let mut out = Tokens::new();
 	for (i, t) in work.types.iter().enumerate() {
-		line(&mut out, format!("/-- {} -/", t.name.replace("-/", "")));
-		out.push_str(&format!("def shape{i} : Work.Shape :=\n  "));
-		write_shape(&mut out, &t.shape);
-		out.push_str("\n\n");
+		quote_in! { out =>
+			$(doc(&t.name))
+			def shape$i : Work.Shape :=
+				$(ref o => write_shape(o, &t.shape))
+		}
+		out.line();
 	}
-	let shapes: Vec<String> = (0..work.types.len()).map(|i| format!("shape{i}")).collect();
-	out.push_str("def shapes : Work.Table Work.Shape :=\n  ");
-	write_table(&mut out, &shapes, 0, 1);
-	out.push_str("\n\ndef bounds : Work.Bounds where\n");
-	line(&mut out, format!("  slope := {slope}"));
-	let natives: Vec<String> = work.natives.iter().map(|(_, n)| n.to_string()).collect();
-	out.push_str("  natives := ");
-	write_table(&mut out, &natives, 0, 1);
-	let types: Vec<String> = (bounds.iter())
-		.map(|b| format!("⟨{}, {}⟩", b.ok, b.error))
-		.collect();
-	out.push_str("\n  types := ");
-	write_table(&mut out, &types, 0, 1);
-	out.push_str(match work.natives.is_empty() {
-		true => "\n\n/-- Every native has a model, so nothing is assumed. -/\n",
-		false => "\n\n/-- UNJUSTIFIED: natives without a model. Nothing supports these numbers but the word of whoever\nwrote the native. -/\n",
-	});
-	out.push_str("structure Unjustified (run : Work.Native) : Prop where\n");
-	for (i, (name, least)) in work.natives.iter().enumerate() {
-		line(&mut out, format!("  {} : Work.Reads run {i} {least}", field(name)));
+	let shapes: Vec<Tokens> = (0..work.types.len()).map(|i| quote!(shape$i)).collect();
+	let types: Vec<Tokens> = bounds.iter().map(|b| pair(b.ok, b.error)).collect();
+	quote_in! { out =>
+		def shapes : Work.Table Work.Shape :=
+			$(table(&shapes))
+
+		def bounds : Work.Bounds where
+			slope := $slope
+			natives := $(work.native_leasts())
+			types := $(table(&types))
+
+		$(work.assumed())
+		structure Unjustified (run : Work.Native) : Prop where
+			$(for (i, (name, least)) in work.natives.iter().enumerate() join($['\r']) => $(field(name)) : Work.Reads run $i $(*least))
+
+		theorem shapes_agree : shapes.agrees bounds bounds.types = true := by
+			decide +kernel
+
+		theorem Unjustified.reads {run : Work.Native} (natives : Unjustified run) :
+			$("∀") i n, bounds.natives.get i = some n $("→") Work.Reads run i n :=
+			Work.Table.All.get (P := Work.Reads run) (at_ := fun i => i) (t := bounds.natives) $(work.native_proofs())
 	}
-	out.push_str("\ntheorem shapes_agree : shapes.agrees bounds bounds.types = true := by\n  decide +kernel\n\ntheorem Unjustified.reads {run : Work.Native} (natives : Unjustified run) :\n    ∀ i n, bounds.natives.get i = some n → Work.Reads run i n :=\n  Work.Table.All.get (P := Work.Reads run) (at_ := fun i => i) (t := bounds.natives) ");
-	let reads: Vec<String> = (work.natives.iter())
-		.map(|(name, _)| format!("natives.{}", field(name)))
-		.collect();
-	write_table(&mut out, &reads, 0, 1);
-	out.push('\n');
+	out.line();
 	for (name, i) in roots {
 		let b = bounds[*i];
 		let ok = (b.ok + 1).max(0);
 		let all = (b.error + 1).max(ok);
-		out.push_str(&format!(
-			"
-/-- Decoding `len` units of input takes at most `{slope} * len + {all}` steps, whether it fails or
-not, and decodes no more items than that. A decoder that read `used` of them took at most
-`{slope} * used + {ok}`. -/
-theorem {name}.decode_work {{run : Work.Native}} (natives : Unjustified run)
-    {{len used items steps : Nat}} {{ok : Bool}}
-    (h : Work.Run shapes run (.call {i}) len used items steps ok) :
-    used ≤ len ∧ items ≤ steps ∧ steps ≤ {slope} * len + {all} ∧
-      (ok = true → steps ≤ {slope} * used + {ok}) :=
-  Work.Run.total (b := bounds) shapes_agree natives.reads h
-    (x := ⟨{}, {}⟩) (by decide +kernel) (by decide) (by decide) (by decide)
-",
-			b.ok + 1,
-			b.error + 1,
-		));
+		let le = "≤";
+		let and = "∧";
+		quote_in! { out =>
+			$(format!("/-- Decoding `len` units of input takes at most `{slope} * len + {all}` steps, whether it fails or"))
+			$("not, and decodes no more items than that. A decoder that read `used` of them took at most")
+			$(format!("`{slope} * used + {ok}`. -/"))
+			theorem $(name.as_str()).decode_work {run : Work.Native} (natives : Unjustified run)
+				{len used items steps : Nat} {ok : Bool}
+				(h : Work.Run shapes run (.call $(*i)) len used items steps ok) :
+				used $le len $and items $le steps $and steps $le $slope * len + $all $and
+					(ok = true $("→") steps $le $slope * used + $ok) :=
+				Work.Run.total (b := bounds) shapes_agree natives.reads h
+					(x := $(pair(b.ok + 1, b.error + 1))) (by decide +kernel) (by decide) (by decide) (by decide)
+		}
+		out.line();
 	}
 	out
+}
+
+impl Work {
+	pub(super) fn native_leasts(&self) -> Tokens {
+		let leasts: Vec<Tokens> = self.natives.iter().map(|(_, n)| quote!($(*n))).collect();
+		table(&leasts)
+	}
+	pub(super) fn native_proofs(&self) -> Tokens {
+		let proofs: Vec<Tokens> = (self.natives.iter())
+			.map(|(name, _)| quote!(natives.$(field(name))))
+			.collect();
+		table(&proofs)
+	}
+	pub(super) fn assumed(&self) -> Tokens {
+		match self.natives.is_empty() {
+			true => quote!($("/-- Every native has a model, so nothing is assumed. -/")),
+			false => quote! {
+				$("/-- UNJUSTIFIED: natives without a model. Nothing supports these numbers but the word of whoever")
+				$("wrote the native. -/")
+			},
+		}
+	}
 }
 
 pub(super) fn field(name: &str) -> String {

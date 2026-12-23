@@ -15,7 +15,7 @@ use pds2_core::specializer::reflect::{record_of, use_of};
 use pds2_core::specializer::{AstHir, VALUE};
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
 
-use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade, UpgradeCtx};
+use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade, UpgradeCtx, declare};
 
 /// A `Value`-typed integer projected to a set of named booleans, one per flag bit.
 #[derive(Clone, Copy)]
@@ -57,7 +57,9 @@ impl Upgrade for Bitflags {
 		NativeSig {
 			specializer: Some("protodef::bitflags".to_owned()),
 			default: NativeSigVariant {
-				accepts_body: Some("item(flag);"),
+				accepts_body: Some(vec![Statement::simple(
+					declare("item", "flag").build_values(),
+				)]),
 				value_generic: true,
 				..Default::default()
 			},

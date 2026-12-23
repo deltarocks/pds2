@@ -39,9 +39,8 @@ pub fn tag_pattern(tags: &[Tag]) -> rust::Tokens {
 	quote!($(for t in tags join ( | ) => $(tag(*t))))
 }
 
-pub fn bytes(b: &[u8]) -> String {
-	let items: Vec<String> = b.iter().map(|b| format!("{b:#04x}")).collect();
-	format!("&[{}]", items.join(", "))
+pub fn bytes(b: &[u8]) -> rust::Tokens {
+	quote!(&[$(for b in b join (, ) => $(format!("{b:#04x}")))])
 }
 
 pub fn check(ctx: &RustCx) -> Result<()> {

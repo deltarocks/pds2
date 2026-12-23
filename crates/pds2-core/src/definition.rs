@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::rust;
 
-use crate::ast::{Attributes, Block, Ident, Item, ParseValue, Path, Value};
-use crate::generator::GeneratorOutput;
+use crate::ast::{self, Attributes, Block, Ident, Item, ParseValue, Path, Statement, Value};
 use crate::generator::rust::DefinitionRustCtx;
+use crate::generator::typescript::TypescriptFiles;
 use crate::mir;
 use crate::specializer::Registry;
 
@@ -90,8 +90,8 @@ pub trait Definition {
 		_uses: &[&DefinitionUse],
 		_all: &[DefinitionUse],
 		_types: &mir::TypeMap,
-	) -> Result<String> {
-		Ok(String::new())
+	) -> Result<Vec<Statement>> {
+		Ok(Vec::new())
 	}
 	fn generate_typescript(
 		&self,
@@ -99,7 +99,7 @@ pub trait Definition {
 		_all: &[DefinitionUse],
 		_types: &mir::TypeMap,
 		_reg: &Registry,
-		_output: &mut GeneratorOutput,
+		_files: &mut TypescriptFiles,
 	) -> Result<()> {
 		bail!("this definition has no TypeScript generator")
 	}
@@ -243,28 +243,35 @@ pub fn check(types: &mir::TypeMap, uses: &[DefinitionUse], reg: &Registry) -> Re
 /// the schema text declaring what `uses` define as natives of the code generated
 /// for them, for other schemas to import
 pub fn import_library(types: &mir::TypeMap, uses: &[DefinitionUse], reg: &Registry) -> Result<String> {
-	let mut out = String::new();
+	let mut statements = Vec::new();
 	for (name, group) in group(uses) {
-		out.push_str(
-			&reg.definition(name)
+		statements.extend(
+			reg.definition(name)
 				.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
 				.import_library(&group, uses, types)
 				.with_context(|| format!("declaring `{name}` definitions"))?,
 		);
 	}
-	Ok(out)
+	if statements.is_empty() {
+		return Ok(String::new());
+	}
+	Ok(ast::format(&Block {
+		attributes: Default::default(),
+		statements,
+		root: true,
+	}))
 }
 
 pub fn generate_typescript(
 	types: &mir::TypeMap,
 	uses: &[DefinitionUse],
 	reg: &Registry,
-	output: &mut GeneratorOutput,
+	files: &mut TypescriptFiles,
 ) -> Result<()> {
 	for (name, group) in group(uses) {
 		reg.definition(name)
 			.ok_or_else(|| anyhow!("definition {name:?} is not registered"))?
-			.generate_typescript(&group, uses, types, reg, output)
+			.generate_typescript(&group, uses, types, reg, files)
 			.with_context(|| format!("generating `{name}` definitions"))?;
 	}
 	Ok(())

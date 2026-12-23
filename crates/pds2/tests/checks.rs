@@ -28,8 +28,7 @@ fn generate(compiled: &(TypeMap, Vec<DefinitionUse>)) -> (GeneratorOutput, Gener
 	let mut rust = GeneratorOutput::new();
 	pds2_core::generator::rust::generate(types, &mut rust, &reg, None, uses).unwrap();
 	let mut ts = GeneratorOutput::new();
-	pds2_core::generator::typescript::generator(types, &mut ts, &reg).unwrap();
-	definition::generate_typescript(types, uses, &reg, &mut ts).unwrap();
+	pds2_core::generator::typescript::generate(types, &mut ts, &reg, uses).unwrap();
 	(rust, ts)
 }
 

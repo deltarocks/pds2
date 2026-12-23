@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use pds2_core::ast::{self, Attributes, Block, Ident, Item, ItemArgs, Path, Statement, Value};
+use genco::prelude::*;
+use pds2_core::ast::{Attributes, Block, Ident, Item, ItemArgs, Path, Statement, Value};
 use pds2_core::definition::{Definition, DefinitionUse, ExtraModule, LowerCtx, Lowered};
 use pds2_core::generator::common::{DisplayPart, parse_display_template};
+use pds2_core::generator::naming;
 use pds2_core::generator::rust::DefinitionRustCtx;
-use pds2_core::generator::{GeneratorOutput, naming};
+use pds2_core::generator::typescript::TypescriptFiles;
 use pds2_core::hir::TypeId;
+use pds2_core::lang::js;
 use pds2_core::mir::{TypeKind, TypeMap};
 use pds2_core::specializer::Registry;
 
@@ -103,11 +106,24 @@ pub fn ts_module(types: &TypeMap, type_id: TypeId) -> Result<(PathBuf, String)> 
 	Ok((file_path, "../".repeat(dir.len() + 1)))
 }
 
+pub fn append_to_module(
+	files: &mut TypescriptFiles,
+	path: &std::path::Path,
+	tokens: js::Tokens,
+) -> Result<()> {
+	let file = files
+		.get_mut(path)
+		.ok_or_else(|| anyhow!("missing generated file {}", path.display()))?;
+	file.line();
+	file.append(tokens);
+	Ok(())
+}
+
 pub fn generate_typescript_plain(
 	uses: &[&DefinitionUse],
 	all: &[DefinitionUse],
 	types: &TypeMap,
-	output: &mut GeneratorOutput,
+	files: &mut TypescriptFiles,
 ) -> Result<()> {
 	for u in uses {
 		let data = u.data::<ErrorData>()?;
@@ -115,107 +131,78 @@ pub fn generate_typescript_plain(
 			continue;
 		};
 		let (file_path, up) = ts_module(types, type_id)?;
-		let base = match parent_of(all, data)? {
+		let base: js::Tokens = match parent_of(all, data)? {
 			Some(parent) => {
 				let parent_data = parent.data::<ErrorData>()?;
 				let (parent_file, _) = ts_module(types, type_of(types, parent, parent_data)?)?;
 				let depth = file_path.components().count() - 1;
-				let import = format!(
-					"import {{ Error as Parent }} from \"./{}{}\";\n",
-					"../".repeat(depth),
-					parent_file.display()
-				);
-				(import, "Parent".to_owned())
+				let module = format!("./{}{}", "../".repeat(depth), parent_file.display());
+				quote!($(js::import(module, "Error").with_alias("Parent")))
 			}
-			None => (
-				format!("import {{ ThrownError }} from \"{up}pds.ts\";\n"),
-				"ThrownError<unknown>".to_owned(),
-			),
+			None => quote!($(js::import(format!("{up}pds.ts"), "ThrownError"))<unknown>),
 		};
 		if data.is_parent() {
-			let existing = output
-				.get_mut(&file_path)
-				.ok_or_else(|| anyhow!("missing generated file {}", file_path.display()))?;
-			existing.insert_str(0, &base.0);
-			existing.push_str(&format!(
-				"\nexport class Error extends {} {{}}\n",
-				base.1
-			));
+			append_to_module(files, &file_path, quote!(export class Error extends $base {}))?;
 			continue;
 		}
 		let field_names = fields(types, type_id, data)?;
 		let display_expr = ts_display_expr(data.name.as_str(), &field_names, data.display.as_deref())
 			.with_context(|| format!("in error {}", data.full_name))?;
-		let ctor_param = if field_names.is_empty() {
-			"data: Ty = {}"
-		} else {
-			"data: Ty"
-		};
-		let existing = output
-			.get_mut(&file_path)
-			.ok_or_else(|| anyhow!("missing generated file {}", file_path.display()))?;
-		existing.insert_str(0, &base.0);
-		existing.push_str(&format!(
-			"\nexport class Error extends {} {{\n\tdeclare readonly data: Ty;\n\tconstructor({ctor_param}) {{\n\t\tsuper({}, {display_expr}, data);\n\t}}\n}}\n",
-			base.1,
-			js_string(&data.full_name),
-		));
+		append_to_module(
+			files,
+			&file_path,
+			quote! {
+				export class Error extends $base {
+					declare readonly data: Ty;
+					constructor($(ts_data_param(&field_names))) {
+						super($(quoted(&data.full_name)), $display_expr, data);
+					}
+				}
+			},
+		)?;
 	}
 	Ok(())
 }
 
-pub fn js_string(s: &str) -> String {
-	let mut out = String::with_capacity(s.len() + 2);
-	out.push('"');
-	for ch in s.chars() {
-		match ch {
-			'\\' => out.push_str("\\\\"),
-			'"' => out.push_str("\\\""),
-			'\n' => out.push_str("\\n"),
-			'\r' => out.push_str("\\r"),
-			'\t' => out.push_str("\\t"),
-			c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-			c => out.push(c),
-		}
+pub fn ts_data_param(fields: &[String]) -> js::Tokens {
+	match fields {
+		[] => quote!(data: Ty = {}),
+		_ => quote!(data: Ty),
 	}
-	out.push('"');
-	out
 }
 
 pub fn ts_display_expr(
 	error_name: &str,
 	fields: &[String],
 	display: Option<&str>,
-) -> Result<String> {
+) -> Result<js::Tokens> {
+	let mut chunks: Vec<js::Tokens> = Vec::new();
 	if let Some(template) = display {
-		let parts = parse_display_template(template, fields)?;
-		let mut chunks = Vec::new();
-		for part in parts {
-			match part {
-				DisplayPart::Literal(s) => chunks.push(js_string(&s)),
-				DisplayPart::Field { name, .. } => chunks.push(format!("String(data.{name})")),
-			}
+		for part in parse_display_template(template, fields)? {
+			chunks.push(match part {
+				DisplayPart::Literal(s) => quote!($(quoted(s))),
+				DisplayPart::Field { name, .. } => quote!(String(data.$name)),
+			});
 		}
 		if chunks.is_empty() {
-			return Ok("\"\"".to_owned());
+			chunks.push(quote!($(quoted(""))));
 		}
-		return Ok(chunks.join(" + "));
+	} else if fields.is_empty() {
+		chunks.push(quote!($(quoted(error_name))));
+	} else {
+		chunks.push(quote!($(quoted(format!("{error_name}(")))));
+		for (i, f) in fields.iter().enumerate() {
+			let prefix = if i == 0 {
+				format!("{f}=")
+			} else {
+				format!(", {f}=")
+			};
+			chunks.push(quote!($(quoted(prefix))));
+			chunks.push(quote!(String(data.$f)));
+		}
+		chunks.push(quote!($(quoted(")"))));
 	}
-	if fields.is_empty() {
-		return Ok(js_string(error_name));
-	}
-	let mut chunks = vec![js_string(&format!("{error_name}("))];
-	for (i, f) in fields.iter().enumerate() {
-		let prefix = if i == 0 {
-			format!("{f}=")
-		} else {
-			format!(", {f}=")
-		};
-		chunks.push(js_string(&prefix));
-		chunks.push(format!("String(data.{f})"));
-	}
-	chunks.push("\")\"".to_owned());
-	Ok(chunks.join(" + "))
+	Ok(quote!($(for c in chunks join ( + ) => $c)))
 }
 
 impl Definition for ErrorDef {
@@ -407,7 +394,7 @@ impl Definition for ErrorDef {
 		uses: &[&DefinitionUse],
 		_all: &[DefinitionUse],
 		types: &TypeMap,
-	) -> Result<String> {
+	) -> Result<Vec<Statement>> {
 		let mut statements = Vec::new();
 		for u in uses {
 			let data = u.data::<ErrorData>()?;
@@ -452,14 +439,7 @@ impl Definition for ErrorDef {
 					.into(),
 			]));
 		}
-		if statements.is_empty() {
-			return Ok(String::new());
-		}
-		Ok(ast::format(&Block {
-			attributes: Default::default(),
-			statements,
-			root: true,
-		}))
+		Ok(statements)
 	}
 
 	fn generate_typescript(
@@ -468,9 +448,9 @@ impl Definition for ErrorDef {
 		all: &[DefinitionUse],
 		types: &TypeMap,
 		_reg: &Registry,
-		output: &mut GeneratorOutput,
+		files: &mut TypescriptFiles,
 	) -> Result<()> {
-		generate_typescript_plain(uses, all, types, output)
+		generate_typescript_plain(uses, all, types, files)
 	}
 }
 

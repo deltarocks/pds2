@@ -2,6 +2,7 @@
 // deno-fmt-ignore-file
 // deno-lint-ignore-file
 import { Error as Parent } from "./Error.ts";
+
 export type Ty = {};
 
 export class Error extends Parent {

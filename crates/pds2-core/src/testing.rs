@@ -5,8 +5,8 @@ use anyhow::{Result, bail, ensure};
 
 use crate::ast::{Attributes, Block, Ident, Item, ItemArgs, Path, Statement, Value};
 use crate::definition::{Definition, DefinitionUse, ExtraModule, LowerCtx, Lowered};
-use crate::generator::GeneratorOutput;
 use crate::generator::rust::DefinitionRustCtx;
+use crate::generator::typescript::TypescriptFiles;
 use crate::mir::TypeMap;
 use crate::mir::test::{Check, CheckKind, Test as Checks};
 use crate::specializer::Registry;
@@ -266,16 +266,15 @@ impl Definition for Test {
 		_all: &[DefinitionUse],
 		types: &TypeMap,
 		reg: &Registry,
-		output: &mut GeneratorOutput,
+		files: &mut TypescriptFiles,
 	) -> Result<()> {
 		let tests = tests(uses, types)?;
 		let file = std::path::PathBuf::from("tests.test.ts");
 		ensure!(
-			!output.contains_key(&file),
+			!files.contains_key(&file),
 			"tests.test.ts is taken by a module, rename the type that generates it"
 		);
-		let tokens = crate::generator::typescript::test_file(types, reg, &tests)?;
-		output.insert(file, crate::generator::render(&tokens)?);
+		files.insert(file, crate::generator::typescript::test_file(types, reg, &tests)?);
 		Ok(())
 	}
 }
