@@ -2,6 +2,14 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.3] 2026-12-23
+
+### Added features
+
+- Input requirements in default and view
+- Output and size requirements in default and view
+- Natives for chunk data
+
 ## [v0.3.2] 2026-12-22
 
 ### Added features

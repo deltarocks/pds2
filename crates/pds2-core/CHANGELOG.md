@@ -2,6 +2,30 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.3] 2026-12-23
+
+### Added features
+
+- Match and comparisons in migration rules
+- Migration rules of nominal types
+- Computed_field
+- Remainder operator, casts of nominal types
+- Input requirements in default and view
+- Registries and their migration rules
+- Contents of registries the server sends
+- Output and size requirements in default and view
+- Prove that the work of a decoder is linear
+- Values are cast to an asserted type by name
+
+### Bugfixes
+
+- Upgrade option to new specializer
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.7
+- Updated `pds-bytes-runtime` to 0.3.3
+
 ## [v0.4.2] 2026-12-22
 
 ### Added features
