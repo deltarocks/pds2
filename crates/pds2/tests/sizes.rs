@@ -78,3 +78,56 @@ fn wrong_statements_are_rejected() {
 	.collect();
 	insta::assert_snapshot!(errors.join("\n\n"));
 }
+
+#[test]
+fn large_variants_are_boxed_where_a_list_holds_the_enum() {
+	let text = r#"import("specializer:bytes", u8, u64be, void);
+		import("specializer:protodef", container, array, option, union, pstring);
+		output() { repr(rust::default) { codec(bytes) { def(Root); }; }; };
+		def(Six) => container {
+			field(a) => u64be; field(b) => u64be; field(c) => u64be;
+			field(d) => u64be; field(e) => u64be; field(f) => u64be;
+		};
+		def(Five) => container {
+			field(a) => u64be; field(b) => u64be; field(c) => u64be;
+			field(d) => u64be; field(e) => u64be;
+		};
+		def(Packet) => union(Tag: u8) { variant(six, match: 0) => Six; };
+		def(Inner) => union(Tag: u8) {
+			variant(six, match: 0) => Six;
+			variant(five, match: 1) => Five;
+			default => void;
+		};
+		def(Outer) => union(Tag: u8) {
+			variant(inner, match: 0) => container { field(inner) => Inner; };
+			variant(more, match: 1) => container { field(inner) => Inner; field(n) => u64be; };
+			variant(listed, match: 2) => array(Count: u8) => u8;
+			default => Six;
+		};
+		def(Held) => container { field(outer) => option => Outer; };
+		def(Hidden) => union(Tag: u8) { variant(six, match: 0) => Six; variant(n, match: 1) => u8; };
+		def(Boxes) => union(Tag: u8) {
+			variant(hidden, match: 0) => container {
+				field(a) => Six; field(hidden) => Hidden;
+			};
+			variant(n, match: 1) => u8;
+		};
+		def(Root) => container {
+			field(packet) => Packet;
+			field(list) => array(Count: u8) => Held;
+			field(boxes) => array(Count: u8) => Boxes;
+		};"#;
+	let reg = pds2::registry();
+	let files = BTreeMap::from([("root.pds".to_owned(), text.to_owned())]);
+	let root = ModuleSpec::File("root.pds".to_owned());
+	let program = parse_program(&root, None, &files, &reg).unwrap();
+	let types = mir::from_hir(&program.ns, &reg).unwrap();
+	let boxed: Vec<String> = size::boxed(&types, &reg)
+		.unwrap()
+		.iter()
+		.map(|(id, slot)| format!("{}.{}", types[*id].name.item.as_str(), slot.as_str()))
+		.collect();
+	let mut boxed: Vec<&str> = boxed.iter().map(String::as_str).collect();
+	boxed.sort_unstable();
+	assert_eq!(boxed, ["Boxes.hidden", "Outer.default", "Outer.inner", "Outer.more"]);
+}

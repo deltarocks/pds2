@@ -30,11 +30,11 @@ pub fn visit_type(
 	Ok(())
 }
 
-struct Edge {
-	owner: TypeId,
-	slot: Ident,
-	target: TypeId,
-	embed: Embed,
+pub struct Edge {
+	pub owner: TypeId,
+	pub slot: Ident,
+	pub target: TypeId,
+	pub embed: Embed,
 	boxed: bool,
 }
 impl Edge {
@@ -59,7 +59,7 @@ impl SlotVisitor for Collect<'_> {
 	}
 }
 
-pub fn analyze(types: &TypeMap, reg: &Registry) -> Result<Boxed> {
+pub fn edges(types: &TypeMap, reg: &Registry) -> Result<Vec<Edge>> {
 	let mut edges = Vec::new();
 	for id in types.0.keys() {
 		visit_type(
@@ -72,6 +72,11 @@ pub fn analyze(types: &TypeMap, reg: &Registry) -> Result<Boxed> {
 			},
 		)?;
 	}
+	Ok(edges)
+}
+
+pub fn analyze(types: &TypeMap, reg: &Registry) -> Result<Boxed> {
+	let mut edges = edges(types, reg)?;
 
 	for cost in [BoxCost::Low, BoxCost::High] {
 		loop {
