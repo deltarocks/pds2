@@ -706,6 +706,10 @@ pub trait StructLowering {
 	fn view_policy(&self) -> ViewPolicy {
 		ViewPolicy::Opaque
 	}
+	/// True if a value of the wrapped type can be cast to this one, its codec checks it.
+	fn casts_from_value(&self) -> bool {
+		false
+	}
 	fn view_moves(&self) -> bool {
 		false
 	}

@@ -8,7 +8,7 @@ use crate::generator::common::scalar_of;
 use crate::hir::TypeId;
 use crate::mir::{self, ConstVal, Construction, Expr, TypeKind, TypeMap};
 use crate::specializer::eval::{int_of, signed, width};
-use crate::specializer::expr::{Elaborator, describe};
+use crate::specializer::expr::{Elaborator, describe, wrapped};
 use crate::specializer::{Registry, Scalar, Wire};
 
 use super::ir::*;
@@ -673,6 +673,15 @@ impl<'a> LoweringCx<'a> {
 					val: Box::new(int),
 					scalar: ts,
 				}),
+			});
+		}
+		if let TypeKind::Native(outer) = &self.types[to_r].kind
+			&& let Some(inner) = wrapped(self.reg, outer)
+		{
+			let inner = self.convert(lowered, from_r, inner)?;
+			return Ok(IrExpr::Construct {
+				ty: to,
+				kind: ConstructKind::Wrap(Box::new(inner)),
 			});
 		}
 		let TypeKind::Native(native) = &self.types[from_r].kind else {

@@ -10,6 +10,7 @@ import * as pds$Branch from "./Branch.ts";
 import * as pds$ChoiceList from "./ChoiceList.ts";
 import * as pds$Choices from "./Choices.ts";
 import * as pds$Counted from "./Counted.ts";
+import * as pds$CountedFew from "./CountedFew.ts";
 import * as pds$EndianArrays from "./EndianArrays.ts";
 import * as pds$FixedArm from "./FixedArm.ts";
 import * as pds$FixedArrays from "./FixedArrays.ts";
@@ -1635,6 +1636,33 @@ Deno.test("asserted", () => {
 		const value: pds$Asserted.Ty = { pct: 101, data: new Uint8Array([]) };
 		const output = new Output();
 		assertThrows(() => pds$Asserted.serialize(value, output), "encodes_high: bytes::serialized");
+	}
+});
+
+Deno.test("counted_few", () => {
+	{
+		const value: pds$CountedFew.Ty = { kind: 7, items: new Int16Array([1, 2]) };
+		const output = new Output();
+		pds$CountedFew.serialize(value, output);
+		assertEquals(output.into_inner(), new Uint8Array([0x02, 0x00, 0x07, 0x01, 0x00, 0x02, 0x00]), "encodes: bytes::serialized");
+		assertEquals(pds$CountedFew.size_of(value), 7, "encodes: bytes::serialized");
+	}
+	assertEquals(new Uint8Array([2, 0, 7, 1, 0, 2, 0]), new Uint8Array([2, 0, 7, 1, 0, 2, 0]), "encodes");
+	{
+		const input = new Input(new Uint8Array([0x02, 0x00, 0x07, 0x01, 0x00, 0x02, 0x00]));
+		assertEquals(pds$CountedFew.deserialize(input), { kind: 7, items: new Int16Array([1, 2]) }, "decodes: bytes::deserialized");
+		assertEquals(input.remaining(), 0, "decodes: bytes::deserialized");
+	}
+	assertEquals({ kind: 7, items: new Int16Array([1, 2]) }, { kind: 7, items: new Int16Array([1, 2]) }, "decodes");
+	{
+		const input = new Input(new Uint8Array([0x03, 0x00, 0x07, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00]));
+		const thrown = assertThrows(() => pds$CountedFew.deserialize(input), "decodes_high: bytes::deserialized");
+		assertEquals((thrown as { data?: unknown }).data, {}, "decodes_high: bytes::deserialized");
+	}
+	{
+		const value: pds$CountedFew.Ty = { kind: 7, items: new Int16Array([1, 2, 3]) };
+		const output = new Output();
+		assertThrows(() => pds$CountedFew.serialize(value, output), "encodes_high: bytes::serialized");
 	}
 });
 

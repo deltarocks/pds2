@@ -1148,6 +1148,26 @@ test(asserted) {
 	rejects(encodes_high, bytes(serialized(Asserted(pct: 101, data: b""))), AssertionFailed);
 };
 
+def(AFew) => assert(assertion: ./$value <= 2) => u16le;
+
+def(CountedFew) {
+	export;
+} => container {
+	virtual_field(n, value: AFew(u16le(./items/@size))) => AFew;
+
+	field(kind) => u8;
+
+	field(items) => array(count: ../n) => i16le;
+};
+
+test(counted_few) {
+	val(ok) => CountedFew(kind: 7, items: [1, 2]);
+	equals(encodes, bytes(serialized(ok)), b"\x02\x00\x07\x01\x00\x02\x00");
+	equals(decodes, CountedFew(deserialized(b"\x02\x00\x07\x01\x00\x02\x00")), ok);
+	rejects(decodes_high, CountedFew(deserialized(b"\x03\x00\x07\x01\x00\x02\x00\x03\x00")), AssertionFailed);
+	rejects(encodes_high, bytes(serialized(CountedFew(kind: 7, items: [1, 2, 3]))), AssertionFailed);
+};
+
 def(LegacyItem) => container {
 	field(id) => i16le;
 

@@ -2701,6 +2701,64 @@ fn asserted() {
 }
 
 #[test]
+fn counted_few() {
+	{
+		let value = super::CountedFew {
+			kind: 7_u8,
+			items: vec![1_i16, 2_i16],
+		};
+		let mut output = Output::new();
+		let expected: [u8; 7] = [0x02, 0x00, 0x07, 0x01, 0x00, 0x02, 0x00];
+		super::counted_few::serialize_bytes(&value, &mut output).unwrap();
+		assert_eq!(output.into_inner(), expected, "encodes: bytes::serialized");
+		assert_eq!(super::counted_few::size_of_bytes(&value), 7, "encodes: bytes::serialized");
+	}
+	assert_eq!(vec![2_u8, 0_u8, 7_u8, 1_u8, 0_u8, 2_u8, 0_u8], vec![2_u8, 0_u8, 7_u8, 1_u8, 0_u8, 2_u8, 0_u8], "encodes");
+	{
+		let bytes: [u8; 7] = [0x02, 0x00, 0x07, 0x01, 0x00, 0x02, 0x00];
+		let mut input = Input::new(&bytes);
+		let value = super::counted_few::deserialize_bytes(&mut input).unwrap();
+		assert!(input.remaining() == 0, "decodes: bytes::deserialized");
+		assert_eq!(value, super::CountedFew {
+			kind: 7_u8,
+			items: vec![1_i16, 2_i16],
+		}, "decodes: bytes::deserialized");
+	}
+	assert_eq!(super::CountedFew {
+		kind: 7_u8,
+		items: vec![1_i16, 2_i16],
+	}, super::CountedFew {
+		kind: 7_u8,
+		items: vec![1_i16, 2_i16],
+	}, "decodes");
+	{
+		let bytes: [u8; 9] = [0x03, 0x00, 0x07, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00];
+		let mut input = Input::new(&bytes);
+		fn thrown<T, E: fmt::Debug + From<X>, X>(result: Result<T, E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(_) => false,
+			}
+		}
+		assert!(thrown(super::counted_few::deserialize_bytes(&mut input), super::AssertionFailed {}), "decodes_high: bytes::deserialized");
+	}
+	{
+		let value = super::CountedFew {
+			kind: 7_u8,
+			items: vec![1_i16, 2_i16, 3_i16],
+		};
+		let mut output = Output::new();
+		fn thrown<E: fmt::Debug + From<X>, X>(result: Result<(), E>, error: X) -> bool {
+			match result {
+				Err(e) => format!("{e:?}") == format!("{:?}", E::from(error)),
+				Ok(()) => false,
+			}
+		}
+		assert!(thrown(super::counted_few::serialize_bytes(&value, &mut output), super::AssertionFailed {}), "encodes_high: bytes::serialized");
+	}
+}
+
+#[test]
 fn packed_fields() {
 	{
 		let value = super::PackedBlock {
