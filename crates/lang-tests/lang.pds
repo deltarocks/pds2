@@ -21,6 +21,9 @@ output() {
 			def(BigFixedArrays);
 			def(Shared);
 			def(Keyring);
+			def(Loop);
+			def(KeyedLoop);
+			def(PackedKeyLoop);
 		};
 	};
 	repr(ts::default) {
@@ -37,6 +40,8 @@ output() {
 			def(FixedArrays);
 			def(BigFixedArrays);
 			def(Shared);
+			def(KeyedLoop);
+			def(PackedKeyLoop);
 		};
 	};
 };
@@ -405,6 +410,26 @@ def(Holders) {
 def(Loop) {
 	export;
 } => entityMetadataLoop(end: u8(255)) => u8;
+
+def(KeyedLoop) {
+	export;
+} => entityMetadataLoop(end: u8(255)) => container {
+	field(key) => u8;
+
+	field(value) => u8;
+};
+
+def(PackedKeyLoop) {
+	export;
+} => entityMetadataLoop(end: u8(127)) => container {
+	field(header) => bitfield {
+		field(type, size: 3, signed: false);
+
+		field(key, size: 5, signed: false);
+	};
+
+	field(value) => u8;
+};
 
 def(TopBits) {
 	export;

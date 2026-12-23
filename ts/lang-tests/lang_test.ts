@@ -5,9 +5,11 @@ import * as pds_Branch from "./generated/Branch.ts";
 import * as pds_EndianArrays from "./generated/EndianArrays.ts";
 import * as pds_FixedArrays from "./generated/FixedArrays.ts";
 import * as pds_FlatSlot from "./generated/FlatSlot.ts";
+import * as pds_KeyedLoop from "./generated/KeyedLoop.ts";
 import * as pds_LegacyCooldown from "./generated/LegacyCooldown.ts";
 import * as pds_LegacySlot from "./generated/LegacySlot.ts";
 import * as pds_PackedBlock from "./generated/PackedBlock.ts";
+import * as pds_PackedKeyLoop from "./generated/PackedKeyLoop.ts";
 import * as pds_Widened from "./generated/Widened.ts";
 import * as sample_flags from "./generated/sample_flags.ts";
 
@@ -176,4 +178,14 @@ Deno.test("packed fields split into parts", () => {
 Deno.test("nominal types are cast from other encodings", () => {
 	const v = roundtrip(pds_FlatSlot, [44, 1, 2]);
 	assert(v.kind === "default" && v.value.item === 300 && v.value.count === 2);
+});
+
+Deno.test("a loop has no more entries than keys", () => {
+	const wire = (entries: number, end: number) => [...Array.from({ length: entries }, () => [1, 9]).flat(), end];
+	roundtrip(pds_KeyedLoop, wire(255, 255));
+	roundtrip(pds_PackedKeyLoop, wire(32, 127));
+	assertThrows(() => pds_KeyedLoop.deserialize(new Input(new Uint8Array(wire(256, 255)))), PdsError);
+	assertThrows(() => pds_PackedKeyLoop.deserialize(new Input(new Uint8Array(wire(33, 127)))), PdsError);
+	const entry = { key: 1, value: 9 };
+	assertThrows(() => pds_KeyedLoop.serialize(Array.from({ length: 256 }, () => entry), new Output()), PdsError);
 });

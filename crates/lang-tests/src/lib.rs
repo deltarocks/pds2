@@ -432,4 +432,35 @@ mod tests {
 		generated::view::keyring::serialize(&view, &mut marked).unwrap();
 		assert_eq!(marked.as_slice(), [0, 1, 7, 4, 5]);
 	}
+
+	#[test]
+	fn a_loop_has_no_more_entries_than_keys() {
+		fn check<T: Clone + std::fmt::Debug>(
+			keys: usize,
+			end: u8,
+			decode: fn(&mut Input) -> crate::generated::BytesResult<Vec<T>>,
+			encode: fn(&Vec<T>, &mut Output) -> crate::generated::BytesResult<()>,
+		) {
+			let wire = |entries: usize| {
+				let mut bytes = [1, 9].repeat(entries);
+				bytes.push(end);
+				bytes
+			};
+			let full = wire(keys);
+			let mut list = decode(&mut Input::new(&full)).unwrap();
+			assert_eq!(list.len(), keys);
+			let mut out = Output::new();
+			encode(&list, &mut out).unwrap();
+			assert_eq!(out.into_inner(), full);
+			let error = decode(&mut Input::new(&wire(keys + 1))).unwrap_err();
+			assert!(format!("{error:?}").contains("InvalidLength"));
+			list.push(list[0].clone());
+			assert!(encode(&list, &mut Output::new()).is_err());
+		}
+		use crate::generated::{keyed_loop, packed_key_loop, r#loop};
+		check(255, 255, keyed_loop::deserialize, keyed_loop::serialize);
+		check(32, 127, packed_key_loop::deserialize, packed_key_loop::serialize);
+		let unkeyed = [vec![1; 1000], vec![255]].concat();
+		assert_eq!(r#loop::deserialize(&mut Input::new(&unkeyed)).unwrap().len(), 1000);
+	}
 }

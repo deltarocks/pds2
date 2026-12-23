@@ -13,15 +13,16 @@ pub use assert::Assert;
 pub use constant::Const;
 pub use padded::Padded;
 pub use quote::Quote;
-pub use terminated::Terminated;
+pub use terminated::{Limit, Terminated};
 pub use throw::Throw;
 
-pub fn register_terminated(reg: &mut Facets, name: &str) {
-	reg.register_asthir(name, Terminated);
-	reg.register_struct_lowering(name, Terminated);
-	reg.register_rust_functions::<Bytes>(name, Terminated);
-	reg.register_functions::<Bytes, TsDefault>(name, Terminated);
-	reg.register_codec_lowering(name, "bytes", Terminated);
+pub fn register_terminated(reg: &mut Facets, name: &str, limit: Limit) {
+	let native = Terminated { limit };
+	reg.register_asthir(name, native);
+	reg.register_struct_lowering(name, native);
+	reg.register_rust_functions::<Bytes>(name, native);
+	reg.register_functions::<Bytes, TsDefault>(name, native);
+	reg.register_codec_lowering(name, "bytes", native);
 }
 
 fn register_facets(reg: &mut Facets) {
@@ -35,7 +36,7 @@ fn register_facets(reg: &mut Facets) {
 	reg.set_transparent("const");
 
 	reg.register_asthir("quote", Quote);
-	register_terminated(reg, "terminated");
+	register_terminated(reg, "terminated", |_, _| None);
 
 	reg.register_asthir("throw", Throw);
 	reg.register_struct_lowering("throw", Throw);
