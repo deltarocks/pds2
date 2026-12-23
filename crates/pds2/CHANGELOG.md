@@ -2,6 +2,36 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.3] 2026-12-23
+
+### Added features
+
+- Name the id fields of upgraded schemas
+- Computed_field
+- Join split fields of upgraded schemas
+- Input requirements in default and view
+- Output and size requirements in default and view
+- Prove that the work of a decoder is linear
+
+### Bugfixes
+
+- Upgrade option to new specializer
+
+### Dependencies
+
+- Updated `pds2-cli` to 0.4.3
+- Updated `pds2-core` to 0.4.3
+- Updated `pds2-specializer-asn1` to 0.2.3
+- Updated `pds2-specializer-bifrostlink` to 0.3.3
+- Updated `pds2-specializer-bits` to 0.2.3
+- Updated `pds2-specializer-bytes` to 0.3.3
+- Updated `pds2-specializer-csn1` to 0.3.3
+- Updated `pds2-specializer-generic` to 0.3.3
+- Updated `pds2-specializer-minecraft-data` to 0.4.3
+- Updated `pds2-specializer-protobuf` to 0.3.3
+- Updated `pds2-specializer-protodef` to 0.3.3
+- Updated `protobuf-descriptor` to 0.3.3
+
 ## [v0.4.2] 2026-12-22
 
 ### Added features

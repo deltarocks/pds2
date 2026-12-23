@@ -2,6 +2,19 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.3] 2026-12-23
+
+### Added features
+
+- Input requirements in default and view
+- Values are cast to an asserted type by name
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.3.3
+- Updated `pds2-core` to 0.4.3
+- Updated `pds2-specializer-bytes` to 0.3.3
+
 ## [v0.3.2] 2026-12-22
 
 ### Added features

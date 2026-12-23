@@ -2,6 +2,24 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.3] 2026-12-23
+
+### Added features
+
+- Computed_field
+- Remainder operator, casts of nominal types
+- Input requirements in default and view
+- Numbers that only count an array are its size
+
+### Bugfixes
+
+- Upgrade option to new specializer
+
+### Dependencies
+
+- Updated `pds2-core` to 0.4.3
+- Updated `pds2-specializer-bytes` to 0.3.3
+
 ## [v0.3.2] 2026-12-22
 
 ### Added features
