@@ -766,16 +766,17 @@ impl Traverse for Type {
 				.with_context(|| format!("<BFS type> {self:?}"))?;
 		}
 
+		let nested = skip - TraverseSkip::TOPLEVEL_TYPEKIND;
 		for (n, t) in self.types.iter_mut() {
 			if let Some(t) = t {
 				visitor.enter(n);
-				visitor.visit_type_kind(t, reg)?;
+				t.traverse(visitor, nested, reg)?;
 				visitor.leave();
 			}
 		}
 		for (n, t) in self.param_types.iter_mut() {
 			visitor.enter(n);
-			visitor.visit_type_kind(t, reg)?;
+			t.traverse(visitor, nested, reg)?;
 			visitor.leave();
 		}
 		self.kind.traverse(visitor, skip, reg)?;
