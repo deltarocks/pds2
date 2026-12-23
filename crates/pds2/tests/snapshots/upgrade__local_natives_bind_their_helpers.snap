@@ -4,8 +4,6 @@ expression: text
 ---
 import("specializer:bytes", u8);
 
-import("specializer:protodef", container);
-
 def(Entry) => buffer(Count: u8);
 
 @specializer protodef::buffer

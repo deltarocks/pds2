@@ -102,9 +102,11 @@ enum ScopeFrame {
 
 type ParamKey = (String, String);
 
+type Imports = BTreeMap<String, BTreeMap<String, String>>;
+
 pub struct UpgradeCtx<'r> {
 	registry: &'r UpgradeRegistry,
-	imports: BTreeMap<String, BTreeSet<String>>,
+	imports: Imports,
 	natives: BTreeMap<String, NativeSig>,
 	scopes: Vec<ScopeFrame>,
 	type_scopes: Vec<Map<String, Value>>,
@@ -911,7 +913,7 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 					ctx.imports
 						.entry(library.to_owned())
 						.or_default()
-						.insert(k.to_owned());
+						.insert(k.to_owned(), k.to_owned());
 					continue;
 				}
 				let has_varint = types.get("varint").is_some_and(|v| v == "native");
@@ -956,11 +958,11 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 					continue;
 				}
 				match registry.library_of(k, &statement) {
-					Some(library) => {
+					Some((library, declared)) => {
 						ctx.imports
 							.entry(library.to_owned())
 							.or_default()
-							.insert(k.to_owned());
+							.insert(k.to_owned(), declared.to_owned());
 					}
 					None => statements.extend(registry.localize(k, statement, &mut ctx.imports)),
 				}
@@ -1040,11 +1042,25 @@ pub fn upgrade(mut value: Value, registry: &UpgradeRegistry) -> Result<ast::Bloc
 	ctx.type_scopes.pop();
 	ctx.imports.clear();
 	let mut block = upgrade_namespace(&value, &mut ctx)?;
+	let mut used = BTreeSet::new();
+	for statement in &block.statements {
+		statement.mentioned(&mut used);
+	}
+	for names in ctx.imports.values_mut() {
+		names.retain(|name, _| used.contains(&Ident::new(name)));
+	}
+	ctx.imports.retain(|_, names| !names.is_empty());
 	let imports = ctx.imports.iter().map(|(library, names)| {
 		let mut args =
 			ItemArgs::builder().arg(ast::Value::new_string(format!("specializer:{library}")));
-		for name in names {
-			args = args.arg(ast::Value::new_simple_item(name.as_str()));
+		for (name, declared) in names {
+			args = args.arg(match name == declared {
+				true => ast::Value::new_simple_item(name.as_str()),
+				false => ast::Value::Renamed(
+					ast::Path::new_simple(Ident::new(declared)),
+					Ident::new(name),
+				),
+			});
 		}
 		simple_stmt(Item::simple_builder("import").argsb(args).build_values())
 	});
@@ -1288,6 +1304,7 @@ pub struct UpgradeRegistry {
 	upgraders: std::collections::HashMap<String, Box<dyn Upgrade>>,
 	libraries: BTreeMap<String, (String, String)>,
 	helped: BTreeMap<String, Helped>,
+	encoded: BTreeMap<String, (String, String)>,
 	enclosing: BTreeMap<String, String>,
 }
 
@@ -1442,6 +1459,18 @@ fn declaration_key(statement: &Statement) -> String {
 		.collect()
 }
 
+fn encoded_key(statement: &Statement) -> Option<String> {
+	let has = |name: &str| statement.attributes.contains_key(&Ident::new(name));
+	let mut statement = statement.clone();
+	if !has("scalar") || !has("encoding") {
+		return None;
+	}
+	if let Some(ast::Value::Item(head)) = statement.items.first_mut() {
+		head.args = ItemArgs::default();
+	}
+	Some(declaration_key(&statement))
+}
+
 fn head_key(statement: &Statement) -> String {
 	let mut statement = statement.clone();
 	if let Some(ast::Value::Item(head)) = statement.items.first_mut() {
@@ -1473,9 +1502,14 @@ impl UpgradeRegistry {
 			let Some(ast::Value::Item(name)) = head.args.positional().first() else {
 				continue;
 			};
+			let qualified = qualify(statement, library);
+			let item = (library.to_owned(), name.name.item.as_str().to_owned());
+			if let Some(key) = encoded_key(&qualified) {
+				self.encoded.entry(key).or_insert_with(|| item.clone());
+			}
 			self.libraries
-				.entry(declaration_key(&qualify(statement, library)))
-				.or_insert_with(|| (library.to_owned(), name.name.item.as_str().to_owned()));
+				.entry(declaration_key(&qualified))
+				.or_insert(item);
 		}
 		let mut imported: BTreeMap<String, String> = BTreeMap::new();
 		for statement in &block.statements {
@@ -1534,7 +1568,7 @@ impl UpgradeRegistry {
 		&self,
 		name: &str,
 		mut raw: Statement,
-		imports: &mut BTreeMap<String, BTreeSet<String>>,
+		imports: &mut Imports,
 	) -> Vec<Statement> {
 		let Some(helped) = specializer_of(&raw).and_then(|s| self.helped.get(&s)) else {
 			return vec![raw];
@@ -1565,13 +1599,19 @@ impl UpgradeRegistry {
 			imports
 				.entry(library.clone())
 				.or_default()
-				.insert(item.clone());
+				.insert(item.clone(), item.clone());
 		}
 		vec![raw, alias]
 	}
-	fn library_of(&self, name: &str, statement: &Statement) -> Option<&str> {
-		let (library, declared) = self.libraries.get(&declaration_key(statement))?;
-		(declared == name).then_some(library.as_str())
+	fn library_of(&self, name: &str, statement: &Statement) -> Option<(&str, &str)> {
+		let named = self
+			.libraries
+			.get(&declaration_key(statement))
+			.filter(|(_, declared)| declared == name);
+		let encoded = || self.encoded.get(&encoded_key(statement)?);
+		named
+			.or_else(encoded)
+			.map(|(library, declared)| (library.as_str(), declared.as_str()))
 	}
 	pub fn register(&mut self, upgrade: impl Upgrade + 'static) {
 		let name = upgrade.name();

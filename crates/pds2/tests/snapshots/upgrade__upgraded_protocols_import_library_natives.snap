@@ -2,7 +2,7 @@
 source: crates/pds2/tests/upgrade.rs
 expression: text
 ---
-import("specializer:bytes", u8, varint, void);
+import("specializer:bytes", u8, varint);
 
 import("specializer:protodef", array, container, option);
 

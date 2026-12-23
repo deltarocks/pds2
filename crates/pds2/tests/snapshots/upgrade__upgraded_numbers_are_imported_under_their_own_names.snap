@@ -1,0 +1,15 @@
+---
+source: crates/pds2/tests/upgrade.rs
+expression: text
+---
+import("specializer:bytes", f32be as f32, i16be as i16, i32be as i32);
+
+import("specializer:protodef", container);
+
+def(Entry) => container {
+	field(a) => i16;
+
+	field(b) => i32;
+
+	field(c) => f32;
+};
