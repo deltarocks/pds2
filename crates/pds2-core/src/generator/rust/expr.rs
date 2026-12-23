@@ -11,6 +11,7 @@ use crate::hir::TypeId;
 use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{LowerCx, Names, Scalar};
+use crate::struct_ir::resolve_struct_ir;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Prec {
@@ -211,6 +212,20 @@ fn literal(s: Scalar, value: &Value) -> Result<Tokens> {
 	})
 }
 
+/// A string that is only compared needs no `String`.
+fn compared_str(meta: &RustMeta, e: &Expr) -> Option<Tokens> {
+	match e {
+		Expr::Construct(id, Construction::Literal(Value::String(s)))
+			if meta.types.nominal(*id).is_none()
+				&& resolve_struct_ir(meta.types, meta.reg, *id).ty.as_scalar()
+					== Some(Scalar::String) =>
+		{
+			Some(quote!($(quoted(s.as_str()))))
+		}
+		_ => None,
+	}
+}
+
 fn literal_prec(value: &Value) -> Prec {
 	match value {
 		Value::Signed(n) if *n < 0 => Prec::Unary,
@@ -389,8 +404,13 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			Ex::new(quote!($a $(op.symbol()) $b), Prec::Compare)
 		}
 		Expr::Eq(a, b) => {
-			let a = lower_access(meta, a, from_locals)?.operand().at(Prec::Sum);
-			let b = lower_access(meta, b, from_locals)?.operand().at(Prec::Sum);
+			let side = |e| match compared_str(meta, e) {
+				Some(s) => Ok(s),
+				None => Ok::<_, anyhow::Error>(
+					lower_access(meta, e, from_locals)?.operand().at(Prec::Sum),
+				),
+			};
+			let (a, b) = (side(a)?, side(b)?);
 			Ex::new(quote!($a == $b), Prec::Compare)
 		}
 		Expr::Match {
@@ -503,7 +523,10 @@ fn lower_rust_pattern(
 			} else {
 				let tmp = format!("__p{}", *tmp_idx);
 				*tmp_idx += 1;
-				let val = lower(meta, e, false)?;
+				let val = match compared_str(meta, e) {
+					Some(s) => s,
+					None => lower(meta, e, false)?,
+				};
 				let ty = e.ty().unwrap_or_default();
 				if meta.copy(ty) {
 					guards.push(quote!(*$(&tmp) == $val));
