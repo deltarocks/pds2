@@ -355,6 +355,14 @@ fn bytes_literal(bytes: &[u8]) -> String {
 	s
 }
 
+fn record_key(key: &Ident) -> String {
+	let plain = !key.0.is_empty() && key.0.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+	match plain {
+		true => key.0.to_string(),
+		false => string_literal(&key.0),
+	}
+}
+
 fn print_list<'v>(
 	out: &mut PrintItems,
 	open: &'static str,
@@ -378,7 +386,7 @@ fn print_list<'v>(
 	let mut entries = entries.into_iter().peekable();
 	while let Some((k, v)) = entries.next() {
 		if let Some(k) = k {
-			items.push_string(k.0.to_string());
+			items.push_string(record_key(k));
 			items.push_str_runtime_width_computed(": ");
 		}
 		v.print(&mut items, None);
@@ -417,7 +425,7 @@ const MAX_WIDTH: usize = 100;
 fn entries_width(entries: &[(Option<&Ident>, &Value)], budget: usize) -> Option<usize> {
 	let mut total = 2 * entries.len().saturating_sub(1);
 	for (k, v) in entries {
-		total += k.map_or(0, |k| k.as_str().len() + 2);
+		total += k.map_or(0, |k| record_key(k).chars().count() + 2);
 		total += value_width(v, budget.checked_sub(total)?)?;
 	}
 	(total <= budget).then_some(total)
@@ -585,6 +593,7 @@ mod tests {
 			"def(a) => x(n: ../a - (../b - 1));",
 			"def(a) => x(n: u16(../a) * 2 + -1);",
 			"fn(f, b: u8, a, c: u16) => (a + 1) * b;",
+			"def(a) => x(v: (\"minecraft:a/b\": 1, 13: 2, c: 3));",
 		] {
 			let out = super::format(&crate::ast::parse(src).unwrap());
 			assert_eq!(squash(&out), squash(src));
