@@ -1,5 +1,8 @@
 use std::fmt;
 
+use genco::lang::Rust;
+use genco::Tokens;
+
 use crate::{
 	ast::{BinOp, Ident},
 	hir::TypeId,
@@ -81,6 +84,14 @@ pub enum Expr {
 		ty: TypeId,
 	},
 	Pattern(Pattern),
+	Rust(Box<RustExpr>),
+}
+
+#[derive(Debug, Clone)]
+pub struct RustExpr {
+	pub code: Tokens<Rust>,
+	pub ty: TypeId,
+	pub uses: Vec<Ident>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +121,7 @@ pub enum Construction {
 impl Expr {
 	pub fn ty(&self) -> Option<TypeId> {
 		match self {
+			Expr::Rust(r) => Some(r.ty),
 			Expr::Var(_, t) | Expr::Construct(t, _) | Expr::Cast(_, t) | Expr::Typed(_, t) => {
 				Some(*t)
 			}
@@ -160,7 +172,7 @@ impl Expr {
 	pub fn walk(&self, f: &mut dyn FnMut(&Expr)) {
 		f(self);
 		match self {
-			Expr::Var(..) | Expr::Field(_) | Expr::Const(_) => {}
+			Expr::Var(..) | Expr::Field(_) | Expr::Const(_) | Expr::Rust(_) => {}
 			Expr::Pattern(p) => p.walk_exprs(f),
 			Expr::Record(fields) | Expr::Construct(_, Construction::Record(fields)) => {
 				for (_, e) in fields {

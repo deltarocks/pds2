@@ -9,7 +9,7 @@ use genco::prelude::*;
 use rust::Tokens;
 
 use super::errors::codec_item_name;
-use super::expr::lower;
+use super::expr::{lower, lower_ref};
 use super::size::{self, Boxed};
 use crate::ast::Ident;
 use crate::generator::common::{self, Inlining, scalar_of};
@@ -601,6 +601,9 @@ impl<'a> RustNames<'a> {
 	}
 	pub fn lower(&self, expr: &Expr) -> Result<Tokens> {
 		lower(&self.0, expr, false)
+	}
+	pub fn lower_ref(&self, expr: &Expr) -> Result<Tokens> {
+		lower_ref(&self.0, expr)
 	}
 }
 

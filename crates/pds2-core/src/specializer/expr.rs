@@ -33,6 +33,9 @@ pub trait ValueModel {
 	) -> Result<Expr> {
 		cx.construction_literal(c)
 	}
+	fn kept_tag(&self, _native: &mir::NativeType, _variant: &Ident) -> Option<TypeId> {
+		None
+	}
 	/// If this native transparently wraps a single inner type (e.g. `bits`, `padded`),
 	/// return that inner `TypeId` so pattern matching sees through it.
 	fn unwrap_type(&self, _cx: &Elaborator, _id: TypeId, _native: &mir::NativeType) -> Option<TypeId> {
@@ -162,6 +165,7 @@ pub struct Elaborator<'a> {
 	pub types: &'a TypeMap,
 	pub reg: &'a Registry,
 	pub trace: Option<&'a RefCell<Vec<Traced>>>,
+	pub local: Option<(&'a str, &'a dyn Function)>,
 	/// the error the last `throw` read was given
 	pub thrown: RefCell<Option<Expr>>,
 }
@@ -172,6 +176,7 @@ impl<'a> Elaborator<'a> {
 			types,
 			reg,
 			trace: None,
+			local: None,
 			thrown: RefCell::new(None),
 		}
 	}
@@ -311,8 +316,9 @@ impl Elaborator<'_> {
 		match pat {
 			mir::Pattern::Wildcard => Ok(mir::Pattern::Wildcard),
 			mir::Pattern::Bind(name, _) => {
-				bindings.push((name.clone(), unwrapped));
-				Ok(mir::Pattern::Bind(name, unwrapped))
+				let ty = self.types.nominal(ty).unwrap_or(unwrapped);
+				bindings.push((name.clone(), ty));
+				Ok(mir::Pattern::Bind(name, ty))
 			}
 			mir::Pattern::At(name, _, inner) => {
 				bindings.push((name.clone(), unwrapped));
@@ -384,6 +390,16 @@ impl Elaborator<'_> {
 					);
 					let (name, sub) = fields.into_iter().next().unwrap();
 					let (v_name, v_ty) = self.lookup_variant(unwrapped, &name)?;
+					let tag = self.native(unwrapped).and_then(|(n, model)| model?.kept_tag(n, &v_name));
+					let empty = matches!(&sub, mir::Pattern::RawRecord { fields, rest: false } if fields.is_empty());
+					if let Some(tag) = tag.filter(|_| self.types.is_void(v_ty) && !empty) {
+						let sub = self.elaborate_pat_inner(sub, tag, bindings)?;
+						return Ok(mir::Pattern::Variant {
+							ty: unwrapped,
+							variant: v_name,
+							payload: Some(Box::new(sub)),
+						});
+					}
 					if self.types.is_void(v_ty) {
 						ensure!(
 							matches!(sub, mir::Pattern::Wildcard)
@@ -410,6 +426,11 @@ impl Elaborator<'_> {
 				self.elaborate_record_pat(unwrapped, fields, rest, bindings)
 			}
 		}
+	}
+
+	fn is_option(&self, id: TypeId) -> bool {
+		let native = self.native(self.resolve(id)).and_then(|(n, _)| n.specializer.as_ref());
+		native.is_some_and(|(name, _)| name.as_str() == "option")
 	}
 
 	pub fn is_variant_type(&self, id: TypeId) -> bool {
@@ -502,6 +523,12 @@ impl Elaborator<'_> {
 	}
 
 	pub fn function(&self, callee: &mir::Callee) -> Result<&dyn Function> {
+		if let Some((name, function)) = self.local
+			&& callee.library.is_none()
+			&& callee.name.as_str() == name
+		{
+			return Ok(function);
+		}
 		self.reg
 			.function(
 				callee.library.as_ref().map(Ident::as_str),
@@ -742,6 +769,9 @@ impl Elaborator<'_> {
 		let got = e
 			.ty()
 			.ok_or_else(|| anyhow!("expected {}, got an untyped value", self.name(ty)))?;
+		if self.resolve(got) != self.resolve(ty) && self.is_option(ty) {
+			return self.build(ty, &e);
+		}
 		ensure!(
 			self.resolve(got) == self.resolve(ty),
 			"expected {}, got {}; cast it explicitly",
@@ -885,7 +915,17 @@ impl Elaborator<'_> {
 			.ty()
 			.or_else(|| b.ty())
 			.ok_or_else(|| anyhow!("{} of untyped operands", op.symbol()))?;
-		let (a, b) = (self.typed(a, operands)?, self.typed(b, operands)?);
+		let plain = |e: Expr| {
+			let ty = e.ty()?;
+			let bare = self.types.nominal(ty).map(|_| self.resolve(ty));
+			Some(match bare {
+				Some(bare) => Expr::Cast(Box::new(e), bare),
+				None => e,
+			})
+		};
+		let untyped = || anyhow!("{} of an untyped value", op.symbol());
+		let a = plain(self.typed(a, operands)?).ok_or_else(untyped)?;
+		let b = plain(self.typed(b, operands)?).ok_or_else(untyped)?;
 		let (ta, tb) = (
 			a.ty().map(|t| self.resolve(t)),
 			b.ty().map(|t| self.resolve(t)),
@@ -934,6 +974,16 @@ impl Elaborator<'_> {
 		if e.is_untyped_literal() {
 			return self.typed(e, to);
 		}
+		let e = match e {
+			Expr::Binary(op, a, b) if op.is_logical() => {
+				return Ok(Expr::Binary(
+					op,
+					Box::new(self.cast(*a, to)?),
+					Box::new(self.cast(*b, to)?),
+				));
+			}
+			e => e,
+		};
 		let from = e
 			.ty()
 			.ok_or_else(|| anyhow!("cast of an untyped expression"))?;

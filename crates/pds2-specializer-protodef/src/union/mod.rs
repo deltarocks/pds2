@@ -580,6 +580,11 @@ impl Upgrade for Union {
 }
 
 impl ValueModel for Union {
+	fn kept_tag(&self, native: &mir::NativeType, variant: &Ident) -> Option<TypeId> {
+		let u = view(native)?;
+		let (default, _) = u.default?;
+		(default == variant && u.default_tag.is_none()).then(|| u.tag_type)
+	}
 	fn construct(
 		&self,
 		cx: &Elaborator,

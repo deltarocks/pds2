@@ -28,6 +28,7 @@ pub struct LowerCtx<'a> {
 	pub namespace: &'a [Ident],
 	pub reg: &'a Registry,
 	pub root: &'a Block,
+	pub imports: &'a [(Ident, Ident)],
 }
 
 pub struct Lowered {
@@ -109,6 +110,7 @@ pub type Expand<'e> = dyn FnMut(&mut Block) -> Result<()> + 'e;
 pub fn lower(
 	mut block: Block,
 	reg: &Registry,
+	imports: &[(Ident, Ident)],
 	expand: &mut Expand,
 ) -> Result<(Block, Vec<DefinitionUse>)> {
 	let mut uses = Vec::new();
@@ -119,6 +121,7 @@ pub fn lower(
 	let mut cx = Lowering {
 		reg,
 		root: &root,
+		imports,
 		expand,
 		uses: &mut uses,
 	};
@@ -140,6 +143,7 @@ fn has_definitions(block: &Block, reg: &Registry) -> bool {
 struct Lowering<'l, 'e> {
 	reg: &'l Registry,
 	root: &'l Block,
+	imports: &'l [(Ident, Ident)],
 	expand: &'l mut Expand<'e>,
 	uses: &'l mut Vec<DefinitionUse>,
 }
@@ -194,6 +198,7 @@ impl Lowering<'_, '_> {
 								namespace,
 								reg,
 								root: self.root,
+								imports: self.imports,
 							},
 						)
 						.with_context(|| format!("in `{label}`"))?;
@@ -369,7 +374,7 @@ mod tests {
 	fn lowers_inside_namespace() {
 		let reg = registry();
 		let block = ast::parse(&format!("{NATIVES} namespace(ns) {{ pair(x) => u8; }};")).unwrap();
-		let (lowered, uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
+		let (lowered, uses) = super::lower(block, &reg, &[], &mut |_| Ok(())).unwrap();
 		assert_eq!(uses.len(), 1);
 		assert_eq!(uses[0].namespace, vec![Ident::new("ns")]);
 		assert_eq!(uses[0].data::<Ident>().unwrap(), &Ident::new("x"));
@@ -392,7 +397,7 @@ mod tests {
 		let block = ast::parse("bogus(x);").unwrap();
 		let err = format!(
 			"{:#}",
-			super::lower(block, &reg, &mut |_| Ok(())).err().unwrap()
+			super::lower(block, &reg, &[], &mut |_| Ok(())).err().unwrap()
 		);
 		insta::assert_snapshot!(err);
 	}
@@ -410,7 +415,7 @@ mod tests {
 		let block = ast::parse("nest(x);").unwrap();
 		let err = format!(
 			"{:#}",
-			super::lower(block, &reg, &mut |_| Ok(())).err().unwrap()
+			super::lower(block, &reg, &[], &mut |_| Ok(())).err().unwrap()
 		);
 		insta::assert_snapshot!(err);
 	}
@@ -419,7 +424,7 @@ mod tests {
 	fn extra_module_lands_in_namespace_mod() {
 		let reg = registry();
 		let block = ast::parse(&format!("{NATIVES} namespace(ns) {{ pair(x) => u8; }};")).unwrap();
-		let (lowered, uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
+		let (lowered, uses) = super::lower(block, &reg, &[], &mut |_| Ok(())).unwrap();
 		let types = mir::from_hir(&hir::parse_ast(lowered, &reg).unwrap(), &reg).unwrap();
 		let mut out = Default::default();
 		crate::generator::rust::generate(&types, &mut out, &reg, None, &uses).unwrap();
@@ -430,7 +435,7 @@ mod tests {
 	fn extra_module_needs_types_in_namespace() {
 		let reg = registry();
 		let block = ast::parse(&format!("{NATIVES} pair(x) => u8;")).unwrap();
-		let (lowered, mut uses) = super::lower(block, &reg, &mut |_| Ok(())).unwrap();
+		let (lowered, mut uses) = super::lower(block, &reg, &[], &mut |_| Ok(())).unwrap();
 		uses[0].namespace = vec![Ident::new("missing")];
 		let types = mir::from_hir(&hir::parse_ast(lowered, &reg).unwrap(), &reg).unwrap();
 		let mut out = Default::default();

@@ -324,6 +324,7 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				})()
 			})
 		}
+		Expr::Rust(_) => bail!("Rust code in TypeScript"),
 		Expr::Pattern(_) => bail!("pattern cannot be lowered as a value expression"),
 	})
 }
@@ -371,7 +372,14 @@ fn ts_pattern_parts(
 				}
 			}
 			if let Some(sub) = payload {
-				ts_pattern_parts(meta, quote!($subject.value), sub, conds, bindings)?;
+				let id = common::resolve_alias(meta.types, *ty);
+				let empty = matches!(&meta.types[id].kind, TypeKind::Native(n)
+					if n.fields.iter().any(|(f, t)| f == variant && meta.types.is_void(t.target)));
+				let held = match empty {
+					true => quote!($subject.tag),
+					false => quote!($subject.value),
+				};
+				ts_pattern_parts(meta, held, sub, conds, bindings)?;
 			}
 		}
 		mir::Pattern::Record { ty, fields, .. } => {

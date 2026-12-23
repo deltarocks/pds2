@@ -254,6 +254,10 @@ pub(super) fn lower(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<T
 	Ok(lower_ex(meta, expr, from_locals)?.t)
 }
 
+pub(super) fn lower_ref(meta: &RustMeta, expr: &Expr) -> Result<Tokens> {
+	Ok(lower_access(meta, expr, false)?.reference().t)
+}
+
 fn lower_access(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Access> {
 	Ok(match expr {
 		Expr::Var(name, _) => Access::Ref(quote!($(name.as_str()))),
@@ -280,6 +284,7 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let ty = expr.ty().unwrap_or_default();
 			read(meta, from_locals, f).owned(meta.copy(ty))
 		}
+		Expr::Rust(r) => Ex::postfix(r.code.clone()),
 		Expr::Const(v) => bail!("untyped constant {v:?}"),
 		Expr::Record(_) => bail!("untyped record"),
 		Expr::Call(f, _) => bail!("{f:?}(...) was not evaluated"),
@@ -436,6 +441,7 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 							used.insert(name.clone());
 						}
 					}
+					Expr::Rust(r) => used.extend(r.uses.iter().cloned()),
 					_ => {}
 				});
 				let rpat = lower_rust_pattern(
@@ -543,6 +549,18 @@ fn lower_rust_pattern(
 		} => {
 			let ty_path = meta.imported(*ty, "Ty");
 			let v = Names::variant(meta, *ty, variant.as_str());
+			let id = common::resolve_alias(meta.types, *ty);
+			let tagged = match &meta.types[id].kind {
+				TypeKind::Native(n) => {
+					let model = meta.reg.value_model_of(n);
+					model.is_some_and(|m| m.kept_tag(n, variant).is_some())
+						&& n.fields
+							.iter()
+							.any(|(f, t)| f == variant && !meta.types.is_void(t.target))
+				}
+				TypeKind::Alias(_) => false,
+			};
+			let tag = quote!($(if tagged => _,$[' ']));
 			match payload {
 				None => quote!($ty_path::$v),
 				Some(sub) => {
@@ -550,15 +568,15 @@ fn lower_rust_pattern(
 						let tmp = format!("__box_{}", *tmp_idx);
 						*tmp_idx += 1;
 						match sub.as_ref() {
-							mir::Pattern::Wildcard => quote!($ty_path::$v(_)),
+							mir::Pattern::Wildcard => quote!($ty_path::$v($(&tag)_)),
 							mir::Pattern::Bind(name, _) => {
 								if bind(name) {
 									unbox.push(
 										quote!(let $(common::bind_local(name)) = $(&tmp).as_ref();),
 									);
-									quote!($ty_path::$v($tmp))
+									quote!($ty_path::$v($(&tag)$tmp))
 								} else {
-									quote!($ty_path::$v(_))
+									quote!($ty_path::$v($(&tag)_))
 								}
 							}
 							_ => {
@@ -566,12 +584,12 @@ fn lower_rust_pattern(
 									meta, sub, bind, guards, unbox, tmp_idx,
 								)?;
 								guards.push(quote!(matches!($(&tmp).as_ref(), $inner_p)));
-								quote!($ty_path::$v($tmp))
+								quote!($ty_path::$v($(&tag)$tmp))
 							}
 						}
 					} else {
 						let inner_p = lower_rust_pattern(meta, sub, bind, guards, unbox, tmp_idx)?;
-						quote!($ty_path::$v($inner_p))
+						quote!($ty_path::$v($(&tag)$inner_p))
 					}
 				}
 			}
