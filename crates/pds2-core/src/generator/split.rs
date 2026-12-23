@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
+use genco::lang::rust;
+use genco::prelude::*;
 
 use crate::hir::TypeId;
 use crate::mir::TypeMap;
 use crate::specializer::Registry;
 
-use super::GeneratorOutput;
 use super::naming::Modules;
-use super::views;
+use super::{GeneratorOutput, layout, render, views};
 
 #[derive(Clone, Debug)]
 pub struct Split {
@@ -266,8 +267,8 @@ impl Layout {
 			);
 		}
 
-		let sorted = |mut uses: Vec<String>| {
-			uses.sort_by_cached_key(|u| super::imports::use_order(u));
+		let sorted = |mut uses: Vec<rust::Tokens>| {
+			layout::sort_uses(&mut uses);
 			uses
 		};
 		let reexports = sorted(
@@ -275,13 +276,13 @@ impl Layout {
 				.map(|k| {
 					let c = &self.crates[*k];
 					match &c.ns {
-						None => format!("pub use ::{}::*;", c.ident),
-						Some(ns) => format!("pub use ::{} as {ns};", c.ident),
+						None => quote!(pub use ::$(&c.ident)::*;),
+						Some(ns) => quote!(pub use ::$(&c.ident) as $ns;),
 					}
 				})
 				.collect(),
 		);
-		let mut lib: String = reexports.iter().map(|u| format!("{u}\n")).collect();
+		let mut lib = vec![layout::lines(reexports)];
 		if !viewed.is_empty() {
 			let views = sorted(
 				viewed
@@ -289,19 +290,18 @@ impl Layout {
 					.map(|k| {
 						let c = &self.crates[*k];
 						match &c.ns {
-							None => format!("pub use ::{}::view::*;", c.ident),
-							Some(ns) => format!("pub use ::{}::view as {ns};", c.ident),
+							None => quote!(pub use ::$(&c.ident)::view::*;),
+							Some(ns) => quote!(pub use ::$(&c.ident)::view as $ns;),
 						}
 					})
 					.collect(),
 			);
-			lib.push_str("\npub mod view {\n");
-			for u in views {
-				lib.push_str(&format!("\t{u}\n"));
-			}
-			lib.push_str("}\n");
+			lib.push(quote!(pub mod view $(layout::block(views))));
 		}
-		output.insert(PathBuf::from(format!("{}/src/lib.rs", split.name)), lib);
+		output.insert(
+			PathBuf::from(format!("{}/src/lib.rs", split.name)),
+			render(&layout::paragraphs(lib))?,
+		);
 		let siblings = used.iter().map(|k| self.crates[*k].package.as_str());
 		output.insert(
 			PathBuf::from(format!("{}/Cargo.toml", split.name)),

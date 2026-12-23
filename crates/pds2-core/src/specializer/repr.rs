@@ -72,7 +72,7 @@ fn rust_generics(params: &[&str]) -> rust::Tokens {
 	if params.is_empty() {
 		return quote!();
 	}
-	quote!(<$(params.join(", "))>)
+	quote!(<$(for p in params join(, ) => $(*p))>)
 }
 
 fn rust_where(param: &str, bounds: Vec<rust::Tokens>) -> rust::Tokens {

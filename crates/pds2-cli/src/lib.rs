@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use pds2_core::definition;
 use pds2_core::generator::split::Split;
-use pds2_core::generator::{GeneratorTypes, lean, rust};
+use pds2_core::generator::{lean, rust, typescript};
 use pds2_core::module::{FsLoader, ModuleSpec, NoFiles, SourceLoader, parse_program};
 use pds2_core::specializer::Registry;
 use pds2_core::specializer::expr::{Elaborator, source};
@@ -189,10 +189,7 @@ pub fn compile(args: CompileArgs, reg: &Registry) -> Result<()> {
 				definition::import_library(&mir, &definitions, reg)?,
 			);
 		}
-		Codegen::Typescript => {
-			GeneratorTypes::Typescript.generator()(&mir, &mut out, reg)?;
-			definition::generate_typescript(&mir, &definitions, reg, &mut out)?;
-		}
+		Codegen::Typescript => typescript::generate(&mir, &mut out, reg, &definitions)?,
 	}
 
 	if check {

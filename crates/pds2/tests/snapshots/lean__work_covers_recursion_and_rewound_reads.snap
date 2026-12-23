@@ -81,17 +81,17 @@ theorem shapes_agree : shapes.agrees bounds bounds.types = true := by
   decide +kernel
 
 theorem Unjustified.reads {run : Work.Native} (natives : Unjustified run) :
-    ∀ i n, bounds.natives.get i = some n → Work.Reads run i n :=
+  ∀ i n, bounds.natives.get i = some n → Work.Reads run i n :=
   Work.Table.All.get (P := Work.Reads run) (at_ := fun i => i) (t := bounds.natives) .leaf
 
 /-- Decoding `len` units of input takes at most `4 * len + 2` steps, whether it fails or
 not, and decodes no more items than that. A decoder that read `used` of them took at most
 `4 * used + 0`. -/
 theorem Flags.decode_work {run : Work.Native} (natives : Unjustified run)
-    {len used items steps : Nat} {ok : Bool}
-    (h : Work.Run shapes run (.call 0) len used items steps ok) :
-    used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 2 ∧
-      (ok = true → steps ≤ 4 * used + 0) :=
+  {len used items steps : Nat} {ok : Bool}
+  (h : Work.Run shapes run (.call 0) len used items steps ok) :
+  used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 2 ∧
+    (ok = true → steps ≤ 4 * used + 0) :=
   Work.Run.total (b := bounds) shapes_agree natives.reads h
     (x := ⟨0, 2⟩) (by decide +kernel) (by decide) (by decide) (by decide)
 
@@ -99,12 +99,11 @@ theorem Flags.decode_work {run : Work.Native} (natives : Unjustified run)
 not, and decodes no more items than that. A decoder that read `used` of them took at most
 `4 * used + 0`. -/
 theorem Tag.decode_work {run : Work.Native} (natives : Unjustified run)
-    {len used items steps : Nat} {ok : Bool}
-    (h : Work.Run shapes run (.call 1) len used items steps ok) :
-    used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 7 ∧
-      (ok = true → steps ≤ 4 * used + 0) :=
+  {len used items steps : Nat} {ok : Bool}
+  (h : Work.Run shapes run (.call 1) len used items steps ok) :
+  used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 7 ∧
+    (ok = true → steps ≤ 4 * used + 0) :=
   Work.Run.total (b := bounds) shapes_agree natives.reads h
     (x := ⟨0, 7⟩) (by decide +kernel) (by decide) (by decide) (by decide)
-
 
 end Pds

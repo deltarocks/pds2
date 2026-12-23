@@ -43,8 +43,7 @@ fn rust(reg: &Registry, text: &str) -> Result<GeneratorOutput> {
 fn ts(reg: &Registry, text: &str) -> Result<GeneratorOutput> {
 	let (types, uses) = compile(reg, text)?;
 	let mut out = GeneratorOutput::new();
-	pds2_core::generator::typescript::generator(&types, &mut out, reg)?;
-	definition::generate_typescript(&types, &uses, reg, &mut out)?;
+	pds2_core::generator::typescript::generate(&types, &mut out, reg, &uses)?;
 	Ok(out)
 }
 

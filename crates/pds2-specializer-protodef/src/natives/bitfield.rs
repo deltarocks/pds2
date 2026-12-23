@@ -9,7 +9,7 @@ use pds2_core::mir;
 use pds2_core::specializer::{AstHir, Projection, Scalar, Wire};
 use pds2_core::struct_ir::{Field, StructEnv, StructIr, StructLowering, Type};
 
-use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade, UpgradeCtx};
+use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade, UpgradeCtx, declare};
 
 /// Packed named integers, MSB-first. Each field projects to the smallest native int
 /// that fits its bit width.
@@ -139,7 +139,20 @@ impl Upgrade for Bitfield {
 		NativeSig {
 			specializer: Some("protodef::bitfield".to_owned()),
 			default: NativeSigVariant {
-				accepts_body: Some("item(field) { argument(size); argument(signed) => false; };"),
+				accepts_body: Some(vec![Statement::simple(
+					declare("item", "field")
+						.block(ast::Block {
+							statements: vec![
+								Statement::simple(declare("argument", "size").build_values()),
+								Statement::simple(
+									declare("argument", "signed")
+										.then(vec![ast::Value::new_simple_item("false")]),
+								),
+							],
+							..Default::default()
+						})
+						.build_values(),
+				)]),
 				..Default::default()
 			},
 			..Default::default()

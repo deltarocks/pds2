@@ -70,11 +70,11 @@ genco::impl_lang! {
 			for c in input.chars() {
 				match c {
 					'\u{0008}' => out.write_str("\\b")?,
-					'\u{0012}' => out.write_str("\\f")?,
+					'\u{000c}' => out.write_str("\\f")?,
 					'\n' => out.write_str("\\n")?,
 					'\r' => out.write_str("\\r")?,
 					'\t' => out.write_str("\\t")?,
-					'\u{0011}' => out.write_str("\\v")?,
+					'\u{000b}' => out.write_str("\\v")?,
 					'\0' => out.write_str("\\0")?,
 					'"' => out.write_str("\\\"")?,
 					'\\' => out.write_str("\\\\")?,

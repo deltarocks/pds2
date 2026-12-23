@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use inflector::Inflector;
 use pds2_core::ast::{
 	self, BaseFieldRef, Block, FieldRefSegment, Ident, Item, ItemArgs, Statement,
+	builder::ItemBuilder,
 };
 use pds2_core::generator::common::sanitize;
 use serde_json::{Map, Value};
@@ -62,7 +63,7 @@ pub struct NativeSigVariant {
 	pub generics: BTreeSet<String>,
 	/// whether the native receives a chained `=> T` element type (the `Value` generic)
 	pub value_generic: bool,
-	pub accepts_body: Option<&'static str>,
+	pub accepts_body: Option<Vec<Statement>>,
 	pub is_default: bool,
 }
 /// Discovered/declared signature of a native type, used to emit `def_native` blocks.
@@ -333,6 +334,11 @@ impl UpgradeCtx<'_> {
 
 fn simple_stmt(items: Vec<ast::Value>) -> Statement {
 	Statement::simple(items)
+}
+
+pub fn declare(kind: &str, name: &str) -> ItemBuilder {
+	Item::simple_builder(kind)
+		.argsb(ItemArgs::builder().arg(ast::Value::new_simple_item(name)))
 }
 
 pub fn upgrade_value(value: &Value) -> Result<ast::Value> {
@@ -799,11 +805,14 @@ fn native_variant(sig: &NativeSigVariant) -> Vec<Statement> {
 				.build_values(),
 		));
 	}
-	if let Some(decl) = sig.accepts_body {
-		let mut block = ast::parse(decl).expect("specializer body declaration should parse");
-		block.root = false;
+	if let Some(decl) = &sig.accepts_body {
 		statements.push(simple_stmt(
-			Item::simple_builder("body").block(block).build_values(),
+			Item::simple_builder("body")
+				.block(Block {
+					statements: decl.clone(),
+					..Default::default()
+				})
+				.build_values(),
 		));
 	}
 	statements

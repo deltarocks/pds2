@@ -258,12 +258,12 @@ impl<R: RustRepr> StructCodegen<Rust, R> for Primitive {
 				Ok(quote!($string::from($macro_!($(quoted(text))))))
 			}
 			(Prim::Oid | Prim::RelativeOid, c) => {
-				let arcs: Vec<String> = arcs_of(c)?.iter().map(u128::to_string).collect();
+				let arcs = arcs_of(c)?;
 				let ty = match self.prim {
 					Prim::Oid => "Oid",
 					_ => "RelativeOid",
 				};
-				Ok(quote!($(asn1())::$ty::new(vec![$(arcs.join(", "))]).unwrap()))
+				Ok(quote!($(asn1())::$ty::new(vec![$(for a in arcs join (, ) => $a)]).unwrap()))
 			}
 			(Prim::UtcTime | Prim::GeneralizedTime, Construction::Literal(Value::String(s))) => {
 				let ty = time_ty(self.prim);

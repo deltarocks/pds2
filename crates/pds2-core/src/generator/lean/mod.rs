@@ -366,17 +366,19 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	let named = |roots: &[TypeId]| -> Vec<(TypeId, String)> {
 		roots.iter().map(|id| (*id, named[id].clone())).collect()
 	};
-	let mut work = match work_roots.is_empty() && memory_roots.is_empty() {
-		true => String::new(),
-		false => work::LEAN_WORK_PRELUDE.to_owned(),
-	};
+	let mut work = Tokens::new();
+	if !work_roots.is_empty() || !memory_roots.is_empty() {
+		work.append(text(work::LEAN_WORK_PRELUDE.trim_end()));
+		work.line();
+	}
 	if !work_roots.is_empty() {
-		work.push_str(&work::generate(&elab, &named(&work_roots))?);
+		work.append(work::generate(&elab, &named(&work_roots))?);
+		work.line();
 	}
 	let mut factors = None;
 	if !memory_roots.is_empty() {
 		let (model, table) = memory::generate(&elab, &named(&memory_roots))?;
-		work.push_str(&model);
+		work.append(model);
 		factors = Some(table);
 	}
 
@@ -485,7 +487,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		$['\n']
 		$(if has_wire_codecs => $(text(LEAN_CODEC_PRELUDE))$['\n'])
 		$body
-		$(if !work.is_empty() => $(text(work))$['\n'])
+		$(if !work.is_empty() => $work$['\n'])
 		$(if !codec_items.is_empty() => $(for item in codec_items join($['\n']) => $item)$['\n'])
 		$['\n']
 		end Pds

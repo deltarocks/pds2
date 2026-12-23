@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use anyhow::{Context as _, Result, bail, ensure};
+use genco::prelude::*;
 
 use crate::ast::Ident;
 use crate::codec::{CodecRuntime, IrType};
@@ -10,10 +11,11 @@ use crate::generator::rust::size;
 use crate::hir::TypeId;
 use crate::mir::TypeKind;
 use crate::specializer::expr::Elaborator;
+use crate::specializer::model::{Tokens, text};
 use crate::specializer::{Embed, SlotVisitor};
 use crate::struct_ir::{MAX_STACK_ARRAY, SeqLen, Type as Structure, resolve_struct_ir};
 
-use super::work::{self, Growth, Shape, Work, field, holder, write_table};
+use super::work::{self, Growth, Shape, Work, doc, field, holder, most, pair, table};
 
 const LEAN_MEMORY_PRELUDE: &str = include_str!("memory.lean");
 
@@ -309,27 +311,29 @@ impl Cell {
 			_ => {}
 		}
 	}
-	fn write(&self, out: &mut String) {
-		let most = |limit: &Option<u64>| match limit {
-			Some(n) => format!("(some {n})"),
-			None => "none".to_owned(),
-		};
-		let (head, inner) = match self {
-			Self::Read(n) => (format!(".read {n}"), vec![]),
-			Self::Take { fixed, each } => (format!(".take {fixed} {each}"), vec![]),
-			Self::Alloc(n) => (format!(".alloc {n}"), vec![]),
-			Self::Native(i) => (format!(".native {i}"), vec![]),
-			Self::Skip => (".skip".to_owned(), vec![]),
-			Self::Fail => (".fail".to_owned(), vec![]),
-			Self::Call(i) => (format!(".call {i}"), vec![]),
-			Self::Seq(a, b) => (".seq".to_owned(), vec![a, b]),
-			Self::Alt(a, b) => (".alt".to_owned(), vec![a, b]),
+	fn write(&self, out: &mut Tokens) {
+		match self {
+			Self::Read(n) => quote_in!(*out => .read $(*n)),
+			Self::Take { fixed, each } => quote_in!(*out => .take $(*fixed) $(*each)),
+			Self::Alloc(n) => quote_in!(*out => .alloc $(*n)),
+			Self::Native(i) => quote_in!(*out => .native $(*i)),
+			Self::Skip => quote_in!(*out => .skip),
+			Self::Fail => quote_in!(*out => .fail),
+			Self::Call(i) => quote_in!(*out => .call $(*i)),
+			Self::Seq(a, b) => {
+				quote_in!(*out => .seq ($(ref o => a.write(o))) ($(ref o => b.write(o))))
+			}
+			Self::Alt(a, b) => {
+				quote_in!(*out => .alt ($(ref o => a.write(o))) ($(ref o => b.write(o))))
+			}
 			Self::Many {
 				least,
 				limit,
 				weight,
 				item,
-			} => (format!(".many {least} {} {weight}", most(limit)), vec![item]),
+			} => {
+				quote_in!(*out => .many $(*least) $(most(*limit)) $(*weight) ($(ref o => item.write(o))))
+			}
 			Self::List {
 				least,
 				limit,
@@ -337,18 +341,11 @@ impl Cell {
 				fixed,
 				size,
 				item,
-			} => (
-				format!(".list {least} {} {claim} {fixed} {size}", most(limit)),
-				vec![item],
-			),
-			Self::Sub(inner) => (".sub".to_owned(), vec![inner]),
-			Self::Twice(inner) => (".twice".to_owned(), vec![inner]),
-		};
-		out.push_str(&head);
-		for inner in inner {
-			out.push_str(" (");
-			inner.write(out);
-			out.push(')');
+			} => {
+				quote_in!(*out => .list $(*least) $(most(*limit)) $(*claim) $(*fixed) $(*size) ($(ref o => item.write(o))))
+			}
+			Self::Sub(inner) => quote_in!(*out => .sub ($(ref o => inner.write(o)))),
+			Self::Twice(inner) => quote_in!(*out => .twice ($(ref o => inner.write(o)))),
 		}
 	}
 }
@@ -879,7 +876,7 @@ struct Root<'w> {
 pub(super) fn generate<'a>(
 	elab: &'a Elaborator<'a>,
 	roots: &[(TypeId, String)],
-) -> Result<(String, String)> {
+) -> Result<(Tokens, String)> {
 	let memory = Memory::new(elab)?;
 	let (work, indexes) = work::scan(elab, roots, Some(&memory))?;
 	let rest = reads_rest(&work);
@@ -902,12 +899,13 @@ pub(super) fn generate<'a>(
 			);
 		}
 	}
-	let mut out = String::from(LEAN_MEMORY_PRELUDE);
-	out.push('\n');
-	let read_least: Vec<String> = work.natives.iter().map(|(_, n)| n.to_string()).collect();
-	let mut natives = String::new();
-	write_table(&mut natives, &read_least, 0, 1);
-	write!(out, "def memoryNatives : Work.Table Nat :=\n  {natives}\n")?;
+	let mut out = text(LEAN_MEMORY_PRELUDE.trim_end());
+	out.line();
+	quote_in! { out =>
+		def memoryNatives : Work.Table Nat :=
+			$(work.native_leasts())
+	}
+	out.line();
 	let mut tables = Vec::new();
 	for cost in Cost::ALL {
 		let mut solver = Solver::new(&work, &leasts, cost);
@@ -942,7 +940,7 @@ pub(super) fn generate<'a>(
 				path,
 			});
 		}
-		write_model(&mut out, &solver, &table)?;
+		write_model(&mut out, &solver, &table);
 		tables.push(table);
 	}
 	let [bytes, blocks, heap] = &tables[..] else {
@@ -986,66 +984,63 @@ pub(super) fn generate<'a>(
 	Ok((out, text))
 }
 
-fn write_model(out: &mut String, solver: &Solver, table: &[Root]) -> Result<()> {
+fn write_model(out: &mut Tokens, solver: &Solver, roots: &[Root]) {
 	let work = solver.work;
 	let name = solver.cost.prefix();
-	let title = {
+	let unjustified = &{
 		let mut chars = name.chars();
 		let first = chars.next().expect("a name").to_ascii_uppercase();
-		format!("{first}{}", chars.as_str())
+		format!("Unjustified{first}{}", chars.as_str())
 	};
 	for (i, (t, cell)) in work.types.iter().zip(&solver.cells).enumerate() {
-		write!(
-			out,
-			"\n/-- {} -/\ndef {name}{i} : Memory.Shape :=\n  ",
-			t.name.replace("-/", "")
-		)?;
-		cell.write(out);
-		out.push('\n');
+		quote_in! { *out =>
+			$(doc(&t.name))
+			def $name$i : Memory.Shape :=
+				$(ref o => cell.write(o))
+		}
+		out.line();
 	}
-	let shapes: Vec<String> = (0..work.types.len()).map(|i| format!("{name}{i}")).collect();
-	write!(out, "\ndef {name}Shapes : Work.Table Memory.Shape :=\n  ")?;
-	write_table(out, &shapes, 0, 1);
-	out.push_str(match work.natives.is_empty() {
-		true => "\n\n/-- Every native has a model, so nothing is assumed. -/\n",
-		false => "\n\n/-- UNJUSTIFIED: natives without a model. Nothing supports these numbers but the word of whoever\nwrote the native. -/\n",
-	});
+	let shapes: Vec<Tokens> = (0..work.types.len()).map(|i| quote!($name$i)).collect();
 	let per_byte = solver.cost.per_byte();
-	writeln!(out, "structure Unjustified{title} (run : Memory.Native) : Prop where")?;
-	for (i, (native, least)) in work.natives.iter().enumerate() {
-		writeln!(out, "  {} : Memory.Allocates run {per_byte} {i} {least}", field(native))?;
+	quote_in! { *out =>
+		def $(name)Shapes : Work.Table Memory.Shape :=
+			$(table(&shapes))
+
+		$(work.assumed())
+		structure $unjustified (run : Memory.Native) : Prop where
+			$(for (i, (native, least)) in work.natives.iter().enumerate() join($['\r']) => $(field(native)) : Memory.Allocates run $per_byte $i $(*least))
+
+		theorem $unjustified.allocates {run : Memory.Native} (natives : $unjustified run) :
+			$("∀") i n, memoryNatives.get i = some n $("→") Memory.Allocates run $per_byte i n :=
+			Work.Table.All.get (P := Memory.Allocates run $per_byte) (at_ := fun i => i) (t := memoryNatives) $(work.native_proofs())
 	}
-	write!(
-		out,
-		"\ntheorem Unjustified{title}.allocates {{run : Memory.Native}} (natives : Unjustified{title} run) :\n    ∀ i n, memoryNatives.get i = some n → Memory.Allocates run {per_byte} i n :=\n  Work.Table.All.get (P := Memory.Allocates run {per_byte}) (at_ := fun i => i) (t := memoryNatives) "
-	)?;
-	let fields: Vec<String> = (work.natives.iter())
-		.map(|(name, _)| format!("natives.{}", field(name)))
-		.collect();
-	write_table(out, &fields, 0, 1);
-	out.push('\n');
+	out.line();
 	let mut used: BTreeMap<i128, BTreeSet<usize>> = BTreeMap::new();
-	for root in table {
+	for root in roots {
 		used.entry(root.slope).or_default().extend(solver.reachable(root.index));
 	}
 	for (slope, used) in &used {
-		let types: Vec<String> = (solver.bounds[slope].iter().enumerate())
+		let slope = *slope;
+		let types: Vec<Tokens> = (solver.bounds[&slope].iter().enumerate())
 			.map(|(i, b)| match b {
-				Some(b) if used.contains(&i) => format!("(some ⟨{}, {}⟩)", b.ok, b.error),
-				_ => "none".to_owned(),
+				Some(b) if used.contains(&i) => quote!((some $(pair(b.ok, b.error)))),
+				_ => quote!(none),
 			})
 			.collect();
-		write!(
-			out,
-			"\ndef {name}Bounds{slope} : Memory.Bounds where\n  slope := {slope}\n  perByte := {per_byte}\n  natives := memoryNatives\n  types := "
-		)?;
-		write_table(out, &types, 0, 1);
-		write!(
-			out,
-			"\n\ntheorem {name}_agree{slope} :\n    Memory.agrees {name}Bounds{slope} {name}Shapes {name}Bounds{slope}.types = true := by\n  decide +kernel\n"
-		)?;
+		quote_in! { *out =>
+			def $(name)Bounds$slope : Memory.Bounds where
+				slope := $slope
+				perByte := $per_byte
+				natives := memoryNatives
+				types := $(table(&types))
+
+			theorem $(name)_agree$slope :
+				Memory.agrees $(name)Bounds$slope $(name)Shapes $(name)Bounds$slope.types = true := by
+				decide +kernel
+		}
+		out.line();
 	}
-	for root in table {
+	for root in roots {
 		let Root {
 			name: of,
 			index,
@@ -1053,35 +1048,33 @@ fn write_model(out: &mut String, solver: &Solver, table: &[Root]) -> Result<()> 
 			most,
 			path,
 		} = root;
-		let own = solver.bounds[slope][*index].expect("solved");
-		let (says, var, cost) = match solver.cost {
-			Cost::Bytes => ("allocates at most this many bytes", "mem", "mem".to_owned()),
+		let slope = *slope;
+		let own = solver.bounds[&slope][*index].expect("solved");
+		let (says, var) = match solver.cost {
+			Cost::Bytes => ("allocates at most this many bytes", "mem"),
 			Cost::Blocks => (
 				"allocates at most this many blocks, each counted as 16",
 				"blocks",
-				format!("({BLOCK} * blocks)"),
 			),
 			Cost::Heap => (
 				"allocates at most this many bytes with the overhead of glibc",
 				"mem",
-				"mem".to_owned(),
 			),
 		};
-		let left = cost.trim_start_matches('(').trim_end_matches(')');
-		write!(
-			out,
-			"
-/-- Decoding `len` bytes {says}, whether it fails or not. The
-factor comes from {path}. -/
-theorem {of}.decode_{name} {{run : Memory.Native}} (natives : Unjustified{title} run)
-    {{len used {var} : Nat}} {{ok : Bool}}
-    (h : Memory.Run {name}Shapes run (.call {index}) len used {cost} ok) :
-    {left} ≤ {slope} * len + {most} :=
-  Memory.Run.total (b := {name}Bounds{slope}) {name}_agree{slope} natives.allocates h
-    (x := ⟨{}, {}⟩) (by decide +kernel) (by decide) (by decide)
-",
-			own.ok, own.error,
-		)?;
+		let (cost, arg): (Tokens, Tokens) = match solver.cost {
+			Cost::Blocks => (quote!($BLOCK * $var), quote!(($BLOCK * $var))),
+			_ => (quote!($var), quote!($var)),
+		};
+		quote_in! { *out =>
+			$(format!("/-- Decoding `len` bytes {says}, whether it fails or not. The"))
+			$(format!("factor comes from {path}. -/"))
+			theorem $(*of).decode_$name {run : Memory.Native} (natives : $unjustified run)
+				{len used $var : Nat} {ok : Bool}
+				(h : Memory.Run $(name)Shapes run (.call $(*index)) len used $arg ok) :
+				$cost $("≤") $slope * len + $(*most) :=
+				Memory.Run.total (b := $(name)Bounds$slope) $(name)_agree$slope natives.allocates h
+					(x := $(pair(own.ok, own.error))) (by decide +kernel) (by decide) (by decide)
+		}
+		out.line();
 	}
-	Ok(())
 }

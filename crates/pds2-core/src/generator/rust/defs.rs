@@ -147,8 +147,7 @@ pub(super) fn definition_extras(
 fn test_value(meta: &RustMeta, e: &Expr) -> Result<Tokens> {
 	Ok(match e {
 		Expr::Const(Value::Bytes(b)) => {
-			let bytes: Vec<String> = b.iter().map(|b| format!("{b:#04x}")).collect();
-			quote!(Vec::<u8>::from([$(bytes.join(", "))]))
+			quote!(Vec::<u8>::from([$(for b in b join(, ) => $(format!("{b:#04x}")))]))
 		}
 		Expr::Const(Value::String(s)) => quote!(String::from($(quoted(s.as_str())))),
 		Expr::Const(Value::Bool(b)) => quote!($(b.to_string())),

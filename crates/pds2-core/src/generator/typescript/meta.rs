@@ -206,10 +206,7 @@ impl<'a> TsMeta<'a> {
 pub(crate) fn literal(types: &TypeMap, value: &Value, ty: TypeId) -> Tokens {
 	let scalar = ty.is_valid().then(|| scalar_of(types, ty)).flatten();
 	let wide = matches!(scalar, Some(Scalar::I64 | Scalar::U64));
-	let bytes = |b: &[u8]| {
-		let items = b.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-		quote!(new Uint8Array([$items]))
-	};
+	let bytes = |b: &[u8]| quote!(new Uint8Array([$(for b in b join(, ) => $(*b))]));
 	let int = |n: String| -> Tokens {
 		if wide {
 			quote!($(format!("{n}n")))
