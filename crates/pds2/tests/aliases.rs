@@ -154,3 +154,30 @@ fn prelude_aliases_generate_under_their_names() {
 	let mut ts = GeneratorOutput::new();
 	typescript::generator(&types, &mut ts, &reg).unwrap();
 }
+
+#[test]
+fn argument_types_may_be_aliases_of_generic_natives() {
+	let schema = |argument: &str| {
+		format!(
+			r#"import("specializer:bytes", u8, varint);
+			import("specializer:protodef", container, option, pstring);
+			def(string) => pstring(Count: varint);
+			def(same) => string;
+			def(Named) {{
+				argument(name) => {argument};
+			}} => container {{
+				field(a) => u8;
+			}};
+			def(Root) => container {{
+				field(first) => string;
+				field(x) => Named(name: ../first);
+			}};"#
+		)
+	};
+	let reg = pds2::registry();
+	for argument in ["string", "same", "pstring(Count: varint)"] {
+		let ast = ast::parse(&schema(argument)).unwrap();
+		let hir = hir::parse_ast(ast, &reg).unwrap();
+		mir::from_hir(&hir, &reg).unwrap_or_else(|e| panic!("{argument}: {e:#}"));
+	}
+}
