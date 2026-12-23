@@ -302,6 +302,9 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let from = e
 				.ty()
 				.ok_or_else(|| anyhow!("cast of an untyped expression"))?;
+			if elab.wraps(*to, from) {
+				return sub(e);
+			}
 			let wrapped = meta.types.nominal(from).is_some();
 			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).is_some_and(Scalar::is_number);

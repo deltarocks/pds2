@@ -71,6 +71,11 @@ pub fn source(e: &Expr) -> Result<ast::Value> {
 	})
 }
 
+pub fn wrapped(reg: &Registry, native: &mir::NativeType) -> Option<TypeId> {
+	reg.struct_lowering_of(native).filter(|l| l.casts_from_value())?;
+	super::specialization_use(native, super::VALUE).map(|t| t.target)
+}
+
 impl Scalar {
 	pub fn literal(&self, value: &Value) -> Option<Value> {
 		if let (Scalar::Bytes, Some(bytes)) = (self, value.bytes()) {
@@ -912,6 +917,15 @@ impl Elaborator<'_> {
 		}
 	}
 
+	pub fn wraps(&self, outer: TypeId, inner: TypeId) -> bool {
+		let outer = self.resolve(outer);
+		let TypeKind::Native(native) = &self.types[outer].kind else {
+			return false;
+		};
+		wrapped(self.reg, native)
+			.is_some_and(|t| self.resolve(t) == self.resolve(inner) || self.wraps(t, inner))
+	}
+
 	fn cast(&self, e: Expr, to: TypeId) -> Result<Expr> {
 		let e = self.operand(e)?;
 		if matches!(&e, Expr::Compare(.., ty) if !ty.is_valid()) {
@@ -929,7 +943,7 @@ impl Elaborator<'_> {
 		}
 		let numeric = self.numeric(from).is_some() && self.numeric(to).is_some();
 		ensure!(
-			same || numeric || self.casts(from).contains(&to),
+			same || numeric || self.casts(from).contains(&to) || self.wraps(to, from),
 			"{} can't be cast to {}",
 			self.name(from),
 			self.name(to)

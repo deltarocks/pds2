@@ -52,3 +52,20 @@ short for `throw(value: ...)`.
 
 `padded_to` fails with `InvalidPadding`, an `error(...)` of this prelude, on
 a padding byte that is not zero.
+
+== `assert(assertion: ..)`
+
+`assert(assertion: ./$value <= 10) => varint` is a varint which fails with
+`AssertionFailed` when the assertion does not hold, on reading and on writing. In
+the generated code it is the type it wraps. A value of that type is cast to it by
+name, which a virtual field needs:
+
+[source,pds]
+----
+def(Few) => assert(assertion: ./$value <= 10) => varint;
+
+def(Slot) => container {
+    virtual_field(count, value: Few(varint(./items/@size))) => Few;
+    field(items) => array(count: ../count) => Item;
+};
+----

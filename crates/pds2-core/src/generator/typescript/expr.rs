@@ -232,6 +232,9 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let from = e
 				.ty()
 				.ok_or_else(|| anyhow!("cast of an untyped expression"))?;
+			if elab.wraps(*to, from) {
+				return sub(e);
+			}
 			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).filter(|s| s.is_number());
 			match (numeric(from), numeric(*to)) {

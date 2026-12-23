@@ -48,6 +48,9 @@ impl AstHir for Assert {
 }
 
 impl StructLowering for Assert {
+	fn casts_from_value(&self) -> bool {
+		true
+	}
 	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
 		assertion_expr(env.native)?;
 		let inner = use_of(env.native, VALUE)?.target;
