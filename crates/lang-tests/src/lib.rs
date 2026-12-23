@@ -227,6 +227,42 @@ mod tests {
 	}
 
 	#[test]
+	fn large_variants_of_listed_enums_are_boxed() {
+		use generated::person::Person;
+		use generated::view;
+		let bytes = [
+			2, 1, b'a', 1, b'b', 4, 0, 1, 7, 2, 1, b'c', 1, b'd', 9, 1, b'e', 1, 0,
+		];
+		let crowd = roundtrip(
+			generated::crowd::deserialize,
+			generated::crowd::serialize,
+			&bytes,
+		)
+		.unwrap();
+		assert_eq!(generated::crowd::size_of(&crowd), bytes.len());
+		let names: &Box<generated::PersonNames> = match &crowd.leader {
+			Person::Names(names) => names,
+			other => panic!("expected names, got {other:?}"),
+		};
+		assert_eq!((names.first.as_str(), names.last.as_str()), ("a", "b"));
+		assert!(size_of::<Person>() < size_of::<generated::PersonNames>());
+
+		let parsed = view::crowd::deserialize(&mut Input::new(&bytes)).unwrap();
+		assert_eq!(view::crowd::view(&crowd), parsed);
+		let mut out = Output::new();
+		view::crowd::serialize(&parsed, &mut out).unwrap();
+		assert_eq!(out.into_inner(), bytes);
+
+		let mut bytes = vec![1];
+		bytes.extend([7; 48]);
+		bytes.extend([1, 0]);
+		let mut grid =
+			roundtrip(generated::grid::deserialize, generated::grid::serialize, &bytes).unwrap();
+		let expected = grid.clone();
+		assert_eq!(view::grid::into_view(&mut grid), expected);
+	}
+
+	#[test]
 	fn views_keep_unborrowable_fields_owned() {
 		use generated::view;
 		let sample = generated::sample_blob::value();

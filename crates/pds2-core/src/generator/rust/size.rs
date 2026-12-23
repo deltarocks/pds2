@@ -1,18 +1,21 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 
 use crate::ast::Ident;
-use crate::generator::boxing;
 pub use crate::generator::boxing::Boxed;
+use crate::generator::boxing::{self, Edge};
 use crate::generator::common::scalar_of;
 use crate::hir::{NativeLayout, TypeId};
 use crate::mir::{TypeKind, TypeMap};
-use crate::specializer::{Registry, Scalar};
+use crate::specializer::{Embed, Registry, Scalar};
 use crate::struct_ir::{
-	FloatWidth, MAX_STACK_ARRAY, Prim, SeqLen, StructEnv, StructIr, SumRepr, Type, resolve_struct_ir,
+	FloatWidth, MAX_STACK_ARRAY, Prim, SeqLen, StructEnv, StructIr, SumRepr, Type, Variant,
+	resolve_struct_ir,
 };
+
+const MAX_LISTED_VARIANT: u64 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Niche {
@@ -243,7 +246,8 @@ impl Memory {
 struct Sizes<'a> {
 	types: &'a TypeMap,
 	reg: &'a Registry,
-	boxed: &'a Boxed,
+	listed: BTreeSet<TypeId>,
+	boxed: Boxed,
 	known: BTreeMap<TypeId, Memory>,
 }
 
@@ -298,7 +302,12 @@ impl Sizes<'_> {
 			Type::Sum {
 				repr: SumRepr::Bool, ..
 			} => Memory::scalar(Scalar::Bool),
-			Type::Sum { variants, .. } => {
+			Type::Sum { variants, repr, .. } => {
+				if *repr != SumRepr::Option && self.listed.contains(&owner) {
+					for v in variants {
+						self.shrink(owner, v);
+					}
+				}
 				let variants: Vec<Vec<Memory>> = variants
 					.iter()
 					.map(|v| self.fields(owner, &v.payload))
@@ -329,17 +338,70 @@ impl Sizes<'_> {
 			ty => vec![self.ty(owner, ty)],
 		}
 	}
+	fn shrink(&mut self, owner: TypeId, variant: &Variant) {
+		let last = match &variant.payload {
+			Type::Product(fields) => fields.last().map(|f| &f.ty),
+			ty => Some(ty),
+		};
+		if let Some(Type::Ref {
+			id,
+			slot: Some(slot),
+			embed: Embed::Boxable(_),
+		}) = last && !self.boxed.contains(&(owner, slot.clone()))
+			&& self.of(*id).size > MAX_LISTED_VARIANT
+		{
+			self.boxed.insert((owner, slot.clone()));
+		}
+	}
+}
+
+fn listed(edges: &[Edge], boxed: &Boxed) -> BTreeSet<TypeId> {
+	let mut inline: BTreeMap<TypeId, Vec<TypeId>> = BTreeMap::new();
+	let mut queue = Vec::new();
+	for e in edges {
+		if e.embed == Embed::Indirect {
+			queue.push(e.target);
+		} else if !boxed.contains(&(e.owner, e.slot.clone())) {
+			inline.entry(e.owner).or_default().push(e.target);
+		}
+	}
+	let mut out = BTreeSet::new();
+	while let Some(id) = queue.pop() {
+		if out.insert(id) {
+			queue.extend(inline.get(&id).into_iter().flatten());
+		}
+	}
+	out
 }
 
 pub fn boxed(types: &TypeMap, reg: &Registry) -> Result<Boxed> {
-	boxing::analyze(types, reg)
+	let recursive = boxing::analyze(types, reg)?;
+	let edges = boxing::edges(types, reg)?;
+	let mut boxed = recursive.clone();
+	loop {
+		let mut sizes = Sizes {
+			types,
+			reg,
+			listed: listed(&edges, &boxed),
+			boxed: recursive.clone(),
+			known: BTreeMap::new(),
+		};
+		for id in types.0.keys() {
+			sizes.of(*id);
+		}
+		if sizes.boxed == boxed {
+			return Ok(boxed);
+		}
+		boxed = sizes.boxed;
+	}
 }
 
 pub fn sizes(types: &TypeMap, reg: &Registry, boxed: &Boxed) -> Result<BTreeMap<TypeId, u64>> {
 	let mut sizes = Sizes {
 		types,
 		reg,
-		boxed,
+		listed: BTreeSet::new(),
+		boxed: boxed.clone(),
 		known: BTreeMap::new(),
 	};
 	for id in types.0.keys() {

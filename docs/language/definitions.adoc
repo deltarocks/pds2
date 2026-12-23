@@ -364,6 +364,13 @@ The prelude of a library states the layout of the runtime types its specializers
 use, such as `palettedContainer` of `specializer:minecraft_data`: a runtime with a
 type of another layout is rejected by the same assertion.
 
+Rust gives every value of an enum the size of its largest variant. When an enum is
+stored in the elements of a list, directly or inside of other types, the variants
+that hold more than 40 bytes are therefore generated as `Box<...>`. An enum no list
+holds stays as it is, as does one that is itself only behind such a box. The size
+of a variant is taken after the types inside of it got their boxes, and a native
+without a `layout` counts as 24 bytes here.
+
 The functions of a native without a specializer may also return the runtime
 `Result`: the generated functions of the type convert it.
 

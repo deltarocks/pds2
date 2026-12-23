@@ -13,6 +13,8 @@ output() {
 			def(FlatSlot);
 			def(Evens);
 			def(Tree);
+			def(Crowd);
+			def(Grid);
 			def(sample_flags);
 			def(Blob);
 			def(FixedArrays);
@@ -28,6 +30,8 @@ output() {
 			def(PackedBlock);
 			def(FlatSlot);
 			def(Tree);
+			def(Crowd);
+			def(Grid);
 			def(sample_flags);
 			def(Blob);
 			def(FixedArrays);
@@ -44,6 +48,8 @@ output(view) {
 			def(PackedBlock);
 			def(FlatSlot);
 			def(Tree);
+			def(Crowd);
+			def(Grid);
 			def(Blob);
 			def(FixedArrays);
 			def(BigFixedArrays);
@@ -263,6 +269,41 @@ def(Tree) => container {
 	field(n) => u8;
 
 	field(children) => array(count: ../n) => Tree;
+};
+
+def(Person) => union(Tag: u8) {
+	variant(nobody, match: 0) => void;
+	variant(age, match: 1) => u8;
+	variant(names, match: 2) => container {
+		field(first) => pstring(Count: u8);
+		field(last) => pstring(Count: u8);
+	};
+	default => container {
+		field(name) => pstring(Count: u8);
+		field(parents) => array(Count: u8) => Person;
+	};
+};
+
+def(Crowd) => container {
+	field(leader) => Person;
+	field(rest) => array(Count: u8) => Person;
+};
+
+def(Row) => union(Tag: u8) {
+	variant(empty, match: 0) => void;
+	variant(cells, match: 1) => container {
+		field(a) => u64be;
+		field(b) => u64be;
+		field(c) => u64be;
+		field(d) => u64be;
+		field(e) => u64be;
+		field(f) => u64be;
+	};
+};
+
+def(Grid) => container {
+	field(first) => Row;
+	field(rest) => array(Count: u8) => Row;
 };
 
 def(Kind) {
