@@ -161,3 +161,27 @@ fn natives_of_an_enclosing_scope_are_not_declared() {
 		upgraded("def_native(lpVec3);").expect_err("should be rejected")
 	);
 }
+
+#[test]
+fn upgraded_numbers_are_imported_under_their_own_names() {
+	let text = upgraded(json!({
+		"types": {
+			"i16": "native",
+			"i32": "native",
+			"u64": "native",
+			"f32": "native",
+			"container": "native",
+			"option": "native",
+			"Entry": ["container", [
+				{ "name": "a", "type": "i16" },
+				{ "name": "b", "type": "i32" },
+				{ "name": "c", "type": "f32" }
+			]]
+		}
+	}));
+	insta::assert_snapshot!(text);
+	let reg = pds2::registry();
+	let types = mir::from_hir(&hir::parse_ast(ast::parse(&text).unwrap(), &reg).unwrap(), &reg);
+	let names: Vec<_> = types.unwrap().0.values().map(|d| d.name.readable_name()).collect();
+	assert!(names.contains(&"i32be".to_owned()), "{names:?}");
+}

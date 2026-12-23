@@ -196,6 +196,11 @@ pub struct Statement {
 }
 
 impl Statement {
+	pub fn mentioned(&self, names: &mut BTreeSet<Ident>) {
+		for value in &self.items {
+			value.mentioned(names);
+		}
+	}
 	pub fn simple(items: Vec<Value>) -> Self {
 		Self {
 			attributes: Default::default(),
@@ -692,6 +697,41 @@ impl Item {
 
 // Helpers
 impl Value {
+	pub fn mentioned(&self, names: &mut BTreeSet<Ident>) {
+		match self {
+			Self::Item(item) => {
+				names.extend(item.head_name().map(Ident::new));
+				for (_, value) in item.args.ordered() {
+					value.mentioned(names);
+				}
+				for s in &item.block.statements {
+					s.mentioned(names);
+				}
+			}
+			Self::List(values) | Self::Concat(values) => {
+				for value in values {
+					value.mentioned(names);
+				}
+			}
+			Self::Record(fields) | Self::PartialRecord(fields) => {
+				for (_, value) in fields {
+					value.mentioned(names);
+				}
+			}
+			Self::FunctionCall(name, args) => {
+				names.insert(name.clone());
+				for (_, value) in args.ordered() {
+					value.mentioned(names);
+				}
+			}
+			Self::Binary(_, a, b) => {
+				a.mentioned(names);
+				b.mentioned(names);
+			}
+			Self::At(_, value) => value.mentioned(names),
+			_ => {}
+		}
+	}
 	pub fn item<'a>(&'a self) -> Option<&'a Item> {
 		if let Value::Item(item) = self {
 			Some(item)

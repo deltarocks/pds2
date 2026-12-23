@@ -2,8 +2,6 @@
 source: crates/pds2-specializer-protodef/src/upgrade/mod.rs
 expression: out
 ---
-import("specializer:protodef", container, union);
-
 @specializer protodef::array
 def_native(array) {
 	type(Value);
