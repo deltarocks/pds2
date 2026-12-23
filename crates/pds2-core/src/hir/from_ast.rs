@@ -678,7 +678,7 @@ impl Type {
 			error,
 			error_display,
 			reprs,
-			models: Vec::new(),
+			memory_factor: None,
 		})
 	}
 }
@@ -860,28 +860,11 @@ impl Namespace {
 						}
 					}
 					for (codec, root, root_items) in listed {
-						let kind = root.name.simple_name();
-						let (root, root_items, models) = match kind.as_ref().map(|n| n.as_str()) {
-							Some("native") => {
-								ensure!(
-									name.as_str() == "lean::model" && codec.as_str() == "work",
-									"only `codec(work)` of `repr(lean::model)` models natives"
-								);
-								let native: Ident = root.args.arg(0, "native name")?;
-								root.args.verify_unused()?;
-								let [Value::Item(model)] = root_items.as_slice() else {
-									bail!("a native is modelled by a type: `native(name) => Type;`");
-								};
-								let args = ItemArgs::builder().arg(Value::Item(model.clone()));
-								let def = Item {
-									name: Path::new_simple(Ident::new("def")),
-									args: args.build(),
-									block: Default::default(),
-								};
-								(def, Vec::new(), Some(native))
-							}
-							_ => (root, root_items, None),
+						let factor: Option<i128> = match codec.as_str() {
+							"memory" => root.args.named("factor")?,
+							_ => None,
 						};
+						let factor = factor.map(u64::try_from).transpose()?;
 						let kind = root.name.simple_name();
 						let namespace = match kind.as_ref().map(|n| n.as_str()) {
 							Some("def") => false,
@@ -906,7 +889,7 @@ impl Namespace {
 							namespace,
 							scope: Vec::new(),
 							implied,
-							models,
+							factor,
 						});
 					}
 				}
@@ -990,6 +973,11 @@ impl Namespace {
 						native_attrs.insert(k.clone(), vs);
 					}
 
+					#[derive(Default)]
+					struct Wire {
+						least: BTreeMap<Ident, u64>,
+						reads: Vec<TypeKind>,
+					}
 					enum NativeStmt {
 						Param(Ident, Option<TypeKind>),
 						VirtualField(Ident, TypeKind),
@@ -1003,6 +991,7 @@ impl Namespace {
 							Ident,
 							Vec<(Ident, super::Requirements, Vec<TypeKind>)>,
 							Option<super::NativeLayout>,
+							Wire,
 						),
 						Throws(Vec<TypeKind>),
 
@@ -1075,6 +1064,7 @@ impl Namespace {
 									let repr = repr_name(&item)?;
 									let mut codecs = Vec::new();
 									let mut layout = None;
+									let mut wire = Wire::default();
 									for stmt in item.block.statements {
 										let (_attrs, entry, entry_items) = stmt.pop_item()?;
 										if entry.name.simple_name().is_some_and(|n| n.as_str() == "layout") {
@@ -1106,6 +1096,38 @@ impl Namespace {
 										for stmt in entry.block.statements {
 											let (_attrs, bound, bound_items) = stmt.pop_item()?;
 											let direction = bound.name.simple_name();
+											if direction.as_ref().is_some_and(|n| n.as_str() == "least") {
+												ensure!(
+													bound_items.is_empty()
+														&& bound.block.is_empty()
+														&& bound.args.positional_count() == 1,
+													"the least bytes of a native are a number: `least(16);`"
+												);
+												let least: i128 = bound.args.arg(0, "bytes")?;
+												bound.args.verify_unused()?;
+												ensure!(
+													wire.least
+														.insert(codec.clone(), least.try_into()?)
+														.is_none(),
+													"`least` is stated twice"
+												);
+												continue;
+											}
+											if direction.as_ref().is_some_and(|n| n.as_str() == "reads") {
+												ensure!(
+													repr.as_str() == "lean::model" && codec.as_str() == "work",
+													"only `codec(work)` of `repr(lean::model)` models a native"
+												);
+												match bound.args.positional() {
+													[Value::Item(model)]
+														if bound_items.is_empty() && bound.block.is_empty() =>
+													{
+														wire.reads.push(TypeKind::from_ast(model.clone(), vec![])?)
+													}
+													_ => bail!("a native is modelled by types: `reads(Type);`"),
+												}
+												continue;
+											}
 											if direction.as_ref().is_some_and(|n| n.as_str() == "throws") {
 												ensure!(bound_items.is_empty(), "throws has no items");
 												throws.extend(thrown(&bound)?);
@@ -1133,7 +1155,7 @@ impl Namespace {
 										}
 										codecs.push((codec, requirements, throws));
 									}
-									Self::Requirements(repr, codecs, layout)
+									Self::Requirements(repr, codecs, layout, wire)
 								}
 								"virtual_field" => {
 									ensure!(
@@ -1206,9 +1228,22 @@ impl Namespace {
 						is_default_variant: bool,
 						requirements: BTreeMap<(Ident, Ident), super::Requirements>,
 						layout: Option<super::NativeLayout>,
+						least: BTreeMap<Ident, u64>,
+						reads: Vec<TypeKind>,
 						throws: Vec<(Option<(Ident, Ident)>, TypeKind)>,
 					}
 					impl NativeParts {
+						fn state(&mut self, least: &BTreeMap<Ident, u64>, reads: &[TypeKind]) -> Result<()> {
+							for (codec, least) in least {
+								let stated = *self.least.entry(codec.clone()).or_insert(*least);
+								ensure!(
+									stated == *least,
+									"a native has one `least` for a codec, not {stated} and {least}"
+								);
+							}
+							self.reads.extend(reads.iter().cloned());
+							Ok(())
+						}
 						fn extend(&mut self, from: &Self) -> Result<()> {
 							self.params.extend(from.params.iter().cloned());
 							self.param_types.extend(
@@ -1236,6 +1271,7 @@ impl Namespace {
 								"layout stated both on the native and its variant"
 							);
 							self.layout = self.layout.or(from.layout);
+							self.state(&from.least, &from.reads)?;
 							for (key, requirements) in &from.requirements {
 								let own = self.requirements.entry(key.clone()).or_default();
 								own.input.extend(requirements.input.iter().cloned());
@@ -1297,6 +1333,8 @@ impl Namespace {
 									attrs,
 									requirements: self.requirements,
 									layout: self.layout,
+									least: self.least,
+									reads: self.reads,
 								}),
 								types: self.types,
 								params: self.params,
@@ -1311,7 +1349,7 @@ impl Namespace {
 								error: false,
 								error_display: None,
 								reprs: BTreeMap::new(),
-								models: Vec::new(),
+								memory_factor: None,
 							}
 						}
 					}
@@ -1351,7 +1389,8 @@ impl Namespace {
 								NativeStmt::Throws(errors) => {
 									parts.throws.extend(errors.into_iter().map(|e| (None, e)))
 								}
-								NativeStmt::Requirements(repr, codecs, layout) => {
+								NativeStmt::Requirements(repr, codecs, layout, wire) => {
+									parts.state(&wire.least, &wire.reads)?;
 									ensure!(
 										parts.layout.is_none() || layout.is_none(),
 										"a native has one `layout`"
@@ -1395,6 +1434,14 @@ impl Namespace {
 						|| variants.values().any(|v| v.accepts_body.is_some());
 
 					let name: Ident = item.args.arg(0, "native name")?;
+					ensure!(
+						!accepts_body
+							|| variants
+								.values()
+								.chain([&default])
+								.all(|v| v.least.is_empty() && v.reads.is_empty()),
+						"the specializer of <{name:?}> models it"
+					);
 					ensure!(
 						specializer.is_some() || (!has_types && !accepts_body),
 						"specializer should be set when the native has generics or a body in <{name:?}>"

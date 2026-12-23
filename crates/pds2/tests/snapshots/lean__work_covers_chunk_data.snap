@@ -8,7 +8,7 @@ def shape0 : Work.Shape :=
 
 /-- OldChunk -/
 def shape1 : Work.Shape :=
-  .seq (.seq (.read 1) (.many 0 none (.read 1))) (.twice (.seq (.many 0 none (.seq (.seq (.alt (.read 2) (.skip)) (.seq (.read 1) (.alt (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.alt (.take) (.skip))) (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.seq (.read 1) (.many 0 none (.read 1)))) (.read 512)) (.peek 8256)) (.many 0 none (.read 8)))) (.fail)))) (.alt (.seq (.read 2048) (.alt (.read 2048) (.skip))) (.skip)))) (.alt (.alt (.skip) (.seq (.read 1024) (.peek 256))) (.alt (.seq (.read 256) (.peek 256)) (.fail)))))
+  .seq (.seq (.read 1) (.many 0 none (.read 1))) (.twice (.seq (.many 0 none (.seq (.seq (.alt (.read 2) (.skip)) (.seq (.read 1) (.alt (.alt (.seq (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.seq (.read 1) (.many 0 none (.read 1)))) (.read 512)) (.peek 8256)) (.many 0 none (.read 8))) (.take)) (.seq (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.seq (.read 1) (.many 0 none (.read 1)))) (.read 4608)) (.peek 8768)) (.many 0 none (.read 8))) (.take))) (.fail)))) (.alt (.seq (.read 2048) (.alt (.read 2048) (.skip))) (.skip)))) (.alt (.alt (.skip) (.seq (.read 1024) (.peek 256))) (.alt (.seq (.read 256) (.peek 256)) (.fail)))))
 
 /-- varint -/
 def shape2 : Work.Shape :=
@@ -24,11 +24,11 @@ def shape4 : Work.Shape :=
 
 /-- Section_states -/
 def shape5 : Work.Shape :=
-  .seq (.read 1) (.alt (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.alt (.take) (.skip))) (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.read 512)) (.peek 8256)) (.many 0 none (.read 8)))) (.fail))
+  .seq (.read 1) (.alt (.alt (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.read 512)) (.peek 8256)) (.many 0 none (.read 8))) (.take)) (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.read 4608)) (.peek 8768)) (.many 0 none (.read 8))) (.take))) (.alt (.fail) (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.alt (.take) (.skip)))))
 
 /-- Section_biomes -/
 def shape6 : Work.Shape :=
-  .seq (.read 1) (.alt (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.alt (.take) (.skip))) (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.seq (.read 1) (.many 0 none (.read 1)))) (.read 8)) (.peek 129)) (.many 0 none (.read 8)))) (.fail))
+  .seq (.read 1) (.alt (.alt (.seq (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.seq (.read 1) (.many 0 none (.read 1)))) (.read 8)) (.peek 129)) (.many 0 none (.read 8))) (.take)) (.seq (.seq (.seq (.seq (.seq (.alt (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.many 0 none (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.peek 1)))) (.skip)) (.seq (.read 1) (.many 0 none (.read 1)))) (.read 32)) (.peek 132)) (.many 0 none (.read 8))) (.take))) (.alt (.fail) (.seq (.seq (.read 1) (.many 0 none (.read 1))) (.alt (.take) (.skip)))))
 
 def shapes : Work.Table Work.Shape :=
   (.node (.node (.node .leaf shape3 .leaf) shape1 (.node .leaf shape5 .leaf)) shape0 (.node (.node .leaf shape4 .leaf) shape2 (.node .leaf shape6 .leaf)))

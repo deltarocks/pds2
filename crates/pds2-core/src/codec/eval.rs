@@ -1709,7 +1709,8 @@ impl<'a> CodecRuntime<'a> {
 		self.sizes.borrow_mut().insert((id, codec), None);
 		let n = match self.lower(id, codec) {
 			Ok(ir) => block_min_decode_size(self, codec, &ir.decode),
-			Err(_) => 0,
+			Err(_) => (self.elab.types.stated_least(id, codec))
+				.map_or(0, |least| usize::try_from(least).unwrap_or(0)),
 		};
 		self.sizes.borrow_mut().insert((id, codec), Some(n));
 		n

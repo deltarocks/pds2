@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "error(\"def(Shop);\", \"def(Shop, factor: 10);\")"
+---
+Shop may allocate 96 times its input, more than `factor: 10`: Shop / Item_array_inline_varint / Item / u8_map_varint_u16be / u8

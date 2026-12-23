@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "error(\"least(2);\", \"least(3);\")"
+---
+blob, a native that reads like Raw is stated to read at least 3 bytes, but its model may read only 2

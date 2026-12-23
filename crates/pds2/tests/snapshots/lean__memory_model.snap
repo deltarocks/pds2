@@ -1,0 +1,300 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_memory_prelude(&model)
+---
+def memoryNatives : Work.Table Nat :=
+  .leaf
+
+/-- Shop -/
+def memory0 : Memory.Shape :=
+  .seq (.call 1) (.call 2)
+
+/-- Item_array_inline_varint -/
+def memory1 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 1 0 32 (.call 9))
+
+/-- Shop_notes -/
+def memory2 : Memory.Shape :=
+  .seq (.alt (.skip) (.seq (.seq (.call 4) (.alloc 48)) (.many 0 none 36 (.call 4)))) (.call 3)
+
+/-- u8 -/
+def memory3 : Memory.Shape :=
+  .read 1
+
+/-- Price_option -/
+def memory4 : Memory.Shape :=
+  .seq (.call 5) (.alt (.call 6) (.skip))
+
+/-- bool -/
+def memory5 : Memory.Shape :=
+  .read 1
+
+/-- Price -/
+def memory6 : Memory.Shape :=
+  .seq (.call 7) (.call 8)
+
+/-- varint -/
+def memory7 : Memory.Shape :=
+  .seq (.seq (.many 0 none 0 (.seq (.alt (.skip) (.fail)) (.read 1))) (.seq (.alt (.skip) (.fail)) (.read 1))) (.alt (.skip) (.fail))
+
+/-- i32be -/
+def memory8 : Memory.Shape :=
+  .read 4
+
+/-- Item -/
+def memory9 : Memory.Shape :=
+  .alt (.seq (.call 3) (.alt (.skip) (.alt (.call 10) (.alt (.call 11) (.alt (.call 12) (.call 13)))))) (.seq (.call 3) (.fail))
+
+/-- pstring_varint -/
+def memory10 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.take 0 1)
+
+/-- Price_array_inline_varint -/
+def memory11 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 5 0 8 (.call 6))
+
+/-- blob_array_inline_varint -/
+def memory12 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 2 0 24 (.call 15))
+
+/-- u8_map_varint_u16be -/
+def memory13 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.many 0 none 288 (.seq (.seq (.call 14) (.alt (.skip) (.fail))) (.call 3)))
+
+/-- u16be -/
+def memory14 : Memory.Shape :=
+  .read 2
+
+/-- blob, a native that reads like Raw -/
+def memory15 : Memory.Shape :=
+  .call 16
+
+/-- buffer_inline_u16be -/
+def memory16 : Memory.Shape :=
+  .seq (.seq (.call 14) (.alt (.skip) (.fail))) (.take 0 1)
+
+def memoryShapes : Work.Table Memory.Shape :=
+  (.node (.node (.node (.node (.node .leaf memory15 .leaf) memory7 .leaf) memory3 (.node .leaf memory11 .leaf)) memory1 (.node (.node .leaf memory9 .leaf) memory5 (.node .leaf memory13 .leaf))) memory0 (.node (.node (.node (.node .leaf memory16 .leaf) memory8 .leaf) memory4 (.node .leaf memory12 .leaf)) memory2 (.node (.node .leaf memory10 .leaf) memory6 (.node .leaf memory14 .leaf))))
+
+/-- Every native has a model, so nothing is assumed. -/
+structure UnjustifiedMemory (run : Memory.Native) : Prop where
+
+theorem UnjustifiedMemory.allocates {run : Memory.Native} (natives : UnjustifiedMemory run) :
+    ∀ i n, memoryNatives.get i = some n → Memory.Allocates run 64 i n :=
+  Work.Table.All.get (P := Memory.Allocates run 64) (at_ := fun i => i) (t := memoryNatives) .leaf
+
+def memoryBounds96 : Memory.Bounds where
+  slope := 96
+  perByte := 64
+  natives := memoryNatives
+  types := (.node (.node (.node (.node (.node .leaf (some ⟨-192, 0⟩) .leaf) (some ⟨-96, 0⟩) .leaf) (some ⟨-96, 0⟩) (.node .leaf (some ⟨-96, 0⟩) .leaf)) (some ⟨-96, 0⟩) (.node (.node .leaf (some ⟨-96, 0⟩) .leaf) (some ⟨-96, 0⟩) (.node .leaf (some ⟨-96, 0⟩) .leaf))) (some ⟨-192, 0⟩) (.node (.node (.node (.node .leaf (some ⟨-192, 0⟩) .leaf) (some ⟨-384, 0⟩) .leaf) (some ⟨-96, 0⟩) (.node .leaf (some ⟨-96, 0⟩) .leaf)) (some ⟨-96, 0⟩) (.node (.node .leaf (some ⟨-96, 0⟩) .leaf) (some ⟨-480, 0⟩) (.node .leaf (some ⟨-192, 0⟩) .leaf))))
+
+theorem memory_agree96 :
+    Memory.agrees memoryBounds96 memoryShapes memoryBounds96.types = true := by
+  decide +kernel
+
+/-- Decoding `len` bytes allocates at most this many bytes, whether it fails or not. The
+factor comes from Shop / Item_array_inline_varint / Item / u8_map_varint_u16be / u8. -/
+theorem Shop.decode_memory {run : Memory.Native} (natives : UnjustifiedMemory run)
+    {len used mem : Nat} {ok : Bool}
+    (h : Memory.Run memoryShapes run (.call 0) len used mem ok) :
+    mem ≤ 96 * len + 0 :=
+  Memory.Run.total (b := memoryBounds96) memory_agree96 natives.allocates h
+    (x := ⟨-192, 0⟩) (by decide +kernel) (by decide) (by decide)
+
+/-- Shop -/
+def blocks0 : Memory.Shape :=
+  .seq (.call 1) (.call 2)
+
+/-- Item_array_inline_varint -/
+def blocks1 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 1 16 0 (.call 9))
+
+/-- Shop_notes -/
+def blocks2 : Memory.Shape :=
+  .seq (.alt (.skip) (.seq (.seq (.call 4) (.alloc 16)) (.many 0 none 4 (.call 4)))) (.call 3)
+
+/-- u8 -/
+def blocks3 : Memory.Shape :=
+  .read 1
+
+/-- Price_option -/
+def blocks4 : Memory.Shape :=
+  .seq (.call 5) (.alt (.call 6) (.skip))
+
+/-- bool -/
+def blocks5 : Memory.Shape :=
+  .read 1
+
+/-- Price -/
+def blocks6 : Memory.Shape :=
+  .seq (.call 7) (.call 8)
+
+/-- varint -/
+def blocks7 : Memory.Shape :=
+  .seq (.seq (.many 0 none 0 (.seq (.alt (.skip) (.fail)) (.read 1))) (.seq (.alt (.skip) (.fail)) (.read 1))) (.alt (.skip) (.fail))
+
+/-- i32be -/
+def blocks8 : Memory.Shape :=
+  .read 4
+
+/-- Item -/
+def blocks9 : Memory.Shape :=
+  .alt (.seq (.call 3) (.alt (.skip) (.alt (.call 10) (.alt (.call 11) (.alt (.call 12) (.call 13)))))) (.seq (.call 3) (.fail))
+
+/-- pstring_varint -/
+def blocks10 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.take 16 0)
+
+/-- Price_array_inline_varint -/
+def blocks11 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 5 16 0 (.call 6))
+
+/-- blob_array_inline_varint -/
+def blocks12 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 2 16 0 (.call 15))
+
+/-- u8_map_varint_u16be -/
+def blocks13 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.many 0 none 32 (.seq (.seq (.call 14) (.alt (.skip) (.fail))) (.call 3)))
+
+/-- u16be -/
+def blocks14 : Memory.Shape :=
+  .read 2
+
+/-- blob, a native that reads like Raw -/
+def blocks15 : Memory.Shape :=
+  .call 16
+
+/-- buffer_inline_u16be -/
+def blocks16 : Memory.Shape :=
+  .seq (.seq (.call 14) (.alt (.skip) (.fail))) (.take 16 0)
+
+def blocksShapes : Work.Table Memory.Shape :=
+  (.node (.node (.node (.node (.node .leaf blocks15 .leaf) blocks7 .leaf) blocks3 (.node .leaf blocks11 .leaf)) blocks1 (.node (.node .leaf blocks9 .leaf) blocks5 (.node .leaf blocks13 .leaf))) blocks0 (.node (.node (.node (.node .leaf blocks16 .leaf) blocks8 .leaf) blocks4 (.node .leaf blocks12 .leaf)) blocks2 (.node (.node .leaf blocks10 .leaf) blocks6 (.node .leaf blocks14 .leaf))))
+
+/-- Every native has a model, so nothing is assumed. -/
+structure UnjustifiedBlocks (run : Memory.Native) : Prop where
+
+theorem UnjustifiedBlocks.allocates {run : Memory.Native} (natives : UnjustifiedBlocks run) :
+    ∀ i n, memoryNatives.get i = some n → Memory.Allocates run 16 i n :=
+  Work.Table.All.get (P := Memory.Allocates run 16) (at_ := fun i => i) (t := memoryNatives) .leaf
+
+def blocksBounds11 : Memory.Bounds where
+  slope := 11
+  perByte := 16
+  natives := memoryNatives
+  types := (.node (.node (.node (.node (.node .leaf (some ⟨-17, 0⟩) .leaf) (some ⟨-11, 0⟩) .leaf) (some ⟨-11, 0⟩) (.node .leaf (some ⟨-11, 5⟩) .leaf)) (some ⟨-6, 5⟩) (.node (.node .leaf (some ⟨-11, 0⟩) .leaf) (some ⟨-11, 0⟩) (.node .leaf (some ⟨-11, 0⟩) .leaf))) (some ⟨-12, 5⟩) (.node (.node (.node (.node .leaf (some ⟨-17, 0⟩) .leaf) (some ⟨-44, 0⟩) .leaf) (some ⟨-11, 0⟩) (.node .leaf (some ⟨-11, 5⟩) .leaf)) (some ⟨-6, 5⟩) (.node (.node .leaf (some ⟨-6, 0⟩) .leaf) (some ⟨-55, 0⟩) (.node .leaf (some ⟨-22, 0⟩) .leaf))))
+
+theorem blocks_agree11 :
+    Memory.agrees blocksBounds11 blocksShapes blocksBounds11.types = true := by
+  decide +kernel
+
+/-- Decoding `len` bytes allocates at most this many blocks, each counted as 16, whether it fails or not. The
+factor comes from Shop / Item_array_inline_varint / Item / u8_map_varint_u16be / u8. -/
+theorem Shop.decode_blocks {run : Memory.Native} (natives : UnjustifiedBlocks run)
+    {len used blocks : Nat} {ok : Bool}
+    (h : Memory.Run blocksShapes run (.call 0) len used (16 * blocks) ok) :
+    16 * blocks ≤ 11 * len + 5 :=
+  Memory.Run.total (b := blocksBounds11) blocks_agree11 natives.allocates h
+    (x := ⟨-12, 5⟩) (by decide +kernel) (by decide) (by decide)
+
+/-- Shop -/
+def heap0 : Memory.Shape :=
+  .seq (.call 1) (.call 2)
+
+/-- Item_array_inline_varint -/
+def heap1 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 1 23 32 (.call 9))
+
+/-- Shop_notes -/
+def heap2 : Memory.Shape :=
+  .seq (.alt (.skip) (.seq (.seq (.call 4) (.alloc 77)) (.many 0 none 42 (.call 4)))) (.call 3)
+
+/-- u8 -/
+def heap3 : Memory.Shape :=
+  .read 1
+
+/-- Price_option -/
+def heap4 : Memory.Shape :=
+  .seq (.call 5) (.alt (.call 6) (.skip))
+
+/-- bool -/
+def heap5 : Memory.Shape :=
+  .read 1
+
+/-- Price -/
+def heap6 : Memory.Shape :=
+  .seq (.call 7) (.call 8)
+
+/-- varint -/
+def heap7 : Memory.Shape :=
+  .seq (.seq (.many 0 none 0 (.seq (.alt (.skip) (.fail)) (.read 1))) (.seq (.alt (.skip) (.fail)) (.read 1))) (.alt (.skip) (.fail))
+
+/-- i32be -/
+def heap8 : Memory.Shape :=
+  .read 4
+
+/-- Item -/
+def heap9 : Memory.Shape :=
+  .alt (.seq (.call 3) (.alt (.skip) (.alt (.call 10) (.alt (.call 11) (.alt (.call 12) (.call 13)))))) (.seq (.call 3) (.fail))
+
+/-- pstring_varint -/
+def heap10 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.take 31 1)
+
+/-- Price_array_inline_varint -/
+def heap11 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 5 24 8 (.call 6))
+
+/-- blob_array_inline_varint -/
+def heap12 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.list 0 none 2 23 24 (.call 15))
+
+/-- u8_map_varint_u16be -/
+def heap13 : Memory.Shape :=
+  .seq (.seq (.call 7) (.alt (.skip) (.fail))) (.many 0 none 334 (.seq (.seq (.call 14) (.alt (.skip) (.fail))) (.call 3)))
+
+/-- u16be -/
+def heap14 : Memory.Shape :=
+  .read 2
+
+/-- blob, a native that reads like Raw -/
+def heap15 : Memory.Shape :=
+  .call 16
+
+/-- buffer_inline_u16be -/
+def heap16 : Memory.Shape :=
+  .seq (.seq (.call 14) (.alt (.skip) (.fail))) (.take 31 1)
+
+def heapShapes : Work.Table Memory.Shape :=
+  (.node (.node (.node (.node (.node .leaf heap15 .leaf) heap7 .leaf) heap3 (.node .leaf heap11 .leaf)) heap1 (.node (.node .leaf heap9 .leaf) heap5 (.node .leaf heap13 .leaf))) heap0 (.node (.node (.node (.node .leaf heap16 .leaf) heap8 .leaf) heap4 (.node .leaf heap12 .leaf)) heap2 (.node (.node .leaf heap10 .leaf) heap6 (.node .leaf heap14 .leaf))))
+
+/-- Every native has a model, so nothing is assumed. -/
+structure UnjustifiedHeap (run : Memory.Native) : Prop where
+
+theorem UnjustifiedHeap.allocates {run : Memory.Native} (natives : UnjustifiedHeap run) :
+    ∀ i n, memoryNatives.get i = some n → Memory.Allocates run 96 i n :=
+  Work.Table.All.get (P := Memory.Allocates run 96) (at_ := fun i => i) (t := memoryNatives) .leaf
+
+def heapBounds112 : Memory.Bounds where
+  slope := 112
+  perByte := 96
+  natives := memoryNatives
+  types := (.node (.node (.node (.node (.node .leaf (some ⟨-224, 0⟩) .leaf) (some ⟨-112, 0⟩) .leaf) (some ⟨-112, 0⟩) (.node .leaf (some ⟨-112, 0⟩) .leaf)) (some ⟨-112, 0⟩) (.node (.node .leaf (some ⟨-112, 0⟩) .leaf) (some ⟨-112, 0⟩) (.node .leaf (some ⟨-112, 0⟩) .leaf))) (some ⟨-224, 0⟩) (.node (.node (.node (.node .leaf (some ⟨-224, 0⟩) .leaf) (some ⟨-448, 0⟩) .leaf) (some ⟨-112, 0⟩) (.node .leaf (some ⟨-112, 0⟩) .leaf)) (some ⟨-112, 0⟩) (.node (.node .leaf (some ⟨-112, 0⟩) .leaf) (some ⟨-560, 0⟩) (.node .leaf (some ⟨-224, 0⟩) .leaf))))
+
+theorem heap_agree112 :
+    Memory.agrees heapBounds112 heapShapes heapBounds112.types = true := by
+  decide +kernel
+
+/-- Decoding `len` bytes allocates at most this many bytes with the overhead of glibc, whether it fails or not. The
+factor comes from Shop / Item_array_inline_varint / Item / u8_map_varint_u16be / u8. -/
+theorem Shop.decode_heap {run : Memory.Native} (natives : UnjustifiedHeap run)
+    {len used mem : Nat} {ok : Bool}
+    (h : Memory.Run heapShapes run (.call 0) len used mem ok) :
+    mem ≤ 112 * len + 0 :=
+  Memory.Run.total (b := heapBounds112) heap_agree112 natives.allocates h
+    (x := ⟨-224, 0⟩) (by decide +kernel) (by decide) (by decide)
+
+
+end Pds

@@ -395,7 +395,7 @@ impl Registry {
 			.map(|(_, c)| *c)
 			.collect();
 		if repr == repr_name::<LeanModel>() {
-			out.extend(["selection", "totality", "work"]);
+			out.extend(["selection", "totality", "work", "memory"]);
 		}
 		out.sort_unstable();
 		out.dedup();

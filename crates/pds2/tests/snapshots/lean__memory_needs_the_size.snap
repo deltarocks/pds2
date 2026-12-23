@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "error(\"layout(size: 24);\", \"\")"
+---
+modelling the work of blob_array_inline_varint: the size of the native blob is not known, state it: `repr(rust::default) { layout(size: ..); };`

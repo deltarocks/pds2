@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "error(\"least(2);\", \"\")"
+---
+the field blobs of Item is not bounded: no factor bounds the memory of Shop: Shop / Item_array_inline_varint / Item / blob_array_inline_varint / blob, a native that reads like Raw / buffer_inline_u16be; bound the count with `assert`, or state the `least(..)` bytes of a native in the list

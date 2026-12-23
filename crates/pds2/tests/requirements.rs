@@ -462,3 +462,32 @@ fn bits_and_der_reject_size_requirements() {
 		"[bits]\n{bits_err:#}\n\n[shared_der]\n{shared_der_err:#}\n\n[der]\n{der_err:#}"
 	));
 }
+
+#[test]
+fn a_native_states_its_least_bytes_and_its_models() {
+	let schema = |least: &str, reads: &str| {
+		format!(
+			r#"
+def_native(blob) {{
+	repr(rust::default) {{ codec(bytes) {{ {least} }}; }};
+	repr(lean::model) {{ codec(work) {{ {reads} }}; }};
+}};
+def(Raw) => container {{ field(head) => Head; field(rest) => array(Count: u8) => u8; }};
+def(Head) => pstring(Count: u8);
+output() {{ repr(rust::default) {{ codec(bytes) {{ def(Blobs); }}; }}; }};
+def(Blobs) => array(Count: u8) => blob;"#
+		)
+	};
+	let reg = pds2::registry();
+	let plain = rust(&reg, &schema("", "")).unwrap();
+	let stated = rust(&reg, &schema("least(2);", "reads(Raw);")).unwrap();
+	assert!(file(&plain, "blob_array_inline_u8.rs").contains("input.list(count, 0, "));
+	assert!(file(&stated, "blob_array_inline_u8.rs").contains("input.list(count, 2, "));
+	assert!(plain.keys().any(|path| path.ends_with("raw.rs")));
+	assert!(plain.keys().any(|path| path.ends_with("pstring_u8.rs")));
+	assert!(!stated.keys().any(|path| path.ends_with("raw.rs")));
+	assert!(!stated.keys().any(|path| path.ends_with("pstring_u8.rs")));
+	let e = |least, reads| format!("{:#}", rust(&reg, &schema(least, reads)).unwrap_err());
+	assert!(e("least(2); least(3);", "").contains("`least` is stated twice"));
+	assert!(e("reads(Raw);", "").contains("only `codec(work)` of `repr(lean::model)`"));
+}

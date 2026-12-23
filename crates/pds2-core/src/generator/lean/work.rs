@@ -4,15 +4,16 @@ use std::fmt::Write as _;
 use anyhow::{Context as _, Result, bail, ensure};
 use heck::ToUpperCamelCase;
 
-use crate::ast::Ident;
 use crate::codec::{
-	Block, CodecRuntime, IrExpr, IrType, Op, RangeEnv, Stmt, VarId, const_int_of,
+	Block, CmpOp, CodecRuntime, IrExpr, IrType, Op, RangeEnv, Stmt, VarId, const_int_of,
 	scalar_byte_width,
 };
 use crate::hir::TypeId;
 use crate::mir::TypeKind;
-use crate::specializer::{Wire, WorkShape};
+use crate::specializer::{Element, Wire, WorkShape};
 use crate::specializer::expr::Elaborator;
+
+use super::memory::Memory;
 
 pub const LEAN_WORK_PRELUDE: &str = include_str!("work.lean");
 
@@ -21,14 +22,29 @@ const MAX_SLOPE: i128 = 1 << 20;
 const PER_BYTE: i128 = 8;
 const NEVER: i128 = -(1 << 62);
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Growth {
+	None,
+	/// A value of this size is pushed to a growing list.
+	Push(u64),
+	/// An entry of this size is added to a map.
+	Map(u64),
+	/// One allocation for all items, whose least bytes are reserved.
+	Reserved { least: u64, size: u64 },
+}
+
 #[derive(Debug, Clone)]
-enum Shape {
+pub(super) enum Shape {
 	Read(u64),
 	Take,
+	Rest,
+	Alloc(u64),
 	Native(usize),
 	Skip,
 	Fail,
-	Peek(u64),
+	/// Reads again what is read elsewhere, in this many steps, and allocates these blocks.
+	Peek { steps: u64, blocks: Vec<u64> },
+	Grow { count: u64, size: u64 },
 	Again(Box<Shape>),
 	Call(usize),
 	Seq(Box<Shape>, Box<Shape>),
@@ -36,6 +52,7 @@ enum Shape {
 	Many {
 		least: u64,
 		limit: Option<u64>,
+		growth: Growth,
 		item: Box<Shape>,
 	},
 	Sub(Box<Shape>),
@@ -43,7 +60,7 @@ enum Shape {
 }
 
 impl Shape {
-	fn then(self, next: Shape) -> Shape {
+	pub(super) fn then(self, next: Shape) -> Shape {
 		match (self, next) {
 			(Shape::Skip, next) => next,
 			(first, Shape::Skip) => first,
@@ -132,13 +149,13 @@ struct Bound {
 	error: i128,
 }
 
-struct Type {
-	id: TypeId,
-	name: String,
-	shape: Shape,
+pub(super) struct Type {
+	pub id: TypeId,
+	pub name: String,
+	pub shape: Shape,
 }
 
-fn holder(elab: &Elaborator, t: &Type) -> String {
+pub(super) fn holder(elab: &Elaborator, t: &Type) -> String {
 	let mut id = t.id;
 	for _ in 0..elab.types.0.len() {
 		let mut above = None;
@@ -165,22 +182,18 @@ fn holder(elab: &Elaborator, t: &Type) -> String {
 }
 
 #[derive(Default)]
-struct Work {
-	types: Vec<Type>,
+pub(super) struct Work {
+	pub types: Vec<Type>,
 	indexes: BTreeMap<(TypeId, &'static str), usize>,
-	natives: Vec<(String, u64)>,
+	pub natives: Vec<(String, u64)>,
 	native_indexes: BTreeMap<TypeId, usize>,
-	models: BTreeMap<Ident, Vec<TypeId>>,
 }
 
-fn models(elab: &Elaborator) -> BTreeMap<Ident, Vec<TypeId>> {
-	let mut out: BTreeMap<Ident, Vec<TypeId>> = BTreeMap::new();
-	for (id, def) in &elab.types.0 {
-		for native in &def.models {
-			out.entry(native.clone()).or_default().push(*id);
-		}
+fn reads<'e>(elab: &'e Elaborator, id: TypeId) -> &'e [TypeId] {
+	match &elab.types[id].kind {
+		TypeKind::Native(native) => &native.reads,
+		TypeKind::Alias(_) => &[],
 	}
-	out
 }
 
 fn wire_codec(elab: &Elaborator, id: TypeId) -> &'static str {
@@ -190,12 +203,75 @@ fn wire_codec(elab: &Elaborator, id: TypeId) -> &'static str {
 	}
 }
 
+/// How often a loop runs that refuses to push more than a number of items to its list. The
+/// last time is the one that fails.
+fn entries_limit(body: &Block) -> Option<u64> {
+	let mut lists = Vec::new();
+	pushes(body, &mut lists);
+	body.stmts.iter().find_map(|stmt| {
+		let Stmt::Do(Op::Guard {
+			cond: IrExpr::IntCmp {
+				op: CmpOp::Lt,
+				lhs,
+				rhs,
+			},
+			..
+		}) = stmt
+		else {
+			return None;
+		};
+		let IrExpr::Len(list) = lhs.as_ref() else {
+			return None;
+		};
+		let (IrExpr::Var(list), Some(limit)) = (list.as_ref(), const_int_of(rhs)) else {
+			return None;
+		};
+		let every_time = body.stmts.iter().any(|stmt| {
+			matches!(stmt, Stmt::Assign { val: IrExpr::ListPush { .. }, .. })
+		});
+		(every_time && lists == [*list]).then_some(u64::try_from(limit).ok()? + 1)
+	})
+}
+
 struct Scan<'a, 'b> {
 	rt: &'b CodecRuntime<'a>,
 	work: &'b mut Work,
 	queue: &'b mut Vec<(TypeId, &'static str)>,
 	env: RangeEnv,
 	rewinds: BTreeMap<VarId, (Shape, Shape)>,
+	owner: TypeId,
+	lists: BTreeMap<VarId, IrType>,
+	memory: Option<&'b Memory<'a>>,
+}
+
+fn pushes(blk: &Block, out: &mut Vec<VarId>) {
+	for stmt in &blk.stmts {
+		match stmt {
+			Stmt::Assign {
+				val: IrExpr::ListPush { list, .. },
+				..
+			} => {
+				if let IrExpr::Var(list) = list.as_ref() {
+					out.push(*list);
+				}
+			}
+			Stmt::Let { op, .. } | Stmt::Do(op) => match op {
+				Op::If {
+					then_blk, else_blk, ..
+				} => {
+					pushes(then_blk, out);
+					pushes(else_blk, out);
+				}
+				Op::Match { arms, .. } => arms.iter().for_each(|(_, blk)| pushes(blk, out)),
+				Op::MapErr { body, .. }
+				| Op::WithContext { body, .. }
+				| Op::MeasureRead { body }
+				| Op::SubInput { body, .. } => pushes(body, out),
+				_ => {}
+			},
+			_ => {}
+		}
+	}
 }
 
 fn rewind_var(cond: &IrExpr) -> Option<VarId> {
@@ -224,7 +300,13 @@ impl<'a> Scan<'a, '_> {
 	}
 
 	fn read(&self, n: &IrExpr) -> Shape {
-		self.constant(n).map_or(Shape::Take, Shape::Read)
+		match (self.constant(n), self.memory) {
+			(None, _) => Shape::Take,
+			(Some(n), Some(memory)) if !memory.inline(self.owner) => {
+				Shape::Read(n).then(Shape::Alloc(n))
+			}
+			(Some(n), _) => Shape::Read(n),
+		}
 	}
 
 	fn block(&mut self, blk: &Block) -> Result<Flow> {
@@ -243,7 +325,12 @@ impl<'a> Scan<'a, '_> {
 					continues: Some(Shape::Skip),
 					..Flow::default()
 				},
-				Stmt::LetMut { .. } => Flow::of(Shape::Skip),
+				Stmt::LetMut { var, ty, .. } => {
+					if let IrType::List(item) = ty {
+						self.lists.insert(*var, (**item).clone());
+					}
+					Flow::of(Shape::Skip)
+				}
 				Stmt::Assign { var, val } => {
 					let range = self.env.expr_range(val, elab.types, elab.reg);
 					self.env.set_var(*var, range);
@@ -298,27 +385,42 @@ impl<'a> Scan<'a, '_> {
 		flow
 	}
 
-	fn item(&mut self, body: &Block) -> Result<(Option<Shape>, Option<Shape>)> {
+	fn item(&mut self, body: &Block) -> Result<(Option<Shape>, Option<Shape>, bool)> {
 		let env = self.env.clone();
 		self.env.widen_muts();
 		let flow = self.block(body);
 		self.env = env;
 		self.env.widen_muts();
 		let flow = flow?;
+		let skips = flow.continues.is_some();
 		let item = either(either(flow.next, flow.continues), flow.fails);
-		Ok((item, flow.breaks))
+		Ok((item, flow.breaks, skips))
+	}
+
+	fn growth(&self, body: &Block, counted: bool) -> Result<Growth> {
+		let Some(memory) = self.memory else {
+			return Ok(Growth::None);
+		};
+		let mut lists = Vec::new();
+		pushes(body, &mut lists);
+		let items: Vec<&IrType> = (lists.iter())
+			.map(|list| self.lists.get(list).context("a list of an unknown type grows"))
+			.collect::<Result<_>>()?;
+		memory.growth(self.rt, self.owner, &items, counted)
 	}
 
 	fn repeated(&mut self, count: &IrExpr, body: &Block) -> Result<Flow> {
 		let elab = self.elab();
 		let range = self.env.expr_range(count, elab.types, elab.reg);
-		let (item, breaks) = self.item(body)?;
+		let (item, breaks, _) = self.item(body)?;
 		ensure!(breaks.is_none(), "a counted loop with a break is not modelled");
 		let limit = range.max.max(0);
 		let least = range.min.clamp(0, LIMIT) as u64;
+		let growth = self.growth(body, true)?;
 		Ok(Flow::of(Shape::Many {
 			least,
 			limit: (limit <= LIMIT).then_some(limit as u64),
+			growth,
 			item: Box::new(item.unwrap_or(Shape::Skip)),
 		}))
 	}
@@ -368,14 +470,18 @@ impl<'a> Scan<'a, '_> {
 			Op::Repeat { count, body, .. } => self.repeated(count, body)?,
 			Op::ForEach { .. } => bail!("a loop over decoded values is not modelled"),
 			Op::Loop { body } | Op::While { body, .. } => {
-				let (item, breaks) = self.item(body)?;
+				let limit = entries_limit(body);
+				let growth = self.growth(body, false)?;
+				let (item, breaks, skips) = self.item(body)?;
+				let limit = limit.filter(|_| !skips);
 				let done = matches!(op, Op::While { .. }).then_some(Shape::Skip);
 				let exit = either(breaks, done).unwrap_or(Shape::Fail);
 				match item {
 					Some(item) => Flow::of(
 						Shape::Many {
 							least: 0,
-							limit: None,
+							limit,
+							growth,
 							item: Box::new(item),
 						}
 						.then(exit),
@@ -391,7 +497,7 @@ impl<'a> Scan<'a, '_> {
 			}
 			Op::PeekAndConsume { rest_var, body } => self.peeked(*rest_var, body)?,
 			Op::ReadBytes(n) | Op::ReadBits(n) | Op::SkipBits(n) => Flow::of(self.read(n)),
-			Op::ReadRestBytes | Op::ReadRestBits => Flow::of(Shape::Take),
+			Op::ReadRestBytes | Op::ReadRestBits => Flow::of(Shape::Rest),
 			Op::ReadFixed { scalar, .. } => Flow::of(Shape::Read(
 				scalar_byte_width(*scalar)? as u64,
 			)),
@@ -469,13 +575,17 @@ impl<'a> Scan<'a, '_> {
 		if elab.types.is_void(id) {
 			return Ok(Shape::Skip);
 		}
-		Ok(self.work.callee(self.rt, id, codec, self.queue))
+		let boxed = match self.memory {
+			Some(memory) => memory.boxed(elab, self.owner, id)?,
+			None => Shape::Skip,
+		};
+		Ok(self.work.callee(self.rt, id, codec, self.queue).then(boxed))
 	}
 }
 
 impl Work {
-	fn model(&self, elab: &Elaborator, id: TypeId) -> Option<&Vec<TypeId>> {
-		self.models.get(&elab.types[id].name.item)
+	pub(super) fn indexed(&self) -> impl Iterator<Item = (TypeId, &'static str, usize)> {
+		(self.indexes.iter()).map(|((id, codec), index)| (*id, *codec, *index))
 	}
 
 	fn callee(
@@ -486,7 +596,7 @@ impl Work {
 		queue: &mut Vec<(TypeId, &'static str)>,
 	) -> Shape {
 		let elab = rt.elab;
-		match rt.has_lowering(id, codec) || self.model(elab, id).is_some() {
+		match rt.has_lowering(id, codec) || !reads(elab, id).is_empty() {
 			true => Shape::Call(self.index(elab, id, codec, queue)),
 			false => Shape::Native(self.native(elab, id)),
 		}
@@ -496,14 +606,36 @@ impl Work {
 		&mut self,
 		rt: &CodecRuntime,
 		model: &WorkShape,
+		memory: Option<&Memory>,
 		queue: &mut Vec<(TypeId, &'static str)>,
-	) -> Shape {
+	) -> Result<Shape> {
 		let elab = rt.elab;
-		let mut boxed = |inner: &WorkShape| Box::new(self.modelled(rt, inner, queue));
-		match model {
+		let mut boxed = |inner: &WorkShape| -> Result<_> {
+			Ok(Box::new(self.modelled(rt, inner, memory, queue)?))
+		};
+		Ok(match model {
 			WorkShape::Read(n) => Shape::Read(*n),
 			WorkShape::Take => Shape::Take,
-			WorkShape::Steps(n) => Shape::Peek(*n),
+			WorkShape::Steps(n) => Shape::Peek {
+				steps: *n,
+				blocks: Vec::new(),
+			},
+			WorkShape::Alloc(_) | WorkShape::Grow { .. } if memory.is_none() => Shape::Skip,
+			WorkShape::Alloc(n) => Shape::Alloc(*n),
+			WorkShape::Grow { count, size } => Shape::Grow {
+				count: *count,
+				size: *size,
+			},
+			WorkShape::Collect(item, element) => Shape::Many {
+				least: 0,
+				limit: None,
+				growth: match (memory, element) {
+					(None, _) => Growth::None,
+					(_, Element::Bytes(size)) => Growth::Push(*size),
+					(Some(memory), Element::Type(id)) => Growth::Push(memory.size(elab, *id)?),
+				},
+				item: boxed(item)?,
+			},
 			WorkShape::Skip => Shape::Skip,
 			WorkShape::Fail => Shape::Fail,
 			WorkShape::Type(id) => {
@@ -511,22 +643,23 @@ impl Work {
 				self.callee(rt, id, wire_codec(elab, id), queue)
 			}
 			WorkShape::Seq(parts) => (parts.iter())
-				.map(|part| self.modelled(rt, part, queue))
-				.fold(Shape::Skip, Shape::then),
+				.map(|part| self.modelled(rt, part, memory, queue))
+				.try_fold(Shape::Skip, |all, part| Ok::<_, anyhow::Error>(all.then(part?)))?,
 			WorkShape::Any(arms) => {
 				let arms = (arms.iter())
-					.map(|arm| self.modelled(rt, arm, queue))
-					.collect();
+					.map(|arm| self.modelled(rt, arm, memory, queue))
+					.collect::<Result<_>>()?;
 				any(arms).unwrap_or(Shape::Fail)
 			}
 			WorkShape::Many(item) => Shape::Many {
 				least: 0,
 				limit: None,
-				item: boxed(item),
+				growth: Growth::None,
+				item: boxed(item)?,
 			},
-			WorkShape::Sub(inner) => Shape::Sub(boxed(inner)),
-			WorkShape::Twice(inner) => Shape::Twice(boxed(inner)),
-		}
+			WorkShape::Sub(inner) => Shape::Sub(boxed(inner)?),
+			WorkShape::Twice(inner) => Shape::Twice(boxed(inner)?),
+		})
 	}
 
 	fn native(&mut self, elab: &Elaborator, id: TypeId) -> usize {
@@ -580,8 +713,8 @@ impl Work {
 	fn fixed_steps(&self, shape: &Shape, depth: usize) -> Option<u64> {
 		Some(match shape {
 			Shape::Read(_) => 1,
-			Shape::Peek(n) => *n,
-			Shape::Skip | Shape::Fail => 0,
+			Shape::Peek { steps, .. } => *steps,
+			Shape::Skip | Shape::Fail | Shape::Alloc(_) | Shape::Grow { .. } => 0,
 			Shape::Again(inner) => self.fixed_steps(inner, depth)?,
 			Shape::Call(i) if depth < self.types.len() => {
 				self.fixed_steps(&self.types[*i].shape, depth + 1)? + 1
@@ -592,14 +725,34 @@ impl Work {
 		})
 	}
 
+	fn fixed_blocks(&self, shape: &Shape, depth: usize) -> Option<Vec<u64>> {
+		Some(match shape {
+			Shape::Alloc(n) => vec![*n],
+			Shape::Peek { blocks, .. } => blocks.clone(),
+			Shape::Read(_) | Shape::Skip | Shape::Fail => Vec::new(),
+			Shape::Again(inner) => self.fixed_blocks(inner, depth)?,
+			Shape::Call(i) if depth < self.types.len() => {
+				self.fixed_blocks(&self.types[*i].shape, depth + 1)?
+			}
+			Shape::Seq(a, b) | Shape::Alt(a, b) => {
+				[self.fixed_blocks(a, depth)?, self.fixed_blocks(b, depth)?].concat()
+			}
+			_ => return None,
+		})
+	}
+
 	fn settled(&self, shape: &Shape) -> Result<Shape> {
 		let both = |a: &Shape, b: &Shape| -> Result<_> {
 			Ok((Box::new(self.settled(a)?), Box::new(self.settled(b)?)))
 		};
 		Ok(match shape {
-			Shape::Again(inner) => Shape::Peek(self.fixed_steps(inner, 0).context(
-				"input that is read twice is only modelled for a fixed number of reads",
-			)?),
+			Shape::Again(inner) => {
+				let fixed = "input that is read twice is only modelled for a fixed number of reads";
+				Shape::Peek {
+					steps: self.fixed_steps(inner, 0).context(fixed)?,
+					blocks: self.fixed_blocks(inner, 0).context(fixed)?,
+				}
+			}
 			Shape::Seq(a, b) => {
 				let (a, b) = both(a, b)?;
 				Shape::Seq(a, b)
@@ -608,9 +761,15 @@ impl Work {
 				let (a, b) = both(a, b)?;
 				Shape::Alt(a, b)
 			}
-			Shape::Many { least, limit, item } => Shape::Many {
+			Shape::Many {
+				least,
+				limit,
+				growth,
+				item,
+			} => Shape::Many {
 				least: *least,
 				limit: *limit,
+				growth: *growth,
 				item: Box::new(self.settled(item)?),
 			},
 			Shape::Sub(inner) => Shape::Sub(Box::new(self.settled(inner)?)),
@@ -632,10 +791,16 @@ impl Work {
 		Ok(())
 	}
 
-	fn least(&self, shape: &Shape, types: &[u64]) -> u64 {
+	pub(super) fn least(&self, shape: &Shape, types: &[u64]) -> u64 {
 		match shape {
 			Shape::Read(n) => *n,
-			Shape::Take | Shape::Skip | Shape::Peek(_) | Shape::Again(_) => 0,
+			Shape::Take
+			| Shape::Rest
+			| Shape::Alloc(_)
+			| Shape::Grow { .. }
+			| Shape::Skip
+			| Shape::Peek { .. }
+			| Shape::Again(_) => 0,
 			Shape::Fail => u64::MAX,
 			Shape::Native(i) => self.natives[*i].1,
 			Shape::Call(i) => types[*i],
@@ -649,17 +814,21 @@ impl Work {
 		}
 	}
 
-	fn check(&self, elab: &Elaborator) -> Result<()> {
+	pub(super) fn leasts(&self) -> Vec<u64> {
 		let mut types = vec![u64::MAX; self.types.len()];
 		loop {
 			let next: Vec<u64> = (self.types.iter())
 				.map(|t| self.least(&t.shape, &types))
 				.collect();
 			if next == types {
-				break;
+				return types;
 			}
 			types = next;
 		}
+	}
+
+	fn check(&self, elab: &Elaborator) -> Result<()> {
+		let types = self.leasts();
 		for t in &self.types {
 			self.check_loops(&t.shape, &types)
 				.with_context(|| holder(elab, t))?;
@@ -687,7 +856,7 @@ impl Work {
 		}
 	}
 
-	fn describe(&self, shape: &Shape) -> String {
+	pub(super) fn describe(&self, shape: &Shape) -> String {
 		match shape {
 			Shape::Call(i) => self.types[*i].name.clone(),
 			Shape::Native(i) => self.natives[*i].0.clone(),
@@ -708,21 +877,21 @@ impl Work {
 				ok: 1 - slope * i128::from(*n),
 				error: 1,
 			},
-			Shape::Take => Bound { ok: 1, error: 1 },
+			Shape::Take | Shape::Rest => Bound { ok: 1, error: 1 },
 			Shape::Native(_) if slope < PER_BYTE => return None,
 			Shape::Native(i) => Bound {
 				ok: PER_BYTE - (slope - PER_BYTE) * i128::from(self.natives[*i].1),
 				error: PER_BYTE,
 			},
 			Shape::Again(_) => return None,
-			Shape::Skip => Bound { ok: 0, error: 0 },
+			Shape::Skip | Shape::Alloc(_) | Shape::Grow { .. } => Bound { ok: 0, error: 0 },
 			Shape::Fail => Bound {
 				ok: NEVER,
 				error: 0,
 			},
-			Shape::Peek(n) => Bound {
-				ok: (*n).into(),
-				error: (*n).into(),
+			Shape::Peek { steps, .. } => Bound {
+				ok: (*steps).into(),
+				error: (*steps).into(),
 			},
 			Shape::Call(i) => {
 				let t = types?[*i].unwrap_or(Bound {
@@ -748,7 +917,9 @@ impl Work {
 					error: a.error.max(b.error),
 				}
 			}
-			Shape::Many { least, limit, item } => {
+			Shape::Many {
+				least, limit, item, ..
+			} => {
 				let item = self.bound(slope, item, types)?;
 				let last = (item.error + 1).max(0);
 				if item.ok < 0 {
@@ -829,11 +1000,11 @@ pub fn lean_name(readable: &str) -> String {
 fn write_shape(out: &mut String, shape: &Shape) {
 	match shape {
 		Shape::Read(n) => write!(out, ".read {n}"),
-		Shape::Take => write!(out, ".take"),
+		Shape::Take | Shape::Rest => write!(out, ".take"),
 		Shape::Native(i) => write!(out, ".native {i}"),
-		Shape::Skip => write!(out, ".skip"),
+		Shape::Skip | Shape::Alloc(_) | Shape::Grow { .. } => write!(out, ".skip"),
 		Shape::Fail => write!(out, ".fail"),
-		Shape::Peek(n) => write!(out, ".peek {n}"),
+		Shape::Peek { steps, .. } => write!(out, ".peek {steps}"),
 		Shape::Again(_) => unreachable!("settled before"),
 		Shape::Call(i) => write!(out, ".call {i}"),
 		Shape::Seq(a, b) | Shape::Alt(a, b) => {
@@ -847,7 +1018,9 @@ fn write_shape(out: &mut String, shape: &Shape) {
 			out.push(')');
 			Ok(())
 		}
-		Shape::Many { least, limit, item } => {
+		Shape::Many {
+			least, limit, item, ..
+		} => {
 			match limit {
 				Some(n) => write!(out, ".many {least} (some {n}) ("),
 				None => write!(out, ".many {least} none ("),
@@ -870,7 +1043,7 @@ fn write_shape(out: &mut String, shape: &Shape) {
 	.expect("a string");
 }
 
-fn write_table(out: &mut String, items: &[String], at: usize, stride: usize) {
+pub(super) fn write_table(out: &mut String, items: &[String], at: usize, stride: usize) {
 	let Some(item) = items.get(at) else {
 		out.push_str(".leaf");
 		return;
@@ -882,12 +1055,13 @@ fn write_table(out: &mut String, items: &[String], at: usize, stride: usize) {
 	out.push(')');
 }
 
-pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<String> {
+pub(super) fn scan<'a, 'r>(
+	elab: &'a Elaborator<'a>,
+	roots: &'r [(TypeId, String)],
+	memory: Option<&Memory<'a>>,
+) -> Result<(Work, Vec<(&'r String, usize)>)> {
 	let rt = CodecRuntime::new(elab);
-	let mut work = Work {
-		models: models(elab),
-		..Work::default()
-	};
+	let mut work = Work::default();
 	let mut queue = Vec::new();
 	let mut root_indexes = Vec::new();
 	for (id, name) in roots {
@@ -912,16 +1086,18 @@ pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<String>
 			TypeKind::Alias(_) => None,
 		};
 		if let Some(model) = written {
-			work.types[index].shape = work.modelled(&rt, &model, &mut queue);
+			work.types[index].shape = work
+				.modelled(&rt, &model, memory, &mut queue)
+				.with_context(|| format!("modelling the work of {name}"))?;
 			continue;
 		}
 		if !rt.has_lowering(id, codec) {
-			let models = work.model(elab, id).expect("natives without a model are not queued");
+			let models = reads(elab, id);
 			let read_like: Vec<String> = (models.iter())
 				.map(|model| elab.types[*model].name.readable_name())
 				.collect();
 			let model = WorkShape::Any(models.iter().copied().map(WorkShape::Type).collect());
-			let shape = work.modelled(&rt, &model, &mut queue);
+			let shape = work.modelled(&rt, &model, memory, &mut queue)?;
 			work.types[index].name =
 				format!("{name}, a native that reads like {}", read_like.join(" or "));
 			work.types[index].shape = shape;
@@ -941,6 +1117,9 @@ pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<String>
 			queue: &mut queue,
 			env,
 			rewinds: BTreeMap::new(),
+			owner: id,
+			lists: BTreeMap::new(),
+			memory,
 		};
 		let shape = scan
 			.block(&ir.decode)
@@ -949,13 +1128,18 @@ pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<String>
 		work.types[index].shape = shape;
 	}
 	work.settle()?;
+	Ok((work, root_indexes))
+}
+
+pub fn generate(elab: &Elaborator, roots: &[(TypeId, String)]) -> Result<String> {
+	let (work, root_indexes) = scan(elab, roots, None)?;
 	work.check(elab)?;
 	let (slope, bounds) = work.smallest()?;
 	Ok(write(&work, &root_indexes, slope, &bounds))
 }
 
 fn write(work: &Work, roots: &[(&String, usize)], slope: i128, bounds: &[Bound]) -> String {
-	let mut out = String::from(LEAN_WORK_PRELUDE);
+	let mut out = String::new();
 	let line = |out: &mut String, text: String| {
 		out.push_str(&text);
 		out.push('\n');
@@ -1018,7 +1202,7 @@ theorem {name}.decode_work {{run : Work.Native}} (natives : Unjustified run)
 	out
 }
 
-fn field(name: &str) -> String {
+pub(super) fn field(name: &str) -> String {
 	let mut chars = name.chars();
 	let first = chars.next().unwrap_or('n').to_lowercase().to_string();
 	format!("«{first}{}»", chars.as_str())
