@@ -63,7 +63,7 @@ of a prelude that the schema doesn't reach are left out.
 | `specializer:bits` | the functions `serialized`, `deserialized` for bits
 | `specializer:generic` | `terminated`, `padded_to`, `throw`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
-| `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`
+| `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`; `palettedContainer`, `biomeContainer`, `chunkColumn`, `chunkSections` (xref:../minecraft/migrations.adoc[Version migrations])
 | `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`
 | `specializer:csn1` | bit `container` and `array`, `flag` and `uint8` to `int64`, `optional`, `repeated`, `choice`, `fixed`, `spare`, `padded`, `padded_to`, the crossings `bits`, `bits_to`, `octets`
 | `specializer:bifrostlink` | `resource`, `pipe`, `result`
