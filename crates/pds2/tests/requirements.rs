@@ -175,6 +175,27 @@ fn borrowed_inputs_are_generic_only_when_required() {
 }
 
 #[test]
+fn default_outputs_are_generic_only_when_required() {
+	let text = format!(
+		r#"output() {{ repr(rust::default) {{ codec(bytes) {{ def(Listed); def(Plain); }}; }}; }};
+		def_native(blob) {{
+			repr(rust::default) {{
+				codec(bytes) {{
+					output("crate::pds_native::Pooled");
+					size("crate::pds_native::Sizing");
+				}};
+			}};
+		}};
+		{TYPES}"#
+	);
+	let out = rust(&pds2::registry(), &text).unwrap();
+	insta::assert_snapshot!(snapshot_files(
+		&out,
+		&["blob.rs", "holder.rs", "holder_array_inline_u8.rs", "plain.rs"]
+	));
+}
+
+#[test]
 fn requirement_blocks_are_validated() {
 	let reg = pds2::registry();
 	let rejected = |native: &str| {
@@ -392,16 +413,7 @@ fn typescript_size_functions_take_a_context() {
 }
 
 #[test]
-fn size_requirements_need_a_repr_with_bounds_and_no_test() {
-	let text = format!(
-		r#"output() {{ repr(rust::default) {{ codec(bytes) {{ def(Listed); }}; }}; }};
-		def_native(blob) {{
-			repr(rust::default) {{ codec(bytes) {{ size("crate::pds_native::Sizing"); }}; }};
-		}};
-		{TYPES}"#
-	);
-	let default_err = rust(&pds2::registry(), &text).expect_err("should be rejected");
-
+fn tests_cannot_provide_size_requirements() {
 	let mut reg = pds2::registry();
 	reg.library("protodef")
 		.register_requirement::<Bytes, RustShared>("pstring", Direction::Size, |names| {
@@ -413,9 +425,7 @@ fn size_requirements_need_a_repr_with_bounds_and_no_test() {
 		test(named) {{ equals(encodes, serialized(Named(name: "a", other: "b")), 'x01610162); }};"#
 	);
 	let test_err = rust(&reg, &text).expect_err("should be rejected");
-	insta::assert_snapshot!(format!(
-		"[rust_default]\n{default_err:#}\n\n[test]\n{test_err:#}"
-	));
+	insta::assert_snapshot!(format!("{test_err:#}"));
 }
 
 #[test]

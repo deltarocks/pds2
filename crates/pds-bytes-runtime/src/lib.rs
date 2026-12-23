@@ -119,6 +119,12 @@ pub fn plain_with<'i, B: Backing<'i, Slice = &'i [u8]>, A, T>(
 	|input, args| input.plain(|input| read(input, args))
 }
 
+pub fn plain_output<T, S, R>(
+	write: impl FnOnce(&T, &mut Output) -> R,
+) -> impl FnOnce(&T, &mut Output<S>) -> R {
+	|value, output| output.plain(|output| write(value, output))
+}
+
 pub struct Offset(usize);
 
 impl<'i, B: Backing<'i>> Input<'i, B> {
@@ -392,6 +398,12 @@ impl<S> Output<S> {
 			out: Vec::new(),
 			sink,
 		}
+	}
+	pub fn plain<T>(&mut self, write: impl FnOnce(&mut Output) -> T) -> T {
+		let mut output = Output::from_vec(std::mem::take(&mut self.out));
+		let done = write(&mut output);
+		self.out = output.out;
+		done
 	}
 	pub fn sink(&self) -> &S {
 		&self.sink

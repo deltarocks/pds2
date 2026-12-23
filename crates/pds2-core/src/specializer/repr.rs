@@ -140,7 +140,10 @@ impl RustIo {
 				vec![],
 			),
 		};
-		let sinks = matches!(self.backing, Some(RustBacking::Shared { .. }));
+		let sinks = match self.backing {
+			Some(RustBacking::Shared { .. }) => true,
+			_ => !requirements.output.is_empty(),
+		};
 		let with_sink = |used: bool| {
 			let sink: &[&str] = if used { &["S"] } else { &[] };
 			rust_generics(&[life, sink].concat())
