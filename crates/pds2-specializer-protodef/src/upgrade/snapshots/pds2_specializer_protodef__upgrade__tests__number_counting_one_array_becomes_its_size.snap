@@ -1,0 +1,77 @@
+---
+source: crates/pds2-specializer-protodef/src/upgrade/mod.rs
+expression: out
+---
+import("specializer:protodef", container, union);
+
+@specializer protodef::array
+def_native(array) {
+	type(Value);
+
+	variant(inline) {
+		type(Count);
+	};
+
+	variant(sized) {
+		argument(count);
+
+		virtual_field(size) => varint;
+	};
+};
+
+@encoding bytes::be @scalar bool def_native(bool);
+
+def(columns) => container {
+	field(n) => varint;
+
+	field(ids) => array(count: ../n) => u8;
+
+	field(data) => array(count: ../n) => u8;
+};
+
+def(grid) => container {
+	field(width) => varint;
+
+	field(height) => varint;
+
+	field(cells) => array(count: ../width) => array(count: ../../height) => u8;
+};
+
+@encoding bytes::be @scalar i8 def_native(i8);
+
+@specializer protodef::option
+def_native(option) {
+	type(Value);
+
+	variant(external) {
+		argument(present) => Present;
+	};
+
+	variant(inline) {
+		default;
+	};
+};
+
+def(slot) => container {
+	virtual_field(added, value: varint(./components/@size)) => varint;
+
+	virtual_field(removed, value: i8(./removals/@size)) => i8;
+
+	field(components) => array(count: ../added) => u8;
+
+	field(removals) => array(count: ../removed) => u8;
+};
+
+@encoding bytes::be @scalar u8 def_native(u8);
+
+@encoding bytes::varint @scalar i32 def_native(varint);
+
+def_native(void) {
+	is_void;
+};
+
+def(wrapped) => container {
+	field(n) => varint;
+
+	field(ids) => option => array(count: ../../n) => u8;
+};

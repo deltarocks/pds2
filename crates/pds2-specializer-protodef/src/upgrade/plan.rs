@@ -241,6 +241,24 @@ pub fn count_refs(fields: &[(String, Value)], target: &str) -> usize {
 	count
 }
 
+pub fn counted<'f>(
+	fields: &'f [(String, Value)],
+	count: &str,
+	scope: &BTreeSet<String>,
+) -> Option<&'f str> {
+	fields.iter().find_map(|(name, field)| {
+		let ty = field.get("type")?;
+		let array = arg(ty).filter(|_| head(ty) == Some("array"))?;
+		if array.get("count").and_then(Value::as_str) != Some(count) {
+			return None;
+		}
+		let mut own = true;
+		let mut on_ref = |r: &str, frames: &[BTreeSet<String>]| own &= resolve(r, frames) != Some(0);
+		RefWalker::new(&mut on_ref).walk_type(array.get("type")?, &mut vec![scope.clone()]);
+		own.then_some(name.as_str())
+	})
+}
+
 fn escapes(t: &Value, scope: &BTreeSet<String>) -> bool {
 	let mut escaping = false;
 	let mut on_ref = |r: &str, frames: &[BTreeSet<String>]| {

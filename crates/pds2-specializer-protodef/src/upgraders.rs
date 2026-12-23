@@ -139,6 +139,7 @@ impl Upgrade for Container {
 			Inline(TagKind, JsonMap, serde_json::Value, String),
 			External(JsonMap),
 			Virtual(String),
+			Size(String),
 		}
 		let mut plans: Vec<Plan> = fields.iter().map(|_| Plan::Keep).collect();
 		for (i, (tag, tag_field)) in fields.iter().enumerate() {
@@ -147,6 +148,13 @@ impl Upgrade for Container {
 			}
 			let refs = plan::count_refs(&fields, tag);
 			if refs == 0 {
+				continue;
+			}
+			let number = tag_field
+				.get("type")
+				.is_some_and(|t| t.is_string() && matches!(ctx.classify_tag(t), Some(TagKind::Scalar)));
+			if refs == 1 && number && let Some(list) = plan::counted(&fields[i + 1..], tag, &scope) {
+				plans[i] = Plan::Size(list.to_owned());
 				continue;
 			}
 			let switch_of = |j: usize| -> Option<&JsonMap> {
@@ -233,7 +241,7 @@ impl Upgrade for Container {
 					crate::upgrade::merge_scalar_switch(tag, switch, ctx)
 				}
 				Plan::External(switch) => crate::upgrade::upgrade_switch(switch, ctx),
-				Plan::Keep | Plan::Virtual(_) | Plan::Absorbed => {
+				Plan::Keep | Plan::Virtual(_) | Plan::Size(_) | Plan::Absorbed => {
 					let ty = field.get("type").ok_or_else(|| anyhow!("missing type"))?;
 					ctx.upgrade_type(ty.clone())
 				}
@@ -277,8 +285,15 @@ impl Upgrade for Container {
 				types: types.clone(),
 			};
 			let args = ast::ItemArgs::builder().arg(ast::Value::new_simple_item(name));
-			if let Some(count) = count_of(&fields[i].1)? {
-				let (counted, ty) = count;
+			let count = match &plans[i] {
+				Plan::Size(list) => fields[i]
+					.1
+					.get("type")
+					.and_then(serde_json::Value::as_str)
+					.map(|ty| (list.as_str(), ty)),
+				_ => count_of(&fields[i].1)?,
+			};
+			if let Some((counted, ty)) = count {
 				let size = ast::Value::FieldRef(ast::FieldRef {
 					up: 0,
 					path: ast::BaseFieldRef(vec![

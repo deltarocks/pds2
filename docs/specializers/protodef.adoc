@@ -37,6 +37,10 @@ def(prefixed) => container {
 };
 ----
 
+The upgrade from ProtoDef JSON writes a number as such a field when its only use is
+to count one array of the same container whose elements refer to no other field of
+that container (`width` of a grid stays stored, because `height` counts its elements).
+
 == `computed_field(name, value: <expr>) => <type>`
 
 The opposite of `virtual_field`: stored in the decoded value but not on the wire.
