@@ -2,6 +2,43 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.4] 2026-12-23
+
+### Added features
+
+- Sizes of the generated types
+- Box large variants of enums in lists
+- Upgraded schemas import their numbers
+- Prove how much memory a decoder allocates
+- Ids in holders and sets have the types of their registries
+
+### Bugfixes
+
+- Nested lists do not allocate for the same input twice
+- A metadata loop has no more entries than keys
+- Declared argument types may be aliases
+
+### Other changes
+
+- perf: String tags are compared without allocating
+- refactor: Drop remaining string builders
+- refactor: Drop generated code
+
+### Dependencies
+
+- Updated `pds2-cli` to 0.4.4
+- Updated `pds2-core` to 0.4.4
+- Updated `pds2-specializer-asn1` to 0.2.4
+- Updated `pds2-specializer-bifrostlink` to 0.3.4
+- Updated `pds2-specializer-bits` to 0.2.4
+- Updated `pds2-specializer-bytes` to 0.3.4
+- Updated `pds2-specializer-csn1` to 0.3.4
+- Updated `pds2-specializer-generic` to 0.3.4
+- Updated `pds2-specializer-minecraft-data` to 0.4.4
+- Updated `pds2-specializer-protobuf` to 0.3.4
+- Updated `pds2-specializer-protodef` to 0.3.4
+- Updated `protobuf-descriptor` to 0.3.4
+
 ## [v0.4.3] 2026-12-23
 
 ### Added features

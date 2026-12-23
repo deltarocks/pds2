@@ -479,14 +479,14 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "pds-bits-runtime"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "pds-bytes-runtime",
 ]
 
 [[package]]
 name = "pds-bytes-runtime"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "bytes",
  "psm",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "pds2"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-cli"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-asn1"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-bifrostlink"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-bits"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-bytes"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-csn1"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-generic"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-minecraft-data"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-protobuf"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "genco",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "pds2-specializer-protodef"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "Inflector",
  "anyhow",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "protobuf-descriptor"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "pds-bytes-runtime",

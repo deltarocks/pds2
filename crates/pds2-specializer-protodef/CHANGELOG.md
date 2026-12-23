@@ -2,6 +2,30 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.4] 2026-12-23
+
+### Added features
+
+- Sizes of the generated types
+- Upgraded schemas import their numbers
+- Prove how much memory a decoder allocates
+- Rules convert parts, drop, match tags and send several packets
+- Ids in holders and sets have the types of their registries
+
+### Bugfixes
+
+- Nested lists do not allocate for the same input twice
+
+### Other changes
+
+- perf: String tags are compared without allocating
+- refactor: Drop remaining string builders
+
+### Dependencies
+
+- Updated `pds2-core` to 0.4.4
+- Updated `pds2-specializer-bytes` to 0.3.4
+
 ## [v0.3.3] 2026-12-23
 
 ### Added features

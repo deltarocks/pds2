@@ -2,6 +2,21 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.4] 2026-12-23
+
+### Other changes
+
+- refactor: Drop generated code
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.3.4
+- Updated `pds2-build` to 0.1.0
+- Updated `pds2-core` to 0.4.4
+- Updated `pds2-specializer-bytes` to 0.3.4
+- Updated `pds2-specializer-protobuf` to 0.3.4
+- Updated `pds2-specializer-protodef` to 0.3.4
+
 ## [v0.3.3] 2026-12-23
 
 ### Dependencies

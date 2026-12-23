@@ -2,6 +2,32 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.4] 2026-12-23
+
+### Added features
+
+- Sizes of the generated types
+- Box large variants of enums in lists
+- Upgraded schemas import their numbers
+- Prove how much memory a decoder allocates
+- Rules convert parts, drop, match tags and send several packets
+- Ids in holders and sets have the types of their registries
+
+### Bugfixes
+
+- Declared argument types may be aliases
+
+### Other changes
+
+- perf: String tags are compared without allocating
+- refactor: Operations and typed calls instead of Rust code in the MIR
+- refactor: Drop remaining string builders
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.8
+- Updated `pds-bytes-runtime` to 0.3.4
+
 ## [v0.4.3] 2026-12-23
 
 ### Added features

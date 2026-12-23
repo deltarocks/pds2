@@ -2,6 +2,13 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.4] 2026-12-23
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.8
+- Updated `pds2-core` to 0.4.4
+
 ## [v0.2.3] 2026-12-23
 
 ### Dependencies

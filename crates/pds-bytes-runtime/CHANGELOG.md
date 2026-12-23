@@ -2,6 +2,12 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.4] 2026-12-23
+
+### Bugfixes
+
+- Nested lists do not allocate for the same input twice
+
 ## [v0.3.3] 2026-12-23
 
 ### Added features
