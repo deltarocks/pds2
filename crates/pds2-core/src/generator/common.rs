@@ -344,13 +344,13 @@ fn checked_types(input: &TypeMap) -> Vec<(TypeId, Option<String>)> {
 	let mut out = Vec::new();
 	for e in input.1.values() {
 		e.walk(&mut |e| match e {
-			Expr::Call(_, args) => {
+			Expr::Call(_, args, _) => {
 				if let (Some(codec), Some(ty)) = (named(args), args[0].ty()) {
 					out.push((ty, Some(codec)));
 				}
 			}
 			Expr::Typed(inner, ty) | Expr::Cast(inner, ty) => match &**inner {
-				Expr::Call(_, args) => out.push((*ty, named(args))),
+				Expr::Call(_, args, _) => out.push((*ty, named(args))),
 				_ => out.push((*ty, None)),
 			},
 			e => out.extend(e.ty().map(|ty| (ty, None))),

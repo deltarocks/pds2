@@ -22,9 +22,9 @@ Both operands of an operator have one type. A literal takes the type of the
 other operand, and an expression of literals only is folded at compile time.
 Operands of different types are an error until one side is cast.
 
-A cast converts between numeric scalars, like Rust's `as`, or uses a conversion
-the source type provides, e.g. a union cast to its tag type reads `@tag`. A cast
-of a literal constructs a value of that type: `u16(0xffff)`.
+A cast converts between numeric scalars, like Rust's `as`, a `bool` to 1 or 0 of a
+whole number, or uses a conversion the source type provides, e.g. a union cast to its
+tag type reads `@tag`. A cast of a literal constructs a value of that type: `u16(0xffff)`.
 
 Integer arithmetic wraps on overflow in every generated language, and `/` and `%`
 round toward zero. Operators and
@@ -67,9 +67,11 @@ text give text. Once anything else is involved, text joins as its UTF-8 bytes
 and the result is the widest kind its total length lines up with: bytes for a
 multiple of 8 bits, nibbles for a multiple of 4, bits otherwise, so `'b101 ..
 'b00001` is the byte `'xa1` and `'x01 .. 'h2` is the nibbles `'h012`.
-Concatenation is evaluated at compile time; its operands are literals,
-constant function results like `serialized(...)` or function parameters bound
-to such values.
+Concatenation of literals, constant function results like `serialized(...)` and
+function parameters bound to such values is evaluated at compile time. Anything else
+is joined when it is read or written and gives text: its operands are texts and whole
+numbers, which join in decimal. Compile-time evaluation and Lean output don't support
+such a value.
 
 == Values of schema types
 

@@ -131,7 +131,10 @@ pub(super) struct RustMeta<'a> {
 	pub(super) requirements: Rc<Requirements<'a, Rust>>,
 	pub(super) codec: Option<Rc<str>>,
 	pub(super) within: Option<TypeId>,
+	pub(super) calls: Option<&'a RustCalls<'a>>,
 }
+
+pub type RustCalls<'a> = dyn Fn(&mir::Callee, &[Expr], TypeId) -> Result<Tokens> + 'a;
 
 fn declared_bound(bound: &str) -> Tokens {
 	quote!($bound)
@@ -230,6 +233,7 @@ impl<'a> RustMeta<'a> {
 			requirements: Rc::new(requirements),
 			codec: None,
 			within: None,
+			calls: None,
 		};
 		meta.carried(&owned.name())?;
 		Ok(meta)
@@ -598,6 +602,12 @@ impl<'a> RustNames<'a> {
 		self.0
 			.requirements
 			.list(id, codec, direction, &self.0, &declared_bound)
+	}
+	pub fn with_calls<'b>(&'b self, calls: &'b RustCalls<'b>) -> RustNames<'b> {
+		RustNames(RustMeta {
+			calls: Some(calls),
+			..self.0.clone()
+		})
 	}
 	pub fn lower(&self, expr: &Expr) -> Result<Tokens> {
 		lower(&self.0, expr, false)

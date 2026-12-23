@@ -237,6 +237,7 @@ impl Expr {
 					name: f.item.clone(),
 				},
 				args.iter().map(Expr::from_hir).collect(),
+				TypeId::default(),
 			),
 			hir::Expr::Cast(e, t) => {
 				Expr::Cast(Box::new(Expr::from_hir(e)), Type::from_hir(t).target)

@@ -8,7 +8,7 @@ use crate::ast::{BinOp, FieldRefSegment, Ident};
 use crate::generator::common::{self, scalar_of};
 use crate::generator::layout;
 use crate::hir::TypeId;
-use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, Value};
+use crate::mir::{self, Construction, Expr, Field, Operation, Type, TypeKind, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{LowerCx, Names, Scalar};
 use crate::struct_ir::resolve_struct_ir;
@@ -284,10 +284,13 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			let ty = expr.ty().unwrap_or_default();
 			read(meta, from_locals, f).owned(meta.copy(ty))
 		}
-		Expr::Rust(r) => Ex::postfix(r.code.clone()),
 		Expr::Const(v) => bail!("untyped constant {v:?}"),
 		Expr::Record(_) => bail!("untyped record"),
-		Expr::Call(f, _) => bail!("{f:?}(...) was not evaluated"),
+		Expr::Call(f, args, ty) => match meta.calls {
+			Some(calls) if ty.is_valid() => Ex::postfix(calls(f, args, *ty)?),
+			_ => bail!("{f:?}(...) was not evaluated"),
+		},
+		Expr::Op(op, args, ty) => lower_operation(meta, *op, args, *ty, from_locals)?,
 		Expr::Typed(..) => bail!("typed expression was not elaborated"),
 		Expr::List(items) => {
 			let items = items.iter().map(rec).collect::<Result<Vec<_>>>()?;
@@ -355,7 +358,9 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 					None => x,
 				});
 			}
-			if numeric(from) && numeric(*to) {
+			if scalar_of(meta.types, from) == Some(Scalar::Bool) && numeric(*to) {
+				Ex::postfix(quote!($(meta.ty(*to))::from($(rec(e)?))))
+			} else if numeric(from) && numeric(*to) {
 				Ex::new(
 					quote!($(sub(e)?.at(Prec::Cast)) as $(meta.ty(*to))),
 					Prec::Cast,
@@ -441,7 +446,6 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 							used.insert(name.clone());
 						}
 					}
-					Expr::Rust(r) => used.extend(r.uses.iter().cloned()),
 					_ => {}
 				});
 				let rpat = lower_rust_pattern(
@@ -484,6 +488,53 @@ fn lower_ex(meta: &RustMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 		}
 		Expr::Pattern(_) => bail!("pattern cannot be lowered as a value expression"),
 	})
+}
+
+fn lower_operation(
+	meta: &RustMeta,
+	op: Operation,
+	args: &[Expr],
+	ty: TypeId,
+	from_locals: bool,
+) -> Result<Ex> {
+	let reference = |e: &Expr| -> Result<Tokens> {
+		Ok(lower_access(meta, e, from_locals)?.reference().t)
+	};
+	Ok(Ex::postfix(match (op, args) {
+		(Operation::Strip, [text, Expr::Const(Value::String(prefix))]) => {
+			let text = reference(text)?;
+			let links = vec![
+				quote!(.strip_prefix($(quoted(prefix.as_str())))),
+				quote!(.unwrap_or($(&text))),
+				quote!(.to_owned()),
+			];
+			layout::chain(quote!(($(&text))), links, quote!())
+		}
+		(Operation::Size, [value]) => {
+			quote!((($(reference(value)?)).len() as $(meta.ty(ty))))
+		}
+		(Operation::Concat, _) => {
+			let mut format = String::new();
+			let mut given = Vec::new();
+			for arg in args {
+				if let Expr::Const(Value::String(s)) = arg {
+					format.push_str(&s.replace('{', "{{").replace('}', "}}"));
+				} else {
+					format.push_str("{}");
+					given.push(reference(arg)?);
+				}
+			}
+			quote!(format!($(quoted(format)), $(for a in given join (, ) => $a)))
+		}
+		(_, [first, rest @ ..]) => {
+			let rest = rest
+				.iter()
+				.map(|e| lower(meta, e, from_locals))
+				.collect::<Result<Vec<_>>>()?;
+			quote!(($(lower(meta, first, from_locals)?)).$(op.name())($(for a in rest join (, ) => $a)))
+		}
+		(_, []) => bail!("{}(...) without values", op.name()),
+	}))
 }
 
 fn lower_rust_pattern(
@@ -693,4 +744,22 @@ pub(super) fn rust_match_test(
 		quote!($[' ']if $(for (i, g) in guards.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$g))
 	};
 	Ok(quote!(matches!($subject, $rpat$guard_tok)))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::generator::render;
+	use crate::specializer::expr::tests::{operations, schema};
+
+	#[test]
+	fn operations_in_rust() {
+		let (types, reg) = schema();
+		let meta = RustMeta::new(&types, &reg, None).unwrap();
+		let lines = operations(&Elaborator::new(&types, &reg)).into_iter().map(|(name, e)| {
+			let code = render(&lower(&meta, &e, false).unwrap()).unwrap();
+			format!("{name}: {}", code.trim_end())
+		});
+		insta::assert_snapshot!(lines.collect::<Vec<_>>().join("\n"));
+	}
 }

@@ -60,6 +60,9 @@ impl Scalar {
 	pub fn is_number(self) -> bool {
 		!matches!(self, Self::Bool | Self::String | Self::Bytes)
 	}
+	pub fn is_float(self) -> bool {
+		matches!(self, Self::F32 | Self::F64)
+	}
 	pub const fn rust_type(self) -> &'static str {
 		match self {
 			Self::I8 => "i8",

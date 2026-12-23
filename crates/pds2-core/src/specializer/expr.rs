@@ -6,7 +6,8 @@ use super::{Function, Registry, Scalar};
 use crate::ast::{self, BinOp, Ident};
 use crate::generator::common::{sanitize, scalar_of};
 use crate::hir::TypeId;
-use crate::mir::{self, Construction, Expr, TypeKind, TypeMap, Value};
+use crate::mir::{self, Construction, Expr, Operation, TypeKind, TypeMap, Value};
+use crate::struct_ir::{self, resolve_struct_ir};
 
 pub trait ValueModel {
 	fn construct(
@@ -120,24 +121,69 @@ impl Scalar {
 
 pub const CONCAT: &str = "..";
 
-pub struct Concat;
-
-impl Function for Concat {
-	fn call(&self, cx: &Elaborator, _ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>> {
-		let mut values = Vec::new();
-		for arg in args {
-			let e = match arg {
-				Expr::Call(..) => cx.elaborate(arg.clone())?,
-				e => cx.operand(e.clone())?,
+impl Function for Operation {
+	fn call(&self, cx: &Elaborator, ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>> {
+		let name = self.name();
+		let given = |e: &Expr| {
+			let e = cx.elaborate(e.clone())?;
+			let ty = e
+				.ty()
+				.ok_or_else(|| anyhow!("{name}(...) needs a typed value"))?;
+			Ok::<_, anyhow::Error>((e, ty))
+		};
+		let numbers = |what: &str, fits: fn(Scalar) -> bool| {
+			let [first, rest @ ..] = args else {
+				bail!("{name}(...) needs a value");
 			};
-			match e {
-				Expr::Const(v) | Expr::Construct(_, Construction::Literal(v)) => values.push(v),
-				e => bail!("`..` joins strings, got {}", describe(&e)),
+			let (first, ty) = given(first)?;
+			ensure!(
+				cx.types.nominal(ty).is_none() && cx.numeric(ty).is_some_and(fits),
+				"{name}(...) takes a {what}, got {}",
+				cx.name(ty)
+			);
+			let mut args = vec![first];
+			for e in rest {
+				args.push(cx.coerce(e.clone(), ty)?);
 			}
+			Ok(Some(Expr::Op(*self, args, ty)))
+		};
+		match (self, args) {
+			(Self::Floor | Self::Ceil | Self::Round | Self::Sqrt, [_]) => {
+				numbers("float", Scalar::is_float)
+			}
+			(Self::Abs, [_]) => numbers("signed number", |s| s.is_float() || s.range().contains(&-1)),
+			(Self::Min | Self::Max, [_, _]) | (Self::Clamp, [_, _, _]) => {
+				numbers("number", Scalar::is_number)
+			}
+			(Self::Strip, [text, prefix @ Expr::Const(Value::String(_))]) => {
+				let (text, ty) = given(text)?;
+				ensure!(cx.is_text(ty), "strip(...) takes a text");
+				Ok(Some(Expr::Op(*self, vec![text, prefix.clone()], ty)))
+			}
+			(Self::Size, [value]) => {
+				let (value, of) = given(value)?;
+				let list = matches!(
+					resolve_struct_ir(cx.types, cx.reg, of).ty,
+					struct_ir::Type::Seq { .. }
+				);
+				ensure!(
+					list || cx.is_text(of),
+					"size(...) takes a list or a text, got {}",
+					cx.name(of)
+				);
+				let Some(ty) = ty else {
+					return Ok(None);
+				};
+				ensure!(
+					cx.types.nominal(ty).is_none() && cx.numeric(ty).is_some(),
+					"size(...) is a number, not {}",
+					cx.name(ty)
+				);
+				Ok(Some(Expr::Op(*self, vec![value], ty)))
+			}
+			(Self::Concat, _) => cx.concat(args, ty),
+			_ => bail!("{name}(...) can't take these {} values", args.len()),
 		}
-		let joined =
-			Value::concat(&values).ok_or_else(|| anyhow!("`..` joins strings, got {values:?}"))?;
-		Ok(Some(Expr::Const(joined)))
 	}
 }
 
@@ -163,12 +209,15 @@ pub struct Traced {
 	pub thrown: Option<Expr>,
 }
 
+pub trait LocalCalls {
+	fn call(&self, name: &str, ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>>;
+}
 
 pub struct Elaborator<'a> {
 	pub types: &'a TypeMap,
 	pub reg: &'a Registry,
 	pub trace: Option<&'a RefCell<Vec<Traced>>>,
-	pub local: Option<(&'a str, &'a dyn Function)>,
+	pub local: Option<(&'a str, &'a dyn LocalCalls)>,
 	/// the error the last `throw` read was given
 	pub thrown: RefCell<Option<Expr>>,
 }
@@ -528,27 +577,68 @@ impl Elaborator<'_> {
 		Some((n, model))
 	}
 
-	pub fn function(&self, callee: &mir::Callee) -> Result<&dyn Function> {
-		if let Some((name, function)) = self.local
-			&& callee.library.is_none()
-			&& callee.name.as_str() == name
+	fn call(&self, callee: &mir::Callee, ty: Option<TypeId>, args: &[Expr]) -> Result<Option<Expr>> {
+		let library = callee.library.as_ref().map(Ident::as_str);
+		let name = callee.name.as_str();
+		if let Some((local, calls)) = self.local
+			&& library == Some(local)
 		{
-			return Ok(function);
+			return calls.call(name, ty, args);
 		}
-		self.reg
-			.function(
-				callee.library.as_ref().map(Ident::as_str),
-				callee.name.as_str(),
-			)
-			.ok_or_else(|| anyhow!("no function `{callee}` is registered"))
+		let function = self
+			.reg
+			.function(library, name)
+			.ok_or_else(|| anyhow!("no function `{callee}` is registered"))?;
+		let called = function.call(self, ty, args);
+		self.traced(callee, args, ty, &called);
+		called
+	}
+
+	pub fn is_text(&self, ty: TypeId) -> bool {
+		resolve_struct_ir(self.types, self.reg, ty).ty.as_scalar() == Some(Scalar::String)
+	}
+
+	fn concat(&self, args: &[Expr], ty: Option<TypeId>) -> Result<Option<Expr>> {
+		let args = args
+			.iter()
+			.map(|arg| match arg {
+				Expr::Call(..) => self.elaborate(arg.clone()),
+				e => self.operand(e.clone()),
+			})
+			.collect::<Result<Vec<_>>>()?;
+		if let Some(values) = args.iter().map(|e| e.as_value().cloned()).collect::<Option<Vec<_>>>() {
+			let joined =
+				Value::concat(&values).ok_or_else(|| anyhow!("`..` joins strings, got {values:?}"))?;
+			return Ok(Some(Expr::Const(joined)));
+		}
+		let mut text = None;
+		for arg in &args {
+			match arg.ty() {
+				_ if matches!(arg, Expr::Const(Value::String(_))) => {}
+				Some(own) if self.is_text(own) => text = text.or(Some(own)),
+				Some(own)
+					if self.types.nominal(own).is_none()
+						&& self.numeric(own).is_some_and(|s| !s.is_float()) => {}
+				own => bail!(
+					"`..` joins strings and whole numbers, got {}",
+					own.map_or_else(|| describe(arg), |ty| self.name(ty))
+				),
+			}
+		}
+		let Some(ty) = text.or(ty) else {
+			return Ok(None);
+		};
+		ensure!(self.is_text(ty), "`..` makes a text, not {}", self.name(ty));
+		Ok(Some(Expr::Op(Operation::Concat, args, ty)))
 	}
 
 	pub fn build(&self, ty: TypeId, value: &Expr) -> Result<Expr> {
-		if let Expr::Call(f, args) = value {
-			let called = self.function(f)?.call(self, Some(ty), args);
-			self.traced(f, args, Some(ty), &called);
-			let e =
-				called?.ok_or_else(|| anyhow!("{f}(...) can't be built as {}", self.name(ty)))?;
+		if let Expr::Call(f, args, own) = value
+			&& !own.is_valid()
+		{
+			let e = self
+				.call(f, Some(ty), args)?
+				.ok_or_else(|| anyhow!("{f}(...) can't be built as {}", self.name(ty)))?;
 			return self.typed(e, ty);
 		}
 		let id = self.resolve(ty);
@@ -998,8 +1088,11 @@ impl Elaborator<'_> {
 			return Ok(e);
 		}
 		let numeric = self.numeric(from).is_some() && self.numeric(to).is_some();
+		let flag = scalar_of(self.types, from) == Some(Scalar::Bool)
+			&& self.numeric(to).is_some_and(|s| !s.is_float())
+			&& self.types.nominal(from).or(self.types.nominal(to)).is_none();
 		ensure!(
-			same || numeric || self.casts(from).contains(&to) || self.wraps(to, from),
+			same || numeric || flag || self.casts(from).contains(&to) || self.wraps(to, from),
 			"{} can't be cast to {}",
 			self.name(from),
 			self.name(to)
@@ -1039,18 +1132,113 @@ impl Elaborator<'_> {
 				ty,
 			} => self.elaborate_match(*scrutinee, arms, ty.is_valid().then_some(ty))?,
 			Expr::Pattern(p) => Expr::Pattern(p),
-			Expr::Call(f, args) => match {
-				let called = self.function(&f)?.call(self, None, &args);
-				self.traced(&f, &args, None, &called);
-				called?
-			} {
-				Some(e) => e,
-				None => bail!("{f}(...) needs a type, write it as `Type(...)`"),
-			},
+			Expr::Call(f, args, ty) if !ty.is_valid() => self
+				.call(&f, None, &args)?
+				.ok_or_else(|| anyhow!("{f}(...) needs a type, write it as `Type(...)`"))?,
 			e if e.is_untyped_literal() => {
 				bail!("{} needs a type, write it as `Type(...)`", describe(&e))
 			}
 			e => e,
 		})
+	}
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+	use super::*;
+	use crate::hir;
+
+	pub(crate) fn schema() -> (TypeMap, Registry) {
+		let scalars = ["bool", "u8", "i32", "i64", "u64", "f32", "f64", "string", "bytes"];
+		let mut schema: String = scalars
+			.iter()
+			.map(|s| format!("@scalar {s} def_native({s});\n"))
+			.collect();
+		schema.push_str("def(Id) { nominal; } => i32;\n");
+		let reg = Registry::default();
+		let hir = hir::parse_ast(ast::parse(&schema).unwrap(), &reg).unwrap();
+		(mir::from_hir(&hir, &reg).unwrap(), reg)
+	}
+
+	fn var(elab: &Elaborator, name: &str) -> Expr {
+		Expr::Var(Ident::new(&format!("a_{name}")), elab.resolve_name(name).unwrap())
+	}
+
+	fn called(name: &str, args: Vec<Expr>) -> Expr {
+		let f = mir::Callee {
+			library: None,
+			name: Ident::new(name),
+		};
+		Expr::Call(f, args, TypeId::default())
+	}
+
+	fn text(s: &str) -> Expr {
+		Expr::Const(Value::String(s.to_owned()))
+	}
+
+	pub(crate) fn operations(elab: &Elaborator) -> Vec<(String, Expr)> {
+		let int = |n| Expr::Const(Value::Signed(n));
+		let mut out = Vec::new();
+		for name in ["floor", "ceil", "round", "sqrt"] {
+			for ty in ["f32", "f64"] {
+				out.push((name, ty, vec![var(elab, ty)]));
+			}
+		}
+		for ty in ["i32", "i64", "f64"] {
+			out.push(("abs", ty, vec![var(elab, ty)]));
+		}
+		for ty in ["u8", "u64", "f32"] {
+			out.push(("min", ty, vec![var(elab, ty), int(7)]));
+			out.push(("max", ty, vec![var(elab, ty), int(7)]));
+			out.push(("clamp", ty, vec![var(elab, ty), int(1), int(7)]));
+		}
+		out.push(("strip", "string", vec![var(elab, "string"), text("a\"b")]));
+		for ty in ["i32", "u8", "i64", "f32"] {
+			out.push(("size", ty, vec![var(elab, "string")]));
+		}
+		out.push(("size", "i32", vec![var(elab, "bytes")]));
+		let joined = vec![text("{a}"), var(elab, "string"), var(elab, "i64"), var(elab, "u8")];
+		out.push(("..", "string", joined));
+		out.into_iter()
+			.map(|(name, ty, args)| {
+				let ty = elab.resolve_name(ty).unwrap();
+				let e = elab.coerce(called(name, args), ty).unwrap();
+				assert!(matches!(&e, Expr::Op(op, _, own) if op.name() == name && *own == ty));
+				(name.to_owned(), e)
+			})
+			.chain(["i32", "i64"].map(|to| {
+				let to = elab.resolve_name(to).unwrap();
+				let flag = Expr::Cast(Box::new(var(elab, "bool")), to);
+				("bool".to_owned(), elab.elaborate(flag).unwrap())
+			}))
+			.collect()
+	}
+
+	#[test]
+	fn operations_check_their_values() {
+		let (types, reg) = schema();
+		let elab = Elaborator::new(&types, &reg);
+		let var = |name| var(&elab, name);
+		let error = |name: &str, ty: &str, args| {
+			let ty = elab.resolve_name(ty).unwrap();
+			format!("{:#}", elab.coerce(called(name, args), ty).unwrap_err())
+		};
+		insta::assert_snapshot!(
+			[
+				error("floor", "i32", vec![var("i32")]),
+				error("abs", "u8", vec![var("u8")]),
+				error("abs", "Id", vec![var("Id")]),
+				error("min", "i32", vec![var("i32"), var("u8")]),
+				error("min", "i32", vec![var("i32")]),
+				error("strip", "string", vec![var("string"), var("string")]),
+				error("size", "i32", vec![var("i64")]),
+				error("size", "string", vec![var("string")]),
+				error("..", "string", vec![text("a"), var("f64")]),
+				error("..", "i32", vec![text("a"), var("i32")]),
+			]
+			.join("\n")
+		);
+		let e = elab.coerce(called("..", vec![text("a"), text("b")]), elab.resolve_name("string").unwrap());
+		assert!(matches!(e.unwrap().as_value(), Some(Value::String(s)) if s == "ab"));
 	}
 }

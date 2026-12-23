@@ -255,7 +255,6 @@ impl Definition {
 			Expr::Field(f) => Some(Self::resolve_ref(scope, types, reg, locals, f)?),
 			Expr::Const(_) | Expr::Pattern(_) => None,
 			Expr::Var(_, t) | Expr::Construct(t, _) => Some(*t),
-			Expr::Rust(r) => Some(r.ty),
 			Expr::Cast(e, t) | Expr::Typed(e, t) => {
 				Self::resolve_expr(scope, types, reg, locals, e)?;
 				Some(*t)
@@ -281,11 +280,11 @@ impl Definition {
 				}
 				None
 			}
-			Expr::List(items) | Expr::Call(_, items) => {
+			Expr::List(items) | Expr::Call(_, items, _) | Expr::Op(_, items, _) => {
 				for e in items {
 					Self::resolve_expr(scope, types, reg, locals, e)?;
 				}
-				None
+				e.ty()
 			}
 			Expr::Match {
 				scrutinee,

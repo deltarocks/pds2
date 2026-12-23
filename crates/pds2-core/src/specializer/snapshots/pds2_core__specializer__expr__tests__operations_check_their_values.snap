@@ -1,0 +1,14 @@
+---
+source: crates/pds2-core/src/specializer/expr.rs
+expression: "[error(\"floor\", \"i32\", vec![var(\"i32\")]), error(\"abs\", \"u8\", vec![var(\"u8\")]),\nerror(\"abs\", \"Id\", vec![var(\"Id\")]),\nerror(\"min\", \"i32\", vec![var(\"i32\"), var(\"u8\")]),\nerror(\"min\", \"i32\", vec![var(\"i32\")]),\nerror(\"strip\", \"string\", vec![var(\"string\"), var(\"string\")]),\nerror(\"size\", \"i32\", vec![var(\"i64\")]),\nerror(\"size\", \"string\", vec![var(\"string\")]),\nerror(\"..\", \"string\", vec![text(\"a\"), var(\"f64\")]),\nerror(\"..\", \"i32\", vec![text(\"a\"), var(\"i32\")]),].join(\"\\n\")"
+---
+floor(...) takes a float, got i32
+abs(...) takes a signed number, got u8
+abs(...) takes a signed number, got Id
+expected i32, got u8; cast it explicitly
+min(...) can't take these 1 values
+strip(...) can't take these 2 values
+size(...) takes a list or a text, got i64
+size(...) is a number, not string
+`..` joins strings and whole numbers, got f64
+`..` makes a text, not i32

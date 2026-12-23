@@ -32,7 +32,7 @@ use crate::specializer::{
 
 pub use defs::DefinitionRustCtx;
 pub(crate) use defs::test_module;
-pub use meta::RustNames;
+pub use meta::{RustCalls, RustNames};
 pub(crate) use meta::{Owned, Represented};
 
 use defs::definition_extras;
