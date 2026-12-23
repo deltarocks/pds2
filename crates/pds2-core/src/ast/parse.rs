@@ -76,7 +76,10 @@ rule value() -> Value
 	/ r:reference() { Value::FieldRef(r) }
 
 rule recordField() -> (Ident, Value)
-	= k:baseIdent() ":" !":" _ v:expr() _ { (k, v) }
+	= k:recordKey() ":" !":" _ v:expr() _ { (k, v) }
+rule recordKey() -> Ident
+	= baseIdent()
+	/ s:string_singleline() _ { Ident(s.into()) }
 rule float() -> f64
 	= n:$("-"? ['0'..='9']+ (("." ['0'..='9']+ exponent()?) / exponent())) {? n.parse().or(Err("float")) }
 rule exponent()

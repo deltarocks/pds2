@@ -31,6 +31,9 @@ round toward zero. Operators and
 casts are not items, so they add no `../` level: references inside an
 expression resolve where the argument is written.
 
+A record is written `(name: value, ...)`, and a name that isn't an identifier as a
+string: `("minecraft:visual/sky_color": "#78a7ff")`.
+
 == Comparisons
 
 `==`, `!=`, `<`, `<=`, `>` and `>=` compare two numbers of one type and bind
