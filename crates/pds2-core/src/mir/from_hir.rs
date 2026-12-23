@@ -158,6 +158,7 @@ impl Definition {
 			error: hir.error,
 			error_display: hir.error_display.clone(),
 			reprs: hir.reprs.clone(),
+			models: hir.models.clone(),
 		})
 	}
 }

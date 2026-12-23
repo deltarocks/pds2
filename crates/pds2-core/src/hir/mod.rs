@@ -64,6 +64,7 @@ pub struct OutputRoot {
 	pub namespace: bool,
 	pub scope: Vec<Ident>,
 	pub implied: bool,
+	pub models: Option<Ident>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -727,6 +728,7 @@ pub struct Type {
 	pub error: bool,
 	pub error_display: Option<String>,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
+	pub models: Vec<Ident>,
 }
 impl Traverse for Type {
 	fn traverse(
@@ -803,6 +805,7 @@ impl Type {
 			error: false,
 			error_display: None,
 			reprs: BTreeMap::new(),
+			models: Vec::new(),
 		}
 	}
 	pub fn id(&self) -> TypeId {

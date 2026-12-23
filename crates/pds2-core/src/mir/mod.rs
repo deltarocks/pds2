@@ -34,6 +34,7 @@ pub struct Definition {
 	pub error: bool,
 	pub error_display: Option<String>,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
+	pub models: Vec<Ident>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,7 +144,7 @@ impl TypeMap {
 		}
 		let mut referrers: BTreeMap<TypeId, Vec<(TypeId, bool)>> = BTreeMap::new();
 		for (id, def) in &self.0 {
-			if !def.reprs.is_empty() {
+			if !def.reprs.is_empty() || !def.models.is_empty() {
 				pinned.push(*id);
 			}
 			let mut plain: Vec<TypeId> = Vec::new();

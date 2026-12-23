@@ -1,0 +1,110 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_work_prelude(&model)
+---
+/-- Flags -/
+def shape0 : Work.Shape :=
+  .seq (.read 1) (.peek 2)
+
+/-- Tag -/
+def shape1 : Work.Shape :=
+  .seq (.seq (.call 2) (.call 3)) (.alt (.skip) (.fail))
+
+/-- u8 -/
+def shape2 : Work.Shape :=
+  .read 1
+
+/-- Payload -/
+def shape3 : Work.Shape :=
+  .alt (.alt (.skip) (.alt (.call 4) (.alt (.call 5) (.alt (.call 6) (.alt (.call 7) (.alt (.call 8) (.call 9))))))) (.fail)
+
+/-- buffer_inline_i32be -/
+def shape4 : Work.Shape :=
+  .seq (.seq (.call 11) (.alt (.skip) (.fail))) (.take)
+
+/-- pstring_u16be -/
+def shape5 : Work.Shape :=
+  .seq (.seq (.call 15) (.alt (.skip) (.fail))) (.take)
+
+/-- List -/
+def shape6 : Work.Shape :=
+  .seq (.call 2) (.call 13)
+
+/-- Compound -/
+def shape7 : Work.Shape :=
+  .seq (.many 0 none (.seq (.peek 2) (.call 12))) (.call 2)
+
+/-- i32be_array_sized_2048 -/
+def shape8 : Work.Shape :=
+  .many 2048 (some 2048) (.call 11)
+
+/-- Flags_option -/
+def shape9 : Work.Shape :=
+  .seq (.call 10) (.alt (.call 0) (.skip))
+
+/-- bool -/
+def shape10 : Work.Shape :=
+  .read 1
+
+/-- i32be -/
+def shape11 : Work.Shape :=
+  .read 4
+
+/-- Entry -/
+def shape12 : Work.Shape :=
+  .seq (.seq (.seq (.call 2) (.call 5)) (.call 3)) (.alt (.skip) (.fail))
+
+/-- Entry_array_inline_varint -/
+def shape13 : Work.Shape :=
+  .seq (.seq (.call 14) (.alt (.skip) (.fail))) (.many 0 none (.call 12))
+
+/-- varint -/
+def shape14 : Work.Shape :=
+  .seq (.seq (.many 0 none (.seq (.alt (.skip) (.fail)) (.read 1))) (.seq (.alt (.skip) (.fail)) (.read 1))) (.alt (.skip) (.fail))
+
+/-- u16be -/
+def shape15 : Work.Shape :=
+  .read 2
+
+def shapes : Work.Table Work.Shape :=
+  (.node (.node (.node (.node (.node .leaf shape15 .leaf) shape7 .leaf) shape3 (.node .leaf shape11 .leaf)) shape1 (.node (.node .leaf shape9 .leaf) shape5 (.node .leaf shape13 .leaf))) shape0 (.node (.node (.node .leaf shape8 .leaf) shape4 (.node .leaf shape12 .leaf)) shape2 (.node (.node .leaf shape10 .leaf) shape6 (.node .leaf shape14 .leaf))))
+
+def bounds : Work.Bounds where
+  slope := 4
+  natives := .leaf
+  types := (.node (.node (.node (.node (.node .leaf ⟨-7, 1⟩ .leaf) ⟨-2, 6⟩ .leaf) ⟨0, 7⟩ (.node .leaf ⟨-15, 1⟩ .leaf)) ⟨-1, 6⟩ (.node (.node .leaf ⟨-2, 2⟩ .leaf) ⟨-5, 2⟩ (.node .leaf ⟨-2, 3⟩ .leaf))) ⟨-1, 1⟩ (.node (.node (.node .leaf ⟨-26624, 3⟩ .leaf) ⟨-13, 2⟩ (.node .leaf ⟨-5, 2⟩ .leaf)) ⟨-3, 1⟩ (.node (.node .leaf ⟨-3, 1⟩ .leaf) ⟨-3, 2⟩ (.node .leaf ⟨-3, 2⟩ .leaf))))
+
+/-- Every native has a model, so nothing is assumed. -/
+structure Unjustified (run : Work.Native) : Prop where
+
+theorem shapes_agree : shapes.agrees bounds bounds.types = true := by
+  decide +kernel
+
+theorem Unjustified.reads {run : Work.Native} (natives : Unjustified run) :
+    ∀ i n, bounds.natives.get i = some n → Work.Reads run i n :=
+  Work.Table.All.get (P := Work.Reads run) (at_ := fun i => i) (t := bounds.natives) .leaf
+
+/-- Decoding `len` units of input takes at most `4 * len + 2` steps, whether it fails or
+not, and decodes no more items than that. A decoder that read `used` of them took at most
+`4 * used + 0`. -/
+theorem Flags.decode_work {run : Work.Native} (natives : Unjustified run)
+    {len used items steps : Nat} {ok : Bool}
+    (h : Work.Run shapes run (.call 0) len used items steps ok) :
+    used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 2 ∧
+      (ok = true → steps ≤ 4 * used + 0) :=
+  Work.Run.total (b := bounds) shapes_agree natives.reads h
+    (x := ⟨0, 2⟩) (by decide +kernel) (by decide) (by decide) (by decide)
+
+/-- Decoding `len` units of input takes at most `4 * len + 7` steps, whether it fails or
+not, and decodes no more items than that. A decoder that read `used` of them took at most
+`4 * used + 0`. -/
+theorem Tag.decode_work {run : Work.Native} (natives : Unjustified run)
+    {len used items steps : Nat} {ok : Bool}
+    (h : Work.Run shapes run (.call 1) len used items steps ok) :
+    used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 7 ∧
+      (ok = true → steps ≤ 4 * used + 0) :=
+  Work.Run.total (b := bounds) shapes_agree natives.reads h
+    (x := ⟨0, 7⟩) (by decide +kernel) (by decide) (by decide) (by decide)
+
+
+end Pds

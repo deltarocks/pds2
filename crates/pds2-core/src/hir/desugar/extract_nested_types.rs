@@ -127,6 +127,7 @@ impl Visitor for TypeReceiver<'_> {
 			error: false,
 			error_display: None,
 			reprs: BTreeMap::new(),
+			models: Vec::new(),
 		});
 		Ok(())
 	}

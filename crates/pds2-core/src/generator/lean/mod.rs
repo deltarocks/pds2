@@ -1,6 +1,7 @@
 mod codec;
 mod expr;
 mod proofs;
+mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -232,16 +233,36 @@ fn order(
 	Ok(())
 }
 
+fn free_name(types: &TypeMap, id: TypeId, taken: &mut BTreeSet<String>) -> String {
+	let base = work::lean_name(&types[id].name.readable_name());
+	let name = (1..)
+		.map(|i| match i {
+			1 => base.clone(),
+			i => format!("{base}{i}"),
+		})
+		.find(|name| !taken.contains(name) && !RESERVED.contains(&name.as_str()))
+		.expect("a free name");
+	taken.insert(name.clone());
+	name
+}
+
 pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -> Result<()> {
 	let name = repr_name::<LeanModel>();
 	let repr = Ident::new(&name);
 	let mut codecs = BTreeSet::new();
 	let mut roots = Vec::new();
 	let mut wire_roots: Vec<(TypeId, &'static str)> = Vec::new();
+	let mut work_roots = Vec::new();
 	for (id, def) in &types.0 {
 		if let Some(listed) = def.reprs.get(&repr) {
+			if listed.iter().any(|c| c.as_str() == "work") {
+				work_roots.push(*id);
+			}
+			if listed.iter().all(|c| c.as_str() == "work") {
+				continue;
+			}
 			roots.push(*id);
-			for c in listed {
+			for c in listed.iter().filter(|c| c.as_str() != "work") {
 				codecs.insert(c.clone());
 				if let Some(wire_codec) = reg.codec_name(c.as_str()) {
 					wire_roots.push((*id, wire_codec));
@@ -250,7 +271,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		}
 	}
 	ensure!(
-		!roots.is_empty(),
+		!roots.is_empty() || !work_roots.is_empty(),
 		"no type is a root of `repr({name})`, name them in an output block"
 	);
 
@@ -323,6 +344,21 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		taken.insert(lean_name.clone());
 		names.insert(*id, lean_name);
 	}
+
+	let work = match work_roots.is_empty() {
+		true => String::new(),
+		false => {
+			let mut named = Vec::new();
+			for id in work_roots {
+				let name = names
+					.get(&id)
+					.cloned()
+					.unwrap_or_else(|| free_name(types, id, &mut taken));
+				named.push((id, name));
+			}
+			work::generate(&elab, &named)?
+		}
+	};
 
 	let lean_names = LeanNames(&names);
 	let mut decl_blocks: BTreeMap<TypeId, Tokens> = BTreeMap::new();
@@ -429,6 +465,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		$['\n']
 		$(if has_wire_codecs => $(text(LEAN_CODEC_PRELUDE))$['\n'])
 		$body
+		$(if !work.is_empty() => $(text(work))$['\n'])
 		$(if !codec_items.is_empty() => $(for item in codec_items join($['\n']) => $item)$['\n'])
 		$['\n']
 		end Pds
@@ -438,7 +475,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	let mut writer = gfmt::FmtWriter::new(String::new());
 	file.format_file(&mut writer.as_formatter(&fmt), &Default::default())?;
 	let out = writer.into_inner();
-	if !has_wire_codecs {
+	if !has_wire_codecs && !roots.is_empty() {
 		ensure!(
 			out.contains("\ntheorem "),
 			"the roots of `repr({name})` hold no virtual field that feeds a tag, so nothing would be proved"

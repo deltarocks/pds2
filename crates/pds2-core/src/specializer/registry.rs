@@ -14,6 +14,7 @@ use super::traits::{
 	AstHir, CodecFunctions, CodecList, Direction, Function, FunctionCodegen, Names, NativeLayout,
 	OfCodec, Parser, Requirement, StructCodegen,
 };
+use super::work::WorkModel;
 use crate::ast::Ident;
 use crate::codec::CodecLowering;
 use crate::definition::{BUILTIN_STATEMENTS, Definition};
@@ -35,6 +36,7 @@ pub struct Facets {
 	requirements: HashMap<(any::TypeId, String, Direction, String), Box<dyn Any>>,
 	value: HashMap<String, Box<dyn ValueModel>>,
 	default_value: HashMap<String, Box<dyn ValueModel>>,
+	work_models: HashMap<String, Box<dyn WorkModel>>,
 	codec_lowerings: HashMap<String, Vec<(&'static str, Box<dyn CodecLowering>)>>,
 	struct_lowerings: HashMap<String, Arc<dyn StructLowering>>,
 }
@@ -56,6 +58,12 @@ impl Facets {
 	}
 	pub fn has_encoder(&self, name: &str) -> bool {
 		self.codec_lowerings.contains_key(name)
+	}
+	pub fn register_work_model(&mut self, name: &str, model: impl WorkModel + 'static) {
+		insert(&mut self.work_models, "work model", name, Box::new(model));
+	}
+	pub fn work_model(&self, name: &str) -> Option<&dyn WorkModel> {
+		self.work_models.get(name).map(|m| m.as_ref())
 	}
 	pub fn register_codec_lowering(
 		&mut self,
@@ -387,7 +395,7 @@ impl Registry {
 			.map(|(_, c)| *c)
 			.collect();
 		if repr == repr_name::<LeanModel>() {
-			out.extend(["selection", "totality"]);
+			out.extend(["selection", "totality", "work"]);
 		}
 		out.sort_unstable();
 		out.dedup();
@@ -611,6 +619,10 @@ impl Registry {
 		codec: &str,
 	) -> Option<&dyn crate::codec::CodecLowering> {
 		self.codec_lowering_in(library(native), name, codec)
+	}
+	pub fn work_model_of(&self, native: &mir::NativeType) -> Option<&dyn WorkModel> {
+		let (name, _) = native.specializer.as_ref()?;
+		self.facets(library(native))?.work_model(name.as_str())
 	}
 	pub fn codec_names_of(&self, native: &mir::NativeType) -> Vec<&'static str> {
 		let Some(facets) = self.facets(library(native)) else {
