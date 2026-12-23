@@ -1,11 +1,9 @@
 use pds2_core::specializer::{Facets, LeanModel, Registry, RustDefault, RustView, TsDefault};
 use pds2_specializer_bytes::Bytes;
 
-mod convert;
 pub mod enumeration;
 pub mod message;
 
-pub use convert::convert;
 use enumeration::Enum;
 use message::Message;
 

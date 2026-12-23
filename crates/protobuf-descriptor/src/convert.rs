@@ -5,7 +5,7 @@ use pds2_core::specializer::{RustDefault, TsDefault, output_root};
 use pds2_specializer_bytes::Bytes;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use protobuf_descriptor::{
+use crate::{
 	DescriptorProto, Edition, EnumDescriptorProto, FeatureSet, FeatureSetFieldPresence,
 	FieldDescriptorProto, FileDescriptorProto, FileDescriptorSet, Label, Type,
 };

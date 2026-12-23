@@ -3,8 +3,17 @@ name = "protobuf-descriptor"
 version = "0.3.3"
 edition.workspace = true
 license.workspace = true
-description = "Protobuf descriptor decoder"
+description = "Protobuf descriptor decoder and converter to PDS"
 
 [dependencies]
+anyhow.workspace = true
 pds-bytes-runtime.workspace = true
+pds2-core.workspace = true
+pds2-specializer-bytes.workspace = true
 thiserror.workspace = true
+
+[build-dependencies]
+pds2-build.workspace = true
+pds2-specializer-bytes.workspace = true
+pds2-specializer-protobuf.workspace = true
+pds2-specializer-protodef.workspace = true

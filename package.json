@@ -4,8 +4,7 @@
 	"type": "module",
 	"workspaces": [
 		"ts/pds-bytes-runtime",
-		"ts/pds-bits-runtime",
-		"ts/lang-tests"
+		"ts/pds-bits-runtime"
 	],
 	"scripts": {
 		"build": "pnpm -r run prepack"

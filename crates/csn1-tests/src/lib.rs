@@ -1,6 +1,8 @@
 #![allow(clippy::all)]
 
-pub mod generated;
+pub mod generated {
+	include!(concat!(env!("OUT_DIR"), "/csn1/mod.rs"));
+}
 pub mod pds {
 	pub use pds_bits_runtime as bits;
 	pub use pds_bytes_runtime::*;

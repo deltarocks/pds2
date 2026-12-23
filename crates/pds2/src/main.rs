@@ -228,7 +228,7 @@ fn main() {
 				let data = fs::read(&from)?;
 				let set = protobuf_descriptor::decode(&data)
 					.map_err(|e| anyhow!("decoding {}: {e:?}", from.display()))?;
-				fs::write(&to, pds2_specializer_protobuf::convert(&set, &root)?)?;
+				fs::write(&to, protobuf_descriptor::convert(&set, &root)?)?;
 				info!("wrote {}", to.display());
 			}
 			Opts::Protobuf(Protobuf::Encode { schema, ty, value }) => {

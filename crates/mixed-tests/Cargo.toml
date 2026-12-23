@@ -9,3 +9,7 @@ publish = false
 pds-bits-runtime.workspace = true
 pds-bytes-runtime.workspace = true
 thiserror.workspace = true
+
+[build-dependencies]
+pds2 = { path = "../pds2" }
+pds2-build.workspace = true
