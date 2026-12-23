@@ -1124,6 +1124,35 @@ mod tests {
 	}
 
 	#[test]
+	fn number_counting_one_array_becomes_its_size() {
+		let array = |count: &str, of: Value| json!(["array", { "count": count, "type": of }]);
+		let out = upgrade(json!({
+			"slot": ["container", [
+				{ "name": "added", "type": "varint" },
+				{ "name": "removed", "type": "i8" },
+				{ "name": "components", "type": array("added", json!("u8")) },
+				{ "name": "removals", "type": array("removed", json!("u8")) }
+			]],
+			"grid": ["container", [
+				{ "name": "width", "type": "varint" },
+				{ "name": "height", "type": "varint" },
+				{ "name": "cells", "type": array("width", array("height", json!("u8"))) }
+			]],
+			"columns": ["container", [
+				{ "name": "n", "type": "varint" },
+				{ "name": "ids", "type": array("n", json!("u8")) },
+				{ "name": "data", "type": array("n", json!("u8")) }
+			]],
+			"wrapped": ["container", [
+				{ "name": "n", "type": "varint" },
+				{ "name": "ids", "type": ["option", array("n", json!("u8"))] }
+			]]
+		}))
+		.unwrap();
+		insta::assert_snapshot!(out);
+	}
+
+	#[test]
 	fn anonymous_bitfield_names_are_reachable() {
 		let out = upgrade(json!({
 			"bitfield": "native",
