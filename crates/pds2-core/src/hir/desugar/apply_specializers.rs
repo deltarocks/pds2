@@ -180,6 +180,8 @@ impl Visitor for Apply<'_> {
 			attrs: attrs.clone(),
 			requirements: BTreeMap::new(),
 			layout: *layout,
+			least: BTreeMap::new(),
+			reads: Vec::new(),
 		});
 		Ok(())
 	}

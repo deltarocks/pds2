@@ -462,11 +462,9 @@ fn work_covers_recursion_and_rewound_reads() {
 
 const MODELLED: &str = r#"import("specializer:bytes", u8, varint);
 import("specializer:protodef", array, container);
-def_native(optionalNbt);
+def_native(optionalNbt) { repr(lean::model) { codec(work) { reads(End); reads(Entry); }; }; };
 output(model) { repr(lean::model) { codec(work) {
 	def(Slot);
-	native(optionalNbt) => End;
-	native(optionalNbt) => Entry;
 }; }; };
 def(End) => u8;
 def(Entry) => container { field(type) => u8; field(data) => array(Count: varint) => u8; };
@@ -482,12 +480,7 @@ fn work_of_a_native_is_that_of_its_models() {
 
 #[test]
 fn a_native_without_a_model_is_shown_as_unjustified() {
-	let model = model(
-		&MODELLED
-			.replace("	native(optionalNbt) => End;\n", "")
-			.replace("	native(optionalNbt) => Entry;\n", ""),
-	)
-	.unwrap();
+	let model = model(&MODELLED.replace("reads(End); reads(Entry);", "")).unwrap();
 	check_lean(&model);
 	assert!(model.contains("UNJUSTIFIED"));
 	assert!(model.contains("«optionalNbt» : Work.Reads run 0 1"));
@@ -495,7 +488,7 @@ fn a_native_without_a_model_is_shown_as_unjustified() {
 
 #[test]
 fn only_the_work_codec_models_natives() {
-	let e = model(&MODELLED.replace("codec(work)", "codec(bytes)")).unwrap_err();
+	let e = model(&MODELLED.replace("codec(work) { reads", "codec(bytes) { reads")).unwrap_err();
 	insta::assert_snapshot!("native_outside_of_work", format!("{e:#}"));
 }
 
@@ -517,4 +510,148 @@ fn work_covers_chunk_data() {
 	.unwrap();
 	check_lean(&model);
 	insta::assert_snapshot!(without_work_prelude(&model));
+}
+
+fn table(schema: &str) -> Result<(String, String)> {
+	let reg = pds2::registry();
+	let files: BTreeMap<String, String> = [("root.pds".to_owned(), schema.to_owned())].into();
+	let program = parse_program(&ModuleSpec::File("root.pds".to_owned()), None, &files, &reg)?;
+	let types = mir::from_hir(&program.ns, &reg)?;
+	let mut out = GeneratorOutput::new();
+	pds2_core::generator::lean::generate(&types, &mut out, &reg)?;
+	let mut file = |name: &str| out.remove(&PathBuf::from("./model").join(name)).unwrap();
+	Ok((file("Model.lean"), file("Memory.txt")))
+}
+
+fn without_memory_prelude(code: &str) -> &str {
+	code.split_once("\nend Memory\n")
+		.map_or(code, |(_, rest)| rest.trim_start_matches('\n'))
+}
+
+const SHOP: &str = r#"import("specializer:bytes", u8, u16be, i32be, varint);
+import("specializer:protodef", array, buffer, container, map, option, pstring, union);
+import("specializer:generic", terminated);
+def_native(blob) {
+	repr(rust::default) { layout(size: 24); codec(bytes) { least(2); }; };
+	repr(lean::model) { codec(work) { reads(Raw); }; };
+};
+output(model) { repr(lean::model) { codec(memory) { def(Shop); }; }; };
+def(Raw) => buffer(Count: u16be);
+def(Price) => container { field(id) => varint; field(amount) => i32be; };
+def(Item) => union(Tag: u8) {
+	variant(none, match: 0);
+	variant(named, match: 1) => pstring(Count: varint);
+	variant(priced, match: 2) => array(Count: varint) => Price;
+	variant(blobs, match: 3) => array(Count: varint) => blob;
+	variant(stock, match: 4) => map(Count: varint, Key: u16be) => u8;
+};
+def(Shop) => container {
+	field(items) => array(Count: varint) => Item;
+	field(notes) => terminated(end: u8(255)) => option => Price;
+};"#;
+
+#[test]
+fn memory_is_linear_in_the_input() {
+	let (model, table) = table(SHOP).unwrap();
+	check_lean(&model);
+	insta::assert_snapshot!("memory_model", without_memory_prelude(&model));
+	insta::assert_snapshot!("memory_table", table);
+}
+
+#[test]
+fn memory_is_proved_from_the_axioms_of_lean_alone() {
+	let (model, _) = table(SHOP).unwrap();
+	let asked = format!("{model}\n#print axioms Pds.Shop.decode_memory\n");
+	if let Some(output) = lean(&asked) {
+		let out = String::from_utf8_lossy(&output.stdout).into_owned();
+		assert!(output.status.success(), "{out}");
+		assert!(out.contains("[propext, Classical.choice, Quot.sound]"), "{out}");
+	}
+}
+
+#[test]
+fn lean_does_not_accept_a_smaller_factor() {
+	let (model, table) = table(SHOP).unwrap();
+	let factor: u64 = (table.lines())
+		.find_map(|line| line.split_whitespace().next()?.parse().ok())
+		.unwrap();
+	let smaller = model.replace(
+		&format!("memoryBounds{factor} : Memory.Bounds where\n  slope := {factor}\n"),
+		&format!(
+			"memoryBounds{factor} : Memory.Bounds where\n  slope := {}\n",
+			factor - 1
+		),
+	);
+	assert_ne!(model, smaller);
+	if let Some(output) = lean(&smaller) {
+		assert!(!output.status.success());
+	}
+}
+
+#[test]
+fn memory_covers_recursion_and_chunks() {
+	let (model, table) = table(
+		r#"import("specializer:bytes", i16be, i32be, u8, varint);
+		import("specializer:protodef", array, container, union);
+		import("specializer:minecraft_data", biomeContainer, chunkColumn, chunkSections, palettedContainer);
+		output(model) { repr(lean::model) { codec(memory) { def(Tree); def(Chunk); def(OldChunk); }; }; };
+		def(Tree) => union(Tag: u8) {
+			variant(leaf, match: 0) => i32be;
+			variant(nodes, match: 1) => array(Count: i32be) => Tree;
+		};
+		def(Section) => container {
+			field(blockCount) => i16be;
+			field(states) => palettedContainer(entries: 4096, bits: 15, format: "bare") => varint;
+			field(biomes) => biomeContainer(entries: 64, format: "single") => varint;
+		};
+		def(Chunk) => chunkSections(Count: varint, padded: true) => Section;
+		def(OldChunk) => chunkColumn(bits: 13, format: "listed") => varint;"#,
+	)
+	.unwrap();
+	check_lean(&model);
+	insta::assert_snapshot!("memory_of_recursion_and_chunks", table);
+}
+
+#[test]
+fn a_loop_with_keys_allocates_no_more_than_for_all_of_them() {
+	let schema = |key: &str| {
+		format!(
+			r#"import("specializer:bytes", u8, i64be);
+			import("specializer:minecraft_data", entityMetadataLoop);
+			import("specializer:protodef", container, option);
+			output(model) {{ repr(lean::model) {{ codec(memory) {{ def(Entries); }}; }}; }};
+			def(Entries) => entityMetadataLoop(end: u8(255)) => container {{
+				field({key}) => u8;
+				field(value) => option => i64be;
+			}};"#
+		)
+	};
+	let (model, bounded) = table(&schema("key")).unwrap();
+	check_lean(&model);
+	let (_, unbounded) = table(&schema("slot")).unwrap();
+	insta::assert_snapshot!("memory_of_a_loop", format!("{bounded}\n{unbounded}"));
+}
+
+#[test]
+fn memory_that_nothing_bounds_is_refused() {
+	let error = |from: &str, to: &str| {
+		assert!(SHOP.contains(from));
+		format!("{:#}", table(&SHOP.replace(from, to)).unwrap_err())
+	};
+	insta::assert_snapshot!(
+		"memory_needs_the_least_size",
+		error("least(2);", "")
+	);
+	insta::assert_snapshot!(
+		"memory_checks_the_least_size",
+		error("least(2);", "least(3);")
+	);
+	insta::assert_snapshot!(
+		"memory_needs_the_size",
+		error("layout(size: 24);", "")
+	);
+	insta::assert_snapshot!(
+		"memory_factor_is_exceeded",
+		error("def(Shop);", "def(Shop, factor: 10);")
+	);
 }

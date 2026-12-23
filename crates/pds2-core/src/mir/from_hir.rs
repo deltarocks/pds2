@@ -120,6 +120,10 @@ impl TypeKind {
 				attrs: native.attrs.clone(),
 				requirements: native.requirements.clone(),
 				layout: native.layout,
+				least: native.least.clone(),
+				reads: (native.reads.iter())
+					.map(|t| Type::from_hir(t).target)
+					.collect(),
 				specialization: native
 					.specialization
 					.iter()
@@ -159,7 +163,7 @@ impl Definition {
 			error: hir.error,
 			error_display: hir.error_display.clone(),
 			reprs: hir.reprs.clone(),
-			models: hir.models.clone(),
+			memory_factor: hir.memory_factor,
 		})
 	}
 }
@@ -323,5 +327,6 @@ pub fn from_hir(hir: &hir::Namespace, reg: &Registry) -> Result<TypeMap> {
 	super::pass::elaborate(&mut out, reg)?;
 	super::domain::check(&out, reg)?;
 	out.hide_error_fields();
+	out.hide_models();
 	Ok(out)
 }

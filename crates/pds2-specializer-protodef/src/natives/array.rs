@@ -389,6 +389,9 @@ impl Upgrade for Array {
 }
 
 impl CodecLowering for Array {
+	fn reserves(&self) -> bool {
+		true
+	}
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
 		let value = cx.specialization_use(VALUE)?;
 		let inline = cx.variant() == "inline";

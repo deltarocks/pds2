@@ -34,7 +34,7 @@ pub struct Definition {
 	pub error: bool,
 	pub error_display: Option<String>,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
-	pub models: Vec<Ident>,
+	pub memory_factor: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +65,8 @@ pub struct NativeType {
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
 	pub requirements: BTreeMap<(Ident, Ident), crate::hir::Requirements>,
 	pub layout: Option<crate::hir::NativeLayout>,
+	pub least: BTreeMap<Ident, u64>,
+	pub reads: Vec<TypeId>,
 }
 impl NativeType {
 	pub fn attr(&self, name: &str) -> Option<&[Ident]> {
@@ -120,7 +122,7 @@ impl TypeKind {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TypeMap(
 	pub BTreeMap<TypeId, Definition>,
 	pub BTreeMap<Path, Expr>,
@@ -135,7 +137,9 @@ impl Index<TypeId> for TypeMap {
 	}
 }
 impl TypeMap {
-	pub(crate) fn hide_error_fields(&mut self) {
+	/// The types with a codec or read by an expression, and who refers to each type, with
+	/// true for the fields of an error of the runtime code.
+	fn referrers(&self) -> (Vec<TypeId>, BTreeMap<TypeId, Vec<(TypeId, bool)>>) {
 		fn exprs(e: &Expr, out: &mut Vec<TypeId>) {
 			e.walk(&mut |e| out.extend(e.ty()));
 		}
@@ -145,7 +149,7 @@ impl TypeMap {
 		}
 		let mut referrers: BTreeMap<TypeId, Vec<(TypeId, bool)>> = BTreeMap::new();
 		for (id, def) in &self.0 {
-			if !def.reprs.is_empty() || !def.models.is_empty() {
+			if !def.reprs.is_empty() {
 				pinned.push(*id);
 			}
 			let mut plain: Vec<TypeId> = Vec::new();
@@ -195,6 +199,57 @@ impl TypeMap {
 				referrers.entry(t).or_default().push((*id, true));
 			}
 		}
+		(pinned, referrers)
+	}
+	/// Types only the model of a native reaches are not output.
+	pub(crate) fn hide_models(&mut self) {
+		fn reach(
+			mut queue: Vec<TypeId>,
+			targets: &BTreeMap<TypeId, Vec<TypeId>>,
+		) -> std::collections::BTreeSet<TypeId> {
+			let mut seen = std::collections::BTreeSet::new();
+			while let Some(id) = queue.pop() {
+				if seen.insert(id) {
+					queue.extend(targets.get(&id).into_iter().flatten());
+				}
+			}
+			seen
+		}
+		let models: Vec<TypeId> = (self.0.values())
+			.filter_map(|def| match &def.kind {
+				TypeKind::Native(n) => Some(&n.reads),
+				TypeKind::Alias(_) => None,
+			})
+			.flatten()
+			.copied()
+			.collect();
+		if models.is_empty() {
+			return;
+		}
+		let (mut kept, referrers) = self.referrers();
+		let mut targets: BTreeMap<TypeId, Vec<TypeId>> = BTreeMap::new();
+		for (target, by) in referrers {
+			for (id, _) in by {
+				targets.entry(id).or_default().push(target);
+			}
+		}
+		let modelled = reach(models, &targets);
+		kept.extend(self.0.keys().filter(|id| !modelled.contains(id)));
+		let kept = reach(kept, &targets);
+		for id in modelled.difference(&kept) {
+			if let Some(def) = self.0.remove(id) {
+				self.3.insert(*id, def);
+			}
+		}
+	}
+	/// The types with those which are not output.
+	pub(crate) fn with_hidden(&self) -> Self {
+		let mut all = self.clone();
+		all.0.append(&mut all.3);
+		all
+	}
+	pub(crate) fn hide_error_fields(&mut self) {
+		let (pinned, referrers) = self.referrers();
 		let mut hidden: std::collections::BTreeSet<TypeId> = Default::default();
 		loop {
 			let found: Vec<TypeId> = referrers
@@ -221,6 +276,12 @@ impl TypeMap {
 		self.1
 			.get(path)
 			.ok_or_else(|| anyhow::anyhow!("no deferred {path:?}"))
+	}
+	pub fn stated_least(&self, id: TypeId, codec: &str) -> Option<u64> {
+		match &self[id].kind {
+			TypeKind::Native(n) => n.least.get(&Ident::new(codec)).copied(),
+			TypeKind::Alias(_) => None,
+		}
 	}
 	pub fn stated_layout(&self, id: TypeId) -> Option<crate::hir::NativeLayout> {
 		match &self[id].kind {

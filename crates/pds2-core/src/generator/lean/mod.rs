@@ -1,5 +1,6 @@
 mod codec;
 mod expr;
+mod memory;
 mod proofs;
 mod work;
 
@@ -233,6 +234,10 @@ fn order(
 	Ok(())
 }
 
+fn modelled(codec: &Ident) -> bool {
+	!matches!(codec.as_str(), "work" | "memory")
+}
+
 fn free_name(types: &TypeMap, id: TypeId, taken: &mut BTreeSet<String>) -> String {
 	let base = work::lean_name(&types[id].name.readable_name());
 	let name = (1..)
@@ -253,16 +258,20 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	let mut roots = Vec::new();
 	let mut wire_roots: Vec<(TypeId, &'static str)> = Vec::new();
 	let mut work_roots = Vec::new();
+	let mut memory_roots = Vec::new();
 	for (id, def) in &types.0 {
 		if let Some(listed) = def.reprs.get(&repr) {
 			if listed.iter().any(|c| c.as_str() == "work") {
 				work_roots.push(*id);
 			}
-			if listed.iter().all(|c| c.as_str() == "work") {
+			if listed.iter().any(|c| c.as_str() == "memory") {
+				memory_roots.push(*id);
+			}
+			if !listed.iter().any(modelled) {
 				continue;
 			}
 			roots.push(*id);
-			for c in listed.iter().filter(|c| c.as_str() != "work") {
+			for c in listed.iter().filter(|c| modelled(c)) {
 				codecs.insert(c.clone());
 				if let Some(wire_codec) = reg.codec_name(c.as_str()) {
 					wire_roots.push((*id, wire_codec));
@@ -271,7 +280,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		}
 	}
 	ensure!(
-		!roots.is_empty() || !work_roots.is_empty(),
+		!roots.is_empty() || !work_roots.is_empty() || !memory_roots.is_empty(),
 		"no type is a root of `repr({name})`, name them in an output block"
 	);
 
@@ -345,20 +354,31 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		names.insert(*id, lean_name);
 	}
 
-	let work = match work_roots.is_empty() {
-		true => String::new(),
-		false => {
-			let mut named = Vec::new();
-			for id in work_roots {
-				let name = names
-					.get(&id)
-					.cloned()
-					.unwrap_or_else(|| free_name(types, id, &mut taken));
-				named.push((id, name));
-			}
-			work::generate(&elab, &named)?
-		}
+	let mut named: BTreeMap<TypeId, String> = BTreeMap::new();
+	for id in work_roots.iter().chain(&memory_roots) {
+		named.entry(*id).or_insert_with(|| {
+			names
+				.get(id)
+				.cloned()
+				.unwrap_or_else(|| free_name(types, *id, &mut taken))
+		});
+	}
+	let named = |roots: &[TypeId]| -> Vec<(TypeId, String)> {
+		roots.iter().map(|id| (*id, named[id].clone())).collect()
 	};
+	let mut work = match work_roots.is_empty() && memory_roots.is_empty() {
+		true => String::new(),
+		false => work::LEAN_WORK_PRELUDE.to_owned(),
+	};
+	if !work_roots.is_empty() {
+		work.push_str(&work::generate(&elab, &named(&work_roots))?);
+	}
+	let mut factors = None;
+	if !memory_roots.is_empty() {
+		let (model, table) = memory::generate(&elab, &named(&memory_roots))?;
+		work.push_str(&model);
+		factors = Some(table);
+	}
 
 	let lean_names = LeanNames(&names);
 	let mut decl_blocks: BTreeMap<TypeId, Tokens> = BTreeMap::new();
@@ -482,6 +502,9 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		);
 	}
 	let dir = types.2.get(&repr).map_or(".", String::as_str);
+	if let Some(table) = factors {
+		output.insert(PathBuf::from(dir).join("Memory.txt"), table);
+	}
 	output.insert(PathBuf::from(dir).join("Model.lean"), out);
 	Ok(())
 }

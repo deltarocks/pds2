@@ -148,6 +148,9 @@ codecs are what is proved about a root:
   two arms never share a tag.
 * `work`: `decode_work`, the steps of decoding are linear in the length of the
   input, see below.
+* `memory`: `decode_memory`, `decode_blocks` and `decode_heap`, the bytes and the
+  blocks the generated Rust decoder allocates are linear in the length of the input,
+  see below.
 
 An arm that is a `throw` holds no value: the inductive type has no constructor
 for it and `select` picks no arm for its tag, which `select_thrown` states.
@@ -190,28 +193,25 @@ def(Recipe) => container {
 };
 ----
 
-The code of a `def_native` is not seen by the generator. List a type that reads
+The code of a `def_native` is not seen by the generator. Name a type that reads
 the input the same way, and the native costs what is computed for that type:
 
 [source,pds]
 ----
-def_native(optionalNbt);
-
-output(model) {
+def_native(optionalNbt) {
     repr(lean::model) {
         codec(work) {
-            def(Slot);
-            native(optionalNbt) => End;
-            native(optionalNbt) => Entry;
+            reads(End);
+            reads(Entry);
         };
     };
 };
 ----
 
-A native with several models may read like any of them. The name stands for every
-native of that name, in all namespaces. That the code does read like the model is
-for you to check, as with the generated code itself; loops of the native which do
-not read need a counterpart in the model.
+A native with several models may read like any of them. That the code does read like
+the model is for you to check, as with the generated code itself; loops of the native
+which do not read need a counterpart in the model. A type only models reach is not
+output.
 
 A native without a model is a field of the structure `Unjustified` the theorems
 take: it is assumed to read at least one byte whenever it succeeds and to take at
@@ -228,6 +228,94 @@ Copying the bytes of a buffer, checking UTF-8 and allocating are not steps, they
 are linear in bytes that were read. What the caller does with the value is not
 covered. A type whose codec needs an operation without a model, such as those of
 `der`, is rejected.
+
+`codec(memory)` does the same for what the decoder of `rust::default` allocates on
+the heap. For every input, decoded or refused, it is at most a factor times its
+length and a constant, in three measures:
+
+[source,lean]
+----
+theorem Shop.decode_memory {run : Memory.Native} (natives : UnjustifiedMemory run)
+    {len used mem : Nat} {ok : Bool}
+    (h : Memory.Run memoryShapes run (.call 0) len used mem ok) : mem ≤ 96 * len + 0
+
+theorem Shop.decode_blocks ... : 16 * blocks ≤ 11 * len + 5
+
+theorem Shop.decode_heap ... : mem ≤ 112 * len + 0
+----
+
+`memory` is the bytes asked of the allocator, `blocks` how many blocks they are, and
+`heap` the bytes with what glibc adds to each block: a header of 8, 32 at least, in
+steps of 16. Each root has the smallest factors the generator finds for it, which need
+not be the smallest there are. Counted are the buffers of lists, maps, strings and
+bytes, and boxes; nothing is allocated for an empty one.
+
+* An array allocates once, for all its items. While an item is read, the generated
+  code keeps the least bytes of the items after it reserved, so nested lists do not
+  allocate for the same input twice. Without that no factor would hold for a type that
+  holds itself.
+* A list whose length is not known grows. It has room for 4 items at first, 8 of a
+  byte, 1 above 1024 bytes, and then doubles. The old and the new buffer are there
+  while it is copied, three times its items. For n items it allocates
+  1 + ceil(log2(n / 4)) times, at most 1 + (n - 1) / 4. The model charges the first item
+  for the first buffer and every item for its part of the rest.
+  When the list has a limit, as `entityMetadataLoop` has, all it can allocate may go
+  into the constant instead.
+* A `BTreeMap` is charged a leaf and an inner node for each entry, which is far more
+  than it takes when it is not nearly empty.
+* `memory` and `heap` bound what is there at one time: a buffer a list has outgrown
+  counts only while it is copied. `blocks` bounds every allocation of the call.
+
+`Memory.txt` next to the model is for reading: the roots with their factors, sorted by
+`memory`, each with the path to what causes it, the same by `blocks`, and all lists
+sorted by what they allocate for one byte of their items.
+
+`def(Packet, factor: 300);` makes the generator fail, with that path, when the
+factor of `memory` is larger. There is no limit by default.
+
+The `reads` of a native is its model here too, so its type has to allocate at least as
+much as the native does: a string decoded from UTF-16 through a buffer of units is
+modelled by items larger than their input. A native without a model is a field of
+`UnjustifiedMemory`, `UnjustifiedBlocks` and `UnjustifiedHeap`, which assume 64 bytes, a
+block and 96 bytes for each byte it reads, and as much once. *Nothing supports these
+numbers.*
+
+What the theorems do not say:
+
+* The sizes of types are those the generator computes. Tests compare them with
+  `size_of`, and the generated code asserts those stated for natives. They are for
+  64-bit targets, and Rust guarantees none of them, nor how `Vec`, `BTreeMap` and
+  glibc work inside.
+* Fragmentation, the text of errors, small buffers a native has only while it
+  decodes, and what is on the stack are not counted.
+* `rust::view` allocates other types.
+* That the model reads and allocates as the generated code does is not proved.
+
+An array of a native needs its `least`, the bytes every value takes on the wire in
+this codec. Without it that is 0, and then nothing bounds how much an array allocates
+before it reads its first item:
+
+[source,pds]
+----
+def_native(UUID) {
+    repr(rust::default) {
+        layout(size: 16, align: 16);
+        codec(bytes) {
+            least(16);
+        };
+    };
+};
+----
+
+The generated code refuses an array whose items can't fit into the input that is left,
+so a `least` that is too large refuses valid input. One above what the `reads` of the
+native may read is an error.
+
+Prior art: space credits prove such bounds for a garbage collected heap by hand
+(Madiot and Pottier 2022; Moine, Chargueraud and Pottier 2023); EverParse proves that
+its validators do not allocate at all; `MemTrackingInput` of parity-scale-codec counts at
+run time against a limit. A list of items that read nothing, which
+CVE-2015-2312 of Cap'n Proto is about, is what `codec(work)` refuses.
 
 [source,pds]
 ----
@@ -355,7 +443,7 @@ def_native(nbt) {
 
 The numbers are those of a target with 64-bit pointers. `align` is 8 when it is
 left out. `niche: true` says that an `Option` of the type is no larger than the
-type. The generated code asserts all three when it is compiled. The size
+type. The generated code asserts the size, the align and the niche when it is compiled. The size
 computed for a type is the one Rust gives it, or, when the type holds a native
 with a niche, possibly a little more, never less. A type that holds a native
 without a `layout` has no size.

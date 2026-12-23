@@ -1,0 +1,19 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: table
+---
+What a decoder allocates at most: bytes, the same with the overhead of the allocator,
+and blocks. Each is a factor of the length of the input, and a constant.
+
+      bytes         heap         blocks
+  96 + 0      112 + 0      0.688 + 1   Shop: Shop / Item_array_inline_varint / Item / u8_map_varint_u16be / u8
+
+Blocks allocated for one byte of input:
+ 0.688  Shop: Shop / Item_array_inline_varint / Item / u8_map_varint_u16be / u8
+
+Lists by the bytes they allocate for the least bytes of an item:
+   96  u8_map_varint_u16be: u16be, u8, 288 for 3
+   48  Shop_notes: Price_option, 48 for 1
+   32  Item_array_inline_varint: Item, 32 for 1
+   12  blob_array_inline_varint: blob, a native that reads like Raw, 24 for 2
+    2  Price_array_inline_varint: Price, 8 for 5

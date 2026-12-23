@@ -64,7 +64,7 @@ pub struct OutputRoot {
 	pub namespace: bool,
 	pub scope: Vec<Ident>,
 	pub implied: bool,
-	pub models: Option<Ident>,
+	pub factor: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -258,6 +258,10 @@ pub struct NativeType {
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
 	pub requirements: BTreeMap<(Ident, Ident), Requirements>,
 	pub layout: Option<NativeLayout>,
+	/// `least(16);` in a codec of a repr: bytes every value takes on the wire at least
+	pub least: BTreeMap<Ident, u64>,
+	/// `reads(Type);` in `codec(work)` of `repr(lean::model)`: types that read like this one
+	pub reads: Vec<TypeKind>,
 }
 impl NativeType {
 	/// A body-accepting native is compile-time only: every use-site is inlined by its
@@ -310,6 +314,11 @@ impl Traverse for NativeType {
 		for t in self.nested.iter_mut() {
 			visitor.enter(&Ident::new("nested"));
 			t.traverse(visitor, skip, reg).context("nested")?;
+			visitor.leave();
+		}
+		for t in self.reads.iter_mut() {
+			visitor.enter(&Ident::new("reads"));
+			t.traverse(visitor, skip, reg).context("reads")?;
 			visitor.leave();
 		}
 		for (_, t) in self.throws.iter_mut() {
@@ -736,7 +745,7 @@ pub struct Type {
 	pub error: bool,
 	pub error_display: Option<String>,
 	pub reprs: BTreeMap<Ident, Vec<Ident>>,
-	pub models: Vec<Ident>,
+	pub memory_factor: Option<u64>,
 }
 impl Traverse for Type {
 	fn traverse(
@@ -813,7 +822,7 @@ impl Type {
 			error: false,
 			error_display: None,
 			reprs: BTreeMap::new(),
-			models: Vec::new(),
+			memory_factor: None,
 		}
 	}
 	pub fn id(&self) -> TypeId {

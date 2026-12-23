@@ -17,4 +17,9 @@ pub use range::{IntRange, RangeEnv, value_range};
 /// Replaces `pds2_specializer_bytes::Encoder<C>` and `pds2_specializer_bits::Encoder`.
 pub trait CodecLowering {
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr>;
+	/// True if the Rust decoder reads its list with `Input::list`, which allocates once for all
+	/// items and reserves their least bytes.
+	fn reserves(&self) -> bool {
+		false
+	}
 }

@@ -12,11 +12,11 @@
 //! };
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{FieldRefSegment, Ident};
 use crate::hir::{
-	Expr, Names, Namespace, Reference, ReferenceKind, Traverse, TraverseSkip, Type, TypeId,
+	Expr, Names, Namespace, NamespaceItem, Reference, ReferenceKind, Traverse, TraverseSkip, Type, TypeId,
 	TypeKind, Visitor,
 };
 use crate::specializer::Registry;
@@ -89,15 +89,33 @@ fn substitute(template: &Expr, supplied: &[(Ident, Expr)]) -> Expr {
 	}
 }
 
+fn models(ns: &Namespace, out: &mut BTreeSet<TypeId>) {
+	for item in ns.items.values() {
+		match item {
+			NamespaceItem::Inner(inner) => models(inner, out),
+			NamespaceItem::Type(t) => {
+				if let TypeKind::Native(native) = &t.kind {
+					out.extend(native.reads.iter().filter_map(|model| match model {
+						TypeKind::Reference(r) => r.ty.resolved(),
+						TypeKind::Native(_) => None,
+					}));
+				}
+			}
+		}
+	}
+}
+
 struct CollectAliasList<'t> {
 	aliases: &'t mut BTreeMap<TypeId, Alias>,
+	models: &'t BTreeSet<TypeId>,
 	found_new: bool,
 }
 
 impl<'t> CollectAliasList<'t> {
-	fn new(aliases: &'t mut BTreeMap<TypeId, Alias>) -> Self {
+	fn new(aliases: &'t mut BTreeMap<TypeId, Alias>, models: &'t BTreeSet<TypeId>) -> Self {
 		Self {
 			aliases,
+			models,
 			found_new: false,
 		}
 	}
@@ -106,7 +124,7 @@ impl Visitor for CollectAliasList<'_> {
 	fn visit_type(&mut self, typ: &mut Type, _reg: &Registry) -> Result<()> {
 		// `export;` keeps the def in the output: it stays a named alias to MIR
 		// instead of being dissolved into its use sites.
-		if typ.export {
+		if typ.export || self.models.contains(&typ.id()) {
 			return Ok(());
 		}
 		if let TypeKind::Reference(Reference {
@@ -181,10 +199,12 @@ impl Visitor for ReplaceAliasedReferences<'_> {
 
 pub fn replace_aliases(names: &mut Names, ir: &mut Namespace, reg: &Registry) -> Result<()> {
 	let mut aliases = BTreeMap::new();
+	let mut kept = BTreeSet::new();
+	models(ir, &mut kept);
 	loop {
 		let mut had_changed = false;
 		{
-			let mut visitor = CollectAliasList::new(&mut aliases);
+			let mut visitor = CollectAliasList::new(&mut aliases, &kept);
 			ir.traverse(&mut visitor, TraverseSkip::SKIP_GENERIC_TYPES, reg)?;
 			had_changed |= visitor.found_new;
 		}

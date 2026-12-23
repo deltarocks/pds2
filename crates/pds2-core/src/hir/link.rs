@@ -430,7 +430,7 @@ impl Linker<'_> {
 				for (_, t) in n.throws.iter_mut() {
 					self.type_kind(t, scope)?;
 				}
-				for t in n.nested.iter_mut() {
+				for t in n.nested.iter_mut().chain(&mut n.reads) {
 					self.type_kind(t, scope)?;
 				}
 				for (_, e) in n.ref_args.iter_mut() {
@@ -618,15 +618,11 @@ fn output_root(item: &mut NamespaceItem, root: &crate::hir::OutputRoot) {
 			{
 				return;
 			}
-			if let Some(native) = &root.models {
-				t.models.push(native.clone());
-				t.export = true;
-				return;
-			}
 			let codecs = t.reprs.entry(root.repr.clone()).or_default();
 			if !codecs.contains(&root.codec) {
 				codecs.push(root.codec.clone());
 			}
+			t.memory_factor = root.factor.or(t.memory_factor);
 			t.export = true;
 		}
 	}
@@ -771,7 +767,7 @@ fn resolved_refs(t: &TypeKind, out: &mut Vec<TypeId>) {
 			for (_, t) in &n.throws {
 				resolved_refs(t, out);
 			}
-			for t in &n.nested {
+			for t in n.nested.iter().chain(&n.reads) {
 				resolved_refs(t, out);
 			}
 			for (_, e) in &n.ref_args {

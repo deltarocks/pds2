@@ -169,6 +169,8 @@ impl TypeKind {
 				attrs: _,
 				requirements: _,
 				layout: _,
+				least: _,
+				reads,
 			}) => {
 				if let Some(decl) = accepts_body {
 					for t in decl.default_types_mut() {
@@ -187,7 +189,7 @@ impl TypeKind {
 				for (_, v) in throws.iter_mut() {
 					v.resolve_paths_to_ids(paths)?;
 				}
-				for v in nested.iter_mut() {
+				for v in nested.iter_mut().chain(reads) {
 					v.resolve_paths_to_ids(paths)?;
 				}
 			}
