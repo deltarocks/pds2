@@ -1374,16 +1374,13 @@ fn alias_declaration(block: &Block, statement: &Statement) -> Option<AliasDecl> 
 	if head.head_name() != Some("def") {
 		return None;
 	}
-	let own: Vec<String> = head
+	let own: BTreeMap<&str, Option<&ast::Value>> = head
 		.block
 		.statements
 		.iter()
-		.filter_map(|s| s.head())
-		.filter(|i| i.head_name() == Some("type"))
-		.filter_map(|i| match i.args.positional().first() {
-			Some(ast::Value::Item(t)) => Some(t.name.item.as_str().to_owned()),
-			_ => None,
-		})
+		.filter_map(|s| Some((s.head()?, s.items.get(1))))
+		.filter(|(i, _)| i.head_name() == Some("type"))
+		.filter_map(|(i, default)| Some((i.first_name()?, default)))
 		.collect();
 	let names_target = head
 		.block
@@ -1402,10 +1399,16 @@ fn alias_declaration(block: &Block, statement: &Statement) -> Option<AliasDecl> 
 	let bound: Vec<(String, ast::Value)> = target
 		.args
 		.named_values()
-		.filter(
-			|(_, v)| !matches!(v, ast::Value::Item(i) if own.iter().any(|o| o == i.name.item.as_str())),
-		)
-		.map(|(n, v)| (n.as_str().to_owned(), v.clone()))
+		.filter_map(|(n, v)| {
+			let value = match v {
+				ast::Value::Item(i) => match own.get(i.name.item.as_str()) {
+					Some(default) => (*default)?,
+					None => v,
+				},
+				_ => v,
+			};
+			Some((n.as_str().to_owned(), value.clone()))
+		})
 		.collect();
 	let raw = block.statements.iter().find(|s| {
 		s.head().is_some_and(|h| {
