@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "format!(\"{e:#}\")"
+---
+root.pds: parsing AST to IR: only `codec(work)` of `repr(lean::model)` models natives

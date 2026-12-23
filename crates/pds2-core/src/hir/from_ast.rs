@@ -678,6 +678,7 @@ impl Type {
 			error,
 			error_display,
 			reprs,
+			models: Vec::new(),
 		})
 	}
 }
@@ -841,6 +842,28 @@ impl Namespace {
 					}
 					for (codec, root, root_items) in listed {
 						let kind = root.name.simple_name();
+						let (root, root_items, models) = match kind.as_ref().map(|n| n.as_str()) {
+							Some("native") => {
+								ensure!(
+									name.as_str() == "lean::model" && codec.as_str() == "work",
+									"only `codec(work)` of `repr(lean::model)` models natives"
+								);
+								let native: Ident = root.args.arg(0, "native name")?;
+								root.args.verify_unused()?;
+								let [Value::Item(model)] = root_items.as_slice() else {
+									bail!("a native is modelled by a type: `native(name) => Type;`");
+								};
+								let args = ItemArgs::builder().arg(Value::Item(model.clone()));
+								let def = Item {
+									name: Path::new_simple(Ident::new("def")),
+									args: args.build(),
+									block: Default::default(),
+								};
+								(def, Vec::new(), Some(native))
+							}
+							_ => (root, root_items, None),
+						};
+						let kind = root.name.simple_name();
 						let namespace = match kind.as_ref().map(|n| n.as_str()) {
 							Some("def") => false,
 							Some("namespace") => true,
@@ -864,6 +887,7 @@ impl Namespace {
 							namespace,
 							scope: Vec::new(),
 							implied,
+							models,
 						});
 					}
 				}
@@ -1240,6 +1264,7 @@ impl Namespace {
 								error: false,
 								error_display: None,
 								reprs: BTreeMap::new(),
+								models: Vec::new(),
 							}
 						}
 					}

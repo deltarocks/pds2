@@ -1,0 +1,59 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_work_prelude(&model)
+---
+/-- optionalNbt_array_inline_varint -/
+def shape0 : Work.Shape :=
+  .seq (.seq (.call 1) (.alt (.skip) (.fail))) (.many 0 none (.call 2))
+
+/-- varint -/
+def shape1 : Work.Shape :=
+  .seq (.seq (.many 0 none (.seq (.alt (.skip) (.fail)) (.read 1))) (.seq (.alt (.skip) (.fail)) (.read 1))) (.alt (.skip) (.fail))
+
+/-- optionalNbt, a native that reads like End or Entry -/
+def shape2 : Work.Shape :=
+  .alt (.call 3) (.call 4)
+
+/-- u8 -/
+def shape3 : Work.Shape :=
+  .read 1
+
+/-- Entry -/
+def shape4 : Work.Shape :=
+  .seq (.call 3) (.call 5)
+
+/-- u8_array_inline_varint -/
+def shape5 : Work.Shape :=
+  .seq (.seq (.call 1) (.alt (.skip) (.fail))) (.many 0 none (.call 3))
+
+def shapes : Work.Table Work.Shape :=
+  (.node (.node (.node .leaf shape3 .leaf) shape1 (.node .leaf shape5 .leaf)) shape0 (.node (.node .leaf shape4 .leaf) shape2 .leaf))
+
+def bounds : Work.Bounds where
+  slope := 4
+  natives := .leaf
+  types := (.node (.node (.node .leaf ⟨-3, 1⟩ .leaf) ⟨-3, 2⟩ (.node .leaf ⟨-2, 3⟩ .leaf)) ⟨-2, 3⟩ (.node (.node .leaf ⟨-3, 2⟩ .leaf) ⟨-2, 3⟩ .leaf))
+
+/-- Every native has a model, so nothing is assumed. -/
+structure Unjustified (run : Work.Native) : Prop where
+
+theorem shapes_agree : shapes.agrees bounds bounds.types = true := by
+  decide +kernel
+
+theorem Unjustified.reads {run : Work.Native} (natives : Unjustified run) :
+    ∀ i n, bounds.natives.get i = some n → Work.Reads run i n :=
+  Work.Table.All.get (P := Work.Reads run) (at_ := fun i => i) (t := bounds.natives) .leaf
+
+/-- Decoding `len` units of input takes at most `4 * len + 4` steps, whether it fails or
+not, and decodes no more items than that. A decoder that read `used` of them took at most
+`4 * used + 0`. -/
+theorem Slot.decode_work {run : Work.Native} (natives : Unjustified run)
+    {len used items steps : Nat} {ok : Bool}
+    (h : Work.Run shapes run (.call 0) len used items steps ok) :
+    used ≤ len ∧ items ≤ steps ∧ steps ≤ 4 * len + 4 ∧
+      (ok = true → steps ≤ 4 * used + 0) :=
+  Work.Run.total (b := bounds) shapes_agree natives.reads h
+    (x := ⟨-1, 4⟩) (by decide +kernel) (by decide) (by decide) (by decide)
+
+
+end Pds

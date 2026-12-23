@@ -2,4 +2,4 @@
 source: crates/pds2/tests/lean.rs
 expression: "format!(\"{e:#}\")"
 ---
-repr "lean::model" has no codec "der", it has ["bits", "bytes", "selection", "totality"]
+repr "lean::model" has no codec "der", it has ["bits", "bytes", "selection", "totality", "work"]

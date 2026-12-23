@@ -1,0 +1,5 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: "format!(\"{e:#}\")"
+---
+the field ingredients of Recipe is not bounded: its items (Ingredient_array_inline_varint_array_sized) may read nothing and their number has no bound of at most 65536, so a small input can make the decoder work without end; bound the count with `assert`

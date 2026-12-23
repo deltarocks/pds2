@@ -1,0 +1,65 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_work_prelude(&model)
+---
+/-- Recipe -/
+def shape0 : Work.Shape :=
+  .seq (.seq (.call 1) (.call 1)) (.call 2)
+
+/-- GridSize -/
+def shape1 : Work.Shape :=
+  .seq (.call 5) (.alt (.skip) (.fail))
+
+/-- Ingredient_array_inline_varint_array_sized_array_sized -/
+def shape2 : Work.Shape :=
+  .seq (.alt (.skip) (.fail)) (.many 0 (some 10) (.call 3))
+
+/-- Ingredient_array_inline_varint_array_sized -/
+def shape3 : Work.Shape :=
+  .seq (.alt (.skip) (.fail)) (.many 0 (some 10) (.call 4))
+
+/-- Ingredient_array_inline_varint -/
+def shape4 : Work.Shape :=
+  .seq (.seq (.call 5) (.alt (.skip) (.fail))) (.many 0 none (.call 6))
+
+/-- varint -/
+def shape5 : Work.Shape :=
+  .seq (.seq (.many 0 none (.seq (.alt (.skip) (.fail)) (.read 1))) (.seq (.alt (.skip) (.fail)) (.read 1))) (.alt (.skip) (.fail))
+
+/-- Ingredient -/
+def shape6 : Work.Shape :=
+  .seq (.call 5) (.native 0)
+
+def shapes : Work.Table Work.Shape :=
+  (.node (.node (.node .leaf shape3 .leaf) shape1 (.node .leaf shape5 .leaf)) shape0 (.node (.node .leaf shape4 .leaf) shape2 (.node .leaf shape6 .leaf)))
+
+def bounds : Work.Bounds where
+  slope := 10
+  natives := (.node .leaf 1 .leaf)
+  types := (.node (.node (.node .leaf ⟨0, 5⟩ .leaf) ⟨-8, 3⟩ (.node .leaf ⟨-9, 2⟩ .leaf)) ⟨7, 14⟩ (.node (.node .leaf ⟨-8, 3⟩ .leaf) ⟨20, 27⟩ (.node .leaf ⟨-2, 3⟩ .leaf)))
+
+/-- UNJUSTIFIED: natives without a model. Nothing supports these numbers but the word of whoever
+wrote the native. -/
+structure Unjustified (run : Work.Native) : Prop where
+  «nbt» : Work.Reads run 0 1
+
+theorem shapes_agree : shapes.agrees bounds bounds.types = true := by
+  decide +kernel
+
+theorem Unjustified.reads {run : Work.Native} (natives : Unjustified run) :
+    ∀ i n, bounds.natives.get i = some n → Work.Reads run i n :=
+  Work.Table.All.get (P := Work.Reads run) (at_ := fun i => i) (t := bounds.natives) (.node .leaf natives.«nbt» .leaf)
+
+/-- Decoding `len` units of input takes at most `10 * len + 15` steps, whether it fails or
+not, and decodes no more items than that. A decoder that read `used` of them took at most
+`10 * used + 8`. -/
+theorem Recipe.decode_work {run : Work.Native} (natives : Unjustified run)
+    {len used items steps : Nat} {ok : Bool}
+    (h : Work.Run shapes run (.call 0) len used items steps ok) :
+    used ≤ len ∧ items ≤ steps ∧ steps ≤ 10 * len + 15 ∧
+      (ok = true → steps ≤ 10 * used + 8) :=
+  Work.Run.total (b := bounds) shapes_agree natives.reads h
+    (x := ⟨8, 15⟩) (by decide +kernel) (by decide) (by decide) (by decide)
+
+
+end Pds

@@ -20,6 +20,7 @@ type Shape = (
 	Option<Ident>,
 	bool,
 	BTreeMap<Ident, Vec<Ident>>,
+	Vec<Ident>,
 );
 
 struct Redirect<'m>(&'m BTreeMap<TypeId, TypeId>);
@@ -342,6 +343,7 @@ impl Names {
 					t.ts_bool.clone(),
 					t.nominal,
 					t.reprs.clone(),
+					t.models.clone(),
 				);
 				match seen.entry((path, name, shape)) {
 					Entry::Occupied(keep) => {

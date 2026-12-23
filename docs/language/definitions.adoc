@@ -146,6 +146,8 @@ codecs are what is proved about a root:
   select them.
 * `totality`: `select_total`, every tag selects an arm, and `tag_injective`,
   two arms never share a tag.
+* `work`: `decode_work`, the steps of decoding are linear in the length of the
+  input, see below.
 
 An arm that is a `throw` holds no value: the inductive type has no constructor
 for it and `select` picks no arm for its tag, which `select_thrown` states.
@@ -155,6 +157,77 @@ left out.
 
 `lean Model.lean` checks them with no other dependencies, and fails on a
 `value` that disagrees with the `match` of the union it feeds.
+
+`codec(work)` models the decoder of a root and of everything it reaches as a
+`Work.Shape`, taken from the operations the codec of each type is lowered to: a
+read, a call and an iteration of a loop are one step each, also an iteration that
+reads nothing. Values are not modelled, so any arm may be taken
+and a loop runs any number of times its count can hold. For each root
+`decode_work` states, with numbers the generator computed and Lean checks:
+
+[source,lean]
+----
+theorem Recipe.decode_work {run : Work.Native} (natives : Unjustified run)
+    {len used items steps : Nat} {ok : Bool}
+    (h : Work.Run shapes run (.call 0) len used items steps ok) :
+    used ≤ len ∧ items ≤ steps ∧ steps ≤ 10 * len + 15 ∧
+      (ok = true → steps ≤ 10 * used + 8)
+----
+
+`items` is how many list items were decoded. The bound holds for input that
+fails to decode too. Only an array whose items may read nothing can loop more
+often than the input has bytes, so such an array needs a count of at most 65536,
+usually an `assert` on the type of the count. Without one the generator names the array and stops:
+
+[source,pds]
+----
+def(GridSize) => assert(assertion: ./$value <= 10) => varint;
+
+def(Recipe) => container {
+    field(width) => GridSize;
+    field(height) => GridSize;
+    field(ingredients) => array(count: ../width) => array(count: ../../height) => Ingredient;
+};
+----
+
+The code of a `def_native` is not seen by the generator. List a type that reads
+the input the same way, and the native costs what is computed for that type:
+
+[source,pds]
+----
+def_native(optionalNbt);
+
+output(model) {
+    repr(lean::model) {
+        codec(work) {
+            def(Slot);
+            native(optionalNbt) => End;
+            native(optionalNbt) => Entry;
+        };
+    };
+};
+----
+
+A native with several models may read like any of them. The name stands for every
+native of that name, in all namespaces. That the code does read like the model is
+for you to check, as with the generated code itself; loops of the native which do
+not read need a counterpart in the model.
+
+A native without a model is a field of the structure `Unjustified` the theorems
+take: it is assumed to read at least one byte whenever it succeeds and to take at
+most eight steps per byte it reads, and eight more. *Nothing supports these
+numbers.* If a native does not keep to them the theorems say nothing about the
+roots that reach it. Write `@reads nothing def_native(name);` for one that may
+succeed without reading. When every native has a model the structure is empty.
+
+The natives for chunks of `specializer:minecraft_data` come with their models.
+They assume that a container with too few longs is an error, and that
+`chunkSections` finds the padding at the end in one pass.
+
+Copying the bytes of a buffer, checking UTF-8 and allocating are not steps, they
+are linear in bytes that were read. What the caller does with the value is not
+covered. A type whose codec needs an operation without a model, such as those of
+`der`, is rejected.
 
 [source,pds]
 ----

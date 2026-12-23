@@ -618,6 +618,11 @@ fn output_root(item: &mut NamespaceItem, root: &crate::hir::OutputRoot) {
 			{
 				return;
 			}
+			if let Some(native) = &root.models {
+				t.models.push(native.clone());
+				t.export = true;
+				return;
+			}
 			let codecs = t.reprs.entry(root.repr.clone()).or_default();
 			if !codecs.contains(&root.codec) {
 				codecs.push(root.codec.clone());

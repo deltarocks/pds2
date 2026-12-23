@@ -284,3 +284,237 @@ fn wire_codecs_cover_protodef_generic_and_protobuf_types() {
 	check_lean(&lean);
 	insta::assert_snapshot!(without_prelude(&lean));
 }
+
+const GRID: &str = r#"import("specializer:bytes", varint, u8);
+import("specializer:protodef", array, container);
+import("specializer:generic", assert);
+def_native(nbt);
+output(model) { repr(lean::model) { codec(work) { def(Recipe); }; }; };
+def(Ingredient) => container { field(item) => varint; field(tag) => nbt; };
+def(GridSize) => SIZE;
+def(Recipe) => container {
+	field(width) => GridSize;
+	field(height) => GridSize;
+	field(ingredients) => array(count: ../width) => array(count: ../../height) => array(Count: varint) => Ingredient;
+};"#;
+
+const BOUNDED: &str = "assert(assertion: ./$value <= 10) => varint";
+
+fn lean(code: &str) -> Option<std::process::Output> {
+	let mut child = match Command::new("lean")
+		.arg("--stdin")
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+	{
+		Ok(child) => child,
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+			assert!(
+				std::env::var_os("PDS2_REQUIRE_LEAN").is_none(),
+				"PDS2_REQUIRE_LEAN is set and there is no lean"
+			);
+			return None;
+		}
+		Err(e) => panic!("failed to spawn lean: {e}"),
+	};
+	child
+		.stdin
+		.take()
+		.unwrap()
+		.write_all(code.as_bytes())
+		.unwrap();
+	Some(child.wait_with_output().unwrap())
+}
+
+fn without_work_prelude(code: &str) -> &str {
+	code.split_once("\nend Work\n")
+		.map_or(code, |(_, rest)| rest.trim_start_matches('\n'))
+}
+
+#[test]
+fn work_of_a_bounded_grid_is_linear() {
+	let model = model(&GRID.replace("SIZE", BOUNDED)).unwrap();
+	check_lean(&model);
+	insta::assert_snapshot!(without_work_prelude(&model));
+}
+
+#[test]
+fn work_is_proved_from_the_axioms_of_lean_alone() {
+	let model = model(&GRID.replace("SIZE", BOUNDED)).unwrap();
+	let asked = format!("{model}\n#print axioms Pds.Recipe.decode_work\n");
+	if let Some(output) = lean(&asked) {
+		let out = String::from_utf8_lossy(&output.stdout).into_owned();
+		assert!(output.status.success(), "{out}");
+		assert!(out.contains("[propext, Classical.choice, Quot.sound]"), "{out}");
+	}
+}
+
+#[test]
+fn work_of_an_unbounded_grid_is_refused() {
+	for size in ["varint", "assert(assertion: ./$value <= 70000) => varint"] {
+		let e = model(&GRID.replace("SIZE", size)).unwrap_err();
+		insta::assert_snapshot!("unbounded_grid", format!("{e:#}"));
+	}
+}
+
+#[test]
+fn lean_does_not_accept_an_unbounded_grid() {
+	let model = model(&GRID.replace("SIZE", BOUNDED)).unwrap();
+	let unbounded = model.replace("(some 10)", "none");
+	assert_ne!(model, unbounded);
+	if let Some(output) = lean(&unbounded) {
+		assert!(!output.status.success());
+		let out = String::from_utf8_lossy(&output.stdout).into_owned();
+		assert!(out.contains("Work.Table.agrees bounds shapes bounds.types = true\nis false"), "{out}");
+	}
+}
+
+#[test]
+fn no_constant_bounds_the_work_of_an_unbounded_grid() {
+	let model = model(&GRID.replace("SIZE", BOUNDED)).unwrap();
+	let prelude = model.split_once("\nend Work\n").unwrap().0;
+	check_lean(&format!(
+		"{prelude}
+def grid (item : Shape) : Shape := .seq (.read 1) (.seq (.read 1) (.many 0 none (.many 0 none item)))
+
+theorem unbounded (types : Table Shape) (natives : Native) (item : Shape) (n : Nat) :
+    Run types natives (grid item) 2 2 n (n + 2) true := by
+  have loop : ∀ n len, Run types natives (.many 0 none (.many 0 none item)) len 0 n n true := by
+    intro n
+    induction n with
+    | zero => intro len; exact .many_done
+    | succ n ih =>
+      intro len
+      have h := Run.many_next (least := 0) (limit := none) (len := len) (by simp)
+        (Run.many_done (types := types) (natives := natives) (limit := none) (item := item))
+        (ih (len - 0))
+      simpa using h
+  have h := Run.seq (Run.read (types := types) (natives := natives) (n := 1) (len := 2) (by omega))
+    (Run.seq (Run.read (n := 1) (by omega)) (loop n _))
+  simpa [grid, Nat.add_comm, Nat.add_left_comm, Nat.add_assoc] using h
+
+theorem no_bound (types : Table Shape) (natives : Native) (item : Shape) (a b : Nat) :
+    ∃ items steps, Run types natives (grid item) 2 2 items steps true ∧ a * 2 + b < steps :=
+  ⟨a * 2 + b, _, unbounded types natives item _, by omega⟩
+
+end Work
+
+end Pds
+"
+	));
+}
+
+#[test]
+fn work_assumes_nothing_silently() {
+	let e = model(&GRID.replace("SIZE", BOUNDED).replace(
+		"def_native(nbt);",
+		"@reads nothing def_native(nbt);",
+	));
+	check_lean(&e.unwrap());
+	let e = model(
+		r#"import("specializer:bytes", varint);
+		import("specializer:protodef", array);
+		@reads nothing def_native(blank);
+		output(model) { repr(lean::model) { codec(work) { def(Blanks); }; }; };
+		def(Blanks) => array(Count: varint) => blank;"#,
+	)
+	.unwrap_err();
+	insta::assert_snapshot!("items_that_read_nothing", format!("{e:#}"));
+}
+
+#[test]
+fn work_covers_recursion_and_rewound_reads() {
+	let model = model(
+		r#"import("specializer:bytes", u8, i32be, u16be, varint);
+		import("specializer:protodef", array, container, union, option, bitfield, buffer, pstring);
+		import("specializer:generic", terminated);
+		output(model) { repr(lean::model) { codec(work) { def(Tag); def(Flags); }; }; };
+		def(Flags) => bitfield { field(a, size: 4, signed: false); field(b, size: 4, signed: false); };
+		def(Payload) { argument(type); } => union(tag: ./$type) {
+			variant(end, match: 0);
+			variant(bytes, match: 7) => buffer(Count: i32be);
+			variant(text, match: 8) => pstring(Count: u16be);
+			variant(list, match: 9) => List;
+			variant(compound, match: 10) => Compound;
+			variant(ints, match: 11) => array(count: 2048) => i32be;
+			variant(maybe, match: 12) => option => Flags;
+		};
+		def(List) => container {
+			field(type) => u8;
+			field(items) => array(Count: varint) => Entry;
+		};
+		def(Entry) => container {
+			virtual_field(type, value: ./value/@tag) => u8;
+			field(name) => pstring(Count: u16be);
+			field(value) => Payload(type: ../type);
+		};
+		def(Compound) => terminated(end: u8(0)) => Entry;
+		def(Tag) => container {
+			virtual_field(type, value: ./value/@tag) => u8;
+			field(value) => Payload(type: ../type);
+		};"#,
+	)
+	.unwrap();
+	check_lean(&model);
+	insta::assert_snapshot!(without_work_prelude(&model));
+}
+
+const MODELLED: &str = r#"import("specializer:bytes", u8, varint);
+import("specializer:protodef", array, container);
+def_native(optionalNbt);
+output(model) { repr(lean::model) { codec(work) {
+	def(Slot);
+	native(optionalNbt) => End;
+	native(optionalNbt) => Entry;
+}; }; };
+def(End) => u8;
+def(Entry) => container { field(type) => u8; field(data) => array(Count: varint) => u8; };
+def(Slot) => array(Count: varint) => optionalNbt;"#;
+
+#[test]
+fn work_of_a_native_is_that_of_its_models() {
+	let model = model(MODELLED).unwrap();
+	check_lean(&model);
+	assert!(!model.contains("UNJUSTIFIED"));
+	insta::assert_snapshot!(without_work_prelude(&model));
+}
+
+#[test]
+fn a_native_without_a_model_is_shown_as_unjustified() {
+	let model = model(
+		&MODELLED
+			.replace("	native(optionalNbt) => End;\n", "")
+			.replace("	native(optionalNbt) => Entry;\n", ""),
+	)
+	.unwrap();
+	check_lean(&model);
+	assert!(model.contains("UNJUSTIFIED"));
+	assert!(model.contains("«optionalNbt» : Work.Reads run 0 1"));
+}
+
+#[test]
+fn only_the_work_codec_models_natives() {
+	let e = model(&MODELLED.replace("codec(work)", "codec(bytes)")).unwrap_err();
+	insta::assert_snapshot!("native_outside_of_work", format!("{e:#}"));
+}
+
+#[test]
+fn work_covers_chunk_data() {
+	let model = model(
+		r#"import("specializer:bytes", i16be, varint);
+		import("specializer:protodef", container);
+		import("specializer:minecraft_data", biomeContainer, chunkColumn, chunkSections, palettedContainer);
+		output(model) { repr(lean::model) { codec(work) { def(Chunk); def(OldChunk); }; }; };
+		def(Section) => container {
+			field(blockCount) => i16be;
+			field(states) => palettedContainer(entries: 4096, bits: 15, format: "bare") => varint;
+			field(biomes) => biomeContainer(entries: 64, format: "single") => varint;
+		};
+		def(Chunk) => chunkSections(Count: varint, padded: true) => Section;
+		def(OldChunk) => chunkColumn(bits: 13, format: "listed") => varint;"#,
+	)
+	.unwrap();
+	check_lean(&model);
+	insta::assert_snapshot!(without_work_prelude(&model));
+}
