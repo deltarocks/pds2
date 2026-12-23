@@ -406,7 +406,10 @@ dependencies = [
 name = "lang-tests"
 version = "0.1.0"
 dependencies = [
+ "heck",
  "pds-bytes-runtime",
+ "pds2",
+ "pds2-core",
  "thiserror",
 ]
 

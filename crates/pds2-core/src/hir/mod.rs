@@ -205,6 +205,13 @@ pub struct Requirements {
 	pub size: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NativeLayout {
+	pub size: u64,
+	pub align: u64,
+	pub niche: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NativeType {
 	pub specializer: Option<Ident>,
@@ -250,6 +257,7 @@ pub struct NativeType {
 	pub scalar: Option<Ident>,
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
 	pub requirements: BTreeMap<(Ident, Ident), Requirements>,
+	pub layout: Option<NativeLayout>,
 }
 impl NativeType {
 	/// A body-accepting native is compile-time only: every use-site is inlined by its

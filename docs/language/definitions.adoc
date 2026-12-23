@@ -332,6 +332,38 @@ marks a type as thrown. A thrown error may also be a `def_native` with `error;` 
 of the runtime code without codec functions: a library prelude lists the error
 of its runtime this way, as `specializer:bifrostlink` does with `LinkError`.
 
+The generator computes how large the types it generates are in memory
+(`generator::rust::size` of `pds2-core`). It does not see the types of the
+runtime code, so a `def_native` states the `layout` of its own in
+`repr(rust::default)`, next to what it requires:
+
+[source,pds]
+----
+def_native(UUID) {
+    repr(rust::default) {
+        layout(size: 16, align: 16);
+    };
+};
+
+@view take
+def_native(nbt) {
+    repr(rust::default) {
+        layout(size: 56, niche: true);
+    };
+};
+----
+
+The numbers are those of a target with 64-bit pointers. `align` is 8 when it is
+left out. `niche: true` says that an `Option` of the type is no larger than the
+type. The generated code asserts all three when it is compiled. The size
+computed for a type is the one Rust gives it, or, when the type holds a native
+with a niche, possibly a little more, never less. A type that holds a native
+without a `layout` has no size.
+
+The prelude of a library states the layout of the runtime types its specializers
+use, such as `palettedContainer` of `specializer:minecraft_data`: a runtime with a
+type of another layout is rejected by the same assertion.
+
 The functions of a native without a specializer may also return the runtime
 `Result`: the generated functions of the type convert it.
 

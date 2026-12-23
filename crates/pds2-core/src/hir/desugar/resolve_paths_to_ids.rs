@@ -168,6 +168,7 @@ impl TypeKind {
 				scalar: _,
 				attrs: _,
 				requirements: _,
+				layout: _,
 			}) => {
 				if let Some(decl) = accepts_body {
 					for t in decl.default_types_mut() {

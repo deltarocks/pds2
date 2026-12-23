@@ -774,6 +774,25 @@ impl TypeKind {
 	}
 }
 
+impl super::NativeLayout {
+	fn from_ast(args: &ItemArgs) -> Result<Self> {
+		let size: i128 = args.named("size")?;
+		let align: Option<i128> = args.named("align")?;
+		let niche: Option<bool> = args.named("niche")?;
+		args.verify_unused()?;
+		let layout = Self {
+			size: size.try_into()?,
+			align: align.unwrap_or(8).try_into()?,
+			niche: niche.unwrap_or(false),
+		};
+		ensure!(
+			layout.align.is_power_of_two() && layout.size.is_multiple_of(layout.align),
+			"the size of a layout is a multiple of its align, a power of two"
+		);
+		Ok(layout)
+	}
+}
+
 impl Namespace {
 	pub(crate) fn from_ast(value: Block) -> Result<Self> {
 		let mut out = BTreeMap::new();
@@ -980,7 +999,11 @@ impl Namespace {
 						IsVoid,
 						IsError(Vec<TypeKind>, bool),
 						IsDefaultVariant,
-						Requirements(Ident, Vec<(Ident, super::Requirements, Vec<TypeKind>)>),
+						Requirements(
+							Ident,
+							Vec<(Ident, super::Requirements, Vec<TypeKind>)>,
+							Option<super::NativeLayout>,
+						),
 						Throws(Vec<TypeKind>),
 
 						Variant(Ident, Vec<NativeStmt>),
@@ -1051,8 +1074,25 @@ impl Namespace {
 									ensure!(items.is_empty(), "repr has no items");
 									let repr = repr_name(&item)?;
 									let mut codecs = Vec::new();
+									let mut layout = None;
 									for stmt in item.block.statements {
 										let (_attrs, entry, entry_items) = stmt.pop_item()?;
+										if entry.name.simple_name().is_some_and(|n| n.as_str() == "layout") {
+											ensure!(
+												repr.as_str() == "rust::default",
+												"only `repr(rust::default)` of a native has a `layout`"
+											);
+											ensure!(
+												entry_items.is_empty() && entry.block.is_empty(),
+												"a layout has no items: `layout(size: 16, align: 8);`"
+											);
+											let stated = super::NativeLayout::from_ast(&entry.args)?;
+											ensure!(
+												layout.replace(stated).is_none(),
+												"a native has one `layout`"
+											);
+											continue;
+										}
 										ensure!(
 											entry.name.simple_name().is_some_and(|n| n.as_str() == "codec")
 												&& entry_items.is_empty()
@@ -1093,7 +1133,7 @@ impl Namespace {
 										}
 										codecs.push((codec, requirements, throws));
 									}
-									Self::Requirements(repr, codecs)
+									Self::Requirements(repr, codecs, layout)
 								}
 								"virtual_field" => {
 									ensure!(
@@ -1165,6 +1205,7 @@ impl Namespace {
 						error_generated: bool,
 						is_default_variant: bool,
 						requirements: BTreeMap<(Ident, Ident), super::Requirements>,
+						layout: Option<super::NativeLayout>,
 						throws: Vec<(Option<(Ident, Ident)>, TypeKind)>,
 					}
 					impl NativeParts {
@@ -1190,6 +1231,11 @@ impl Namespace {
 							self.nested.extend(from.nested.iter().cloned());
 							self.error_generated |= from.error_generated;
 							self.throws.extend(from.throws.iter().cloned());
+							ensure!(
+								self.layout.is_none() || from.layout.is_none(),
+								"layout stated both on the native and its variant"
+							);
+							self.layout = self.layout.or(from.layout);
 							for (key, requirements) in &from.requirements {
 								let own = self.requirements.entry(key.clone()).or_default();
 								own.input.extend(requirements.input.iter().cloned());
@@ -1250,6 +1296,7 @@ impl Namespace {
 									scalar,
 									attrs,
 									requirements: self.requirements,
+									layout: self.layout,
 								}),
 								types: self.types,
 								params: self.params,
@@ -1304,7 +1351,12 @@ impl Namespace {
 								NativeStmt::Throws(errors) => {
 									parts.throws.extend(errors.into_iter().map(|e| (None, e)))
 								}
-								NativeStmt::Requirements(repr, codecs) => {
+								NativeStmt::Requirements(repr, codecs, layout) => {
+									ensure!(
+										parts.layout.is_none() || layout.is_none(),
+										"a native has one `layout`"
+									);
+									parts.layout = parts.layout.or(layout);
 									for (codec, requirements, throws) in codecs {
 										parts.throws.extend(
 											throws

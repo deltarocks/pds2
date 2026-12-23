@@ -57,6 +57,7 @@ output(view) {
 def_native(keyed) {
 	argument(key) => u8;
 	repr(rust::default) {
+		layout(size: 24, niche: true);
 		codec(bytes) {
 			input("crate::pds_native::KeyLength");
 			output("crate::pds_native::KeyMark");

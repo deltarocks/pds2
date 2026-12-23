@@ -8,3 +8,8 @@ publish = false
 [dependencies]
 pds-bytes-runtime.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+heck.workspace = true
+pds2 = { path = "../pds2" }
+pds2-core.workspace = true
