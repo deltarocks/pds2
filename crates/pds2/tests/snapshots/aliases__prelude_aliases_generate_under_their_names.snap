@@ -28,8 +28,6 @@ length_overflow.rs
 malformed_end_of_contents.rs
 mod.rs
 msg.rs
-msg_holder.rs
-msg_set.rs
 no_arm_matched.rs
 non_canonical_bool.rs
 non_minimal_integer.rs

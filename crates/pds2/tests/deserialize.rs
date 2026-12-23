@@ -484,20 +484,3 @@ fn strings_join_and_promote() {
 	let ast = ast::parse(&defs).unwrap();
 	mir::from_hir(&hir::parse_ast(ast, &reg).unwrap(), &reg).unwrap();
 }
-
-#[test]
-fn a_keyed_loop_ends_with_its_keys() {
-	let entries = |n: usize| {
-		let schema = format!(
-			r#"
-import("specializer:minecraft_data", entityMetadataLoop);
-def(Entry) => container {{ field(key) => u8; }};
-def(Keyed) => entityMetadataLoop(end: u8(255)) => Entry;
-const(c) => Keyed(deserialized(b"{}\xff"));"#,
-			"\\x01".repeat(n)
-		);
-		constant(&schema).map(|_| ()).map_err(|e| format!("{e:#}"))
-	};
-	entries(255).unwrap();
-	assert!(entries(256).unwrap_err().contains("more items than keys"));
-}

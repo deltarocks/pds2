@@ -492,26 +492,6 @@ fn only_the_work_codec_models_natives() {
 	insta::assert_snapshot!("native_outside_of_work", format!("{e:#}"));
 }
 
-#[test]
-fn work_covers_chunk_data() {
-	let model = model(
-		r#"import("specializer:bytes", i16be, varint);
-		import("specializer:protodef", container);
-		import("specializer:minecraft_data", biomeContainer, chunkColumn, chunkSections, palettedContainer);
-		output(model) { repr(lean::model) { codec(work) { def(Chunk); def(OldChunk); }; }; };
-		def(Section) => container {
-			field(blockCount) => i16be;
-			field(states) => palettedContainer(entries: 4096, bits: 15, format: "bare") => varint;
-			field(biomes) => biomeContainer(entries: 64, format: "single") => varint;
-		};
-		def(Chunk) => chunkSections(Count: varint, padded: true) => Section;
-		def(OldChunk) => chunkColumn(bits: 13, format: "listed") => varint;"#,
-	)
-	.unwrap();
-	check_lean(&model);
-	insta::assert_snapshot!(without_work_prelude(&model));
-}
-
 fn table(schema: &str) -> Result<(String, String)> {
 	let reg = pds2::registry();
 	let files: BTreeMap<String, String> = [("root.pds".to_owned(), schema.to_owned())].into();
@@ -589,47 +569,19 @@ fn lean_does_not_accept_a_smaller_factor() {
 }
 
 #[test]
-fn memory_covers_recursion_and_chunks() {
+fn memory_covers_recursion() {
 	let (model, table) = table(
-		r#"import("specializer:bytes", i16be, i32be, u8, varint);
-		import("specializer:protodef", array, container, union);
-		import("specializer:minecraft_data", biomeContainer, chunkColumn, chunkSections, palettedContainer);
-		output(model) { repr(lean::model) { codec(memory) { def(Tree); def(Chunk); def(OldChunk); }; }; };
+		r#"import("specializer:bytes", i32be, u8);
+		import("specializer:protodef", array, union);
+		output(model) { repr(lean::model) { codec(memory) { def(Tree); }; }; };
 		def(Tree) => union(Tag: u8) {
 			variant(leaf, match: 0) => i32be;
 			variant(nodes, match: 1) => array(Count: i32be) => Tree;
-		};
-		def(Section) => container {
-			field(blockCount) => i16be;
-			field(states) => palettedContainer(entries: 4096, bits: 15, format: "bare") => varint;
-			field(biomes) => biomeContainer(entries: 64, format: "single") => varint;
-		};
-		def(Chunk) => chunkSections(Count: varint, padded: true) => Section;
-		def(OldChunk) => chunkColumn(bits: 13, format: "listed") => varint;"#,
+		};"#,
 	)
 	.unwrap();
 	check_lean(&model);
-	insta::assert_snapshot!("memory_of_recursion_and_chunks", table);
-}
-
-#[test]
-fn a_loop_with_keys_allocates_no_more_than_for_all_of_them() {
-	let schema = |key: &str| {
-		format!(
-			r#"import("specializer:bytes", u8, i64be);
-			import("specializer:minecraft_data", entityMetadataLoop);
-			import("specializer:protodef", container, option);
-			output(model) {{ repr(lean::model) {{ codec(memory) {{ def(Entries); }}; }}; }};
-			def(Entries) => entityMetadataLoop(end: u8(255)) => container {{
-				field({key}) => u8;
-				field(value) => option => i64be;
-			}};"#
-		)
-	};
-	let (model, bounded) = table(&schema("key")).unwrap();
-	check_lean(&model);
-	let (_, unbounded) = table(&schema("slot")).unwrap();
-	insta::assert_snapshot!("memory_of_a_loop", format!("{bounded}\n{unbounded}"));
+	insta::assert_snapshot!("memory_of_recursion", table);
 }
 
 #[test]

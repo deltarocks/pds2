@@ -13,7 +13,6 @@ and encoders into a `Registry` as one or more named libraries:
 | `pds2-specializer-csn1` | `uint`, `optional`, `choice`, `repeated`, `fixed`, `spare`, `padded`, the crossings `bits` and `octets`, and its own `container` and `array` encoded as bits
 | `pds2-specializer-generic` | `terminated`, `padded_to`, `throw`, the constants of `const(name) => value`, and `test` with the `quote` native its deferred values use
 | `pds2-specializer-protodef` | `container`, `union`, `array`, `option`, `bitfield`, `bitflags`, `buffer`, `pstring`, and the protodef JSON upgrader
-| `pds2-specializer-minecraft-data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`, upgraders for minecraft-data natives, and the `migrations` definition (xref:../minecraft/migrations.adoc[Version migrations])
 | `pds2-specializer-protobuf` | `message`, `enum`, and the `FileDescriptorSet` converter
 | `pds2-specializer-bifrostlink` | the `service` definition, `resource`, `pipe` and `result`, for bifrostlink RPC
 | `pds2-specializer-asn1` | the `asn1_*` specializers of the ASN.1 natives, as the libraries `asn1_der` and `asn1_ber` (xref:asn1.adoc[ASN.1])
@@ -63,7 +62,6 @@ of a prelude that the schema doesn't reach are left out.
 | `specializer:bits` | the functions `serialized`, `deserialized` for bits
 | `specializer:generic` | `terminated`, `padded_to`, `throw`
 | `specializer:protodef` | `container`, `union`, `array`, `buffer` (`@size` a `varint`), `option`, `pstring`, `bitfield`, `bitflags`, `map`
-| `specializer:minecraft_data` | `entityMetadataLoop`, `topBitSetTerminatedArray`, `registryEntryHolder`, `registryEntryHolderSet`; `palettedContainer`, `biomeContainer`, `chunkColumn`, `chunkSections` (xref:../minecraft/migrations.adoc[Version migrations])
 | `specializer:protobuf` | the protobuf scalars (`int32`, `sint64`, `string`, ...), `message`, `enum`
 | `specializer:csn1` | bit `container` and `array`, `flag` and `uint8` to `int64`, `optional`, `repeated`, `choice`, `fixed`, `spare`, `padded`, `padded_to`, the crossings `bits`, `bits_to`, `octets`
 | `specializer:bifrostlink` | `resource`, `pipe`, `result`
@@ -95,11 +93,9 @@ def(option) { type(Value); names_target; } => protodef_option(Present: bool) => 
 ----
 
 A schema binds another helper with an alias of its own over the imported raw
-native, as `lang.pds` does to read `registryEntryHolder` ids with its own
-`varint`. The helpers are `Present` of `protodef_option`, `Byte` of
+native. The helpers are `Present` of `protodef_option`, `Byte` of
 `protodef_buffer` and `protodef_pstring`, `U8` to `I64` of `protodef_bitfield`
-(the field types by width), `Flag` of `protodef_bitflags`, `Id` of
-`minecraft_data_registryEntryHolder` and `minecraft_data_registryEntryHolderSet`,
+(the field types by width), `Flag` of `protodef_bitflags`,
 and `Tag` of `bifrostlink_result`. Two `def_native`s without `@specializer` that
 both stay in the schema under one name are an error, as their runtime code is
 found by that name.

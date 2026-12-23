@@ -16,12 +16,11 @@ pds2-specializer-bits.workspace = true
 pds2-specializer-bytes.workspace = true
 pds2-specializer-csn1.workspace = true
 pds2-specializer-generic.workspace = true
-pds2-specializer-minecraft-data.workspace = true
 pds2-specializer-protobuf.workspace = true
 pds2-specializer-protodef.workspace = true
 protobuf-descriptor.workspace = true
-serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+serde_json.workspace = true

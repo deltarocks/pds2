@@ -286,7 +286,6 @@ fn every_prelude_compiles() {
 		"protodef",
 		"csn1",
 		"protobuf",
-		"minecraft_data",
 		"bifrostlink",
 		"asn1",
 	] {

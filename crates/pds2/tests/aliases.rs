@@ -133,12 +133,10 @@ fn library_helpers_are_bound_by_aliases() {
 fn prelude_aliases_generate_under_their_names() {
 	let reg = pds2::registry();
 	let types = compile(
-		r#"import("specializer:minecraft_data", registryEntryHolder, registryEntryHolderSet);
-		import("specializer:protodef", pstring, bitflags);
+		r#"import("specializer:protodef", pstring, bitflags);
 		import("specializer:bytes", varint);
 		def(Msg) => container {
-			field(holder) => registryEntryHolder(baseName: "id") { field(data) => u8; };
-			field(set) => registryEntryHolderSet(baseName: "ids") { field(name) => pstring(Count: varint); };
+			field(name) => pstring(Count: varint);
 			field(flags) => bitflags => u8 { flag(a); flag(b); };
 		};"#,
 	)

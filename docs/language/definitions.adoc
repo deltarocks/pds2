@@ -220,10 +220,6 @@ numbers.* If a native does not keep to them the theorems say nothing about the
 roots that reach it. Write `@reads nothing def_native(name);` for one that may
 succeed without reading. When every native has a model the structure is empty.
 
-The natives for chunks of `specializer:minecraft_data` come with their models.
-They assume that a container with too few longs is an error, and that
-`chunkSections` finds the padding at the end in one pass.
-
 Copying the bytes of a buffer, checking UTF-8 and allocating are not steps, they
 are linear in bytes that were read. What the caller does with the value is not
 covered. A type whose codec needs an operation without a model, such as those of
@@ -449,8 +445,7 @@ with a niche, possibly a little more, never less. A type that holds a native
 without a `layout` has no size.
 
 The prelude of a library states the layout of the runtime types its specializers
-use, such as `palettedContainer` of `specializer:minecraft_data`: a runtime with a
-type of another layout is rejected by the same assertion.
+use: a runtime with a type of another layout is rejected by the same assertion.
 
 Rust gives every value of an enum the size of its largest variant. When an enum is
 stored in the elements of a list, directly or inside of other types, the variants
