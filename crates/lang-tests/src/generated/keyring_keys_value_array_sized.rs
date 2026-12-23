@@ -28,12 +28,7 @@ pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult
 
 pub fn deserialize_bytes<'i, B>(input: &mut Input<'i, B>, args: Args<'_>) -> super::BytesResult<Ty> where B: Backing<'i, Slice = &'i [u8]> + crate::pds_native::KeyLength {
 	let count: usize = (*args.count).try_into().map_err(|_| Error::from(InvalidLength {}))?;
-	input.expect(count)?;
-	let mut out = Vec::with_capacity(count.min(input.remaining()));
-	for _ in 0..count {
-		out.push(super::keyring_keys_value::deserialize_bytes(input)?);
-	}
-	Ok(out)
+	input.list(count, 1, super::keyring_keys_value::deserialize_bytes)
 }
 
 pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: crate::pds_native::KeyMark {

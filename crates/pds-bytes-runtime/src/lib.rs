@@ -66,6 +66,7 @@ pub struct Input<'i, B: Backing<'i> = &'i [u8]> {
 	offset: Cell<usize>,
 	mask: Cell<Option<(usize, u8)>>,
 	needed: Cell<usize>,
+	reserved: usize,
 	backed: PhantomData<&'i [u8]>,
 }
 impl<'i> Input<'i> {
@@ -80,6 +81,7 @@ impl<'i, B: Backing<'i, Slice = &'i [u8]>> Input<'i, B> {
 			offset: self.offset.clone(),
 			mask: self.mask.clone(),
 			needed: self.needed.clone(),
+			reserved: self.reserved,
 			backed: PhantomData,
 		};
 		let out = read(&mut input);
@@ -134,6 +136,7 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 			offset: Cell::new(0),
 			mask: Cell::new(None),
 			needed: Cell::new(0),
+			reserved: 0,
 			backed: PhantomData,
 		}
 	}
@@ -154,22 +157,46 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 		Error::NotEnoughData(crate::NotEnoughData {})
 	}
 	pub fn expect(&self, n: usize) -> Result<()> {
+		let n = n.saturating_add(self.reserved);
 		if n > self.remaining() {
 			return Err(self.short(n));
 		}
 		Ok(())
+	}
+	/// Reads `count` items which take at least `least` bytes each. While one of
+	/// them is read, the least bytes of the items after it are reserved: a list
+	/// inside of it can't allocate for them once more.
+	pub fn list<T, E: From<Error>>(
+		&mut self,
+		count: usize,
+		least: usize,
+		mut item: impl FnMut(&mut Self) -> result::Result<T, E>,
+	) -> result::Result<Vec<T>, E> {
+		self.expect(count.saturating_mul(least))?;
+		let outer = self.reserved;
+		let mut out = Vec::with_capacity(count.min(self.remaining()));
+		for left in (0..count).rev() {
+			self.reserved = outer + left * least;
+			match item(self) {
+				Ok(value) => out.push(value),
+				Err(e) => {
+					self.reserved = outer;
+					return Err(e);
+				}
+			}
+		}
+		Ok(out)
 	}
 	pub fn mask_next(&self, and: u8) {
 		self.mask.set(Some((self.offset(), and)));
 	}
 	pub fn peek(&self) -> Result<u8> {
 		let offset = self.offset();
-		let byte = self
-			.data
-			.bytes()
-			.get(offset)
-			.copied()
-			.ok_or_else(|| self.short(1))?;
+		let bytes = self.data.bytes();
+		if offset + self.reserved >= bytes.len() {
+			return Err(self.short(1 + self.reserved));
+		}
+		let byte = bytes[offset];
 		Ok(match self.mask.get() {
 			Some((at, and)) if at == offset => byte & and,
 			_ => byte,
@@ -489,6 +516,67 @@ mod tests {
 		));
 		assert_eq!(input.needed(), 13);
 		assert_eq!(input.offset(), 1);
+	}
+
+	#[test]
+	fn lists_reserve_what_their_items_need() {
+		fn nested(input: &mut Input, depth: usize, claimed: &mut usize) -> Result<Vec<u8>> {
+			let count = input.read()? as usize;
+			input.expect(count)?;
+			*claimed += count;
+			let items = input.list(count, 1, |input| match depth {
+				0 => input.read().map(|b| vec![b]),
+				_ => nested(input, depth - 1, claimed),
+			})?;
+			Ok(items.concat())
+		}
+		let run = |data: &[u8], depth| {
+			let mut claimed = 0;
+			let input = &mut Input::new(data);
+			let out = nested(input, depth, &mut claimed);
+			(out.ok(), claimed, input.reserved)
+		};
+		let data = [2, 2, 1, 2, 1, 3];
+		assert_eq!(run(&data, 1), (Some(vec![1, 2, 3]), 5, 0));
+		let greedy: Vec<u8> = (0..200).rev().collect();
+		let (out, claimed, reserved) = run(&greedy, 100);
+		assert_eq!((out, reserved), (None, 0));
+		assert_eq!(claimed, 199);
+		let read_all = |input: &mut Input| {
+			let n = std::iter::from_fn(|| input.read().ok()).count();
+			Ok::<_, Error>(n)
+		};
+		let read = Input::new(&[0; 7]).list(3, 2, read_all).unwrap();
+		assert_eq!(read, [3, 2, 2]);
+	}
+
+	#[test]
+	fn a_part_of_the_input_has_no_reserve_of_its_own() {
+		fn run<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Vec<Result<usize>> {
+			let mut seen = Vec::new();
+			let _ = input.list(3, 2, |input| {
+				seen.push(input.peek().map(usize::from));
+				let mut part = input.take(2)?;
+				seen.push(part.list(2, 1, |part| part.read()).map(|v| v.len()));
+				seen.push(input.expect(2).map(|()| input.remaining()));
+				Ok::<_, Error>(())
+			});
+			seen.push(input.expect(input.remaining()).map(|()| input.remaining()));
+			seen
+		}
+		let data = [1, 2, 3, 4, 5, 6, 7];
+		let short = |r: &Result<usize>| matches!(r, Err(Error::NotEnoughData(_)));
+		#[allow(unused_mut)]
+		let mut runs = vec![run(&mut Input::new(&data))];
+		#[cfg(feature = "bytes")]
+		runs.push(run(&mut Input::over(bytes::Bytes::copy_from_slice(&data))));
+		for seen in runs {
+			for (item, first) in seen.chunks(3).zip([1, 3, 5]) {
+				assert!(matches!(item[0], Ok(byte) if byte == first), "{seen:?}");
+				assert!(matches!(item[1], Ok(2)) && short(&item[2]), "{seen:?}");
+			}
+			assert!(matches!(seen[9], Ok(1)), "{seen:?}");
+		}
 	}
 
 	#[test]

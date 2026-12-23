@@ -32,11 +32,7 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 	Ok(if n == 0 {
 		Ty::Named(super::pstring_u8::deserialize_bytes(input)?)
 	} else {
-		let mut ids = Vec::with_capacity((n - 1).min(input.remaining()));
-		for _ in 0..n - 1 {
-			ids.push(super::varint::deserialize_bytes(input)?);
-		}
-		Ty::Ids(ids)
+		Ty::Ids(input.list(n - 1, 1, super::varint::deserialize_bytes)?)
 	})
 }
 

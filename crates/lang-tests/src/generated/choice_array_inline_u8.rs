@@ -23,11 +23,10 @@ pub fn deserialize_bytes(input: &mut Input, args: Args<'_>) -> super::BytesResul
 	let count: usize = super::u8::deserialize_bytes(input)?
 		.try_into()
 		.map_err(|_| Error::from(InvalidLength {}))?;
-	let mut out = Vec::with_capacity(count.min(input.remaining()));
-	for _ in 0..count {
-		out.push(super::choice::deserialize_bytes(input, super::choice::Args { k: args.k })?);
-	}
-	Ok(out)
+	input.list(count, 0, |input| super::choice::deserialize_bytes(
+		input,
+		super::choice::Args { k: args.k },
+	))
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {
