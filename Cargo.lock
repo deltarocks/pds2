@@ -97,6 +97,8 @@ name = "asn1-tests"
 version = "0.1.0"
 dependencies = [
  "pds-bytes-runtime",
+ "pds2",
+ "pds2-build",
  "thiserror",
 ]
 
@@ -224,6 +226,8 @@ version = "0.1.0"
 dependencies = [
  "pds-bits-runtime",
  "pds-bytes-runtime",
+ "pds2",
+ "pds2-build",
  "thiserror",
 ]
 
@@ -403,17 +407,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lang-tests"
-version = "0.1.0"
-dependencies = [
- "heck",
- "pds-bytes-runtime",
- "pds2",
- "pds2-core",
- "thiserror",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -449,6 +442,8 @@ version = "0.1.0"
 dependencies = [
  "pds-bits-runtime",
  "pds-bytes-runtime",
+ "pds2",
+ "pds2-build",
  "thiserror",
 ]
 
@@ -519,6 +514,14 @@ dependencies = [
  "protobuf-descriptor",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "pds2-build"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pds2-core",
 ]
 
 [[package]]
@@ -644,7 +647,6 @@ dependencies = [
  "genco",
  "pds2-core",
  "pds2-specializer-bytes",
- "protobuf-descriptor",
 ]
 
 [[package]]
@@ -727,7 +729,13 @@ dependencies = [
 name = "protobuf-descriptor"
 version = "0.3.3"
 dependencies = [
+ "anyhow",
  "pds-bytes-runtime",
+ "pds2-build",
+ "pds2-core",
+ "pds2-specializer-bytes",
+ "pds2-specializer-protobuf",
+ "pds2-specializer-protodef",
  "thiserror",
 ]
 

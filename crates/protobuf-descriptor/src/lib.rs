@@ -1,6 +1,9 @@
 #![allow(clippy::all)]
 
-pub mod generated;
+mod convert;
+pub mod generated {
+	include!(concat!(env!("OUT_DIR"), "/descriptor/mod.rs"));
+}
 pub mod pds {
 	pub use pds_bytes_runtime::*;
 }
@@ -9,6 +12,7 @@ pub mod pds_native {
 	pub use pds_bytes_runtime::protobuf::natives::*;
 }
 
+pub use convert::convert;
 pub use generated::google::protobuf::{
 	DescriptorProto, Edition, EnumDescriptorProto, FeatureSet, FeatureSetFieldPresence,
 	FieldDescriptorProto, FieldDescriptorProtoLabel as Label, FieldDescriptorProtoType as Type,

@@ -1,7 +1,6 @@
 packages:
   - ts/pds-bytes-runtime
   - ts/pds-bits-runtime
-  - ts/lang-tests
 
 catalog:
   '@std/assert': jsr:^1.0.19

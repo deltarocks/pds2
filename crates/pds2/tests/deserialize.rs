@@ -204,7 +204,7 @@ fn protobuf_extensions_become_fields_of_the_extended_message() {
 		&pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, text, &reg).unwrap(),
 	)
 	.unwrap();
-	let schema = pds2_specializer_protobuf::convert(&set, &["a.proto".to_owned()]).unwrap();
+	let schema = protobuf_descriptor::convert(&set, &["a.proto".to_owned()]).unwrap();
 	insta::assert_snapshot!("protobuf_extensions_schema", schema);
 	let value = "root::a::Opts(x: 1, b_tag: (v: true), b_Holder_nested: [\"p\", \"q\"])\n";
 	let bytes = pds2_cli::encode(pds2_cli::Schema::Text(&schema), None, value, &reg).unwrap();
@@ -362,7 +362,7 @@ fn protobuf_presence_follows_syntax_labels_and_features() {
 		&pds2_cli::encode(pds2_cli::Schema::Text(DESCRIPTOR), None, text, &reg).unwrap(),
 	)
 	.unwrap();
-	let schema = pds2_specializer_protobuf::convert(&set, &[]).unwrap();
+	let schema = protobuf_descriptor::convert(&set, &[]).unwrap();
 	insta::assert_snapshot!("protobuf_presence_schema", schema);
 
 	let encode_err = pds2_cli::encode(
