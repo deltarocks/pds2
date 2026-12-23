@@ -7,7 +7,7 @@ use crate::generator::common::{self, scalar_of};
 use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::lang::JavaScript;
-use crate::mir::{self, Construction, Expr, Field, Type, TypeKind, Value};
+use crate::mir::{self, Construction, Expr, Field, Operation, Type, TypeKind, Value};
 use crate::specializer::expr::Elaborator;
 use crate::specializer::{LowerCx, Names, Scalar, StructCodegen, TsDefault};
 
@@ -125,6 +125,7 @@ fn numeric_cast(from: Scalar, to: Scalar, x: Ex) -> Ex {
 		x
 	};
 	match (wide(from), wide(to)) {
+		(false, false) if from == Scalar::Bool => Ex::postfix(quote!(Number($(x.t)))),
 		(true, true) => wrap(to, x),
 		(false, true) => wrap(to, Ex::postfix(quote!(BigInt($(x.t))))),
 		(true, false) => wrap(to, Ex::postfix(quote!(Number(BigInt.asIntN(32, $(x.t)))))),
@@ -197,7 +198,8 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 		Expr::Field(f) => Ex::postfix(read_reference(meta, from_locals, f)),
 		Expr::Const(v) => bail!("untyped constant {v:?}"),
 		Expr::Record(_) => bail!("untyped record"),
-		Expr::Call(f, _) => bail!("{f:?}(...) was not evaluated"),
+		Expr::Call(f, ..) => bail!("{f:?}(...) was not evaluated"),
+		Expr::Op(op, args, ty) => lower_operation(meta, *op, args, *ty, from_locals)?,
 		Expr::Typed(..) => bail!("typed expression was not elaborated"),
 		Expr::List(items) => {
 			let items = items.iter().map(rec).collect::<Result<Vec<_>>>()?;
@@ -237,7 +239,8 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 			}
 			let from = elab.resolve(from);
 			let numeric = |t: TypeId| scalar_of(meta.types, t).filter(|s| s.is_number());
-			match (numeric(from), numeric(*to)) {
+			let flag = scalar_of(meta.types, from).filter(|s| *s == Scalar::Bool);
+			match (numeric(from).or(flag), numeric(*to)) {
 				(Some(f), Some(t)) => {
 					let x = numeric_cast(f, t, sub(e)?);
 					match meta.types.nominal(*to) {
@@ -324,8 +327,60 @@ fn lower_ex(meta: &TsMeta, expr: &Expr, from_locals: bool) -> Result<Ex> {
 				})()
 			})
 		}
-		Expr::Rust(_) => bail!("Rust code in TypeScript"),
 		Expr::Pattern(_) => bail!("pattern cannot be lowered as a value expression"),
+	})
+}
+
+fn lower_operation(
+	meta: &TsMeta,
+	op: Operation,
+	args: &[Expr],
+	ty: TypeId,
+	from_locals: bool,
+) -> Result<Ex> {
+	let given = args
+		.iter()
+		.map(|e| match e {
+			Expr::Const(Value::String(s)) => Ok(quote!($(quoted(s.as_str())))),
+			e => lower(meta, e, from_locals),
+		})
+		.collect::<Result<Vec<Tokens>>>()?;
+	let is_text = |e: &Expr| {
+		matches!(e, Expr::Const(_))
+			|| e.ty()
+				.is_some_and(|t| Elaborator::new(meta.types, meta.reg).is_text(t))
+	};
+	let scalar = scalar_of(meta.types, ty);
+	let function = match op {
+		Operation::Floor => "Math.floor",
+		Operation::Ceil => "Math.ceil",
+		Operation::Sqrt => "Math.sqrt",
+		Operation::Round => {
+			"((x) => Math.abs(x - Math.trunc(x)) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x))"
+		}
+		Operation::Abs if matches!(scalar, Some(Scalar::I64)) => "((x) => x < 0n ? -x : x)",
+		Operation::Abs => "Math.abs",
+		Operation::Min => "((a, b) => a < b || b !== b ? a : b)",
+		Operation::Max => "((a, b) => a > b || b !== b ? a : b)",
+		Operation::Clamp => {
+			"((x, low, high) => { if (!(low <= high)) throw new RangeError(\"clamp needs low <= high\"); return x < low ? low : x > high ? high : x; })"
+		}
+		Operation::Strip => "((s, prefix) => s.startsWith(prefix) ? s.slice(prefix.length) : s)",
+		Operation::Size if is_text(&args[0]) => "((s) => new TextEncoder().encode(s).length)",
+		Operation::Size => "((list) => list.length)",
+		Operation::Concat => {
+			let parts = args.iter().zip(given).map(|(e, t)| match is_text(e) {
+				true => t,
+				false => quote!(String($t)),
+			});
+			return Ok(Ex::postfix(quote!("".concat($(for p in parts join (, ) => $p)))));
+		}
+	};
+	let x = Ex::postfix(quote!($function($(for a in given join (, ) => $a))));
+	Ok(match scalar {
+		Some(to) if op == Operation::Size => numeric_cast(Scalar::U32, to, x),
+		Some(s) => wrap(s, x),
+		None => x,
 	})
 }
 
@@ -437,5 +492,23 @@ pub(super) fn ts_match_test(
 		Ok(quote!(true))
 	} else {
 		Ok(quote!($(for (i, c) in conds.into_iter().enumerate() => $(if i > 0 => $[' ']&&$[' '])$c)))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::generator::render;
+	use crate::specializer::expr::tests::{operations, schema};
+
+	#[test]
+	fn operations_in_typescript() {
+		let (types, reg) = schema();
+		let meta = TsMeta::new(&types, &reg).unwrap();
+		let lines = operations(&Elaborator::new(&types, &reg)).into_iter().map(|(name, e)| {
+			let code = render(&lower(&meta, &e, false).unwrap()).unwrap();
+			format!("{name}: {}", code.trim_end())
+		});
+		insta::assert_snapshot!(lines.collect::<Vec<_>>().join("\n"));
 	}
 }

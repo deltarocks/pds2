@@ -1,8 +1,5 @@
 use std::fmt;
 
-use genco::lang::Rust;
-use genco::Tokens;
-
 use crate::{
 	ast::{BinOp, Ident},
 	hir::TypeId,
@@ -71,7 +68,8 @@ pub enum Expr {
 	Const(Value),
 	Record(Vec<(Ident, Expr)>),
 	List(Vec<Expr>),
-	Call(Callee, Vec<Expr>),
+	Call(Callee, Vec<Expr>, TypeId),
+	Op(Operation, Vec<Expr>, TypeId),
 	Construct(TypeId, Construction),
 	Cast(Box<Expr>, TypeId),
 	Typed(Box<Expr>, TypeId),
@@ -84,14 +82,57 @@ pub enum Expr {
 		ty: TypeId,
 	},
 	Pattern(Pattern),
-	Rust(Box<RustExpr>),
 }
 
-#[derive(Debug, Clone)]
-pub struct RustExpr {
-	pub code: Tokens<Rust>,
-	pub ty: TypeId,
-	pub uses: Vec<Ident>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+	Floor,
+	Ceil,
+	Round,
+	Sqrt,
+	Abs,
+	Min,
+	Max,
+	Clamp,
+	Strip,
+	Size,
+	Concat,
+}
+
+impl Operation {
+	const ALL: [Self; 11] = [
+		Self::Floor,
+		Self::Ceil,
+		Self::Round,
+		Self::Sqrt,
+		Self::Abs,
+		Self::Min,
+		Self::Max,
+		Self::Clamp,
+		Self::Strip,
+		Self::Size,
+		Self::Concat,
+	];
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Floor => "floor",
+			Self::Ceil => "ceil",
+			Self::Round => "round",
+			Self::Sqrt => "sqrt",
+			Self::Abs => "abs",
+			Self::Min => "min",
+			Self::Max => "max",
+			Self::Clamp => "clamp",
+			Self::Strip => "strip",
+			Self::Size => "size",
+			Self::Concat => "..",
+		}
+	}
+
+	pub fn named(name: &str) -> Option<&'static Self> {
+		Self::ALL.iter().find(|op| op.name() == name)
+	}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +162,6 @@ pub enum Construction {
 impl Expr {
 	pub fn ty(&self) -> Option<TypeId> {
 		match self {
-			Expr::Rust(r) => Some(r.ty),
 			Expr::Var(_, t) | Expr::Construct(t, _) | Expr::Cast(_, t) | Expr::Typed(_, t) => {
 				Some(*t)
 			}
@@ -132,23 +172,23 @@ impl Expr {
 					arms.iter().find_map(|(_, e)| e.ty())
 				}
 			}
-			Expr::Compare(.., ty) => ty.is_valid().then_some(*ty),
+			Expr::Compare(.., ty) | Expr::Call(.., ty) | Expr::Op(.., ty) => ty.is_valid().then_some(*ty),
 			Expr::Field(f) => f.0.last().map(|i| i.to.get()),
 			Expr::Binary(_, a, b) => a.ty().or_else(|| b.ty()),
 			Expr::Const(_)
 			| Expr::Record(_)
 			| Expr::List(_)
-			| Expr::Call(..)
 			| Expr::Eq(..)
 			| Expr::Pattern(_) => None,
 		}
 	}
 
 	pub fn is_untyped_literal(&self) -> bool {
-		matches!(
-			self,
-			Expr::Const(_) | Expr::Record(_) | Expr::List(_) | Expr::Call(..)
-		)
+		match self {
+			Expr::Const(_) | Expr::Record(_) | Expr::List(_) => true,
+			Expr::Call(.., ty) => !ty.is_valid(),
+			_ => false,
+		}
 	}
 
 	pub fn as_field(&self) -> Option<&Field> {
@@ -172,7 +212,7 @@ impl Expr {
 	pub fn walk(&self, f: &mut dyn FnMut(&Expr)) {
 		f(self);
 		match self {
-			Expr::Var(..) | Expr::Field(_) | Expr::Const(_) | Expr::Rust(_) => {}
+			Expr::Var(..) | Expr::Field(_) | Expr::Const(_) => {}
 			Expr::Pattern(p) => p.walk_exprs(f),
 			Expr::Record(fields) | Expr::Construct(_, Construction::Record(fields)) => {
 				for (_, e) in fields {
@@ -180,7 +220,8 @@ impl Expr {
 				}
 			}
 			Expr::List(items)
-			| Expr::Call(_, items)
+			| Expr::Call(_, items, _)
+			| Expr::Op(_, items, _)
 			| Expr::Construct(_, Construction::List(items) | Construction::Variant(_, items)) => {
 				for e in items {
 					e.walk(f);

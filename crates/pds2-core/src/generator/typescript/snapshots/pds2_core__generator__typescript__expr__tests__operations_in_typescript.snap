@@ -1,0 +1,33 @@
+---
+source: crates/pds2-core/src/generator/typescript/expr.rs
+expression: "lines.collect::<Vec<_>>().join(\"\\n\")"
+---
+floor: Math.fround(Math.floor(a_f32))
+floor: Math.floor(a_f64)
+ceil: Math.fround(Math.ceil(a_f32))
+ceil: Math.ceil(a_f64)
+round: Math.fround(((x) => Math.abs(x - Math.trunc(x)) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x))(a_f32))
+round: ((x) => Math.abs(x - Math.trunc(x)) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x))(a_f64)
+sqrt: Math.fround(Math.sqrt(a_f32))
+sqrt: Math.sqrt(a_f64)
+abs: Math.abs(a_i32) | 0
+abs: BigInt.asIntN(64, ((x) => x < 0n ? -x : x)(a_i64))
+abs: Math.abs(a_f64)
+min: ((a, b) => a < b || b !== b ? a : b)(a_u8, 7) & 0xff
+max: ((a, b) => a > b || b !== b ? a : b)(a_u8, 7) & 0xff
+clamp: ((x, low, high) => { if (!(low <= high)) throw new RangeError("clamp needs low <= high"); return x < low ? low : x > high ? high : x; })(a_u8, 1, 7) & 0xff
+min: BigInt.asUintN(64, ((a, b) => a < b || b !== b ? a : b)(a_u64, 7n))
+max: BigInt.asUintN(64, ((a, b) => a > b || b !== b ? a : b)(a_u64, 7n))
+clamp: BigInt.asUintN(64, ((x, low, high) => { if (!(low <= high)) throw new RangeError("clamp needs low <= high"); return x < low ? low : x > high ? high : x; })(a_u64, 1n, 7n))
+min: Math.fround(((a, b) => a < b || b !== b ? a : b)(a_f32, 7))
+max: Math.fround(((a, b) => a > b || b !== b ? a : b)(a_f32, 7))
+clamp: Math.fround(((x, low, high) => { if (!(low <= high)) throw new RangeError("clamp needs low <= high"); return x < low ? low : x > high ? high : x; })(a_f32, 1, 7))
+strip: ((s, prefix) => s.startsWith(prefix) ? s.slice(prefix.length) : s)(a_string, "a\"b")
+size: ((s) => new TextEncoder().encode(s).length)(a_string) | 0
+size: ((s) => new TextEncoder().encode(s).length)(a_string) & 0xff
+size: BigInt.asIntN(64, BigInt(((s) => new TextEncoder().encode(s).length)(a_string)))
+size: Math.fround(((s) => new TextEncoder().encode(s).length)(a_string))
+size: ((list) => list.length)(a_bytes) | 0
+..: "".concat("{a}", a_string, String(a_i64), String(a_u8))
+bool: Number(a_bool)
+bool: BigInt.asIntN(64, BigInt(a_bool))

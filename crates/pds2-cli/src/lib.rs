@@ -417,7 +417,7 @@ pub fn encode(schema: Schema, ty: Option<&str>, value: &str, reg: &Registry) -> 
 		library: Some(ast::Ident::new("bytes")),
 		name: ast::Ident::new("serialized"),
 	};
-	match elab.elaborate(mir::Expr::Call(serialized, vec![value]))? {
+	match elab.elaborate(mir::Expr::Call(serialized, vec![value], Default::default()))? {
 		mir::Expr::Const(mir::Value::Bytes(bytes)) => Ok(bytes),
 		e => bail!("serialized(...) gave {e:?}, not bytes"),
 	}

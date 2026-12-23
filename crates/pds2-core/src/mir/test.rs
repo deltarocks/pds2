@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 
 use crate::ast::{self, Ident};
+use crate::hir::TypeId;
 use crate::specializer::eval::const_eq;
 use crate::specializer::expr::{Elaborator, Traced, describe, source};
 use crate::specializer::{Registry, Wire};
@@ -146,11 +147,16 @@ fn outcome(types: &TypeMap, reg: &Registry, check: &Check) -> Result<Outcome> {
 				anyhow!("roundtrips takes a typed value, write it as `Type(...)`")
 			})?;
 			let wire = super::domain::wire(types, reg, ty).unwrap_or(Wire::Bytes);
-			let serialized = Expr::Call(codec(reg, wire, "serialized")?, vec![value.clone()]);
+			let serialized = Expr::Call(
+				codec(reg, wire, "serialized")?,
+				vec![value.clone()],
+				TypeId::default(),
+			);
 			let back = Expr::Cast(
 				Box::new(Expr::Call(
 					codec(reg, wire, "deserialized")?,
 					vec![serialized],
+					TypeId::default(),
 				)),
 				ty,
 			);

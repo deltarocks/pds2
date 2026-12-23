@@ -5,7 +5,7 @@ use std::sync::Arc;
 use genco::Tokens;
 use genco::lang::Rust;
 
-use super::expr::{self, ValueModel};
+use super::expr::ValueModel;
 use super::repr::{
 	Codec, LeanModel, Repr, RustDefault, RustIo, RustRepr, RustShared, RustView, RustWireCodec,
 	TsDefault, TsIo, TsWireCodec, Wire, WireCodec, repr_name,
@@ -19,7 +19,7 @@ use crate::ast::Ident;
 use crate::codec::CodecLowering;
 use crate::definition::{BUILTIN_STATEMENTS, Definition};
 use crate::hir::TypeId;
-use crate::mir;
+use crate::mir::{self, Operation};
 use crate::struct_ir::{StructEnv, StructIrAdapter, StructLowering};
 
 #[derive(Default)]
@@ -452,7 +452,7 @@ impl Registry {
 	}
 	pub fn function(&self, library: Option<&str>, name: &str) -> Option<&dyn Function> {
 		match library {
-			None => (name == expr::CONCAT).then_some(&expr::Concat as &dyn Function),
+			None => Operation::named(name).map(|op| op as &dyn Function),
 			Some(library) => self
 				.libraries
 				.get(library)?
