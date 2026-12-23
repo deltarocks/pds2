@@ -190,6 +190,7 @@ mod manual {
 	use pds2_core::generator::layout::Layout;
 	use pds2_core::hir::TypeId;
 	use pds2_core::lang::JavaScript;
+	use pds2_core::generator::rust::ahead;
 	use pds2_core::specializer::ts::{Ctx, Tokens as JsTokens, from_list, pds};
 	use pds2_core::specializer::{
 		CodecCx, FunctionCodegen, NativeCx, RustCodecCx, RustCx, RustRepr, RustWireCodec, Scalar,
@@ -247,6 +248,7 @@ mod manual {
 							$too_long
 						}
 					})
+					$(ahead::reserve_items(ctx, Some(end_ty), ahead::least_of(ctx, value)))
 					for e in _0.iter() {
 						$(ctx.core.names.serialize(value))(e, output)?;
 					}

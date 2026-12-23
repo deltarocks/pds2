@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use anyhow::{Result, anyhow, bail};
 use genco::lang::{Rust, rust};
 use genco::prelude::*;
@@ -6,6 +8,7 @@ use crate::natives::{is_constant, sized_count};
 use pds2_core::ast::FieldRefSegment;
 use pds2_core::codec::CodecRuntime;
 use pds2_core::generator::layout;
+use pds2_core::generator::rust::ahead;
 use pds2_core::mir::{self, Construction, Expr, Value};
 use pds2_core::struct_ir::resolve_struct_ir;
 use pds2_core::specializer::{
@@ -344,6 +347,47 @@ impl Union {
 		} else {
 			quote!(Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "NoArmMatched")) {}).into()))
 		};
+		let reserve = ahead::reserve(ctx);
+		let estimate = ahead::estimated(ctx, ctx.core.id).then(|| {
+			let tag = match u.tag {
+				TagView::External(_) => 0,
+				TagView::Inline(t) => ahead::least_of(ctx, t.target),
+			};
+			let size_arm = |pat: rust::Tokens, ty: &mir::Type| {
+				let mut size = ahead::estimate(ctx, ty.target, quote!(__v), quote!(__v));
+				size.least += tag;
+				(!size.more.is_empty()).then(|| quote!($pat => $(size.tokens()),))
+			};
+			let mut fixed: BTreeMap<usize, Vec<rust::Tokens>> = BTreeMap::new();
+			let mut arms: Vec<rust::Tokens> = Vec::new();
+			let variants = (u.arms.iter())
+				.map(|(_, name, ty)| match input.is_void(ty.target) {
+					true => (*name, *ty, quote!(), quote!()),
+					false => (*name, *ty, quote!((__v)), quote!((_))),
+				})
+				.chain(u.default.map(|(name, ty)| match u.default_tag {
+					_ if input.is_void(ty.target) => (name, ty, quote!((_)), quote!((_))),
+					Some(_) => (name, ty, quote!((__v)), quote!((_))),
+					None => (name, ty, quote!((_, __v)), quote!((_, _))),
+				}));
+			for (name, ty, bound, ignored) in variants.filter(|(_, ty, ..)| !never(ty)) {
+				let v = ctx.core.variant(name.as_str());
+				if let Some(arm) = size_arm(quote!(Ty::$(&v)$bound), ty) {
+					arms.push(arm);
+					continue;
+				}
+				let size = tag + ahead::least_of(ctx, ty.target);
+				fixed.entry(size).or_default().push(quote!(Ty::$v$ignored));
+			}
+			arms.extend(fixed.into_iter().map(
+				|(size, pats)| quote!($(for p in pats join( | ) => $p) => $(size.to_string()),),
+			));
+			quote! {
+				pub fn $(ctx.func(ahead::ESTIMATE))$(ctx.lt())(_0: &$this) -> usize {
+					match _0 $(layout::block(arms))
+				}
+			}
+		});
 		let is_empty = u.arms.iter().all(|(_, _, ty)| never(ty)) && default.is_none();
 		let match_head = &if is_empty {
 			quote!(match *_0)
@@ -425,6 +469,7 @@ impl Union {
 			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(if is_empty => match *_0 {})
 				$(if !is_empty {
+					$reserve
 					$write_tag
 					$match_head $(layout::block(ser_arms))
 				})
@@ -434,6 +479,8 @@ impl Union {
 				$expect
 				$de_body
 			}
+
+			$estimate
 
 			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 				$(if is_empty => match *_0 {})

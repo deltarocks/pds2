@@ -71,4 +71,52 @@ mod tests {
 			Err(Error::Error(crate::pds::Error::NotEnoughData(_)))
 		));
 	}
+
+	fn sender(name: &str) -> g::Sender {
+		g::Sender {
+			name: name.to_owned(),
+			rank: 7,
+		}
+	}
+
+	#[test]
+	fn estimates_of_flat_messages_are_their_sizes() {
+		for body in [
+			g::MessageBody::Text("hello".to_owned()),
+			g::MessageBody::Moved(g::MessageBodyMoved { x: 1, y: 2 }),
+			g::MessageBody::Left,
+		] {
+			for reply in [None, Some(sender("someone"))] {
+				let message = g::Message {
+					from: sender(&"long".repeat(40)),
+					body: body.clone(),
+					reply,
+					seen: vec![1, 2, 3],
+					end: 9,
+				};
+				let mut out = Output::new();
+				g::message::serialize(&message, &mut out).unwrap();
+				let bytes = out.into_inner();
+				assert_eq!(g::message::estimate_bytes(&message), bytes.len());
+				assert_eq!(bytes.capacity(), bytes.len());
+				assert_eq!(g::message::deserialize(&mut Input::new(&bytes)).unwrap(), message);
+			}
+		}
+	}
+
+	#[test]
+	fn recursive_types_are_written_without_an_estimate() {
+		let tree = (0..100).fold(None, |next: Option<Box<g::Tree>>, _| {
+			Some(Box::new(g::Tree {
+				name: "leaf".to_owned(),
+				next,
+			}))
+		});
+		let tree = tree.unwrap();
+		let mut out = Output::new();
+		g::tree::serialize(&tree, &mut out).unwrap();
+		let bytes = out.into_inner();
+		assert_eq!(bytes.len(), 100 * 6);
+		assert_eq!(g::tree::deserialize(&mut Input::new(&bytes)).unwrap(), *tree);
+	}
 }

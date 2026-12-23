@@ -434,6 +434,7 @@ mod manual {
 	use pds2_core::codec::CodecRuntime;
 	use pds2_core::generator::common::local;
 	use pds2_core::generator::layout;
+	use pds2_core::generator::rust::ahead;
 	use pds2_core::lang::{JavaScript, js};
 	use pds2_core::mir::{Expr, TypeMap};
 	use pds2_core::specializer::{
@@ -642,6 +643,26 @@ mod manual {
 			} else {
 				layout::binary(sizes, "+", 100 - layout::TAB, quote!())
 			};
+			let reserve = ahead::reserve(ctx);
+			let estimate = ahead::estimated(ctx, ctx.core.id).then(|| {
+				let size = ahead::sum(on_wire.iter().map(|f| match f.load_from {
+					None => ahead::estimate(
+							ctx,
+							f.ty.target,
+							quote!(&_0.$(fname(f))),
+							quote!(_0.$(fname(f))),
+						),
+					Some(_) => ahead::Estimate {
+						least: ahead::least_of(ctx, f.ty.target),
+						more: vec![],
+					},
+				}));
+				quote! {
+					pub fn $(ctx.func(ahead::ESTIMATE))$(ctx.lt())(_0: &$this) -> usize {
+						$(size.tokens())
+					}
+				}
+			});
 			let out_param = if on_wire.is_empty() {
 				"_output"
 			} else {
@@ -655,6 +676,7 @@ mod manual {
 			Ok(quote! {
 				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 					$(for m in mismatches join($['\r']) => $m)
+					$reserve
 					$(for s in serialize join($['\r']) => $s)
 					Ok(())
 				}
@@ -665,6 +687,8 @@ mod manual {
 					$(for c in checks join($['\r']) => $c)
 					Ok($built)
 				}
+
+				$estimate
 
 				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 					$size

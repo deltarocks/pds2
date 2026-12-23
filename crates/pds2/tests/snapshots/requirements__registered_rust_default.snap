@@ -11,6 +11,7 @@ pub struct Named {
 }
 
 pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	output.reserve_for(2, || estimate_bytes(_0));
 	super::pstring_u8::serialize_bytes(&_0.name, output)?;
 	super::pstring_u8::serialize_bytes(&_0.other, output)?;
 	Ok(())
@@ -24,6 +25,10 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 		name: f_name,
 		other: f_other,
 	})
+}
+
+pub fn estimate_bytes(_0: &Ty) -> usize {
+	2 + _0.name.len() + _0.other.len()
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {

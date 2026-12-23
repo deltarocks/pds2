@@ -1,3 +1,4 @@
+pub mod ahead;
 pub mod codec;
 mod defs;
 mod errors;

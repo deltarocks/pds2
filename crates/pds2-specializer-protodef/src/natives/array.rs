@@ -10,6 +10,7 @@ use pds2_core::codec::{
 	IrType, LoweringCx, MirScope,
 };
 use pds2_core::generator::layout::{self, Layout as _};
+use pds2_core::generator::rust::ahead;
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::lang::js;
 use pds2_core::mir;
@@ -249,6 +250,7 @@ impl Array {
 				}
 			}
 		};
+		let item = fixed.map_or(min, |f| f.bytes);
 		let (_, poutput, presult) = ctx.io();
 		let (poutput, presult) = (&poutput, &presult);
 		let check_size = &check_size(ctx)?;
@@ -273,6 +275,7 @@ impl Array {
 				quote! {
 					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
+						$(ahead::reserve_items(ctx, Some(count), item))
 						$(write_count(ctx, count)?)
 						$write_items
 						Ok(())
@@ -315,6 +318,7 @@ impl Array {
 				quote! {
 					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 						$check_size
+						$(if fixed.is_none() => $(ahead::reserve_items(ctx, None, item)))
 						$write_items
 						Ok(())
 					}

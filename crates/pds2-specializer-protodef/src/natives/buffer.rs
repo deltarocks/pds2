@@ -8,6 +8,7 @@ use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op,
 };
+use pds2_core::generator::rust::ahead;
 use pds2_core::hir::TypeId;
 use pds2_core::lang::js;
 use pds2_core::mir;
@@ -130,6 +131,7 @@ impl Buffer {
 				let count = ctx.core.specialization("Count").context("buffer count type")?;
 				quote! {
 					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+						$(ahead::reserve_items(ctx, Some(count), 1))
 						$(write_count(ctx, count)?)
 						$write_bytes
 						Ok(())

@@ -8,6 +8,7 @@ use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op,
 };
 use pds2_core::generator::layout;
+use pds2_core::generator::rust::ahead;
 #[cfg(not(prefer_ir))]
 use pds2_core::specializer::RustRepr;
 #[cfg(prefer_ir)]
@@ -66,6 +67,7 @@ impl PString {
 			);
 			return Ok(quote! {
 				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					$(ahead::reserve_items(ctx, Some(count), 1))
 					$(write_count(ctx, count)?)
 					output.write(_0.as_bytes());
 					Ok(())
@@ -83,6 +85,7 @@ impl PString {
 		}
 		Ok(quote! {
 			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				$(ahead::reserve_items(ctx, Some(count), 1))
 				$(write_count(ctx, count)?)
 				output.write(_0.as_bytes());
 				Ok(())

@@ -1,17 +1,21 @@
 import("specializer:bytes", u8, u16be, bool, void, serialized, deserialized);
 import("specializer:protobuf", bytes);
-import("specializer:protodef", container, union);
+import("specializer:protodef", array, container, option, pstring, union);
 import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
 output() {
 	repr(rust::default) {
 		codec(bytes) {
 			def(Both);
+			def(Message);
+			def(Tree);
 		};
 	};
 	repr(ts::default) {
 		codec(bytes) {
 			def(Both);
+			def(Message);
+			def(Tree);
 		};
 	};
 };
@@ -114,4 +118,31 @@ test(packed_header) {
 	val(resp_err) => PackedHeader(body: (resp: (status: (err: 0xabcd))));
 	equals(resp_err_encodes, bytes(serialized(resp_err)), b"\x90\xab\xcd");
 	equals(resp_err_decodes, PackedHeader(deserialized(b"\x90\xab\xcd")), resp_err);
+};
+
+def(Name) => pstring(Count: u8);
+
+def(Sender) => container {
+	field(name) => Name;
+	field(rank) => u16be;
+};
+
+def(Message) => container {
+	field(from) => Sender;
+	field(body) => union(Tag: u8) {
+		variant(text, match: 0) => Name;
+		variant(moved, match: 1) => container {
+			field(x) => u16be;
+			field(y) => u16be;
+		};
+		variant(left, match: 2);
+	};
+	field(reply) => option => Sender;
+	field(seen) => array(Count: u8) => u16be;
+	field(end) => u16be;
+};
+
+def(Tree) => container {
+	field(name) => Name;
+	field(next) => option => Tree;
 };

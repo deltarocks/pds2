@@ -429,6 +429,8 @@ macro_rules! impl_wire_scalar {
 
 impl_wire_scalar!(u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
 
+const FIRST_CAPACITY: usize = 64;
+
 #[derive(Default)]
 pub struct Output<S = ()> {
 	out: Vec<u8>,
@@ -464,8 +466,24 @@ impl<S> Output<S> {
 	pub fn sink_mut(&mut self) -> &mut S {
 		&mut self.sink
 	}
+	#[inline]
 	pub fn reserve(&mut self, additional: usize) {
-		self.out.reserve(additional);
+		self.reserve_for(additional, || additional);
+	}
+	#[inline]
+	pub fn reserve_for(&mut self, least: usize, estimate: impl FnOnce() -> usize) {
+		if self.out.capacity() - self.out.len() < least {
+			self.grow(least, estimate);
+		}
+	}
+	#[cold]
+	#[inline(never)]
+	fn grow(&mut self, least: usize, estimate: impl FnOnce() -> usize) {
+		let first = match self.out.capacity() {
+			0 => FIRST_CAPACITY,
+			_ => 0,
+		};
+		self.out.reserve(estimate().max(least).max(first));
 	}
 	pub fn clear(&mut self) {
 		self.out.clear();
@@ -479,7 +497,9 @@ impl<S> Output<S> {
 	pub fn is_empty(&self) -> bool {
 		self.out.is_empty()
 	}
+	#[inline]
 	pub fn write(&mut self, v: &[u8]) {
+		self.reserve(v.len());
 		self.out.extend_from_slice(v);
 	}
 	pub fn write_be_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
@@ -881,5 +901,20 @@ mod tests {
 		out.write_be_slice(&[0x0102u16, 0x0304]);
 		out.write_le_slice(&[0x0102u16]);
 		assert_eq!(out.into_inner(), [1, 2, 3, 4, 2, 1]);
+	}
+
+	#[test]
+	fn estimates_are_asked_only_when_the_buffer_grows() {
+		let mut out = Output::new();
+		out.reserve_for(4, || 100);
+		assert!(out.out.capacity() >= 100);
+		out.write(&[0; 90]);
+		out.reserve_for(4, || unreachable!());
+		out.reserve_for(50, || 0);
+		assert!(out.out.capacity() >= 140);
+		let mut out = Output::new();
+		assert_eq!(out.out.capacity(), 0);
+		out.write(&[1]);
+		assert!(out.out.capacity() >= FIRST_CAPACITY);
 	}
 }

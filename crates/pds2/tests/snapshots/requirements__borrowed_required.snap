@@ -60,6 +60,7 @@ use crate::pds::{Backing, Error, Input, InvalidLength, Output, plain};
 pub type Ty = Vec<super::Holder>;
 
 pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	output.reserve(1 + _0.len());
 	super::u8::serialize_bytes(
 		&_0.len().try_into().map_err(|_| super::LengthOverflow {})?,
 		output,
@@ -141,6 +142,7 @@ pub fn view<'i>(_0: &'i super::super::Named) -> Ty<'i> {
 }
 
 pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
+	output.reserve_for(2, || estimate_bytes(_0));
 	super::pstring_u8::serialize_bytes(&_0.name, output)?;
 	super::super::blob::serialize_bytes(&_0.body, output)?;
 	super::super::u8::serialize_bytes(&_0.n, output)?;
@@ -164,6 +166,10 @@ pub fn deserialize_bytes<'i, B>(input: &mut Input<'i, B>) -> super::super::Bytes
 		n: f_n,
 		row: f_row,
 	})
+}
+
+pub fn estimate_bytes<'i>(_0: &Ty<'i>) -> usize {
+	2 + _0.name.len() + _0.row.len()
 }
 
 pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
@@ -190,6 +196,7 @@ pub fn view<'i>(_0: &'i super::super::PstringU8) -> Ty<'i> {
 }
 
 pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
+	output.reserve(1 + _0.len());
 	super::super::u8::serialize_bytes(
 		&_0.len().try_into().map_err(|_| super::super::LengthOverflow {})?,
 		output,

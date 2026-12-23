@@ -12,6 +12,7 @@ pub struct Named {
 }
 
 pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Pooled {
+	output.reserve_for(2, || estimate_bytes(_0));
 	super::pstring_u8::serialize_bytes(&_0.name, output)?;
 	super::pstring_u8::serialize_bytes(&_0.other, output)?;
 	Ok(())
@@ -25,6 +26,10 @@ pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult
 		name: f_name,
 		other: f_other,
 	})
+}
+
+pub fn estimate_bytes(_0: &Ty) -> usize {
+	2 + _0.name.len() + _0.other.len()
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {
@@ -44,6 +49,7 @@ use crate::pds::{Backing, Error, Input, Interned, InvalidLength, InvalidUtf8, Ou
 pub type Ty = String;
 
 pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Pooled {
+	output.reserve(1 + _0.len());
 	super::u8::serialize_bytes(
 		&_0.len().try_into().map_err(|_| super::LengthOverflow {})?,
 		output,

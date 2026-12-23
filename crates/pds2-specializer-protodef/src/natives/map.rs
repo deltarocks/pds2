@@ -189,6 +189,7 @@ mod manual {
 	use pds2_core::codec::CodecRuntime;
 	use pds2_core::generator::layout;
 	use pds2_core::lang::JavaScript;
+	use pds2_core::generator::rust::ahead;
 	use pds2_core::specializer::ts::{Ctx, Tokens, int_as, read_count as ts_read_count};
 	use pds2_core::specializer::{
 		CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, TsCodecCx,
@@ -212,7 +213,8 @@ mod manual {
 			let count = ctx.core.specialization("Count").context("map count type")?;
 			let this = &ctx.this();
 			let rt = CodecRuntime::new(ctx.core.elab);
-			let expect = match rt.min_size("bytes", key) + rt.min_size("bytes", value) {
+			let entry = rt.min_size("bytes", key) + rt.min_size("bytes", value);
+			let expect = match entry {
 				0 => None,
 				1 => Some(quote!(input.expect(count)?;)),
 				n => Some(quote!(input.expect(count.saturating_mul($(n.to_string())))?;)),
@@ -221,6 +223,7 @@ mod manual {
 			let (poutput, presult) = (&poutput, &presult);
 			Ok(quote! {
 				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					$(ahead::reserve_items(ctx, Some(count), entry))
 					$(write_count(ctx, count)?)
 					for (k, v) in _0.iter() {
 						$(ctx.core.names.serialize(key))(k, output)?;
