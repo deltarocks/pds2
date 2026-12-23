@@ -1,8 +1,8 @@
 use anyhow::{Result, anyhow, ensure};
 use pds2_core::ast::Ident;
-use pds2_core::codec::builder::{eq, not, unit};
+use pds2_core::codec::builder::{eq, int, int_cmp, not, unit};
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrType, LoweringCx,
+	CmpOp, CodecError, CodecIr, CodecLowering, ConstructKind, IrConst, IrExpr, IrType, LoweringCx,
 	MirScope, Op,
 };
 use pds2_core::hir::{self, HirSpecializerCtx};
@@ -10,8 +10,13 @@ use pds2_core::mir;
 use pds2_core::specializer::{AstHir, VALUE, ViewPolicy, Wire, specialization_use};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
+/// The most items a list may have, if its type tells.
+pub type Limit = fn(&mir::TypeMap, &mir::NativeType) -> Option<usize>;
+
 #[derive(Clone, Copy)]
-pub struct Terminated;
+pub struct Terminated {
+	pub limit: Limit,
+}
 
 impl StructLowering for Terminated {
 	fn view_policy(&self) -> ViewPolicy {
@@ -67,7 +72,19 @@ impl CodecLowering for Terminated {
 		let value = cx.specialization_use(VALUE)?;
 
 		let enc_scope = MirScope::for_self(cx.id);
+		let limit = (self.limit)(cx.elab.types, cx.native);
+		let fits = |list: IrExpr, op: CmpOp, limit: usize| {
+			(
+				int_cmp(op, IrExpr::Len(Box::new(list)), int(limit as i128)),
+				CodecError::runtime_ctx("InvalidLength", "more items than keys"),
+			)
+		};
 		let mut enc = cx.block();
+		if let Some(limit) = limit {
+			let items = IrExpr::AsList(Box::new(IrExpr::SelfVal));
+			let (cond, err) = fits(items, CmpOp::Le, limit);
+			enc.guard(cond, err);
+		}
 		let end_val = cx.lower_mir(end_expr, &enc_scope)?;
 		let mut term_blk = enc.sub();
 		cx.encode_type(&mut term_blk, end_ty, end_val)?;
@@ -136,6 +153,10 @@ impl CodecLowering for Terminated {
 			b.break_(unit());
 			Ok(())
 		})?;
+		if let Some(limit) = limit {
+			let (cond, err) = fits(IrExpr::Var(items), CmpOp::Lt, limit);
+			loop_blk.guard(cond, err);
+		}
 		let item = cx.decode_use(&mut loop_blk, "item", value, &dec_scope)?;
 		loop_blk.assign(
 			items,
@@ -215,8 +236,17 @@ mod manual {
 			let (_, poutput, presult) = ctx.io();
 			let (poutput, presult) = (&poutput, &presult);
 			let this = &ctx.this();
+			let limit = (self.limit)(ctx.core.types, ctx.core.native).map(|limit| limit.to_string());
+			let too_long = &quote! {
+				return Err($(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "InvalidLength")) {}).into());
+			};
 			Ok(quote! {
 				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					$(if let Some(limit) = &limit {
+						if _0.len() > $limit {
+							$too_long
+						}
+					})
 					for e in _0.iter() {
 						$(ctx.core.names.serialize(value))(e, output)?;
 					}
@@ -231,6 +261,11 @@ mod manual {
 							return Ok(out);
 						}
 						input.rewind(at);
+						$(if let Some(limit) = &limit {
+							if out.len() == $limit {
+								$too_long
+							}
+						})
 						out.push($(ctx.deserialize_call(value_use))?);
 					}
 				}
@@ -276,8 +311,16 @@ mod manual {
 				quote!($(pds(ctx.core.names, "equal"))($(ctx.core.names.deserialize(end_ty))(input), $(&end)))
 			};
 			let (pinput, poutput) = (&ctx.input(), &ctx.output());
+			let limit = (self.limit)(ctx.core.types, ctx.core.native).map(|limit| limit.to_string());
+			let perror = &ctx.core.runtime("errors");
+			let too_long = &quote!(throw new $perror.InvalidLength.Error(););
 			Ok(quote! {
 				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
+					$(if let Some(limit) = &limit {
+						if (_0.length > $limit) {
+							$too_long
+						}
+					})
 					for (const e of _0) {
 						$(ctx.core.names.serialize(value))(e, output);
 					}
@@ -292,6 +335,11 @@ mod manual {
 							break;
 						}
 						input.rewind(at);
+						$(if let Some(limit) = &limit {
+							if (out.length === $limit) {
+								$too_long
+							}
+						})
 						out.push($(ctx.deserialize_call(value_use)));
 					}
 					return $(from_list(ctx, value));
