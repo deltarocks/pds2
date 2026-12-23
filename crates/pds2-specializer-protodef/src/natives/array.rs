@@ -9,7 +9,7 @@ use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CodecRuntime, CmpOp, ConstructKind, IrConst, IrExpr,
 	IrType, LoweringCx, MirScope,
 };
-use pds2_core::generator::layout;
+use pds2_core::generator::layout::{self, Layout as _};
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::lang::js;
 use pds2_core::mir;
@@ -145,6 +145,15 @@ impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Array {
 	}
 }
 
+fn item_reader(ctx: &RustCodecCx, value: &mir::Type) -> rust::Tokens {
+	let reader = ctx.core.names.deserialize(value.target);
+	let call = ctx.deserialize_at(value, layout::TAB + "input.list(count, 1, |input| )".len());
+	match Rust::text(&call) == format!("{}(input)", Rust::text(&reader)) {
+		true => reader,
+		false => quote!(|input| $call),
+	}
+}
+
 impl Array {
 	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		let value_use = ctx
@@ -178,19 +187,17 @@ impl Array {
 					Endian::Le => quote!(Ok(input.read_le_array()?)),
 				},
 				(None, None) if n == 0 => quote!(Ok([])),
-				(None, None) if n > MAX_STACK_ARRAY => {
-					let expect = (min > 0).then(|| {
-						quote!(input.expect($(n.saturating_mul(min).to_string()))?;)
-					});
-					quote! {
-						$expect
-						let mut out = Vec::with_capacity($(n.to_string()));
-						for _ in 0..$(n.to_string()) {
-							out.push($(ctx.deserialize_at(value_use, 2 * layout::TAB + "out.push(?);".len()))?);
-						}
-						Ok(out.into_boxed_slice().try_into().ok().expect("exact length"))
+				(None, None) if n > MAX_STACK_ARRAY && bit_sized => quote! {
+					let mut out = Vec::with_capacity($(n.to_string()));
+					for _ in 0..$(n.to_string()) {
+						out.push($(ctx.deserialize_at(value_use, 2 * layout::TAB + "out.push(?);".len()))?);
 					}
-				}
+					Ok(out.into_boxed_slice().try_into().ok().expect("exact length"))
+				},
+				(None, None) if n > MAX_STACK_ARRAY => quote! {
+					let out = input.list($(n.to_string()), $(min.to_string()), $(item_reader(ctx, value_use)))?;
+					Ok(out.into_boxed_slice().try_into().ok().expect("exact length"))
+				},
 				(None, None) => {
 					let expect = (min > 0).then(|| {
 						quote!(input.expect($(n.saturating_mul(min).to_string()))?;)
@@ -203,11 +210,6 @@ impl Array {
 				}
 			},
 			None => {
-				let expect = match min {
-					0 => None,
-					1 => Some(quote!(input.expect(count)?;)),
-					m => Some(quote!(input.expect(count.saturating_mul($(m.to_string())))?;)),
-				};
 				match (bytes, fixed) {
 					(Some("i8"), _) => quote!(Ok(input.i8_slice(count)?)),
 					(Some(_), _) => quote!(Ok(input.u8_slice(count)?)),
@@ -215,13 +217,15 @@ impl Array {
 						Endian::Be => quote!(Ok(input.read_be_vec(count)?)),
 						Endian::Le => quote!(Ok(input.read_le_vec(count)?)),
 					},
-					(None, None) => quote! {
-						$expect
+					(None, None) if bit_sized => quote! {
 						let mut out = Vec::with_capacity(count.min(input.remaining()));
 						for _ in 0..count {
 							out.push($(ctx.deserialize_at(value_use, 2 * layout::TAB + "out.push(?);".len()))?);
 						}
 						Ok(out)
+					},
+					(None, None) => quote! {
+						input.list(count, $(min.to_string()), $(item_reader(ctx, value_use)))
 					},
 				}
 			}

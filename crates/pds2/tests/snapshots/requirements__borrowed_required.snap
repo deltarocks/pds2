@@ -74,12 +74,7 @@ pub fn deserialize_bytes<'i, B>(input: &mut Input<'i, B>) -> super::BytesResult<
 	let count: usize = plain(super::u8::deserialize_bytes)(input)?
 		.try_into()
 		.map_err(|_| Error::from(InvalidLength {}))?;
-	input.expect(count)?;
-	let mut out = Vec::with_capacity(count.min(input.remaining()));
-	for _ in 0..count {
-		out.push(super::holder::deserialize_bytes(input)?);
-	}
-	Ok(out)
+	input.list(count, 1, super::holder::deserialize_bytes)
 }
 
 pub fn size_of_bytes(_0: &Ty) -> usize {
