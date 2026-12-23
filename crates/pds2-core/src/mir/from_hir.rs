@@ -119,6 +119,7 @@ impl TypeKind {
 				scalar: native.scalar.clone(),
 				attrs: native.attrs.clone(),
 				requirements: native.requirements.clone(),
+				layout: native.layout,
 				specialization: native
 					.specialization
 					.iter()

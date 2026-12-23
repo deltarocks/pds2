@@ -3,6 +3,7 @@ mod defs;
 mod errors;
 mod expr;
 mod meta;
+pub mod size;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -791,6 +792,19 @@ fn emit(
 			layout::paragraphs(parts)
 		} else {
 			def
+		};
+		let stated = input.stated_layout(*id);
+		let def = match stated.filter(|_| view.is_none() && meta.owned == Owned::Default) {
+			Some(stated) => layout::paragraphs([
+				def,
+				quote! {
+					#[cfg(target_pointer_width = "64")]
+					const _: () = assert!(::core::mem::size_of::<Ty>() == $(stated.size) && ::core::mem::align_of::<Ty>() == $(stated.align));
+					#[cfg(target_pointer_width = "64")]
+					const _: () = assert!(::core::mem::size_of::<Option<Ty>>() $(if stated.niche { == } else { > }) $(stated.size));
+				},
+			]),
+			None => def,
 		};
 		let (krate, located) = meta.located(*id);
 		let def = match extras.remove(&(krate, located.to_vec())) {

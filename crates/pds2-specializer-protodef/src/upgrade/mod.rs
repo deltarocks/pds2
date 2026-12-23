@@ -948,6 +948,13 @@ fn upgrade_namespace_inner(value: &Value, ctx: &mut UpgradeCtx) -> Result<ast::B
 					items: builder.build_values(),
 				};
 				let registry = ctx.registry;
+				if let Some(enclosing) = registry.enclosing.get(k) {
+					ensure!(
+						*enclosing == head_key(&statement),
+						"{k}: the enclosing declaration has other attributes than this native needs"
+					);
+					continue;
+				}
 				match registry.library_of(k, &statement) {
 					Some(library) => {
 						ctx.imports
@@ -1281,6 +1288,7 @@ pub struct UpgradeRegistry {
 	upgraders: std::collections::HashMap<String, Box<dyn Upgrade>>,
 	libraries: BTreeMap<String, (String, String)>,
 	helped: BTreeMap<String, Helped>,
+	enclosing: BTreeMap<String, String>,
 }
 
 struct Helped {
@@ -1434,7 +1442,25 @@ fn declaration_key(statement: &Statement) -> String {
 		.collect()
 }
 
+fn head_key(statement: &Statement) -> String {
+	let mut statement = statement.clone();
+	if let Some(ast::Value::Item(head)) = statement.items.first_mut() {
+		head.block = Block::default();
+	}
+	declaration_key(&statement)
+}
+
 impl UpgradeRegistry {
+	pub fn enclosed_by(&mut self, schema: &Block) {
+		for statement in &schema.statements {
+			if let Some(head) = statement.head()
+				&& head.head_name() == Some("def_native")
+				&& let Some(name) = head.first_name()
+			{
+				self.enclosing.insert(name.to_owned(), head_key(statement));
+			}
+		}
+	}
 	pub fn import_from(&mut self, library: &str, prelude: &str) -> Result<()> {
 		let block = ast::parse(prelude).map_err(|e| anyhow!("specializer:{library}: {e}"))?;
 		for statement in &block.statements {

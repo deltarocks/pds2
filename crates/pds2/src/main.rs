@@ -39,6 +39,9 @@ enum MinecraftData {
 		/// Snapshots closest to this definition, `<name>=<protocol>`, kept as `@!snapshots`
 		#[arg(long, value_delimiter = ',', value_parser = snapshot)]
 		snapshot: Vec<(String, i32)>,
+		/// Schema an enclosing scope includes; the natives it declares are left out
+		#[arg(long)]
+		natives: Option<PathBuf>,
 	},
 	/// Compare upgraded .pds files of consecutive protocol versions
 	Survey {
@@ -103,11 +106,17 @@ fn main() {
 				doc,
 				protocol,
 				snapshot,
+				natives,
 			}) => {
 				let data = fs::read_to_string(&from)?;
 				let parsed = serde_json::from_str(&data)?;
-				let mut upgraded =
-					pds2_specializer_protodef::upgrade(parsed, &pds2::minecraft_data_upgraders())?;
+				let mut upgraders = pds2::minecraft_data_upgraders();
+				if let Some(natives) = natives {
+					let text = fs::read_to_string(&natives)
+						.with_context(|| natives.display().to_string())?;
+					upgraders.enclosed_by(&ast::parse(&text)?);
+				}
+				let mut upgraded = pds2_specializer_protodef::upgrade(parsed, &upgraders)?;
 				if let Some(doc) = doc {
 					upgraded.attributes.insert(
 						ast::Ident::new("doc"),

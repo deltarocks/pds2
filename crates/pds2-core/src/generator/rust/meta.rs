@@ -10,8 +10,8 @@ use rust::Tokens;
 
 use super::errors::codec_item_name;
 use super::expr::lower;
+use super::size::{self, Boxed};
 use crate::ast::Ident;
-use crate::generator::boxing::{self, Boxed};
 use crate::generator::common::{self, Inlining, scalar_of};
 use crate::generator::layout::Layout as _;
 use crate::generator::naming::{self, Case, Modules, Scope};
@@ -220,7 +220,7 @@ impl<'a> RustMeta<'a> {
 			deps: Rc::default(),
 			types: source,
 			reg,
-			boxed: Rc::new(boxing::analyze(source, reg)?),
+			boxed: Rc::new(size::boxed(source, reg)?),
 			guarded: Rc::new(recursion::guarded(source, reg)?),
 			move_only: Rc::new(move_only(source, reg, owned)?),
 			inlining: Rc::default(),

@@ -19,8 +19,8 @@ use anyhow::{Context, Result, anyhow};
 use crate::{
 	ast::Ident,
 	hir::{
-		BodyDecl, Expr, HirSpecializerCtx, NamespaceItem, NativeType, Reference, ReferenceKind,
-		Traverse, TraverseSkip, TypeId, TypeKind, Visitor,
+		BodyDecl, Expr, HirSpecializerCtx, NamespaceItem, NativeLayout, NativeType, Reference,
+		ReferenceKind, Traverse, TraverseSkip, TypeId, TypeKind, Visitor,
 	},
 	specializer::{Projection, Registry},
 };
@@ -37,6 +37,7 @@ struct Template {
 	scalar: Option<Ident>,
 	attrs: BTreeMap<Ident, Vec<Ident>>,
 	throws: Vec<(Option<(Ident, Ident)>, TypeKind)>,
+	layout: Option<NativeLayout>,
 }
 
 fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
@@ -52,6 +53,7 @@ fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
 					scalar,
 					attrs,
 					throws,
+					layout,
 					..
 				}) = &t.kind
 				{
@@ -66,6 +68,7 @@ fn collect(ns: &Namespace, spec: &mut HashMap<TypeId, Template>) {
 							scalar: scalar.clone(),
 							attrs: attrs.clone(),
 							throws: throws.clone(),
+							layout: *layout,
 						},
 					);
 				}
@@ -95,6 +98,7 @@ impl Visitor for Apply<'_> {
 			scalar,
 			attrs,
 			throws,
+			layout,
 		}) = self.spec.get(&id)
 		else {
 			return Ok(());
@@ -175,6 +179,7 @@ impl Visitor for Apply<'_> {
 			scalar: scalar.clone(),
 			attrs: attrs.clone(),
 			requirements: BTreeMap::new(),
+			layout: *layout,
 		});
 		Ok(())
 	}

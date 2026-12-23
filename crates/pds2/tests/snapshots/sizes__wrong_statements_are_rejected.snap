@@ -1,0 +1,21 @@
+---
+source: crates/pds2/tests/sizes.rs
+expression: "errors.join(\"\\n\\n\")"
+---
+repr(rust::default) { layout(size: 12); };
+root.pds: parsing AST to IR: the size of a layout is a multiple of its align, a power of two
+
+repr(rust::default) { layout(size: 24, align: 12); };
+root.pds: parsing AST to IR: the size of a layout is a multiple of its align, a power of two
+
+repr(rust::default) { layout(align: 8); };
+root.pds: parsing AST to IR: parsing named argument size: missing number
+
+repr(rust::default) { layout(size: 8); layout(size: 16); };
+root.pds: parsing AST to IR: a native has one `layout`
+
+repr(rust::default) { layout(size: 8); }; repr(rust::default) { layout(size: 16); };
+root.pds: parsing AST to IR: a native has one `layout`
+
+repr(rust::view) { layout(size: 8); };
+root.pds: parsing AST to IR: only `repr(rust::default)` of a native has a `layout`

@@ -133,3 +133,31 @@ fn local_natives_bind_their_helpers() {
 		out.keys()
 	);
 }
+
+#[test]
+fn natives_of_an_enclosing_scope_are_not_declared() {
+	let upgraded = |natives: &str| {
+		let mut upgraders = pds2::minecraft_data_upgraders();
+		upgraders.enclosed_by(&ast::parse(natives).unwrap());
+		let protocol = json!({
+			"types": {
+				"UUID": "native",
+				"lpVec3": "native",
+				"container": "native",
+				"Entry": ["container", [
+					{ "name": "id", "type": "UUID" },
+					{ "name": "speed", "type": "lpVec3" }
+				]]
+			}
+		});
+		pds2_specializer_protodef::upgrade(protocol, &upgraders).map(|b| ast::format(&b))
+	};
+	insta::assert_snapshot!(
+		upgraded("def_native(UUID) { repr(rust::default) { layout(size: 16, align: 16); }; };").unwrap()
+	);
+	assert!(upgraded("@view borrow def_native(lpVec3);").is_ok());
+	insta::assert_snapshot!(
+		"natives_of_an_enclosing_scope_keep_their_attributes",
+		upgraded("def_native(lpVec3);").expect_err("should be rejected")
+	);
+}

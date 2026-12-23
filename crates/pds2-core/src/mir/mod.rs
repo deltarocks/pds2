@@ -64,6 +64,7 @@ pub struct NativeType {
 	pub scalar: Option<Ident>,
 	pub attrs: BTreeMap<Ident, Vec<Ident>>,
 	pub requirements: BTreeMap<(Ident, Ident), crate::hir::Requirements>,
+	pub layout: Option<crate::hir::NativeLayout>,
 }
 impl NativeType {
 	pub fn attr(&self, name: &str) -> Option<&[Ident]> {
@@ -220,6 +221,12 @@ impl TypeMap {
 		self.1
 			.get(path)
 			.ok_or_else(|| anyhow::anyhow!("no deferred {path:?}"))
+	}
+	pub fn stated_layout(&self, id: TypeId) -> Option<crate::hir::NativeLayout> {
+		match &self[id].kind {
+			TypeKind::Native(n) => n.layout,
+			TypeKind::Alias(_) => None,
+		}
 	}
 	pub fn is_void(&self, id: TypeId) -> bool {
 		match &self[id].kind {
