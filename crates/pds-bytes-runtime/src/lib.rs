@@ -403,6 +403,32 @@ impl_fixed_scalar!(i64, u64, u64::swap_bytes);
 impl_fixed_scalar!(f32, u32, u32::swap_bytes);
 impl_fixed_scalar!(f64, u64, u64::swap_bytes);
 
+pub trait WireScalar: Copy {
+	type Bytes: IntoIterator<Item = u8>;
+	fn be_bytes(self) -> Self::Bytes;
+	fn le_bytes(self) -> Self::Bytes;
+}
+
+macro_rules! impl_wire_scalar {
+	($($ty:ty)*) => {
+		$(
+			impl WireScalar for $ty {
+				type Bytes = [u8; size_of::<$ty>()];
+				#[inline(always)]
+				fn be_bytes(self) -> Self::Bytes {
+					self.to_be_bytes()
+				}
+				#[inline(always)]
+				fn le_bytes(self) -> Self::Bytes {
+					self.to_le_bytes()
+				}
+			}
+		)*
+	};
+}
+
+impl_wire_scalar!(u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
+
 #[derive(Default)]
 pub struct Output<S = ()> {
 	out: Vec<u8>,
@@ -455,6 +481,12 @@ impl<S> Output<S> {
 	}
 	pub fn write(&mut self, v: &[u8]) {
 		self.out.extend_from_slice(v);
+	}
+	pub fn write_be_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
+		self.out.extend(v.iter().flat_map(|e| e.be_bytes()));
+	}
+	pub fn write_le_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
+		self.out.extend(v.iter().flat_map(|e| e.le_bytes()));
 	}
 	pub fn insert(&mut self, at: usize, v: &[u8]) {
 		self.out.splice(at..at, v.iter().copied());
@@ -821,5 +853,33 @@ mod tests {
 		.unwrap();
 		assert_eq!(ok, [1, 2, 3]);
 		assert_eq!(try_array::<usize, Error, 0>(|| unreachable!()).unwrap(), []);
+	}
+
+	#[test]
+	fn slices_are_written_like_their_items() {
+		fn check<T: WireScalar<Bytes = [u8; N]>, const N: usize>(items: &[T]) {
+			for items in [items, &items[..1], &[]] {
+				let mut one = Output::new();
+				one.write(&[7]);
+				let mut bulk = Output::new();
+				bulk.write(&[7]);
+				bulk.write_be_slice(items);
+				bulk.write_le_slice(items);
+				items.iter().for_each(|e| one.write(&e.be_bytes()));
+				items.iter().for_each(|e| one.write(&e.le_bytes()));
+				assert_eq!(bulk.as_slice(), one.as_slice());
+			}
+		}
+		check(&[0u8, 1, 0xff]);
+		check(&[i8::MIN, -1, i8::MAX]);
+		check(&[i16::MIN, 0x0102, -1]);
+		check(&[0x0102_0304u32, u32::MAX]);
+		check(&[i64::MIN, 0x0102_0304_0506_0708]);
+		check(&[f32::NAN, -0.0, 1.5]);
+		check(&[f64::from_bits(0x7ff0_0000_0000_0001), f64::INFINITY]);
+		let mut out = Output::new();
+		out.write_be_slice(&[0x0102u16, 0x0304]);
+		out.write_le_slice(&[0x0102u16]);
+		assert_eq!(out.into_inner(), [1, 2, 3, 4, 2, 1]);
 	}
 }

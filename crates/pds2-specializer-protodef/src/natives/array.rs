@@ -173,7 +173,6 @@ impl Array {
 			false => CodecRuntime::new(ctx.core.elab).min_size("bytes", value),
 			true => 0,
 		};
-		let raw_u8 = fixed.is_some_and(|f| f.scalar == Scalar::U8);
 		let read_items = &match count_const {
 			Some(n) => match (bytes, fixed) {
 				(Some("i8"), _) => quote!(Ok(input.i8_array()?)),
@@ -230,13 +229,18 @@ impl Array {
 				}
 			}
 		};
-		let write_items = &if raw_u8 {
+		let write_items = &if let Some(f) = fixed {
+			let write = match (f.scalar, f.endian) {
+				(Scalar::U8, _) => "write",
+				(_, Endian::Be) => "write_be_slice",
+				(_, Endian::Le) => "write_le_slice",
+			};
 			if bytes.is_some() {
-				quote!(output.write(*_0);)
+				quote!(output.$write(*_0);)
 			} else if count_const.is_some_and(|n| n > MAX_STACK_ARRAY) {
-				quote!(output.write(_0.as_slice());)
+				quote!(output.$write(_0.as_slice());)
 			} else {
-				quote!(output.write(_0);)
+				quote!(output.$write(_0);)
 			}
 		} else {
 			quote! {
