@@ -341,7 +341,7 @@ impl<'a> LoweringCx<'a> {
 	pub fn lower_mir(&self, e: &Expr, scope: &MirScope) -> Result<IrExpr> {
 		Ok(match e {
 			Expr::Const(v) => IrExpr::Const(IrConst::Pds(ConstVal::literal(v.clone()))),
-			Expr::Pattern(_) => bail!("{} can't be lowered to codec IR", describe(e)),
+			Expr::Pattern(_) | Expr::Rust(_) => bail!("{} can't be lowered to codec IR", describe(e)),
 			Expr::Var(n, _) => scope
 				.vars
 				.iter()

@@ -3,7 +3,7 @@ mod expr;
 mod from_hir;
 pub mod test;
 mod value;
-pub use expr::{Callee, Construction, Expr, Pattern};
+pub use expr::{Callee, Construction, Expr, Pattern, RustExpr};
 pub use from_hir::from_hir;
 pub use value::{ConstKind, ConstVal, Value};
 use std::{cell::Cell, collections::BTreeMap, fmt, ops::Index};

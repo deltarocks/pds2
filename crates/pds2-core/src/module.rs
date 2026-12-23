@@ -496,7 +496,12 @@ fn read(
 	};
 	block = crate::dedup::deduplicate(block).with_context(|| spec.to_string())?;
 	expander.stack = vec![spec.clone()];
-	let (block, definitions) = crate::definition::lower(block, reg, &mut |inner| {
+	let names: Vec<(Ident, Ident)> = imports
+		.iter()
+		.flat_map(|i| &i.names)
+		.map(|n| (n.local.clone(), n.path.item.clone()))
+		.collect();
+	let (block, definitions) = crate::definition::lower(block, reg, &names, &mut |inner| {
 		expander.block(inner, spec, &mut imports)
 	})
 	.context("lowering custom definitions")
