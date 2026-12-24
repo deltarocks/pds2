@@ -2,6 +2,17 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.6] 2026-12-24
+
+### Other changes
+
+- refactor: Replace manual codegen with ir
+
+### Dependencies
+
+- Updated `pds2-core` to 0.4.6
+- Updated `pds2-specializer-bytes` to 0.3.6
+
 ## [v0.3.5] 2026-12-24
 
 ### Added features

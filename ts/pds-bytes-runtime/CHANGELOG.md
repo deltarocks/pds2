@@ -2,6 +2,14 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.6] 2026-12-24
+
+### Other changes
+
+- refactor: Replace manual codegen with ir
+- perf: Packing
+- perf: Packed fixed-size codecs
+
 ## [v0.2.5] 2026-12-23
 
 ### Other changes

@@ -2,6 +2,12 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.5] 2026-12-24
+
+### Dependencies
+
+- Updated `@deltarocks/pds-bytes-runtime` to 0.2.6
+
 ## [v0.2.4] 2026-12-22
 
 ### Added features

@@ -2,6 +2,12 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.6] 2026-12-24
+
+### Dependencies
+
+- Updated `pds2-core` to 0.4.6
+
 ## [v0.4.5] 2026-12-24
 
 ### Dependencies

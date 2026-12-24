@@ -194,7 +194,7 @@ impl RustEmitter<'_, '_> {
 		quote!($ident)
 	}
 
-	fn varint_size(&mut self, ty: TypeId, codec: &'static str, n: i128) -> Option<usize> {
+	pub(super) fn varint_size(&mut self, ty: TypeId, codec: &'static str, n: i128) -> Option<usize> {
 		unsigned_varint(&self.rt, ty, codec)
 			.then(|| (128 - (n | 1).leading_zeros() as usize).div_ceil(7))
 	}

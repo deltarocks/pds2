@@ -458,6 +458,7 @@ const MESSAGE_FUNCTIONS: &[&str] = &[
 	"next_key",
 	"push_default",
 	"read_key",
+	"reserve_all",
 	"skip",
 	"write_key",
 	"write_len",

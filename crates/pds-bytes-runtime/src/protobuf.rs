@@ -1,3 +1,4 @@
+use std::mem::MaybeUninit;
 use std::ops::Range;
 
 use crate::{Backing, Error, FixedScalar, Input, Output, Result};
@@ -12,14 +13,49 @@ pub fn read_varint<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<u64> {
 	input.varint()
 }
 
-#[inline]
-pub fn write_varint<S>(output: &mut Output<S>, mut v: u64) {
-	output.reserve(10);
-	while v >= 0x80 {
-		output.out.push(v as u8 | 0x80);
-		v >>= 7;
+const VARINT_MOST: usize = 10;
+
+#[inline(always)]
+pub fn write_varint<S>(output: &mut Output<S>, v: u64) {
+	let place = output.out.spare_capacity_mut();
+	if place.len() < VARINT_MOST {
+		return write_varint_tight(output, v);
 	}
-	output.out.push(v as u8);
+	let written = put_varint(&mut place[..VARINT_MOST], v);
+	let len = output.out.len() + written;
+	// SAFETY: that many bytes after the old end were just written.
+	unsafe { output.out.set_len(len) };
+}
+
+/// Writes a varint where there may be no room for the longest one, so that a buffer which has
+/// exactly the room needed is left as it is.
+#[cold]
+fn write_varint_tight<S>(output: &mut Output<S>, v: u64) {
+	let mut bytes = [MaybeUninit::uninit(); VARINT_MOST];
+	let written = put_varint(&mut bytes, v);
+	output.reserve(written);
+	output.out.extend(bytes[..written].iter().map(|b| {
+		// SAFETY: `put_varint` wrote as many bytes as it returned.
+		unsafe { b.assume_init() }
+	}));
+}
+
+/// Writes a varint to the start of `place`, which has room for any.
+#[inline(always)]
+fn put_varint(place: &mut [MaybeUninit<u8>], mut v: u64) -> usize {
+	let mut at = 0;
+	while v >= 0x80 {
+		place[at].write(v as u8 | 0x80);
+		v >>= 7;
+		at += 1;
+	}
+	place[at].write(v as u8);
+	at + 1
+}
+
+/// Makes room for a repeated field, `key` being the size of its key and `size` that of an item.
+pub fn reserve_all<T, S>(output: &mut Output<S>, key: usize, items: &[T], size: impl Fn(&T) -> usize) {
+	output.reserve(items.iter().map(|item| key + len_size(size(item))).sum());
 }
 
 pub fn varint_size(v: u64) -> usize {
@@ -491,6 +527,21 @@ pub mod natives {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn buffers_of_the_right_size_are_not_grown() {
+		for v in [0, 127, 128, 300, 1 << 35, u64::MAX] {
+			let mut roomy = Output::new();
+			roomy.reserve(64);
+			write_varint(&mut roomy, v);
+			let mut tight = Output::from_vec(Vec::with_capacity(varint_size(v)));
+			let room = tight.out.capacity();
+			write_varint(&mut tight, v);
+			assert_eq!(tight.out, roomy.out);
+			assert_eq!(tight.out.capacity(), room);
+			assert_eq!(Input::new(&tight.out).varint().unwrap(), v);
+		}
+	}
 
 	#[test]
 	fn unpacked_varints_are_those_read_one_by_one() {

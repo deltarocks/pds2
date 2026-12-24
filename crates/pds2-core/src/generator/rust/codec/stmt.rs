@@ -627,6 +627,43 @@ impl<'a> RustEmitter<'_, 'a> {
 		}
 	}
 
+	/// Makes room for a repeated field of strings or bytes, unless it was made for the message.
+	fn reserve_all(&mut self, list: &IrExpr, item: VarId, body: &Block) -> Result<Option<rust::Tokens>> {
+		if self.mode != Mode::Encode || self.keys.is_none() || self.nests || self.is_map_expr(list)? {
+			return Ok(None);
+		}
+		let key = body.stmts.iter().find_map(|stmt| match stmt {
+			Stmt::Do(Op::CallEncode { ty, codec, val: IrExpr::Coerce { val, .. }, .. }) => match val.as_ref() {
+				IrExpr::Number { val, .. } => self.varint_size(*ty, codec, const_int_of(val)?),
+				_ => None,
+			},
+			_ => None,
+		});
+		let framed = body.stmts.iter().find_map(|stmt| match stmt {
+			Stmt::Let { op: Op::CaptureEncode { wire: Wire::Bytes, body }, .. } => only_encodes(body),
+			_ => None,
+		});
+		let (Some(key), Some((called, val))) = (key, framed) else {
+			return Ok(None);
+		};
+		let val = match val {
+			IrExpr::Coerce { val, .. } => val.as_ref(),
+			val => val,
+		};
+		let sir = self.struct_ir(called.ty).ty;
+		let bytes = sir.as_scalar() == Some(Scalar::String)
+			|| matches!(&sir, StructType::Seq { elem, .. } if elem.as_scalar() == Some(Scalar::U8));
+		let names = self.ctx.core.names;
+		if !bytes || names.sized_in_context(called.ty) || !matches!(val, IrExpr::Var(v) if *v == item) {
+			return Ok(None);
+		}
+		let (items, _) = self.emit_recv(list)?;
+		let reserve = rust::import("crate::pds::protobuf", "reserve_all");
+		let size = names.codec_fn(called.ty, "size_of", Some(called.codec));
+		let io = self.io_ident.as_str();
+		Ok(Some(quote!($reserve($io, $(key.to_string()), &$items, $size);)))
+	}
+
 	fn encode_idiom(
 		&mut self,
 		blk: &Block,
@@ -634,6 +671,11 @@ impl<'a> RustEmitter<'_, 'a> {
 		out: &mut Vec<rust::Tokens>,
 	) -> Result<Option<usize>> {
 		let stmts = &blk.stmts[i..];
+		if let Stmt::Do(Op::ForEach { list, item, body, .. }) = &stmts[0]
+			&& let Some(reserve) = self.reserve_all(list, *item, body)?
+		{
+			out.push(reserve);
+		}
 		if let Stmt::Do(Op::ForEach { list, item, body, .. }) = &stmts[0]
 			&& self.mode == Mode::Encode
 			&& let Some((called, IrExpr::Coerce { val, .. })) = only_encodes(body)

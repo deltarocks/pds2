@@ -2,6 +2,20 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.6] 2026-12-24
+
+### Other changes
+
+- refactor: Replace manual codegen with ir
+- perf: Packing
+- perf: Packed fixed-size codecs
+- perf: Reserve less
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.10
+- Updated `pds-bytes-runtime` to 0.3.6
+
 ## [v0.4.5] 2026-12-24
 
 ### Added features
