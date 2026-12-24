@@ -10,22 +10,21 @@ pub fn read_varint<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<u64> {
 	input.varint()
 }
 
+#[inline]
 pub fn write_varint<S>(output: &mut Output<S>, mut v: u64) {
-	let mut buf = [0u8; 10];
-	let mut i = 0;
+	output.reserve(10);
 	while v >= 0x80 {
-		buf[i] = (v as u8) | 0x80;
+		output.out.push(v as u8 | 0x80);
 		v >>= 7;
-		i += 1;
 	}
-	buf[i] = v as u8;
-	output.write(&buf[..=i]);
+	output.out.push(v as u8);
 }
 
 pub fn varint_size(v: u64) -> usize {
 	(64 - (v | 1).leading_zeros() as usize).div_ceil(7)
 }
 
+#[inline(always)]
 pub fn read_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<(u32, u8)> {
 	let key = read_varint(input)?;
 	match u32::try_from(key) {
@@ -34,6 +33,36 @@ pub fn read_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<(u32, u8)> {
 	}
 }
 
+/// Reads the key of the next field, unless nothing is left. One of `likely` is tried first.
+#[inline(always)]
+pub fn next_key<'i, B: Backing<'i>, const N: usize>(
+	input: &Input<'i, B>,
+	likely: [(u32, u8); N],
+) -> Result<Option<(u32, u8)>> {
+	if N > 0
+		&& let Ok(byte) = input.peek()
+	{
+		for (number, wire) in likely {
+			if u32::from(byte) == number << 3 | u32::from(wire) && byte < 0x80 {
+				input.skip();
+				return Ok(Some((number, wire)));
+			}
+		}
+	}
+	any_key(input)
+}
+fn any_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Option<(u32, u8)>> {
+	match input.remaining() {
+		0 => Ok(None),
+		_ => read_key(input).map(Some),
+	}
+}
+/// Adds a message to a list, for its fields to be read into.
+#[inline]
+pub fn push_default<T: Default>(list: &mut Vec<T>) -> &mut T {
+	list.push(T::default());
+	list.last_mut().expect("it was just added")
+}
 pub fn write_key<S>(output: &mut Output<S>, number: u32, wire: u8) {
 	write_varint(output, (u64::from(number) << 3) | u64::from(wire))
 }
@@ -50,6 +79,7 @@ pub fn expect(wire: u8, expected: u8) -> Result<()> {
 	}
 }
 
+#[inline(always)]
 pub fn len<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Input<'i, B>> {
 	let n = usize::try_from(read_varint(input)?).map_err(|_| Error::InvalidLength(crate::InvalidLength {}))?;
 	input.take(n)
@@ -83,10 +113,148 @@ pub fn packed<'i, T: FixedScalar, B: Backing<'i>>(input: &Input<'i, B>, out: &mu
 	Ok(())
 }
 
-pub fn reserve_varints<'i, T, B: Backing<'i>>(input: &Input<'i, B>, out: &mut Vec<T>) {
-	let at = input.offset();
-	out.reserve_exact(input.rest().iter().filter(|b| **b < 0x80).count());
-	input.rewind(at);
+const TOP_BITS: u64 = u64::from_le_bytes([0x80; 8]);
+
+/// The low seven bits of every byte next to each other.
+fn join_sevens(x: u64) -> u64 {
+	let x = (x & 0x007f_007f_007f_007f) | ((x & 0x7f00_7f00_7f00_7f00) >> 1);
+	let x = (x & 0x0000_3fff_0000_3fff) | ((x & 0x3fff_0000_3fff_0000) >> 2);
+	(x & 0x0fff_ffff) | ((x & 0x0fff_ffff_0000_0000) >> 4)
+}
+
+/// Reads varints up to the end of an input.
+pub fn unpack_varints<'i, T, B: Backing<'i>>(
+	input: &Input<'i, B>,
+	out: &mut Vec<T>,
+	from: impl Fn(u64) -> T,
+) -> Result<()> {
+	let start = input.offset();
+	let rest = input.rest();
+	let data = &rest[..];
+	if data.last().is_some_and(|b| *b >= 0x80) {
+		input.rewind(start);
+		loop {
+			input.varint()?;
+		}
+	}
+	let count = data.iter().filter(|b| **b < 0x80).count();
+	out.reserve_exact(count);
+	if count == data.len() {
+		out.extend(data.iter().map(|b| from(u64::from(*b))));
+	} else if data.len() <= 2 * count {
+		let mut at = 0;
+		while at < data.len() {
+			let first = u64::from(data[at]);
+			if first < 0x80 {
+				out.push(from(first));
+				at += 1;
+				continue;
+			}
+			let second = u64::from(data[at + 1]);
+			if second < 0x80 {
+				out.push(from((first & 0x7f) | (second << 7)));
+				at += 2;
+				continue;
+			}
+			out.push(from(varint_at(data, &mut at)?));
+		}
+	} else if data.len() < 4 * count {
+		unpack_chunks(data, out, from)?;
+	} else {
+		let mut at = 0;
+		while at < data.len() {
+			out.push(from(varint_at(data, &mut at)?));
+		}
+	}
+	Ok(())
+}
+
+/// Reads a varint of a slice whose last byte ends one.
+#[inline(always)]
+fn varint_at(data: &[u8], at: &mut usize) -> Result<u64> {
+	let bytes = &data[*at..];
+	let mut out = 0;
+	macro_rules! step {
+		($($i:literal)*) => {$(
+			let b = u64::from(bytes[$i]);
+			out |= (b & 0x7f) << (7 * $i);
+			if b < 0x80 {
+				*at += $i + 1;
+				return Ok(out);
+			}
+		)*};
+	}
+	step!(0 1 2 3 4 5 6 7 8 9);
+	Err(Error::VarintTooLong(crate::VarintTooLong {}))
+}
+
+/// Reads varints of all lengths, eight bytes at once.
+fn unpack_chunks<T>(data: &[u8], out: &mut Vec<T>, from: impl Fn(u64) -> T) -> Result<()> {
+	let mut at = 0;
+	while let Some(chunk) = data.get(at..).and_then(|rest| rest.first_chunk::<8>()) {
+		let bytes = u64::from_le_bytes(*chunk);
+		let mut ends = !bytes & TOP_BITS;
+		if ends == 0 {
+			out.push(from(varint_at(data, &mut at)?));
+			continue;
+		}
+		let mut bit = 0;
+		while ends != 0 {
+			let end = ends.trailing_zeros() + 1;
+			out.push(from(join_sevens((bytes >> bit) & (u64::MAX >> (64 - (end - bit))))));
+			bit = end;
+			ends &= ends - 1;
+		}
+		at += bit as usize / 8;
+	}
+	while at < data.len() {
+		out.push(from(varint_at(data, &mut at)?));
+	}
+	Ok(())
+}
+
+/// Writes varints after how many bytes they take.
+pub fn pack_varints<T, S>(output: &mut Output<S>, items: &[T], to: impl Fn(&T) -> u64) {
+	let size = items.iter().map(|item| varint_size(to(item))).sum();
+	write_len(output, size);
+	output.reserve(size);
+	for item in items {
+		write_varint(output, to(item));
+	}
+}
+
+/// Sizes of the messages nested in one, in the order in which they are written.
+#[derive(Debug, Default)]
+pub struct Sizes {
+	list: Vec<usize>,
+	at: usize,
+	unrecorded: bool,
+}
+
+impl Sizes {
+	pub fn unrecorded() -> Self {
+		Self {
+			unrecorded: true,
+			..Self::default()
+		}
+	}
+	#[inline]
+	pub fn nested(&mut self, measure: impl FnOnce(&mut Self) -> usize) -> usize {
+		if self.unrecorded {
+			return measure(self);
+		}
+		let at = self.list.len();
+		self.list.push(0);
+		let size = measure(self);
+		self.list[at] = size;
+		size
+	}
+	#[inline]
+	pub fn take(&mut self) -> usize {
+		let size = self.list[self.at];
+		self.at += 1;
+		size
+	}
 }
 
 pub fn write_len<S>(output: &mut Output<S>, n: usize) {
@@ -125,19 +293,24 @@ pub mod natives {
 				use super::*;
 				pub type Ty = $ty;
 				pub fn deserialize<'i, B: Backing<'i>>(input: &mut Input<'i, B>) -> Result<Ty> {
-					let decode: fn(u64) -> Ty = $decode;
-					Ok(decode(read_varint(input)?))
+					Ok(from_varint(read_varint(input)?))
 				}
-				fn encode(v: Ty) -> u64 {
+				#[inline]
+				pub fn from_varint(v: u64) -> Ty {
+					let decode: fn(u64) -> Ty = $decode;
+					decode(v)
+				}
+				#[inline]
+				pub fn to_varint(v: &Ty) -> u64 {
 					let encode: fn(Ty) -> u64 = $encode;
-					encode(v)
+					encode(*v)
 				}
 				pub fn serialize<S>(_0: &Ty, output: &mut Output<S>) -> Result<()> {
-					write_varint(output, encode(*_0));
+					write_varint(output, to_varint(_0));
 					Ok(())
 				}
 				pub fn size_of(_0: &Ty) -> usize {
-					varint_size(encode(*_0))
+					varint_size(to_varint(_0))
 				}
 			}
 		};
@@ -255,6 +428,59 @@ pub mod natives {
 			}
 			pub fn view(_0: &Vec<u8>) -> Ty<'_> {
 				_0
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn unpacked_varints_are_those_read_one_by_one() {
+		let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+		let mut next = |below: u64| {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed >> 11) % below
+		};
+		for round in 0..30_000 {
+			let mut data = Vec::new();
+			match round % 3 {
+				0 => data.extend((0..next(40)).map(|_| next(256) as u8)),
+				1 => data.extend((0..next(40)).map(|_| next(256) as u8 & next(256) as u8)),
+				_ => {
+					let mut output = Output::new();
+					for _ in 0..next(30) {
+						let bits = next(64);
+						write_varint(&mut output, next(u64::MAX) >> bits);
+					}
+					data = output.into_inner();
+				}
+			}
+			let slow = Input::new(&data);
+			let mut want = vec![7];
+			let end = loop {
+				if slow.remaining() == 0 {
+					break Ok(());
+				}
+				match slow.varint() {
+					Ok(v) => want.push(v),
+					Err(e) => break Err(e),
+				}
+			};
+			let mut got = vec![7];
+			let read = unpack_varints(&Input::new(&data), &mut got, |v| v);
+			assert_eq!(format!("{read:?}"), format!("{end:?}"), "{data:x?}");
+			if read.is_ok() {
+				assert_eq!(got, want, "{data:x?}");
+				let (mut packed, mut each) = (Output::new(), Output::new());
+				pack_varints(&mut packed, &got, |v| *v);
+				write_len(&mut each, got.iter().map(|v| varint_size(*v)).sum());
+				got.iter().for_each(|v| write_varint(&mut each, *v));
+				assert_eq!(packed.into_inner(), each.into_inner());
 			}
 		}
 	}

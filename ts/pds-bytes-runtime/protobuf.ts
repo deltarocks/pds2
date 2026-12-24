@@ -6,46 +6,11 @@ export const LEN = 2;
 export const I32 = 5;
 
 export function readVarint32(input: Input): number {
-	let b = input.read();
-	if (b < 0x80) {
-		return b;
-	}
-	let out = b & 0x7f;
-	b = input.read();
-	out |= (b & 0x7f) << 7;
-	if (b < 0x80) {
-		return out >>> 0;
-	}
-	b = input.read();
-	out |= (b & 0x7f) << 14;
-	if (b < 0x80) {
-		return out >>> 0;
-	}
-	b = input.read();
-	out |= (b & 0x7f) << 21;
-	if (b < 0x80) {
-		return out >>> 0;
-	}
-	b = input.read();
-	out |= (b & 0x0f) << 28;
-	if (b < 0x80) {
-		return out >>> 0;
-	}
-	for (let i = 5; i < 10; i++) {
-		if (input.read() < 0x80) {
-			return out >>> 0;
-		}
-	}
-	throw new errors.VarintTooLong.Error();
+	return input.varint();
 }
 
 export function writeVarint32(output: Output, value: number): void {
-	let v = value >>> 0;
-	while (v >= 0x80) {
-		output.write_byte((v & 0x7f) | 0x80);
-		v >>>= 7;
-	}
-	output.write_byte(v);
+	output.write_varint(value >>> 0);
 }
 
 export function varint32Size(value: number): number {
@@ -66,50 +31,35 @@ export function varint32Size(value: number): number {
 }
 
 export function readVarint(input: Input): bigint {
-	const first = input.read();
-	if ((first & 0x80) === 0) {
-		return BigInt(first);
-	}
-	let out = BigInt(first & 0x7f);
-	for (let i = 1; i < 10; i++) {
-		const b = input.read();
-		out |= BigInt(b & 0x7f) << BigInt(7 * i);
-		if ((b & 0x80) === 0) {
-			return BigInt.asUintN(64, out);
-		}
-	}
-	throw new errors.VarintTooLong.Error();
+	const low = input.varint();
+	return join(low, input.high);
+}
+
+function join(low: number, high: number): bigint {
+	return high === 0 ? BigInt(low) : BigInt(high) << 32n | BigInt(low);
 }
 
 export function writeVarint(output: Output, value: bigint): void {
-	if (value >= 0n && value < 0x80n) {
-		output.write_byte(Number(value));
+	const n = Number(value);
+	if (n >= 0 && n <= 0xffffffff) {
+		output.write_varint(n);
 		return;
 	}
-	let v = BigInt.asUintN(64, value);
-	while (v >= 0x80n) {
-		output.write_byte(Number(v & 0x7fn) | 0x80);
-		v >>= 7n;
-	}
-	output.write_byte(Number(v));
+	output.write_varint(Number(BigInt.asUintN(32, value)), Number(BigInt.asUintN(32, value >> 32n)));
 }
 
 export function varintSize(value: bigint): number {
-	if (value >= 0n && value < 0x80n) {
-		return 1;
+	const n = Number(value);
+	if (n >= 0 && n <= 0xffffffff) {
+		return varint32Size(n);
 	}
-	let v = BigInt.asUintN(64, value);
-	let n = 1;
-	while (v >= 0x80n) {
-		v >>= 7n;
-		n++;
-	}
-	return n;
+	const high = Number(BigInt.asUintN(32, value >> 32n));
+	return Math.ceil((64 - Math.clz32(high)) / 7);
 }
 
 export function readKey(input: Input): [number, number] {
 	const key = readVarint32(input);
-	if (key >>> 3 === 0) {
+	if (key >>> 3 === 0 || input.high !== 0) {
 		throw new errors.InvalidFieldNumber.Error();
 	}
 	return [key >>> 3, key & 7];
@@ -130,7 +80,11 @@ export function expect(wire: number, expected: number): void {
 }
 
 export function len<I extends Input>(input: I): I {
-	return input.take(readVarint32(input));
+	const n = readVarint32(input);
+	if (input.high !== 0) {
+		throw new errors.InvalidLength.Error();
+	}
+	return input.take(n);
 }
 
 /** Which required fields a message which was read must have. */
@@ -141,6 +95,29 @@ export function within(check: Check, merged: boolean): Check {
 		return check;
 	}
 	return merged ? "nested" : "all";
+}
+
+/** Sizes of the messages nested in one, in the order in which they are written. */
+export class Sizes {
+	#list: number[] = [];
+	#at = 0;
+	#recorded: boolean;
+
+	constructor(recorded = true) {
+		this.#recorded = recorded;
+	}
+
+	nested<T>(value: T, measure: (value: T, sizes: Sizes) => number): number {
+		if (!this.#recorded) {
+			return measure(value, this);
+		}
+		const at = this.#list.push(0) - 1;
+		return this.#list[at] = measure(value, this);
+	}
+
+	take(): number {
+		return this.#list[this.#at++];
+	}
 }
 
 export function writeLen(output: Output, n: number): void {
@@ -189,7 +166,7 @@ export const pds_int32: Native<number> = {
 		if (v >= 0) {
 			writeVarint32(output, v);
 		} else {
-			writeVarint(output, BigInt(v | 0));
+			output.write_varint(v >>> 0, 0xffffffff);
 		}
 	},
 	deserialize(input: Input): number {
@@ -224,10 +201,38 @@ export const pds_sint32: Native<number> = {
 		return varint32Size(((v << 1) ^ (v >> 31)) >>> 0);
 	},
 };
-export const pds_sint64 = varint<bigint>(
-	(v) => (v >> 1n) ^ -(v & 1n),
-	(v) => BigInt.asUintN(64, (v << 1n) ^ (v >> 63n)),
-);
+/** Up to here a 64-bit number is encoded without 64-bit operations. */
+const SMALL = 0x3fffffff;
+
+function zigzag(v: bigint): bigint {
+	return BigInt.asUintN(64, (v << 1n) ^ (v >> 63n));
+}
+
+export const pds_sint64: Native<bigint> = {
+	serialize(v: bigint, output: Output): void {
+		const n = Number(v);
+		if (n >= -SMALL && n <= SMALL) {
+			writeVarint32(output, (n << 1) ^ (n >> 31));
+		} else {
+			writeVarint(output, zigzag(v));
+		}
+	},
+	deserialize(input: Input): bigint {
+		const low = input.varint();
+		if (input.high === 0) {
+			return BigInt((low >>> 1) ^ -(low & 1));
+		}
+		const v = join(low, input.high);
+		return (v >> 1n) ^ -(v & 1n);
+	},
+	size_of(v: bigint): number {
+		const n = Number(v);
+		if (n >= -SMALL && n <= SMALL) {
+			return varint32Size((n << 1) ^ (n >> 31));
+		}
+		return varintSize(zigzag(v));
+	},
+};
 export const pds_bool: Native<boolean> = {
 	serialize(v: boolean, output: Output): void {
 		output.write_byte(v ? 1 : 0);
@@ -245,23 +250,14 @@ export const pds_bool: Native<boolean> = {
 	},
 };
 
-const scratch = new Uint8Array(8);
-const scratchView = new DataView(scratch.buffer);
-const scratchSlices: Record<number, Uint8Array<ArrayBuffer>> = {
-	4: scratch.subarray(0, 4),
-	8: scratch,
-};
-
 function fixed<T>(
 	size: number,
 	get: (view: DataView, at: number) => T,
-	set: (view: DataView, v: T) => void,
+	set: (view: DataView, at: number, v: T) => void,
 ): Native<T> {
-	const slice = scratchSlices[size];
 	return {
 		serialize(v: T, output: Output): void {
-			set(scratchView, v);
-			output.write(slice);
+			output.fixed(size, set, v);
 		},
 		deserialize(input: Input): T {
 			return input.fixed(size, get);
@@ -272,20 +268,20 @@ function fixed<T>(
 	};
 }
 
-export const pds_fixed32 = fixed<number>(4, (d, at) => d.getUint32(at, true), (d, v) => d.setUint32(0, v, true));
+export const pds_fixed32 = fixed<number>(4, (d, at) => d.getUint32(at, true), (d, at, v) => d.setUint32(at, v, true));
 export const pds_fixed64 = fixed<bigint>(
 	8,
 	(d, at) => d.getBigUint64(at, true),
-	(d, v) => d.setBigUint64(0, v, true),
+	(d, at, v) => d.setBigUint64(at, v, true),
 );
-export const pds_sfixed32 = fixed<number>(4, (d, at) => d.getInt32(at, true), (d, v) => d.setInt32(0, v, true));
+export const pds_sfixed32 = fixed<number>(4, (d, at) => d.getInt32(at, true), (d, at, v) => d.setInt32(at, v, true));
 export const pds_sfixed64 = fixed<bigint>(
 	8,
 	(d, at) => d.getBigInt64(at, true),
-	(d, v) => d.setBigInt64(0, v, true),
+	(d, at, v) => d.setBigInt64(at, v, true),
 );
-export const pds_float = fixed<number>(4, (d, at) => d.getFloat32(at, true), (d, v) => d.setFloat32(0, v, true));
-export const pds_double = fixed<number>(8, (d, at) => d.getFloat64(at, true), (d, v) => d.setFloat64(0, v, true));
+export const pds_float = fixed<number>(4, (d, at) => d.getFloat32(at, true), (d, at, v) => d.setFloat32(at, v, true));
+export const pds_double = fixed<number>(8, (d, at) => d.getFloat64(at, true), (d, at, v) => d.setFloat64(at, v, true));
 
 export const pds_string: Native<string> = {
 	serialize(v: string, output: Output): void {

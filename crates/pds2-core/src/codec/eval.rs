@@ -1656,6 +1656,7 @@ pub struct CodecRuntime<'a> {
 	checked: RefCell<BTreeSet<(TypeId, &'static str, Vec<u8>)>>,
 	sizes: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
 	pub(super) constants: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
+	pub(super) messages: RefCell<BTreeMap<(TypeId, &'static str), bool>>,
 }
 
 impl<'a> CodecRuntime<'a> {
@@ -1667,6 +1668,7 @@ impl<'a> CodecRuntime<'a> {
 			checked: RefCell::default(),
 			sizes: RefCell::default(),
 			constants: RefCell::default(),
+			messages: RefCell::default(),
 		}
 	}
 

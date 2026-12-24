@@ -1,5 +1,5 @@
 import("specializer:bytes", u8, u16be, bool, void, serialized, deserialized, InvalidFieldNumber);
-import("specializer:protobuf", bytes, message, int32, string);
+import("specializer:protobuf", bytes, message, enum, int32, sint64, string);
 import("specializer:protodef", array, container, option, pstring, union);
 import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
@@ -12,6 +12,7 @@ output() {
 			def(LooseParts);
 			def(StrictParts);
 			def(Viewed);
+			def(Packed);
 		};
 	};
 	repr(ts::default) {
@@ -21,6 +22,18 @@ output() {
 			def(Tree);
 		};
 	};
+};
+
+def(Color) => enum(Tag: int32) {
+	value(none, number: 0);
+	value(red, number: 1);
+	value(blue, number: 300);
+};
+
+def(Packed) => message {
+	repeated(ints, number: 1) => int32;
+	repeated(deltas, number: 2) => sint64;
+	repeated(colors, number: 3) => Color;
 };
 
 def(RestOctets) => padded_to(octets: 4) => bits_container {

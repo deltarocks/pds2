@@ -12,7 +12,7 @@ use anyhow::Result;
 use genco::prelude::*;
 
 use crate::ast::Ident;
-use crate::codec::shape::{field_vars, gathered, marked_vars, only_sizes, shaped, sized};
+use crate::codec::shape::{field_vars, gathered, marked_vars, nests, only_sizes, shaped, sized};
 use crate::codec::{
 	Stmt,
 	BitPattern, Block, CmpOp, CodecError, CodecRuntime, IntRange, IrConst, IrExpr, IrType, Op,
@@ -85,14 +85,20 @@ pub fn emit_functions(ctx: &TsCodecCx) -> Result<js::Tokens> {
 	let ir = shaped(&raw, &sir);
 	let sized = sized(&ir);
 
+	let nests = nests(&rt, ctx.core.id, ctx.codec());
+	let emitter = |mode: Mode, blk: &Block| {
+		let mut em = TsEmitter::new(ctx, mode, blk);
+		em.nests = nests;
+		em
+	};
 	let pinput = &ctx.input();
 	let poutput = &ctx.output();
 	let (ser, size) = if sir.is_never() {
 		(quote!(return value;), quote!(return value;))
 	} else {
 		(
-			TsEmitter::new(ctx, Mode::Encode, &ir.encode).serialize(&ir)?,
-			TsEmitter::new(ctx, Mode::Size, &sized.encode).size_of(&sized)?,
+			emitter(Mode::Encode, &ir.encode).serialize(&ir)?,
+			emitter(Mode::Size, &sized.encode).size_of(&sized)?,
 		)
 	};
 	let out_param = match ts_tokens_mention_ident(&ser, "output") {
@@ -119,6 +125,37 @@ pub fn emit_functions(ctx: &TsCodecCx) -> Result<js::Tokens> {
 		}
 	};
 
+	if nests {
+		let sizes = &quote!($(ctx.core.runtime("protobuf")).Sizes);
+		let in_context = ctx.core.names.sized_in_context(ctx.core.id);
+		let measure = &ctx.func("measure");
+		let measured = &ctx.func("serialize_measured");
+		let given = |context: js::Tokens| match in_context {
+			true => quote!(, $context),
+			false => quote!(),
+		};
+		return Ok(quote! {
+			export function $(ctx.func("serialize"))(value: Ty, output: $poutput): void {
+				const sizes = new $sizes();
+				output.reserve($measure(value, sizes$(given(ctx.sink()))));
+				$measured(value, output, sizes);
+			}
+
+			export function $measured(value: Ty, output: $poutput, sizes: $sizes): void {
+				$ser
+			}
+
+			$deserialize
+
+			export function $(ctx.func("size_of"))(value: Ty$(ctx.size_context())): number {
+				return $measure(value, new $sizes(false)$(given(quote!(context))));
+			}
+
+			export function $measure(value: Ty, sizes: $sizes$(ctx.size_context())): number {
+				$size
+			}
+		});
+	}
 	Ok(quote! {
 		export function $(ctx.func("serialize"))(value: Ty, $out_param: $poutput): void {
 			$ser
@@ -160,6 +197,8 @@ struct TsEmitter<'c, 'a> {
 	sizes_only: BTreeSet<VarId>,
 	/// Fields of the value being read which variables stand for.
 	fields: BTreeMap<VarId, Ident>,
+	/// Set for a message whose nested ones are measured before it is written.
+	nests: bool,
 	/// Bytes changed in place before they are written.
 	marked: BTreeSet<VarId>,
 	/// Variables gathering the parts of a message, and if those are read only after the last one.
@@ -180,7 +219,7 @@ struct TsEmitter<'c, 'a> {
 }
 
 const RESERVED: &[&str] = &[
-	"append", "arguments", "assert_tag", "await", "bits", "break", "case", "catch",
+	"append", "sizes", "arguments", "assert_tag", "await", "bits", "break", "case", "catch",
 	"check_count", "class", "const", "context", "continue", "debugger", "default", "delete", "do",
 	"else", "enum", "equal", "errors", "eval", "export", "extends", "false", "finally", "for",
 	"from_number", "function", "if", "implements", "import", "in", "input", "instanceof",
@@ -221,6 +260,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			selected_by: BTreeMap::new(),
 			sizes_only: only_sizes(root),
 			fields: BTreeMap::new(),
+			nests: false,
 			marked: marked_vars(root),
 			gathered: BTreeMap::new(),
 			merged: BTreeMap::new(),

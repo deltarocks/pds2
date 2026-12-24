@@ -62,6 +62,62 @@ export class Input {
 		this.#offset++;
 	}
 
+	/** The upper half of the last varint. */
+	high = 0;
+
+	/** Reads a varint, whose lower half is returned. */
+	varint(): number {
+		const data = this.#data;
+		let at = this.#offset;
+		if (this.#maskAt >= at || at + 10 > data.length && !(data[at] < 0x80)) {
+			return this.#varint_slow();
+		}
+		this.high = 0;
+		let b = data[at++];
+		let low = b & 0x7f;
+		for (let shift = 7; b >= 0x80 && shift < 28; shift += 7) {
+			b = data[at++];
+			low |= (b & 0x7f) << shift;
+		}
+		if (b >= 0x80) {
+			b = data[at++];
+			low |= b << 28;
+			let high = (b & 0x7f) >> 4;
+			for (let shift = 3; b >= 0x80 && shift < 32; shift += 7) {
+				b = data[at++];
+				high |= (b & 0x7f) << shift;
+			}
+			if (b >= 0x80) {
+				throw new errors.VarintTooLong.Error();
+			}
+			this.high = high >>> 0;
+		}
+		this.#offset = at;
+		return low >>> 0;
+	}
+
+	#varint_slow(): number {
+		let low = 0;
+		let high = 0;
+		for (let i = 0; i < 10; i++) {
+			const b = this.read();
+			const bits = b & 0x7f;
+			if (i < 4) {
+				low |= bits << (7 * i);
+			} else if (i === 4) {
+				low |= bits << 28;
+				high = bits >> 4;
+			} else {
+				high |= bits << (7 * i - 32);
+			}
+			if (b < 0x80) {
+				this.high = high >>> 0;
+				return low >>> 0;
+			}
+		}
+		throw new errors.VarintTooLong.Error();
+	}
+
 	rewind(offset: number): void {
 		this.#offset = offset;
 	}
@@ -115,6 +171,7 @@ export class Input {
 }
 
 export class Output {
+	#view: DataView | undefined;
 	#buf: Uint8Array<ArrayBuffer>;
 	#len = 0;
 
@@ -147,6 +204,34 @@ export class Output {
 		this.reserve(bytes.length);
 		this.#buf.set(bytes, this.#len);
 		this.#len += bytes.length;
+	}
+
+	/** Writes a varint given its halves. */
+	write_varint(low: number, high = 0): void {
+		this.reserve(10);
+		const buf = this.#buf;
+		let at = this.#len;
+		while (high !== 0) {
+			buf[at++] = low & 0x7f | 0x80;
+			low = (low >>> 7 | high << 25) >>> 0;
+			high >>>= 7;
+		}
+		while (low >= 0x80) {
+			buf[at++] = low & 0x7f | 0x80;
+			low >>>= 7;
+		}
+		buf[at++] = low;
+		this.#len = at;
+	}
+
+	/** Writes a number of `n` bytes. */
+	fixed<T>(n: number, set: (view: DataView, at: number, v: T) => void, v: T): void {
+		this.reserve(n);
+		if (this.#view?.buffer !== this.#buf.buffer) {
+			this.#view = new DataView(this.#buf.buffer, this.#buf.byteOffset, this.#buf.byteLength);
+		}
+		set(this.#view, this.#len, v);
+		this.#len += n;
 	}
 
 	write_string(s: string): void {

@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use genco::lang::rust;
 use genco::prelude::*;
 
-use crate::codec::shape::{constant_len, constant_size, filled_to, implicit, map_write, sizes_by, unsigned_varint, writes};
+use crate::codec::shape::{is_message, nests, only_encodes, constant_len, constant_size, filled_to, implicit, map_write, sizes_by, unsigned_varint, writes};
 use crate::codec::{
 	Block, IntBinOp, IrExpr, IrPattern, Op, Stmt, block_is_fail, const_int_of, expr_uses_param,
 	match_len_encode_stmt, scalar_byte_width,
@@ -220,7 +220,13 @@ impl RustEmitter<'_, '_> {
 				}
 				match op {
 					Op::CaptureEncode { wire, body } => {
-						let (inner, value) = self.sum_of_block(body)?;
+						let (inner, value) = match self.nested_size(body)? {
+							Some(size) => (Vec::new(), Sum {
+								fixed: 0,
+								parts: vec![size],
+							}),
+							None => self.sum_of_block(body)?,
+						};
 						lets.extend(inner);
 						let once = rest.iter().filter(|s| {
 							sizes_by(&self.rt, *var, std::slice::from_ref(*s))
@@ -458,6 +464,29 @@ impl RustEmitter<'_, '_> {
 			});
 		}
 		self.match_arms(scrutinee, arms, |em, blk| em.size_of_block(blk))
+	}
+
+	/// The size of a nested message, noted for when it is written.
+	fn nested_size(&mut self, body: &Block) -> Result<Option<rust::Tokens>> {
+		let Some((called, val)) = only_encodes(body).filter(|_| self.nests) else {
+			return Ok(None);
+		};
+		if !is_message(&self.rt, called.ty, called.codec) {
+			return Ok(None);
+		}
+		let Some((ty, value)) = self.call_value(called.ty, val)? else {
+			return Ok(None);
+		};
+		let names = self.ctx.core.names;
+		let context = names.sized_in_context(ty).then(|| quote!(context));
+		let deeper = nests(&self.rt, called.ty, called.codec);
+		let (callee, sizes, given) = match deeper {
+			true => ("measure", "sizes", Some(quote!(sizes))),
+			false => ("size_of", "_", None),
+		};
+		let callee = names.codec_fn(ty, callee, Some(called.codec));
+		let args = std::iter::once(value).chain(given).chain(context).collect();
+		Ok(Some(quote!(sizes.nested(|$sizes| $(layout::call(callee, args))))))
 	}
 
 	fn size_call(

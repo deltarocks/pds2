@@ -1369,6 +1369,109 @@ pub fn keyed<'i>(rt: &CodecRuntime, codec: &'static str, body: &'i [Stmt]) -> Op
 	})
 }
 
+/// A field as messages are written: its number, wire type, and if more of it may follow.
+#[derive(Clone, Copy)]
+pub struct Written {
+	pub number: u32,
+	pub wire: u8,
+	pub repeated: bool,
+}
+
+/// Fields of a message in the order they are written in.
+pub fn written(encode: &Block, keys: TypeId) -> Vec<Written> {
+	struct Search {
+		keys: TypeId,
+		repeated: bool,
+		found: Vec<Written>,
+	}
+	impl IrVisitor for Search {
+		fn visit_op(&mut self, op: &Op) {
+			if let Op::CallEncode {
+				ty,
+				val: IrExpr::Coerce { val, .. },
+				..
+			} = op && *ty == self.keys
+				&& let IrExpr::Number { val, .. } = val.as_ref()
+				&& let Some(key) = const_int_of(val).and_then(|key| u32::try_from(key).ok())
+			{
+				self.found.push(Written {
+					number: key >> 3,
+					wire: (key & 7) as u8,
+					repeated: self.repeated,
+				});
+			}
+			let outer = self.repeated;
+			self.repeated |= matches!(op, Op::ForEach { .. });
+			super::ir::walk_op(self, op);
+			self.repeated = outer;
+		}
+	}
+	let mut search = Search {
+		keys,
+		repeated: false,
+		found: Vec::new(),
+	};
+	search.visit_block(encode);
+	search.found
+}
+
+/// If a message is only known to be whole after all of its fields.
+pub fn checks_fields(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
+	rt.lower(id, codec).is_ok_and(|ir| {
+		gathered(&ir.decode).values().any(|late| *late)
+			|| (ir.decode.stmts.iter()).any(|s| {
+				matches!(s, Stmt::Do(Op::Guard { cond: IrExpr::IsSome(_), .. }))
+			})
+	})
+}
+
+/// If a type is a message: fields with keys, until nothing is left.
+pub fn is_message(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
+	let id = rt.elab.resolve(id);
+	if let Some(known) = rt.messages.borrow().get(&(id, codec)) {
+		return *known;
+	}
+	let found = rt.lower(id, codec).is_ok_and(|ir| {
+		let mut decode = ir.decode.clone();
+		inline_pure(&mut decode);
+		decode.stmts.iter().any(|s| match s {
+			Stmt::Do(Op::Loop { body }) => {
+				until_empty(body).is_some_and(|rest| keyed(rt, codec, rest).is_some())
+			}
+			_ => false,
+		})
+	});
+	rt.messages.borrow_mut().insert((id, codec), found);
+	found
+}
+
+/// If messages are nested in a message, whose sizes are written before them.
+pub fn nests(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
+	struct Search<'r, 'a>(&'r CodecRuntime<'a>, bool);
+	impl IrVisitor for Search<'_, '_> {
+		fn visit_op(&mut self, op: &Op) {
+			if let Op::CaptureEncode {
+				wire: Wire::Bytes,
+				body,
+			} = op
+				&& let Some((called, _)) = only_encodes(body)
+			{
+				self.1 |= is_message(self.0, called.ty, called.codec);
+			}
+			super::ir::walk_op(self, op);
+		}
+	}
+	if !is_message(rt, id, codec) {
+		return false;
+	}
+	let Ok(ir) = rt.lower(id, codec) else {
+		return false;
+	};
+	let mut search = Search(rt, false);
+	search.visit_block(&ir.encode);
+	search.1
+}
+
 /// Skipping a field of any wire type.
 pub fn skips_field(blk: &Block) -> bool {
 	let [Stmt::Do(Op::Match { arms, .. }), Stmt::Do(Op::NoteSkip(_))] = blk.stmts.as_slice() else {

@@ -16,7 +16,7 @@ use genco::prelude::*;
 use heck::ToSnakeCase;
 
 use crate::ast::Ident;
-use crate::codec::shape::{field_vars, gathered, marked_vars, only_sizes, shaped, sized};
+use crate::codec::shape::{field_vars, gathered, marked_vars, nests, only_sizes, shaped, sized};
 use crate::codec::{
 	CodecIr, Stmt,
 	BitPattern, Block, CmpOp, CodecError, CodecRuntime, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrType,
@@ -220,16 +220,22 @@ pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		body,
 	};
 
+	let nests = nests(&rt, ctx.core.id, ctx.codec());
+	let emitter = |mode: Mode, blk: &Block| {
+		let mut em = RustEmitter::new(ctx, mode, blk);
+		em.nests = nests;
+		em
+	};
 	let ser = if sir.is_never() {
 		quote!(match *value {})
 	} else {
-		RustEmitter::new(ctx, Mode::Encode, &ir.encode).serialize(&ir)?
+		emitter(Mode::Encode, &ir.encode).serialize(&ir)?
 	};
 	let ser = func(ser, "output");
 	let size = if sir.is_never() {
 		quote!(match *value {})
 	} else {
-		RustEmitter::new(ctx, Mode::Size, &sized.encode).size_of(&sized)?
+		emitter(Mode::Size, &sized.encode).size_of(&sized)?
 	};
 	let estimate = ahead::estimated(ctx, ctx.core.id)
 		.then(|| RustEmitter::new(ctx, Mode::Size, &sized.encode).estimate(&sized))
@@ -255,6 +261,38 @@ pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		}
 	};
 
+	if nests {
+		let sizes = &rust::import("crate::pds::protobuf", "Sizes");
+		let in_context = ctx.core.names.sized_in_context(ctx.core.id);
+		let measure = &ctx.func("measure");
+		let measured = &ctx.func("serialize_measured");
+		let given = |context: rust::Tokens| match in_context {
+			true => quote!(, $context),
+			false => quote!(),
+		};
+		return Ok(quote! {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(value: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+				let mut sizes = $sizes::default();
+				let size = $measure(value, &mut sizes$(given(ctx.sink())));
+				output.reserve(size);
+				$measured(value, output, &mut sizes)
+			}
+
+			pub fn $measured$(ctx.ser_generics())(value: &$this, output: &mut $poutput, sizes: &mut $sizes) -> $presult<()>$(ctx.ser_where()) {
+				$(ser.body)
+			}
+
+			$deserialize
+
+			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(value: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				$measure(value, &mut $sizes::unrecorded()$(given(quote!(context))))
+			}
+
+			pub fn $measure$(ctx.size_generics())(value: &$this, sizes: &mut $sizes$(ctx.size_context())) -> usize$(ctx.size_where()) {
+				$size
+			}
+		});
+	}
 	Ok(quote! {
 		pub fn $(ctx.func("serialize"))$(ctx.ser_generics())($(param(&ser.body)): &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 			$(ser.body)
@@ -322,6 +360,10 @@ struct RustEmitter<'c, 'a> {
 	marked: BTreeSet<VarId>,
 	/// Patterns of the alternatives which variables number.
 	alternatives: BTreeMap<VarId, Vec<rust::Tokens>>,
+	/// Set for a message whose nested ones are measured before it is written.
+	nests: bool,
+	/// Fields in the order they are written in.
+	written: Vec<crate::codec::shape::Written>,
 	/// Set while a pattern is written again, whose variables have their names.
 	rebinding: bool,
 	/// Set until the arms of a union are written, which reserve what they take.
@@ -375,7 +417,7 @@ struct RustEmitter<'c, 'a> {
 	range_env: RangeEnv,
 }
 
-const RESERVED: &[&str] = &["input", "output", "args", "context", "stack", "try_array"];
+const RESERVED: &[&str] = &["sizes", "input", "output", "args", "context", "stack", "try_array"];
 
 const BITS_FUNCTIONS: &[&str] = &[
 	"accept",
@@ -392,13 +434,16 @@ const BITS_FUNCTIONS: &[&str] = &[
 
 const MESSAGE_FUNCTIONS: &[&str] = &[
 	"packed",
-	"reserve_varints",
+	"pack_varints",
+	"unpack_varints",
 	"append",
 	"check",
 	"expect",
 	"len",
 	"len_size",
 	"out",
+	"next_key",
+	"push_default",
 	"read_key",
 	"skip",
 	"write_key",
@@ -430,6 +475,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			tuples: BTreeMap::new(),
 			marked: marked_vars(root),
 			alternatives: BTreeMap::new(),
+			nests: false,
+			written: Vec::new(),
 			rebinding: false,
 			reserving: false,
 			framed: false,

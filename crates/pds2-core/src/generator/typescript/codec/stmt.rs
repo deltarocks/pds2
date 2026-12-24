@@ -6,7 +6,7 @@ use genco::prelude::*;
 use crate::ast::Ident;
 use crate::codec::shape::{
 	Called, Crossing, decode_crossing, encode_crossing, fixed_scalar, implicit, leading_exprs,
-	map_write, only_encodes, packed_widths, reads_on_path, tail_op, marked, unsigned_varint, until_empty,
+	map_write, only_encodes, packed_widths, reads_on_path, tail_op, is_message, marked, nests, unsigned_varint, until_empty,
 };
 use crate::codec::{
 	Block, CodecIr, Endian, FloatTy, IntRange, IrConst, IrExpr, IrPattern, IrType, Op, Stmt,
@@ -494,6 +494,26 @@ impl TsEmitter<'_, '_> {
 		{
 			for stmt in &between[..between.len() - 1] {
 				out.extend(self.emit_stmt(stmt)?);
+			}
+			if self.nests
+				&& let Some((called, val)) = only_encodes(body)
+				&& is_message(&self.rt, called.ty, called.codec)
+			{
+				out.push(self.emit_len(ty, codec, quote!(sizes.take()))?);
+				match nests(&self.rt, called.ty, called.codec) {
+					true => {
+						if let Some((ty, value)) = self.call_value(called.ty, val)? {
+							let names = self.ctx.core.names;
+							let callee = names.codec_fn(ty, "serialize_measured", Some(called.codec));
+							let io = self.io_ident.as_str();
+							let args = vec![value, quote!($io), quote!(sizes)];
+							self.take_before(out);
+							out.push(quote!($(layout::call(callee, args));));
+						}
+					}
+					false => out.extend(self.block(body, &Tail::Drop)?),
+				}
+				return Ok(Some(at + 1));
 			}
 			let prev = self.size_ctx.replace(self.ctx.sink());
 			let mut lets = Vec::new();

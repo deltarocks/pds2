@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
+
 use anyhow::{Result, anyhow, bail};
 use genco::lang::rust;
 use genco::prelude::*;
 
 use crate::ast::Ident;
 use crate::codec::shape::{
-	Merge, appends, extends, fixed_scalar, keyed, merges, reads_everything, skips_field, until_empty,
+	Called, Merge, appends, checks_fields, extends, fixed_scalar, is_message, keyed, merges, only_encodes,
+	reads_everything, skips_field, unsigned_varint, until_empty, written,
 };
 use crate::codec::{
 	Block, CmpOp, CodecError, CodecIr, Endian, IntRange, IrConst, IrExpr, IrPattern, IrType, Op, Stmt,
@@ -12,7 +15,9 @@ use crate::codec::{
 };
 use crate::generator::layout;
 use crate::specializer::RustBacking;
-use crate::specializer::{CodecCx, Scalar};
+use crate::hir::TypeId;
+use crate::mir::TypeKind;
+use crate::specializer::{CodecCx, Scalar, specialization_use};
 use crate::struct_ir::SparseField;
 
 use super::RustEmitter;
@@ -23,6 +28,9 @@ fn one_arm(stmts: Vec<rust::Tokens>) -> rust::Tokens {
 		_ => layout::block(stmts),
 	}
 }
+
+/// How many of the fields written after another one are expected to follow it.
+const LIKELY: usize = 2;
 
 impl RustEmitter<'_, '_> {
 	/// Messages are written with the keys they are read by.
@@ -45,6 +53,7 @@ impl RustEmitter<'_, '_> {
 		fields: Vec<(Ident, VarId)>,
 	) -> Result<rust::Tokens> {
 		self.find_keys(&ir.decode);
+		self.written = self.keys.map_or_else(Vec::new, |keys| written(&ir.encode, keys));
 		self.fields = fields.into_iter().map(|(name, var)| (var, name)).collect();
 		self.merged = (ir.decode.stmts.iter())
 			.filter_map(|s| Some((merges(s)?.gathered, s.clone())))
@@ -225,7 +234,7 @@ impl RustEmitter<'_, '_> {
 	}
 
 	/// Numbers of a repeated field which came at once.
-	pub(super) fn emit_packed_field(&mut self, body: &[Stmt]) -> Option<(rust::Tokens, bool)> {
+	pub(super) fn emit_packed_field(&mut self, body: &[Stmt]) -> Option<rust::Tokens> {
 		let [
 			Stmt::Let {
 				var,
@@ -243,18 +252,71 @@ impl RustEmitter<'_, '_> {
 		if !matches!(item.as_ref(), IrExpr::Var(v) if v == var) || !self.fields.contains_key(list) {
 			return None;
 		}
-		let numbers = fixed_scalar(&self.rt, *ty, codec)
-			.is_some_and(|n| n.endian == Endian::Le && n.scalar != Scalar::Bool);
-		let read = rust::import("crate::pds::protobuf", match numbers {
-			true => "packed",
-			false => "reserve_varints",
-		});
 		let io = self.io_ident.as_str();
 		let place = self.field_place(*list);
-		Some(match numbers {
-			true => (quote!($read($io, &mut $place)?;), true),
-			false => (quote!($read($io, &mut $place);), false),
-		})
+		if fixed_scalar(&self.rt, *ty, codec)
+			.is_some_and(|n| n.endian == Endian::Le && n.scalar != Scalar::Bool)
+		{
+			let packed = rust::import("crate::pds::protobuf", "packed");
+			return Some(quote!($packed($io, &mut $place)?;));
+		}
+		let (from, _) = self.varint_functions(*ty)?;
+		let unpack = rust::import("crate::pds::protobuf", "unpack_varints");
+		Some(quote!($unpack($io, &mut $place, $from)?;))
+	}
+
+	/// Functions between a varint and a type read as nothing but one.
+	fn varint_functions(&self, ty: TypeId) -> Option<(rust::Tokens, rust::Tokens)> {
+		let core = &self.ctx.core;
+		if core.types.nominal(ty).is_some() {
+			return None;
+		}
+		let ty = core.elab.resolve(ty);
+		let TypeKind::Native(native) = &core.types[ty].kind else {
+			return None;
+		};
+		match &native.specializer {
+			None => {
+				let wire = native.attrs.get(&Ident::new("protobuf"))?;
+				wire.iter().any(|w| w.as_str() == "varint").then(|| {
+					(core.names.item(ty, "from_varint"), core.names.item(ty, "to_varint"))
+				})
+			}
+			Some((name, _))
+				if name.as_str() == "enum"
+					&& native.library.as_ref().is_some_and(|l| l.as_str() == "protobuf") =>
+			{
+				let tag = specialization_use(native, "Tag")?.target;
+				let (from, to) = self.varint_functions(tag)?;
+				let (of, number) = (core.names.item(ty, "from_number"), core.names.item(ty, "number"));
+				Some((quote!(|v| $of($from(v))), quote!(|v| $to(&$number(v)))))
+			}
+			_ => None,
+		}
+	}
+
+	/// Varints written after how many bytes they take.
+	pub(super) fn emit_packed_items(&mut self, body: &Block) -> Result<Option<rust::Tokens>> {
+		let [Stmt::Do(Op::ForEach { list, item, body, .. })] = body.stmts.as_slice() else {
+			return Ok(None);
+		};
+		let Some((called, val)) = only_encodes(body).filter(|_| self.keys.is_some()) else {
+			return Ok(None);
+		};
+		let val = match val {
+			IrExpr::Coerce { val, .. } => val.as_ref(),
+			val => val,
+		};
+		if !matches!(val, IrExpr::Var(v) if v == item) {
+			return Ok(None);
+		}
+		let Some((_, to)) = self.varint_functions(called.ty) else {
+			return Ok(None);
+		};
+		let (list, _) = self.emit_recv(list)?;
+		let pack = rust::import("crate::pds::protobuf", "pack_varints");
+		let io = self.io_ident.as_str();
+		Ok(Some(quote!($pack($io, &$list, $to);)))
 	}
 
 	/// What is done for every part of an input until nothing is left of it.
@@ -265,16 +327,60 @@ impl RustEmitter<'_, '_> {
 				ret: ret.clone(),
 			});
 		};
-		let io = self.io_ident.clone();
+		let io = self.io_ident.as_str();
+		if keys.wire.is_some() {
+			bail!("fields of a message are read by their keys");
+		}
 		let read_key = rust::import("crate::pds::protobuf", "read_key");
+		let skip = rust::import("crate::pds::protobuf", "skip");
+		Ok(quote! {
+			let (_, wire) = $read_key($io)?;
+			$skip($io, wire)?;
+		})
+	}
+
+	/// Reads fields until nothing is left, trying those first which are written next.
+	pub(super) fn emit_fields(&mut self, body: &[Stmt]) -> Result<Option<rust::Tokens>> {
+		let Some(keys) = keyed(&self.rt, self.ctx.codec(), body) else {
+			return Ok(None);
+		};
 		let Some(bound) = keys.wire else {
-			let skip = rust::import("crate::pds::protobuf", "skip");
-			return Ok(quote! {
-				let (_, wire) = $read_key($(&io))?;
-				$skip($(&io), wire)?;
-			});
+			return Ok(None);
+		};
+		let io = self.io_ident.clone();
+		let next_key = rust::import("crate::pds::protobuf", "next_key");
+		let written = self.written.clone();
+		let groups: BTreeMap<u32, String> = (keys.arms.iter())
+			.filter_map(|(pat, blk)| {
+				let IrPattern::Const(IrConst::Int(n)) = pat else {
+					return None;
+				};
+				let (group, ..) = blk.stmts.iter().find_map(|s| match s {
+					Stmt::Assign { var, val: IrExpr::Some(_) } => self.oneof(*var),
+					_ => None,
+				})?;
+				Some((u32::try_from(*n).ok()?, group))
+			})
+			.collect();
+		let next = |after: Option<u32>| {
+			let at = after.and_then(|n| written.iter().position(|w| w.number == n));
+			let again = at.filter(|at| written[*at].repeated);
+			let later = match (after, at) {
+				(None, _) => 0..written.len(),
+				(_, Some(at)) => at + 1..written.len(),
+				(Some(_), None) => 0..0,
+			};
+			let group = after.and_then(|n| groups.get(&n));
+			let other = |at: &usize| group.is_none() || groups.get(&written[*at].number) != group;
+			let likely: Vec<_> = (again.into_iter().chain(later.filter(other).take(LIKELY)))
+				.map(|at| written[at])
+				.filter(|w| w.number < 16)
+				.map(|w| quote!(($(w.number.to_string()), $(w.wire.to_string()))))
+				.collect();
+			quote!($(&next_key)($(&io), [$(for l in likely join(, ) => $l)])?)
 		};
 		self.scoped(|em| {
+			let key = em.declare("key");
 			let (number, wire) = (em.declare("number"), em.declare("wire"));
 			em.bind(bound, wire.clone(), IrType::Int(IntRange::U8), false);
 			em.range_env.set_var(bound, IntRange::new(0, 7));
@@ -282,7 +388,8 @@ impl RustEmitter<'_, '_> {
 			for (pat, blk) in keys.arms {
 				if skips_field(blk) {
 					let skip = rust::import("crate::pds::protobuf", "skip");
-					arms.push(quote!(_ => $skip($(&io), $(&wire))?,));
+					let read = quote!($skip($(&io), $(&wire))?;);
+					arms.push(quote!(_ => $(layout::block(vec![read, next(Some(0))]))));
 					continue;
 				}
 				let IrPattern::Const(IrConst::Int(n)) = pat else {
@@ -292,12 +399,18 @@ impl RustEmitter<'_, '_> {
 					continue;
 				}
 				let body = em.emit_field(blk)?;
-				arms.push(quote!($(n.to_string()) => $(layout::block(vec![body]))));
+				if layout::text(&body).contains("continue;") {
+					bail!("field {n} is left before the next one");
+				}
+				let after = u32::try_from(*n)?;
+				arms.push(quote!($(n.to_string()) => $(layout::block(vec![body, next(Some(after))]))));
 			}
-			Ok(layout::lines([
-				quote!(let ($(&number), $wire) = $read_key($io)?;),
-				quote!(match $number $(layout::block(arms))),
-			]))
+			Ok(Some(layout::lines([
+				quote!(let mut $(&key) = $(next(None));),
+				quote!(while let Some(($(&number), $wire)) = $(&key) $(layout::block(vec![
+					quote!($(&key) = match $number $(layout::block(arms));),
+				]))),
+			])))
 		})
 	}
 
@@ -401,6 +514,56 @@ impl RustEmitter<'_, '_> {
 		if !cleared.is_empty() {
 			self.emit_cleared(&cleared, &stmts[cleared.len()..], out)?;
 			return Ok(Some(cleared.len()));
+		}
+		if let [
+			Stmt::Let {
+				op: Op::CallDecode { ty: of, codec, .. },
+				..
+			},
+			Stmt::Let {
+				var: framed,
+				op: Op::SubInput { body, .. },
+				..
+			},
+			Stmt::Assign {
+				var: list,
+				val: IrExpr::ListPush { item, .. },
+			},
+			..,
+		] = stmts
+			&& self.fields.contains_key(list)
+			&& unsigned_varint(&self.rt, *of, codec)
+			&& let IrExpr::TupleGet { tuple, index: 0 } = item.as_ref()
+			&& matches!(tuple.as_ref(), IrExpr::Var(v) if v == framed)
+			&& let [Stmt::Let { var: read, op: Op::CallDecode { ty, nominal: None, codec, args }, .. }, ..] =
+				body.stmts.as_slice()
+			&& matches!(&body.ret, IrExpr::Tuple(parts) if matches!(parts[0], IrExpr::Var(v) if v == *read))
+			&& is_message(&self.rt, *ty, codec)
+			&& extends(&self.rt, *ty, codec)
+			&& !checks_fields(&self.rt, *ty, codec)
+		{
+			let called = Called {
+				ty: *ty,
+				nominal: None,
+				codec,
+				args,
+			};
+			let names = self.ctx.core.names;
+			let push_default = rust::import("crate::pds::protobuf", "push_default");
+			let len = rust::import("crate::pds::protobuf", "len");
+			let io = self.io_ident.clone();
+			if names.guarded(called.ty) {
+				let check = rust::import("crate::pds::stack", "check").qualified();
+				out.push(quote!($check()?;));
+			}
+			let place = self.field_place(*list);
+			let item = self.scoped(|em| Ok(em.declare("item")))?;
+			out.push(quote!(let $(&item) = $push_default(&mut $place);));
+			let passed = self.passed_args(called.ty, called.args)?;
+			let args = std::iter::once(quote!(&mut $len($io)?)).chain(passed).chain([quote!($item)]).collect();
+			let callee = names.codec_fn(called.ty, "deserialize_extend", Some(called.codec));
+			out.push(quote!($(layout::call(callee, args))?;));
+			return Ok(Some(3));
 		}
 		let Stmt::Assign { var, val } = &stmts[0] else {
 			return Ok(None);
@@ -521,6 +684,12 @@ impl RustEmitter<'_, '_> {
 		let names = self.ctx.core.names;
 		let callee = names.codec_fn(merge.inner.ty, "deserialize_extend", Some(merge.inner.codec));
 		let extend = self.reads_into(merge, callee, from, vec![])?;
+		let sir = self.struct_ir(self.ctx.core.id);
+		if matches!(sir.ty.find_sparse_field(&self.fields[&merge.field]), Some(SparseField::Optional { .. })) {
+			let place = self.field_place(merge.field);
+			let read = extend(quote!($place.get_or_insert_default()));
+			return Ok(quote!($(layout::lines(read));));
+		}
 		Ok(self.emit_apply(merge, |into, _| extend(into), layout::block(vec![set])))
 	}
 

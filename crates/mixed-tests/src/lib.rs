@@ -9,7 +9,7 @@ pub mod pds {
 }
 pub mod pds_native {
 	pub use pds_bytes_runtime::natives::*;
-	pub use pds_bytes_runtime::protobuf::natives::{pds_bytes, pds_int32, pds_string};
+	pub use pds_bytes_runtime::protobuf::natives::{pds_bytes, pds_int32, pds_sint64, pds_string};
 	pub mod view {
 		pub use pds_bytes_runtime::protobuf::natives::view::{pds_bytes, pds_string};
 	}
@@ -141,5 +141,27 @@ mod tests {
 		assert_eq!(a.into_inner(), b.into_inner());
 		let missing = view::deserialize(&mut Input::new(&data[..data.len() - 2]));
 		assert!(missing.is_err());
+	}
+
+	#[test]
+	fn packed_varints_round_trip_and_join_with_single_ones() {
+		use crate::generated::{Color, Packed, packed};
+		let value = Packed {
+			ints: vec![0, 1, 127, 128, 300, -1, i32::MAX, i32::MIN, 5, 6, 7, 8, 9, 10, 11, 12],
+			deltas: vec![0, -1, 63, -64, 64, i64::MAX, i64::MIN],
+			colors: vec![Color::Red, Color::Blue, Color::Unknown(7), Color::None],
+		};
+		let mut out = Output::new();
+		packed::serialize(&value, &mut out).unwrap();
+		let data = out.into_inner();
+		assert_eq!(packed::size_of(&value), data.len());
+		assert_eq!(packed::deserialize(&mut Input::new(&data)).unwrap(), value);
+
+		let data = [0x08, 0x05, 0x0a, 0x03, 0x01, 0xac, 0x02, 0x0a, 0x00, 0x08, 0x07];
+		let read = packed::deserialize(&mut Input::new(&data)).unwrap();
+		assert_eq!(read.ints, [5, 1, 300, 7]);
+
+		let cut = [0x0a, 0x02, 0x01, 0xac, 0x02];
+		assert!(packed::deserialize(&mut Input::new(&cut)).is_err());
 	}
 }

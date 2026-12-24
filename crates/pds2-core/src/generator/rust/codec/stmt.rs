@@ -8,7 +8,7 @@ use crate::ast::Ident;
 use crate::codec::shape::{
 	Called, Crossing, ZeroTest, Implicit, decode_crossing, encode_crossing, fixed_scalar, implicit,
 	leading_exprs, map_write, only_encodes, packed_widths, reads_on_path, taken_apart, tail_op,
-	marked, unsigned_varint, until_empty,
+	is_message, marked, nests, unsigned_varint, until_empty,
 };
 use crate::codec::{
 	Block, CmpOp, CodecIr, ConstructKind, Endian, FloatTy, IntRange, IrConst, IrExpr, IrPattern, IrType, Op, Stmt, VarId,
@@ -708,6 +708,23 @@ impl<'a> RustEmitter<'_, 'a> {
 			for stmt in &between[..between.len() - 1] {
 				out.push(self.emit_stmt(stmt)?);
 			}
+			if unsigned_varint(&self.rt, ty, codec)
+				&& let Some(packed) = self.emit_packed_items(body)?
+			{
+				out.push(packed);
+				return Ok(Some(at + 1));
+			}
+			if self.nests
+				&& let Some((called, val)) = only_encodes(body)
+				&& is_message(&self.rt, called.ty, called.codec)
+			{
+				out.push(self.emit_len(ty, codec, quote!(sizes.take()))?);
+				out.push(match nests(&self.rt, called.ty, called.codec) {
+					true => self.emit_measured(&called, val)?,
+					false => self.emit_block_stmts(body)?,
+				});
+				return Ok(Some(at + 1));
+			}
 			let sink = match self.io_ident.as_str() {
 				"output" => self.ctx.sink(),
 				io => quote!($io.sink_mut()),
@@ -751,6 +768,22 @@ impl<'a> RustEmitter<'_, 'a> {
 			out.push(self.emit_stmt(stmt)?);
 		}
 		Ok(Some(at + 1))
+	}
+
+	/// Writes a message whose sizes are known.
+	fn emit_measured(&mut self, called: &Called<'_>, val: &IrExpr) -> Result<rust::Tokens> {
+		let Some((ty, value)) = self.call_value(called.ty, val)? else {
+			return Ok(quote!());
+		};
+		let names = self.ctx.core.names;
+		let check = names.guarded(ty).then(|| {
+			let check = rust::import("crate::pds::stack", "check").qualified();
+			quote!($check()?;)
+		});
+		let callee = names.codec_fn(ty, "serialize_measured", Some(called.codec));
+		let io = self.io_ident.as_str();
+		let call = layout::call(callee, vec![value, quote!($io), quote!(sizes)]);
+		Ok(flat(vec![check.unwrap_or_default(), quote!($call?;)]))
 	}
 
 	fn emit_len(&mut self, ty: TypeId, codec: &'static str, size: rust::Tokens) -> Result<rust::Tokens> {
@@ -1317,16 +1350,11 @@ impl<'a> RustEmitter<'_, 'a> {
 				let saved_env = self.range_env.clone();
 				let out = match until_empty(body) {
 					Some(rest) => {
-						let packed = self.emit_packed_field(rest);
-						match packed {
-							Some((read, true)) => read,
-							packed => {
+						match (self.emit_packed_field(rest), self.emit_fields(rest)?) {
+							(Some(read), _) | (None, Some(read)) => read,
+							(None, None) => {
 								let stmts = self.emit_stream(rest, &body.ret)?;
-								let head = packed.map(|(reserve, _)| reserve);
-								flat(vec![
-									head.unwrap_or_default(),
-									quote!(while $io.remaining() > 0 $(layout::block(vec![stmts]))),
-								])
+								quote!(while $io.remaining() > 0 $(layout::block(vec![stmts])))
 							}
 						}
 					}

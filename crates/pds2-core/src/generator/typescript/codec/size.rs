@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use genco::prelude::*;
 
-use crate::codec::shape::{constant_len, constant_size, filled_to, implicit, map_write, sizes_by, unsigned_varint, writes};
+use crate::codec::shape::{is_message, nests, only_encodes, constant_len, constant_size, filled_to, implicit, map_write, sizes_by, unsigned_varint, writes};
 use crate::codec::{
 	Block, IntBinOp, IrExpr, IrPattern, Op, Stmt, block_is_fail, const_int_of, expr_uses_param,
 	match_len_encode_stmt, scalar_byte_width,
@@ -455,7 +455,10 @@ impl TsEmitter<'_, '_> {
 	) -> Result<usize> {
 		let rest = &blk.stmts[i + 1..];
 		let mut value = Sum::default();
-		self.scoped(|em| em.sum_block(body, lets, &mut value))?;
+		match self.nested_size(body)? {
+			Some(size) => value.parts.push(size),
+			None => self.scoped(|em| em.sum_block(body, lets, &mut value))?,
+		}
 		self.take_before(lets);
 		let readers: Vec<&Stmt> = (rest.iter())
 			.filter(|s| sizes_by(&self.rt, var, std::slice::from_ref(*s)))
@@ -520,6 +523,32 @@ impl TsEmitter<'_, '_> {
 		lets.push(quote!(const $(&ident) = $value;));
 		self.sized.insert(var, quote!($ident));
 		Ok(1)
+	}
+
+	/// The size of a nested message, noted for when it is written.
+	fn nested_size(&mut self, body: &Block) -> Result<Option<js::Tokens>> {
+		let Some((called, val)) = only_encodes(body).filter(|_| self.nests) else {
+			return Ok(None);
+		};
+		if !is_message(&self.rt, called.ty, called.codec) {
+			return Ok(None);
+		}
+		let Some((ty, value)) = self.call_value(called.ty, val)? else {
+			return Ok(None);
+		};
+		let names = self.ctx.core.names;
+		let callee = match nests(&self.rt, called.ty, called.codec) {
+			true => "measure",
+			false => "size_of",
+		};
+		let deeper = callee == "measure";
+		let callee = names.codec_fn(ty, callee, Some(called.codec));
+		let measure = match (names.sized_in_context(ty), deeper) {
+			(false, _) => callee,
+			(true, true) => quote!((v, sizes) => $callee(v, sizes, context)),
+			(true, false) => quote!((v) => $callee(v, context)),
+		};
+		Ok(Some(quote!(sizes.nested($value, $measure))))
 	}
 
 	fn size_call(

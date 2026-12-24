@@ -130,6 +130,7 @@ pub fn plain_output<T, S, R>(
 pub struct Offset(usize);
 
 impl<'i, B: Backing<'i>> Input<'i, B> {
+	#[inline(always)]
 	pub fn over(data: B) -> Self {
 		Self {
 			data,
@@ -202,6 +203,7 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 			_ => byte,
 		})
 	}
+	#[inline]
 	pub fn varint(&self) -> Result<u64> {
 		let start = self.offset();
 		let data = self.data.bytes();
@@ -255,9 +257,11 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 		}
 		Ok(out)
 	}
+	#[inline(always)]
 	pub fn take(&self, n: usize) -> Result<Input<'i, B>> {
 		Ok(Input::over(self.data.of(self.u8_slice(n)?)))
 	}
+	#[inline(always)]
 	pub fn u8_slice(&self, n: usize) -> Result<B::Slice> {
 		self.expect(n)?;
 		let start = self.offset();
