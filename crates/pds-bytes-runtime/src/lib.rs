@@ -188,6 +188,37 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 		}
 		Ok(out)
 	}
+	/// Reads `count` items of N bytes each.
+	pub fn fixed_list<const N: usize, T, E: From<Error>>(
+		&mut self,
+		count: usize,
+		item: impl Fn(&mut FixedInput) -> result::Result<T, E>,
+	) -> result::Result<Vec<T>, E> {
+		let size = count.saturating_mul(N);
+		self.expect(size)?;
+		let start = self.offset();
+		if self.masked(start).is_some() {
+			return self.list(count, N, |input| item(&mut input.fixed::<N>()?));
+		}
+		self.offset.set(start + size);
+		let (items, _) = self.data.bytes()[start..start + size].as_chunks::<N>();
+		let mut out: Vec<T> = Vec::with_capacity(count);
+		for (i, data) in items.iter().enumerate() {
+			match item(&mut FixedInput { data, mask: 0xff }) {
+				// SAFETY: there is room for `count` items, of which this is one, and those before
+				// it were written.
+				Ok(value) => unsafe {
+					out.as_mut_ptr().add(i).write(value);
+					out.set_len(i + 1);
+				},
+				Err(e) => return Err(e),
+			}
+		}
+		Ok(out)
+	}
+	fn masked(&self, start: usize) -> Option<u8> {
+		self.mask.get().filter(|(at, _)| *at == start).map(|(_, and)| and)
+	}
 	pub fn mask_next(&self, and: u8) {
 		self.mask.set(Some((self.offset(), and)));
 	}
@@ -256,6 +287,16 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 			*b &= and;
 		}
 		Ok(out)
+	}
+	#[inline]
+	pub fn fixed<const N: usize>(&self) -> Result<FixedInput<'_>> {
+		self.expect(N)?;
+		let start = self.offset();
+		self.offset.set(start + N);
+		Ok(FixedInput {
+			data: &self.data.bytes()[start..start + N],
+			mask: self.masked(start).unwrap_or(0xff),
+		})
 	}
 	#[inline(always)]
 	pub fn take(&self, n: usize) -> Result<Input<'i, B>> {
@@ -441,6 +482,91 @@ pub trait WireScalar: Copy {
 	type Bytes: IntoIterator<Item = u8>;
 	fn be_bytes(self) -> Self::Bytes;
 	fn le_bytes(self) -> Self::Bytes;
+	fn take_be(input: &mut FixedInput) -> Self;
+	fn take_le(input: &mut FixedInput) -> Self;
+}
+
+/// Values written together, as they take the same bytes whatever they are.
+pub struct FixedOutput<'a> {
+	left: &'a mut [u8],
+}
+impl<'a> FixedOutput<'a> {
+	pub fn over(data: &'a mut [u8]) -> Self {
+		Self { left: data }
+	}
+	#[inline(always)]
+	pub fn write(&mut self, v: &[u8]) {
+		let (place, left) = std::mem::take(&mut self.left).split_at_mut(v.len());
+		place.copy_from_slice(v);
+		self.left = left;
+	}
+	#[inline(always)]
+	pub fn be<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: T) {
+		self.write(&v.be_bytes());
+	}
+	#[inline(always)]
+	pub fn le<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: T) {
+		self.write(&v.le_bytes());
+	}
+	#[inline(always)]
+	pub fn bool(&mut self, v: bool) {
+		self.write(&[v as u8]);
+	}
+	#[inline]
+	pub fn write_be_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
+		v.iter().for_each(|v| self.be(*v));
+	}
+	#[inline]
+	pub fn write_le_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
+		v.iter().for_each(|v| self.le(*v));
+	}
+}
+
+/// Values read together, as they take the same bytes whatever their values are.
+pub struct FixedInput<'a> {
+	data: &'a [u8],
+	/// Which bits of the next byte belong to it.
+	mask: u8,
+}
+impl<'a> FixedInput<'a> {
+	pub fn over(data: &'a [u8]) -> Self {
+		Self { data, mask: 0xff }
+	}
+	#[inline(always)]
+	fn next<const M: usize>(&mut self) -> [u8; M] {
+		let (first, rest) = (self.data.split_first_chunk()).expect("fixed values are read from bytes of their size");
+		let mut out: [u8; M] = *first;
+		if let Some(first) = out.first_mut() {
+			*first &= self.mask;
+			self.mask = 0xff;
+		}
+		self.data = rest;
+		out
+	}
+	#[inline(always)]
+	pub fn be<T: WireScalar>(&mut self) -> T {
+		T::take_be(self)
+	}
+	#[inline(always)]
+	pub fn le<T: WireScalar>(&mut self) -> T {
+		T::take_le(self)
+	}
+	#[inline(always)]
+	pub fn bool(&mut self) -> bool {
+		self.next::<1>() != [0]
+	}
+	#[inline(always)]
+	pub fn exact<const M: usize>(&mut self) -> Result<[u8; M]> {
+		Ok(self.next())
+	}
+	#[inline]
+	pub fn read_be_array<T: WireScalar, const M: usize>(&mut self) -> Result<[T; M]> {
+		Ok(std::array::from_fn(|_| self.be()))
+	}
+	#[inline]
+	pub fn read_le_array<T: WireScalar, const M: usize>(&mut self) -> Result<[T; M]> {
+		Ok(std::array::from_fn(|_| self.le()))
+	}
 }
 
 macro_rules! impl_wire_scalar {
@@ -455,6 +581,14 @@ macro_rules! impl_wire_scalar {
 				#[inline(always)]
 				fn le_bytes(self) -> Self::Bytes {
 					self.to_le_bytes()
+				}
+				#[inline(always)]
+				fn take_be(input: &mut FixedInput) -> Self {
+					Self::from_be_bytes(input.next())
+				}
+				#[inline(always)]
+				fn take_le(input: &mut FixedInput) -> Self {
+					Self::from_le_bytes(input.next())
 				}
 			}
 		)*
@@ -536,11 +670,61 @@ impl<S> Output<S> {
 		self.reserve(v.len());
 		self.out.extend_from_slice(v);
 	}
+	#[inline]
+	pub fn fixed<const N: usize>(&mut self, write: impl FnOnce(&mut FixedOutput)) {
+		let mut data = [0; N];
+		let mut fixed = FixedOutput { left: &mut data };
+		write(&mut fixed);
+		debug_assert!(fixed.left.is_empty());
+		self.write(&data);
+	}
+	#[inline]
+	pub fn try_fixed<const N: usize, E>(
+		&mut self,
+		write: impl FnOnce(&mut FixedOutput) -> result::Result<(), E>,
+	) -> result::Result<(), E> {
+		let mut data = [0; N];
+		let mut fixed = FixedOutput { left: &mut data };
+		write(&mut fixed)?;
+		debug_assert!(fixed.left.is_empty());
+		self.write(&data);
+		Ok(())
+	}
+	/// Writes items of N bytes each.
+	pub fn fixed_list<const N: usize, T, E>(
+		&mut self,
+		items: &[T],
+		write: impl Fn(&T, &mut FixedOutput) -> result::Result<(), E>,
+	) -> result::Result<(), E> {
+		self.reserve(items.len() * N);
+		(items.iter()).try_for_each(|item| self.try_fixed::<N, E>(|fixed| write(item, fixed)))
+	}
 	pub fn write_be_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
 		self.out.extend(v.iter().flat_map(|e| e.be_bytes()));
 	}
 	pub fn write_le_slice<T: WireScalar<Bytes = [u8; N]>, const N: usize>(&mut self, v: &[T]) {
 		self.out.extend(v.iter().flat_map(|e| e.le_bytes()));
+	}
+	/// Leaves a byte for the length of what is written next, which should be below 128.
+	#[inline]
+	pub fn short_len(&mut self) -> usize {
+		self.write(&[0]);
+		self.out.len()
+	}
+	/// Sets the length left before `start` to that of everything after it.
+	#[inline]
+	pub fn end_short_len(&mut self, start: usize) {
+		let len = self.out.len() - start;
+		match len < 0x80 {
+			true => self.out[start - 1] = len as u8,
+			false => self.end_long_len(start, len),
+		}
+	}
+	#[cold]
+	fn end_long_len(&mut self, start: usize, len: usize) {
+		let mut prefix = Output::new();
+		protobuf::write_len(&mut prefix, len);
+		self.out.splice(start - 1..start, prefix.into_inner());
 	}
 	pub fn insert(&mut self, at: usize, v: &[u8]) {
 		self.out.splice(at..at, v.iter().copied());
@@ -662,6 +846,48 @@ mod tests {
 				assert!(matches!(item[1], Ok(2)) && short(&item[2]), "{seen:?}");
 			}
 			assert!(matches!(seen[9], Ok(1)), "{seen:?}");
+		}
+	}
+
+	#[test]
+	fn fixed_values_are_those_read_one_by_one() {
+		let mut output = Output::new();
+		output.fixed::<16>(|fixed| {
+			fixed.be(0x8102_u16);
+			fixed.le(-2.5_f64);
+			fixed.bool(true);
+			fixed.be(-3_i8);
+			fixed.le(0x0102_0304_u32);
+		});
+		let data = output.into_inner();
+		for and in [0xff, 0x7f] {
+			let input = Input::new(&data);
+			input.mask_next(and);
+			let mut fixed = input.fixed::<16>().unwrap();
+			assert_eq!(fixed.be::<u16>(), u16::from_be_bytes([0x81 & and, 0x02]));
+			assert_eq!(fixed.le::<f64>(), -2.5);
+			assert!(fixed.bool());
+			assert_eq!(fixed.be::<i8>(), -3);
+			assert_eq!(fixed.le::<u32>(), 0x0102_0304);
+			assert_eq!(input.remaining(), 0);
+			assert!(input.fixed::<1>().is_err());
+			assert_eq!(input.needed(), 17);
+		}
+	}
+
+	#[test]
+	fn lengths_filled_in_later_may_be_long() {
+		for len in [0, 1, 127, 128, 300, 20_000] {
+			let mut output = Output::new();
+			output.write(b"ab");
+			let start = output.short_len();
+			output.write(&vec![7; len]);
+			output.end_short_len(start);
+			let mut want = Output::new();
+			want.write(b"ab");
+			protobuf::write_len(&mut want, len);
+			want.write(&vec![7; len]);
+			assert_eq!(output.into_inner(), want.into_inner());
 		}
 	}
 

@@ -107,7 +107,17 @@ pub trait Names<L: Lang> {
 	fn serialize(&self, id: TypeId) -> Tokens<L>;
 	fn deserialize(&self, id: TypeId) -> Tokens<L>;
 	fn size_of(&self, id: TypeId) -> Tokens<L>;
-	fn sized_in_context(&self, id: TypeId) -> bool;
+	/// Has to be given every function which is only generated when something calls it.
+	fn define(&self, _name: &str, function: Tokens<L>) -> Tokens<L> {
+		function
+	}
+	/// If the functions of a type are generated from the codec IR.
+	fn from_ir(&self, id: TypeId, codec: &str) -> bool;
+	/// If something is required of the input, output or size context of a type.
+	fn requires(&self, id: TypeId, direction: Direction) -> bool;
+	fn sized_in_context(&self, id: TypeId) -> bool {
+		self.requires(id, Direction::Size)
+	}
 	fn sized(&self, id: TypeId, value: Tokens<L>) -> Tokens<L> {
 		self.sized_from(id, value, quote!(context))
 	}
@@ -267,10 +277,15 @@ impl<L: Lang> IoRequirements<'_, L> {
 
 pub trait FunctionCodegen<L: LanguageTokens, C: Codec<R>, R: Repr<Lang = L>> {
 	fn functions(&self, ctx: &R::Cx<'_>) -> Result<Tokens<L>>;
+	/// If the functions are generated from the codec IR, with all of their variants.
+	fn from_ir(&self) -> bool {
+		false
+	}
 }
 
 pub trait CodecFunctions<R: Repr> {
 	fn functions(&self, ctx: &R::Cx<'_>) -> Result<Tokens<R::Lang>>;
+	fn from_ir(&self) -> bool;
 }
 
 pub(super) struct OfCodec<S, C, R>(pub(super) S, pub(super) std::marker::PhantomData<(C, R)>);
@@ -280,6 +295,9 @@ impl<R: Repr, C: Codec<R>, S: FunctionCodegen<R::Lang, C, R>> CodecFunctions<R>
 {
 	fn functions(&self, ctx: &R::Cx<'_>) -> Result<Tokens<R::Lang>> {
 		self.0.functions(ctx)
+	}
+	fn from_ir(&self) -> bool {
+		self.0.from_ir()
 	}
 }
 

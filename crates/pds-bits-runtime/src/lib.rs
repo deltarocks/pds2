@@ -140,6 +140,47 @@ impl Output {
 	}
 }
 
+/// Bits written together, as they are at most 64 whatever their values are.
+#[derive(Default)]
+pub struct FixedOutput(u64);
+impl FixedOutput {
+	#[inline(always)]
+	pub fn write(&mut self, v: u64, n: u32) {
+		let mask = u64::MAX.checked_shr(64 - n).unwrap_or(0);
+		self.0 = self.0.checked_shl(n).unwrap_or(0) | (v & mask);
+	}
+}
+
+/// Bits read together, those which are next being the highest.
+pub struct FixedInput(u64);
+impl FixedInput {
+	#[inline(always)]
+	pub fn read(&mut self, n: u32) -> Result<u64> {
+		let out = self.0.checked_shr(64 - n).unwrap_or(0);
+		self.0 = self.0.checked_shl(n).unwrap_or(0);
+		Ok(out)
+	}
+}
+
+impl Output {
+	#[inline]
+	pub fn try_fixed<const N: u32, E>(
+		&mut self,
+		write: impl FnOnce(&mut FixedOutput) -> std::result::Result<(), E>,
+	) -> std::result::Result<(), E> {
+		let mut fixed = FixedOutput::default();
+		write(&mut fixed)?;
+		self.write(fixed.0, N);
+		Ok(())
+	}
+}
+impl Input<'_> {
+	#[inline]
+	pub fn fixed<const N: u32>(&self) -> Result<FixedInput> {
+		Ok(FixedInput(self.read(N)?.checked_shl(64 - N).unwrap_or(0)))
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

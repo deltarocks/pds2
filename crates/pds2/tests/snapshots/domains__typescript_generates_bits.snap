@@ -20,7 +20,7 @@ export function deserialize_bytes(input: Input): Ty {
 }
 
 export function size_of_bytes(value: Ty): number {
-	return pds$Fine_a.size_of_bytes(value.a);
+	return 1;
 }
 
 export {
@@ -70,7 +70,7 @@ export function deserialize_bits(input: bits.Input): Ty {
 }
 
 export function size_of_bits(value: Ty): number {
-	return pds$Fine_a_Value_b.size_of_bits(value.b);
+	return 3;
 }
 
 export {

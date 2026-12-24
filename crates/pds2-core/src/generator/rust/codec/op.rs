@@ -130,10 +130,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					codec,
 					args,
 				};
-				let io = self.io_ident.clone();
-				let call = self.decode_call(&called, quote!($io))?;
+				let tokens = match self.fixed {
+					true => self.read_fixed(&called, true)?,
+					false => {
+						let io = self.io_ident.clone();
+						let call = self.decode_call(&called, quote!($io))?;
+						quote!($call?)
+					}
+				};
 				Ok(Val {
-					tokens: quote!($call?),
+					tokens,
 					ty: IrType::Pds(call_ty),
 					is_ref: false,
 				})

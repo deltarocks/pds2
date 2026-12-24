@@ -177,9 +177,13 @@ pub fn virtuals_used(input: &TypeMap) -> HashSet<(TypeId, Ident)> {
 }
 
 #[derive(Default)]
-pub struct Codecs(BTreeMap<TypeId, Vec<Ident>>);
+pub struct Codecs(BTreeMap<TypeId, Vec<Ident>>, Vec<(TypeId, Ident)>);
 
 impl Codecs {
+	/// Types whose codecs were asked for.
+	pub fn roots(&self) -> &[(TypeId, Ident)] {
+		&self.1
+	}
 	pub fn get(&self, id: TypeId) -> &[Ident] {
 		self.0.get(&id).map_or(&[], Vec::as_slice)
 	}
@@ -333,7 +337,7 @@ pub fn codecs<R: crate::specializer::Repr>(
 			set.sort_by_key(|c| supported.iter().position(|s| *s == c.as_str()));
 		}
 	}
-	Ok(Codecs(out))
+	Ok(Codecs(out, roots))
 }
 
 fn checked_types(input: &TypeMap) -> Vec<(TypeId, Option<String>)> {

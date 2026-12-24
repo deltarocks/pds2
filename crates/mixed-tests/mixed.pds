@@ -1,6 +1,6 @@
-import("specializer:bytes", u8, u16be, bool, void, serialized, deserialized, InvalidFieldNumber);
-import("specializer:protobuf", bytes, message, enum, int32, sint64, string);
-import("specializer:protodef", array, container, option, pstring, union);
+import("specializer:bytes", i16be, u32be, f64be, varint, u8, u16be, bool, void, serialized, deserialized, InvalidFieldNumber);
+import("specializer:protobuf", bytes, message, enum, float, int32, sint64, string);
+import("specializer:protodef", array, bitfield, bitflags, container, option, pstring, union);
 import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
 output() {
@@ -13,10 +13,17 @@ output() {
 			def(StrictParts);
 			def(Viewed);
 			def(Packed);
+			def(Moved);
+			def(Masked);
+			def(Track);
+			def(Sprite);
 		};
 	};
 	repr(ts::default) {
 		codec(bytes) {
+			def(Moved);
+			def(Track);
+			def(Sprite);
 			def(Both);
 			def(Message);
 			def(Tree);
@@ -28,6 +35,84 @@ def(Color) => enum(Tag: int32) {
 	value(none, number: 0);
 	value(red, number: 1);
 	value(blue, number: 300);
+};
+
+def(EntityId) { nominal; } => u32be;
+
+def(Vector) => container {
+	field(x) => f64be;
+	field(y) => f64be;
+	field(z) => f64be;
+};
+
+def(BlockPos) => container {
+	field(x) => varint;
+	field(y) => varint;
+};
+
+def(Moved) => container {
+	field(id) => EntityId;
+	field(to) => Vector;
+	field(flying) => bool;
+	field(block) => BlockPos;
+	field(speed) => i16be;
+};
+
+def(Pair) => container {
+	field(a) => u16be;
+	field(b) => u16be;
+};
+
+def(MaskedPair) => bits_container {
+	field(head) => uint8(size: 3);
+	field(pair) => octets => Pair;
+	field(tail) => uint8(size: 5);
+};
+
+def(Masked) => container {
+	field(inner) => bits => MaskedPair;
+};
+
+def(Cell) => bitfield {
+	field(x, size: 26, signed: true);
+	field(z, size: 26, signed: true);
+	field(y, size: 12, signed: true);
+};
+
+def(Marks) => bitflags {
+	flag(bold);
+	flag(hidden);
+	flag(last);
+} => u8;
+
+def(Mode) => union(Tag: u8) {
+	variant(walk, match: 0);
+	variant(fly, match: 3);
+};
+
+def(Sprite) => container {
+	field(id) => EntityId;
+	field(cell) => Cell;
+	field(marks) => Marks;
+	field(speed) => array(count: 3) => i16be;
+	field(masked) => Masked;
+	field(mode) => Mode;
+	field(pairs) => array(count: 2) => Pair;
+	field(trail) => array(Count: u8) => Pair;
+	field(board) => array(count: 130) => Pair;
+	field(tail) => Marks;
+};
+
+def(Spot) => message {
+	implicit(x, number: 1) => int32;
+	implicit(lit, number: 2) => sint64;
+	implicit(heat, number: 3) => float;
+};
+
+def(Track) => message {
+	repeated(spots, number: 1) => Spot;
+	optional(last, number: 2) => Spot;
+	implicit(name, number: 3) => string;
 };
 
 def(Packed) => message {

@@ -9,7 +9,8 @@ pub mod pds {
 }
 pub mod pds_native {
 	pub use pds_bytes_runtime::natives::*;
-	pub use pds_bytes_runtime::protobuf::natives::{pds_bytes, pds_int32, pds_sint64, pds_string};
+	pub use pds_bytes_runtime::natives::pds_varu32 as pds_varint;
+	pub use pds_bytes_runtime::protobuf::natives::{pds_bytes, pds_float, pds_int32, pds_sint64, pds_string};
 	pub mod view {
 		pub use pds_bytes_runtime::protobuf::natives::view::{pds_bytes, pds_string};
 	}
@@ -67,7 +68,7 @@ mod tests {
 			g::frame::deserialize(&mut input),
 			Err(Error::Error(crate::pds::Error::NotEnoughData(_)))
 		));
-		assert_eq!(input.needed(), 8);
+		assert_eq!(input.needed(), 10);
 		let mut input = Input::new(&FRAME[..3]);
 		assert!(matches!(
 			g::frame::deserialize(&mut input),
@@ -163,5 +164,105 @@ mod tests {
 
 		let cut = [0x0a, 0x02, 0x01, 0xac, 0x02];
 		assert!(packed::deserialize(&mut Input::new(&cut)).is_err());
+	}
+
+	#[test]
+	fn records_of_scalars_are_written_as_their_fields() {
+		use crate::generated::{BlockPos, EntityId, Masked, MaskedPair, Moved, Pair, Vector, masked, moved};
+		let value = Moved {
+			id: EntityId(0x0102_0304),
+			to: Vector { x: 1.0, y: -2.5, z: 1e300 },
+			flying: true,
+			block: BlockPos { x: 300, y: 7 },
+			speed: -2,
+		};
+		let mut want = vec![1, 2, 3, 4];
+		for v in [1.0_f64, -2.5, 1e300] {
+			want.extend(v.to_be_bytes());
+		}
+		want.extend([1, 0xac, 0x02, 7, 0xff, 0xfe]);
+		let mut out = Output::new();
+		moved::serialize(&value, &mut out).unwrap();
+		let data = out.into_inner();
+		assert_eq!(data, want);
+		assert_eq!(moved::size_of(&value), data.len());
+		assert_eq!(moved::deserialize(&mut Input::new(&data)).unwrap(), value);
+		for cut in 0..data.len() {
+			assert!(moved::deserialize(&mut Input::new(&data[..cut])).is_err());
+		}
+
+		let value = Masked {
+			inner: MaskedPair {
+				head: 5,
+				pair: Pair { a: 0xbeef, b: 0x1234 },
+				tail: 0x15,
+			},
+		};
+		let mut out = Output::new();
+		masked::serialize(&value, &mut out).unwrap();
+		let data = out.into_inner();
+		assert_eq!(data, [0xb7, 0xdd, 0xe2, 0x46, 0x95]);
+		assert_eq!(masked::deserialize(&mut Input::new(&data)).unwrap(), value);
+	}
+
+	#[test]
+	fn fields_are_read_in_any_order() {
+		use crate::generated::{Spot, Track, track};
+		let spot = |x, lit, heat| Spot { x, lit, heat };
+		let value = Track {
+			spots: vec![spot(1, 1, 0.5), spot(0, 0, 0.0), spot(-1, 0, 0.0)],
+			last: Some(spot(300, 1, 0.0)),
+			name: "n".to_owned(),
+		};
+		let mut out = Output::new();
+		track::serialize(&value, &mut out).unwrap();
+		let data = out.into_inner();
+		assert_eq!(track::size_of(&value), data.len());
+		assert_eq!(track::deserialize(&mut Input::new(&data)).unwrap(), value);
+
+		let shuffled = b"\x1a\x01n\x12\x03\x08\xac\x02\x0a\x09\x1d\x00\x00\x00\x3f\x10\x02\x08\x01\x38\x05\x0a\x00\x12\x02\x10\x02\x0a\x0b\x08\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01";
+		assert_eq!(track::deserialize(&mut Input::new(shuffled)).unwrap(), value);
+	}
+
+	#[test]
+	fn values_of_a_fixed_size_are_written_together() {
+		use crate::generated::{Cell, EntityId, Marks, Masked, MaskedPair, Mode, Pair, Sprite, sprite};
+		let marks = |bold, hidden, last| Marks { bold, hidden, last };
+		let pair = |a, b| Pair { a, b };
+		let value = Sprite {
+			id: EntityId(7),
+			cell: Cell { x: -1, z: 5, y: -2048 },
+			marks: marks(true, false, true),
+			speed: [1, -2, 300],
+			masked: Masked {
+				inner: MaskedPair { head: 5, pair: pair(0xbeef, 0x1234), tail: 0x15 },
+			},
+			mode: Mode::Fly,
+			pairs: [pair(1, 2), pair(3, 4)],
+			trail: vec![pair(5, 6), pair(7, 8), pair(9, 10)],
+			board: Box::new(std::array::from_fn(|i| pair(i as u16, 1))),
+			tail: marks(false, true, false),
+		};
+		let mut want = vec![0, 0, 0, 7, 0xff, 0xff, 0xff, 0xc0, 0, 0, 0x58, 0, 5];
+		want.extend([0, 1, 0xff, 0xfe, 1, 0x2c, 0xb7, 0xdd, 0xe2, 0x46, 0x95, 3]);
+		want.extend([0, 1, 0, 2, 0, 3, 0, 4, 3, 0, 5, 0, 6, 0, 7, 0, 8, 0, 9, 0, 10]);
+		want.extend((0..130).flat_map(|i| [0, i, 0, 1]));
+		want.push(2);
+		let mut out = Output::new();
+		sprite::serialize(&value, &mut out).unwrap();
+		let data = out.into_inner();
+		assert_eq!(data, want);
+		assert_eq!(sprite::size_of(&value), data.len());
+		assert_eq!(sprite::deserialize(&mut Input::new(&data)).unwrap(), value);
+		for cut in 0..data.len() {
+			assert!(sprite::deserialize(&mut Input::new(&data[..cut])).is_err());
+		}
+		let mut unknown = data.clone();
+		unknown[24] = 1;
+		assert!(sprite::deserialize(&mut Input::new(&unknown)).is_err());
+
+		let mut wide = value.clone();
+		wide.cell.y = 2048;
+		assert!(sprite::serialize(&wide, &mut Output::new()).is_err());
 	}
 }

@@ -6,7 +6,7 @@ use genco::prelude::*;
 use crate::ast::Ident;
 use crate::codec::shape::{
 	Called, Crossing, decode_crossing, encode_crossing, fixed_scalar, implicit, leading_exprs,
-	map_write, only_encodes, packed_widths, reads_on_path, tail_op, is_message, marked, nests, unsigned_varint, until_empty,
+	map_write, only_encodes, packed_widths, reads_on_path, tail_op, brief, constant_size, is_message, noted, marked, nests, unsigned_varint, until_empty,
 };
 use crate::codec::{
 	Block, CodecIr, Endian, FloatTy, IntRange, IrConst, IrExpr, IrPattern, IrType, Op, Stmt,
@@ -280,7 +280,12 @@ impl TsEmitter<'_, '_> {
 		while i < blk.stmts.len() {
 			let stmt = &blk.stmts[i];
 			let rest = &blk.stmts[i + 1..];
+			let short = match self.mode {
+				Mode::Size => None,
+				_ => self.emit_short(blk, i, &mut out)?,
+			};
 			let idiom = match self.mode {
+				_ if short.is_some() => short,
 				Mode::Decode => self.decode_idiom(blk, i, &mut out)?,
 				_ => self.encode_idiom(blk, i, &mut out)?,
 			};
@@ -495,9 +500,23 @@ impl TsEmitter<'_, '_> {
 			for stmt in &between[..between.len() - 1] {
 				out.extend(self.emit_stmt(stmt)?);
 			}
+			if unsigned_varint(&self.rt, ty, codec)
+				&& self.ctx.core.types.nominal(ty).is_none()
+				&& only_encodes(body).is_some_and(|(called, _)| {
+					is_message(&self.rt, called.ty, called.codec)
+						&& constant_size(&self.rt, called.ty, called.codec).is_none()
+				}) && brief(&self.rt, body)
+			{
+				let start = self.declare("start");
+				let io = self.io_ident.clone();
+				out.push(quote!(const $(&start) = $(&io).short_len();));
+				out.extend(self.block(body, &Tail::Drop)?);
+				out.push(quote!($io.end_short_len($start);));
+				return Ok(Some(at + 1));
+			}
 			if self.nests
 				&& let Some((called, val)) = only_encodes(body)
-				&& is_message(&self.rt, called.ty, called.codec)
+				&& noted(&self.rt, called.ty, called.codec)
 			{
 				out.push(self.emit_len(ty, codec, quote!(sizes.take()))?);
 				match nests(&self.rt, called.ty, called.codec) {
@@ -1273,7 +1292,7 @@ impl TsEmitter<'_, '_> {
 		}
 	}
 
-	fn emit_call_encode(
+	pub(super) fn emit_call_encode(
 		&mut self,
 		ty: TypeId,
 		codec: &'static str,

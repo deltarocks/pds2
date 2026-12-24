@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::Ident;
 use crate::generator::common::scalar_of;
 use crate::hir::TypeId;
-use crate::mir::ConstVal;
+use crate::mir::{ConstVal, TypeKind};
 use crate::specializer::{Scalar, Wire};
-use crate::struct_ir::{SparseField, StructIr};
+use crate::struct_ir::{SparseField, StructIr, resolve_struct_ir};
 
 use super::analysis::const_int_of;
 use super::eval::CodecRuntime;
@@ -878,6 +878,11 @@ pub struct FixedScalar {
 
 /// A type whose bytes are those of its number.
 pub fn fixed_scalar(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<FixedScalar> {
+	fixed_write(rt, id, codec).filter(|fixed| fixed.scalar.is_number())
+}
+
+/// A type whose bytes are those of its number or flag.
+pub fn fixed_write(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<FixedScalar> {
 	let ir = rt.lower(id, codec).ok()?;
 	match ir.encode.stmts.as_slice() {
 		[
@@ -886,7 +891,7 @@ pub fn fixed_scalar(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Optio
 				endian,
 				val: IrExpr::AsInt(v) | IrExpr::AsFloat(v),
 			}),
-		] if matches!(v.as_ref(), IrExpr::SelfVal) && scalar.is_number() => Some(FixedScalar {
+		] if matches!(v.as_ref(), IrExpr::SelfVal) => Some(FixedScalar {
 			scalar: *scalar,
 			endian: *endian,
 			bytes: super::analysis::scalar_byte_width(*scalar).ok()?,
@@ -895,7 +900,105 @@ pub fn fixed_scalar(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Optio
 	}
 }
 
-/// The bytes a value always takes.
+/// A field of a record which is nothing but its fields.
+#[derive(Clone)]
+pub struct Part {
+	pub name: Ident,
+	pub ty: TypeId,
+	pub nominal: Option<TypeId>,
+	pub codec: &'static str,
+}
+
+impl Part {
+	/// The value of the field in a record.
+	pub fn of(&self, base: &IrExpr) -> IrExpr {
+		let base = match base {
+			IrExpr::Coerce { val, .. } => val.as_ref(),
+			base => base,
+		};
+		IrExpr::Coerce {
+			val: Box::new(IrExpr::RecordField {
+				base: Box::new(base.clone()),
+				field: self.name.clone(),
+			}),
+			ty: self.nominal.unwrap_or(self.ty),
+		}
+	}
+}
+
+/// Fields of a record which is written and read as them, one after another.
+pub fn parts(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<Vec<Part>> {
+	let ir = rt.lower(id, codec).ok()?;
+	let IrExpr::Construct {
+		kind: ConstructKind::Record(fields),
+		..
+	} = &ir.decode.ret
+	else {
+		return None;
+	};
+	let [encode, decode] = [&ir.encode.stmts, &ir.decode.stmts];
+	if encode.len() != fields.len() || decode.len() != fields.len() || fields.is_empty() {
+		return None;
+	}
+	(encode.iter().zip(decode).zip(fields))
+		.map(|((write, read), (name, value))| {
+			let Stmt::Let {
+				var,
+				op: Op::CallDecode {
+					ty,
+					nominal,
+					codec,
+					args,
+				},
+				..
+			} = read
+			else {
+				return None;
+			};
+			let Stmt::Do(Op::CallEncode {
+				ty: to,
+				codec: by,
+				val: IrExpr::Coerce { val, .. },
+				args: given,
+			}) = write
+			else {
+				return None;
+			};
+			let same = matches!(value, IrExpr::Var(v) if v == var)
+				&& matches!(val.as_ref(), IrExpr::RecordField { base, field }
+					if field == name && matches!(base.as_ref(), IrExpr::SelfVal))
+				&& to == ty && by == codec
+				&& args.is_empty() && given.is_empty();
+			same.then(|| Part {
+				name: name.clone(),
+				ty: *ty,
+				nominal: *nominal,
+				codec,
+			})
+		})
+		.collect()
+}
+
+/// How many scalars a record may have to be written out where it is used.
+const SHORT: usize = 4;
+
+/// Fields of a record which has a few scalars and nothing else, such as a vector.
+pub fn short(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<Vec<Part>> {
+	fn scalars(rt: &CodecRuntime, id: TypeId, codec: &'static str, left: usize) -> Option<usize> {
+		if scalar_of(rt.elab.types, rt.elab.resolve(id)).is_some_and(|s| s.is_number() || s == Scalar::Bool) {
+			return Some(1);
+		}
+		let parts = parts(rt, id, codec)?;
+		if parts.len() > left {
+			return None;
+		}
+		parts.iter().map(|part| scalars(rt, part.ty, part.codec, left)).sum()
+	}
+	let parts = parts(rt, id, codec)?;
+	(scalars(rt, id, codec, SHORT)? <= SHORT).then_some(parts)
+}
+
+/// The bytes or bits a value always takes.
 pub fn constant_size(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<usize> {
 	let id = rt.elab.resolve(id);
 	if rt.elab.types.is_void(id) {
@@ -905,10 +1008,12 @@ pub fn constant_size(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Opti
 		return *known;
 	}
 	rt.constants.borrow_mut().insert((id, codec), None);
-	let size = (rt.elab.reg.codec_wire(codec) == Wire::Bytes)
-		.then(|| rt.lower(id, codec).ok())
-		.flatten()
-		.and_then(|ir| constant_block(rt, &ir.encode));
+	let size = rt.lower(id, codec).ok().and_then(|ir| {
+		let written = (rt.elab.reg.codec_wire(codec) == Wire::Bytes)
+			.then(|| constant_block(rt, &ir.encode))
+			.flatten();
+		written.or_else(|| read_size(rt, &ir.decode))
+	});
 	rt.constants.borrow_mut().insert((id, codec), size);
 	size
 }
@@ -950,6 +1055,174 @@ fn constant_block(rt: &CodecRuntime, blk: &Block) -> Option<usize> {
 		};
 	}
 	Some(total)
+}
+
+/// What a block always reads.
+fn read_size(rt: &CodecRuntime, blk: &Block) -> Option<usize> {
+	match decode_crossing(blk) {
+		Some(Crossing::BitsInBytes { octets: Some(n), .. }) => usize::try_from(n).ok(),
+		Some(Crossing::BitsInBytes { octets: None, inner }) => {
+			Some(constant_size(rt, inner.ty, inner.codec)?.div_ceil(8))
+		}
+		Some(Crossing::BytesInBits { inner }) => Some(constant_size(rt, inner.ty, inner.codec)? * 8),
+		None => match block_reads_size(rt, blk)? {
+			Read::Always(n) => Some(n),
+			Read::Fails => None,
+		},
+	}
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+	Always(usize),
+	Fails,
+}
+
+fn block_reads_size(rt: &CodecRuntime, blk: &Block) -> Option<Read> {
+	let mut total = 0;
+	for stmt in &blk.stmts {
+		let op = match stmt {
+			Stmt::Let { op, .. } | Stmt::Do(op) => op,
+			Stmt::LetMut { .. } | Stmt::Assign { .. } => continue,
+			Stmt::Break(_) | Stmt::Continue => return None,
+		};
+		match op_reads_size(rt, op)? {
+			Read::Always(n) => total += n,
+			Read::Fails => return Some(Read::Fails),
+		}
+	}
+	Some(Read::Always(total))
+}
+
+fn op_reads_size(rt: &CodecRuntime, op: &Op) -> Option<Read> {
+	let of = |n: &IrExpr| usize::try_from(const_int_of(n)?).ok();
+	let either = |blocks: &[&Block]| {
+		let mut size = Read::Fails;
+		for blk in blocks {
+			match (size, block_reads_size(rt, blk)?) {
+				(_, Read::Fails) => {}
+				(Read::Fails, one) => size = one,
+				(a, b) if a == b => {}
+				_ => return None,
+			}
+		}
+		Some(size)
+	};
+	Some(Read::Always(match op {
+		Op::Eval(_) | Op::Guard { .. } | Op::NoteSkip(_) | Op::DecodeFrom { .. } => 0,
+		Op::ReadFixed { scalar, .. } => super::analysis::scalar_byte_width(*scalar).ok()?,
+		Op::ReadBytes(n) | Op::ReadBits(n) | Op::SkipBits(n) => of(n)?,
+		Op::CallDecode { ty, codec, .. } => constant_size(rt, *ty, codec)?,
+		Op::Repeat { count, body, .. } => match block_reads_size(rt, body)? {
+			Read::Always(n) => of(count)? * n,
+			Read::Fails => return None,
+		},
+		Op::WithContext { body, .. } | Op::MapErr { body, .. } => return block_reads_size(rt, body),
+		Op::Fail(_) => return Some(Read::Fails),
+		Op::If {
+			then_blk, else_blk, ..
+		} => return either(&[then_blk, else_blk]),
+		Op::Match { arms, .. } => return either(&arms.iter().map(|(_, blk)| blk).collect::<Vec<_>>()),
+		_ => return None,
+	}))
+}
+
+/// The most bytes and bits which are handled as fixed ones.
+const FIXED_BYTES: usize = 256;
+const FIXED_BITS: usize = 64;
+
+/// If values can be written to and read from a buffer of their size, without checking what is
+/// left of it, by functions which are generated `from_ir`.
+pub fn fixable(
+	rt: &CodecRuntime,
+	id: TypeId,
+	codec: &'static str,
+	from_ir: &dyn Fn(TypeId, &str) -> bool,
+) -> bool {
+	let id = rt.elab.resolve(id);
+	if let Some(known) = rt.fixable.borrow().get(&(id, codec)) {
+		return *known;
+	}
+	rt.fixable.borrow_mut().insert((id, codec), false);
+	let most = match rt.elab.reg.codec_wire(codec) {
+		Wire::Bytes => FIXED_BYTES,
+		Wire::Bits => FIXED_BITS,
+	};
+	let found = fixed_write(rt, id, codec).is_some()
+		|| from_ir(id, codec)
+			&& rt.elab.types[id].params.is_empty()
+			&& constant_size(rt, id, codec).is_some_and(|size| (1..=most).contains(&size))
+			&& rt.lower(id, codec).is_ok_and(|ir| {
+				let sir = resolve_struct_ir(rt.elab.types, rt.elab.reg, id);
+				if sir.ty.as_fixed_array().is_some_and(|(_, _, boxed)| boxed) {
+					return false;
+				}
+				let ir = shaped(&ir, &sir);
+				let fixed = |inner: &Called| {
+					inner.args.is_empty() && inner.nominal.is_none() && fixable(rt, inner.ty, inner.codec, from_ir)
+				};
+				match (encode_crossing(&ir.encode), decode_crossing(&ir.decode)) {
+					(Some((Crossing::BytesInBits { inner }, _)), Some(Crossing::BytesInBits { .. })) => {
+						fixed(&inner)
+					}
+					(Some((Crossing::BitsInBytes { octets, inner }, _)), Some(Crossing::BitsInBytes { .. })) => {
+						fixed(&inner)
+							&& octets.is_none_or(|n| {
+								n <= 8
+									&& constant_size(rt, inner.ty, inner.codec)
+										.is_some_and(|bits| bits as i128 <= n * 8)
+							})
+					}
+					(None, None) => fixed_block(rt, &ir.encode, from_ir) && fixed_block(rt, &ir.decode, from_ir),
+					_ => false,
+				}
+			});
+	rt.fixable.borrow_mut().insert((id, codec), found);
+	found
+}
+
+fn fixed_block(rt: &CodecRuntime, blk: &Block, from_ir: &dyn Fn(TypeId, &str) -> bool) -> bool {
+	let packed = |body: &Block| {
+		packed_widths(body, |op| match op {
+			Op::WriteBits { count, .. } | Op::ReadBits(count) => Some(count),
+			_ => None,
+		})
+		.is_some()
+	};
+	blk.stmts.iter().all(|stmt| {
+		let op = match stmt {
+			Stmt::Let { op, .. } | Stmt::Do(op) => op,
+			Stmt::LetMut { .. } | Stmt::Assign { .. } => return true,
+			Stmt::Break(_) | Stmt::Continue => return false,
+		};
+		match op {
+			Op::Eval(_)
+			| Op::Guard { .. }
+			| Op::Fail(_)
+			| Op::ReadBytes(_)
+			| Op::ReadBits(_)
+			| Op::WriteBits { .. }
+			| Op::WriteBytes(IrExpr::BitsToBytes(_)) => true,
+			Op::CaptureEncode {
+				wire: Wire::Bits,
+				body,
+			}
+			| Op::DecodeFrom {
+				wire: Wire::Bits,
+				body,
+				..
+			} => packed(body),
+			Op::CallEncode { ty, codec, args, .. } | Op::CallDecode { ty, codec, args, .. } => {
+				args.is_empty() && fixable(rt, *ty, codec, from_ir)
+			}
+			Op::ForEach { body, .. } | Op::Repeat { body, .. } => fixed_block(rt, body, from_ir),
+			Op::If {
+				then_blk, else_blk, ..
+			} => fixed_block(rt, then_blk, from_ir) && fixed_block(rt, else_blk, from_ir),
+			Op::Match { arms, .. } => arms.iter().all(|(_, blk)| fixed_block(rt, blk, from_ir)),
+			_ => false,
+		}
+	})
 }
 
 /// True if a block writes anything.
@@ -1445,6 +1718,95 @@ pub fn is_message(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
 	found
 }
 
+/// The bytes a value takes at most, when there is a limit.
+pub fn most(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<usize> {
+	let id = rt.elab.resolve(id);
+	if rt.elab.types.is_void(id) {
+		return Some(0);
+	}
+	if let Some(known) = rt.most.borrow().get(&(id, codec)) {
+		return *known;
+	}
+	rt.most.borrow_mut().insert((id, codec), None);
+	let size = varint_most(rt, id, codec).or_else(|| {
+		(rt.elab.reg.codec_wire(codec) == Wire::Bytes)
+			.then(|| rt.lower(id, codec).ok())
+			.flatten()
+			.and_then(|ir| block_most(rt, &ir.encode, &BTreeMap::new()))
+	});
+	rt.most.borrow_mut().insert((id, codec), size);
+	size
+}
+
+fn varint_most(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> Option<usize> {
+	let scalar = scalar_of(rt.elab.types, id)?;
+	if unsigned_varint(rt, id, codec) {
+		return Some(if scalar == Scalar::U32 { 5 } else { 10 });
+	}
+	let TypeKind::Native(native) = &rt.elab.types[id].kind else {
+		return None;
+	};
+	let wire = native.attrs.get(&Ident::new("protobuf"))?;
+	(wire.iter().any(|w| w.as_str() == "varint")).then_some(if scalar == Scalar::Bool { 1 } else { 10 })
+}
+
+/// `captured` has the sizes of what outer blocks may write.
+fn block_most(rt: &CodecRuntime, blk: &Block, captured: &BTreeMap<VarId, usize>) -> Option<usize> {
+	let mut captured = captured.clone();
+	let mut total: usize = 0;
+	for stmt in &blk.stmts {
+		let size = match stmt {
+			Stmt::Let {
+				var,
+				op: Op::CaptureEncode {
+					wire: Wire::Bytes,
+					body,
+				},
+				..
+			} => {
+				let size = block_most(rt, body, &captured)?;
+				captured.insert(*var, size);
+				0
+			}
+			Stmt::Let {
+				op: Op::Eval(_), ..
+			} => 0,
+			Stmt::Do(op) => op_most(rt, op, &captured)?,
+			_ => return None,
+		};
+		total = total.checked_add(size)?;
+	}
+	Some(total)
+}
+
+fn op_most(rt: &CodecRuntime, op: &Op, captured: &BTreeMap<VarId, usize>) -> Option<usize> {
+	match op {
+		Op::Eval(_) | Op::Guard { .. } | Op::Fail(_) => Some(0),
+		Op::WriteFixed { scalar, .. } => super::analysis::scalar_byte_width(*scalar).ok(),
+		Op::WriteBytes(IrExpr::Var(v)) => captured.get(v).copied(),
+		Op::WriteBytes(IrExpr::Const(IrConst::Bytes(b))) => Some(b.len()),
+		Op::CallEncode { ty, codec, val, .. } => constant_len(rt, codec, val).or_else(|| most(rt, *ty, codec)),
+		Op::If {
+			then_blk, else_blk, ..
+		} => Some(block_most(rt, then_blk, captured)?.max(block_most(rt, else_blk, captured)?)),
+		Op::Match { arms, .. } => {
+			let sizes: Option<Vec<_>> = arms.iter().map(|(_, blk)| block_most(rt, blk, captured)).collect();
+			Some(sizes?.into_iter().max().unwrap_or(0))
+		}
+		_ => None,
+	}
+}
+
+/// If the length of what a block writes always takes one byte as a varint.
+pub fn brief(rt: &CodecRuntime, blk: &Block) -> bool {
+	block_most(rt, blk, &BTreeMap::new()).is_some_and(|most| most < 0x80)
+}
+
+/// If a type is a message whose size is noted before it is written.
+pub fn noted(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
+	is_message(rt, id, codec) && most(rt, id, codec).is_none_or(|most| most >= 0x80)
+}
+
 /// If messages are nested in a message, whose sizes are written before them.
 pub fn nests(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
 	struct Search<'r, 'a>(&'r CodecRuntime<'a>, bool);
@@ -1456,7 +1818,7 @@ pub fn nests(rt: &CodecRuntime, id: TypeId, codec: &'static str) -> bool {
 			} = op
 				&& let Some((called, _)) = only_encodes(body)
 			{
-				self.1 |= is_message(self.0, called.ty, called.codec);
+				self.1 |= noted(self.0, called.ty, called.codec);
 			}
 			super::ir::walk_op(self, op);
 		}

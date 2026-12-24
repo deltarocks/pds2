@@ -8,6 +8,7 @@ use crate::specializer::Registry;
 
 pub(crate) mod boxing;
 pub mod common;
+pub(crate) mod demand;
 mod imports;
 pub mod layout;
 pub mod lean;

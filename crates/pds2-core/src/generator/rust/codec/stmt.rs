@@ -8,7 +8,7 @@ use crate::ast::Ident;
 use crate::codec::shape::{
 	Called, Crossing, ZeroTest, Implicit, decode_crossing, encode_crossing, fixed_scalar, implicit,
 	leading_exprs, map_write, only_encodes, packed_widths, reads_on_path, taken_apart, tail_op,
-	is_message, marked, nests, unsigned_varint, until_empty,
+	brief, constant_size, is_message, noted, marked, nests, unsigned_varint, until_empty,
 };
 use crate::codec::{
 	Block, CmpOp, CodecIr, ConstructKind, Endian, FloatTy, IntRange, IrConst, IrExpr, IrPattern, IrType, Op, Stmt, VarId,
@@ -57,6 +57,9 @@ impl<'a> RustEmitter<'_, 'a> {
 	}
 
 	pub(super) fn size_of(mut self, ir: &CodecIr) -> Result<rust::Tokens> {
+		if let Some(n) = constant_size(&self.rt, self.ctx.core.id, self.ctx.codec()) {
+			return Ok(quote!($(n.to_string())));
+		}
 		self.find_keys(&ir.decode);
 		if let Some((crossing, val)) = encode_crossing(&ir.encode) {
 			let (Crossing::BitsInBytes { inner, .. } | Crossing::BytesInBits { inner }) = &crossing;
@@ -110,7 +113,7 @@ impl<'a> RustEmitter<'_, 'a> {
 
 	/// Fails before reading anything when less is left than the value takes at least.
 	fn expect_all(&self, blk: &Block) -> rust::Tokens {
-		if self.framed {
+		if self.framed || self.fixed || self.all_fixed(blk) {
 			return quote!();
 		}
 		let reads = |s: &Stmt| matches!(s, Stmt::Let { op, .. } | Stmt::Do(op) if !matches!(op, Op::Eval(_) | Op::Guard { .. } | Op::DecodeFrom { .. }));
@@ -127,7 +130,7 @@ impl<'a> RustEmitter<'_, 'a> {
 	}
 
 	fn reserve(&self, blk: &Block) -> rust::Tokens {
-		if self.framed {
+		if self.framed || self.fixed || self.all_fixed(blk) {
 			return quote!();
 		}
 		if self.ctx.wire.bit_sized() {
@@ -191,6 +194,9 @@ impl<'a> RustEmitter<'_, 'a> {
 		let Some((ty, value)) = self.call_value(inner.ty, val)? else {
 			return Ok(None);
 		};
+		if self.fixed || self.fixable(self.ctx.core.id, self.ctx.codec()) {
+			return self.encode_across_fixed(crossing, ty, value).map(Some);
+		}
 		let ser = self.ctx.core.names.codec_fn(ty, self.guarded(ty, "serialize"), Some(inner.codec));
 		let mut args = vec![value, quote!(output)];
 		if let Crossing::BitsInBytes {
@@ -211,6 +217,9 @@ impl<'a> RustEmitter<'_, 'a> {
 			Crossing::BitsInBytes { octets: None, .. } => "bits_deserialize",
 			Crossing::BytesInBits { .. } => "octets_deserialize",
 		};
+		if self.fixed || self.fixable(self.ctx.core.id, self.ctx.codec()) {
+			return self.decode_across_fixed(crossing).map(Some);
+		}
 		let read = self.decode_call(inner, quote!(i))?;
 		let mut args = vec![quote!(input)];
 		if let Crossing::BitsInBytes {
@@ -234,6 +243,13 @@ impl<'a> RustEmitter<'_, 'a> {
 
 	/// The call reading a value, without its `?`.
 	pub(super) fn decode_call(&mut self, called: &Called<'_>, io: rust::Tokens) -> Result<rust::Tokens> {
+		if self.fixed {
+			let read = self.read_fixed(called, false)?;
+			return Ok(match layout::text(&read).strip_suffix('?') {
+				Some(call) => quote!($call),
+				None => quote!(Ok($read)),
+			});
+		}
 		let ty = called.nominal.unwrap_or(called.ty);
 		let names = self.ctx.core.names;
 		let callee = if called.codec == self.ctx.codec() {
@@ -597,6 +613,14 @@ impl<'a> RustEmitter<'_, 'a> {
 		i: usize,
 		out: &mut Vec<rust::Tokens>,
 	) -> Result<Option<usize>> {
+		if self.mode != Mode::Size {
+			if let Some(taken) = self.emit_fixed_run(blk, i, out)? {
+				return Ok(Some(taken));
+			}
+			if let Some(taken) = self.emit_short(blk, i, out)? {
+				return Ok(Some(taken));
+			}
+		}
 		match self.mode {
 			Mode::Decode => self.decode_idiom(blk, i, out),
 			_ => self.encode_idiom(blk, i, out),
@@ -610,6 +634,24 @@ impl<'a> RustEmitter<'_, 'a> {
 		out: &mut Vec<rust::Tokens>,
 	) -> Result<Option<usize>> {
 		let stmts = &blk.stmts[i..];
+		if let Stmt::Do(Op::ForEach { list, item, body, .. }) = &stmts[0]
+			&& self.mode == Mode::Encode
+			&& let Some((called, IrExpr::Coerce { val, .. })) = only_encodes(body)
+			&& matches!(val.as_ref(), IrExpr::Var(v) if v == item)
+			&& let Some((size, write)) = self.fixed_item(&called)
+			&& !self.is_map_expr(list)?
+		{
+			let (items, _) = self.emit_recv(list)?;
+			let own = self.struct_ir(self.ctx.core.id).ty;
+			let items = match (layout::text(&items) == "value", own.as_fixed_array()) {
+				(true, Some((_, _, true))) => quote!(&$items[..]),
+				(true, _) => items,
+				(false, _) => quote!(&$items),
+			};
+			let io = self.io_ident.as_str();
+			out.push(quote!($io.fixed_list::<$(size.to_string()), _, _>($items, $write)?;));
+			return Ok(Some(1));
+		}
 		if let [capture, branch, ..] = stmts
 			&& let Some(part) = implicit(capture, branch)
 		{
@@ -714,9 +756,23 @@ impl<'a> RustEmitter<'_, 'a> {
 				out.push(packed);
 				return Ok(Some(at + 1));
 			}
+			if unsigned_varint(&self.rt, ty, codec)
+				&& self.ctx.core.types.nominal(ty).is_none()
+				&& only_encodes(body).is_some_and(|(called, _)| {
+					is_message(&self.rt, called.ty, called.codec)
+						&& constant_size(&self.rt, called.ty, called.codec).is_none()
+				}) && brief(&self.rt, body)
+			{
+				let start = self.scoped(|em| Ok(em.declare("start")))?;
+				let io = self.io_ident.clone();
+				out.push(quote!(let $(&start) = $(&io).short_len();));
+				out.push(self.emit_block_stmts(body)?);
+				out.push(quote!($io.end_short_len($start);));
+				return Ok(Some(at + 1));
+			}
 			if self.nests
 				&& let Some((called, val)) = only_encodes(body)
-				&& is_message(&self.rt, called.ty, called.codec)
+				&& noted(&self.rt, called.ty, called.codec)
 			{
 				out.push(self.emit_len(ty, codec, quote!(sizes.take()))?);
 				out.push(match nests(&self.rt, called.ty, called.codec) {
@@ -1548,6 +1604,9 @@ impl<'a> RustEmitter<'_, 'a> {
 			let write_key = rust::import("crate::pds::protobuf", "write_key");
 			let (number, wire) = ((key >> 3).to_string(), (key & 7).to_string());
 			return Ok((vec![], Some(quote!($write_key($io, $number, $wire)))));
+		}
+		if self.fixed {
+			return Ok((vec![], self.write_fixed(ty, codec, val)?));
 		}
 		let Some((ty, value)) = self.call_value(ty, val)? else {
 			return Ok((vec![], None));

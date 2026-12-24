@@ -234,6 +234,26 @@ export class Output {
 		this.#len += n;
 	}
 
+	/** Leaves a byte for the length of what is written next, which should be below 128. */
+	short_len(): number {
+		this.write_byte(0);
+		return this.#len;
+	}
+
+	/** Sets the length left before `start` to that of everything after it. */
+	end_short_len(start: number): void {
+		const end = this.#len;
+		const len = end - start;
+		if (len < 0x80) {
+			this.#buf[start - 1] = len;
+			return;
+		}
+		this.#len = start - 1;
+		const body = this.#buf.slice(start, end);
+		this.write_varint(len);
+		this.write(body);
+	}
+
 	write_string(s: string): void {
 		if (s.length > SHORT_STRING) {
 			this.reserve(utf8_len(s));

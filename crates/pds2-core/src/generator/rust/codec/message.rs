@@ -156,6 +156,7 @@ impl RustEmitter<'_, '_> {
 			false => layout::lines(head.into_iter().chain([stream, body, quote!(Ok(()))])),
 		};
 		let extend = quote!(pub fn $(ctx.func("deserialize_extend")));
+		let define = |name: &str, function| ctx.core.names.define(&ctx.func(name), function);
 		let (first, inner, check) = if checked {
 			let params = std::iter::once(quote!(inputs: &mut [$(&input)]))
 				.chain((!args.is_empty()).then(|| args.clone()))
@@ -181,32 +182,36 @@ impl RustEmitter<'_, '_> {
 				0,
 			);
 			(
-				quote! {
-					$into {
-						$read
-					}
-
-					$parts {
-						let mut out = Ty::default();
-						$guard
-						$(ctx.func("deserialize_into"))(inputs, $(if !args.is_empty() => args,$[' '])&mut out, check)?;
-						Ok(out)
-					}
-
-					$(signature(extend, vec![quote!($out_name: $this)], quote!(()))) {
-						$(call("deserialize_into", vec![quote!($out_name), quote!($check_ty::Nested)]))
-					}
-				},
+				vec![
+					define("deserialize_into", quote! {
+						$into {
+							$read
+						}
+					}),
+					define("deserialize_parts", quote! {
+						$parts {
+							let mut out = Ty::default();
+							$guard
+							$(ctx.func("deserialize_into"))(inputs, $(if !args.is_empty() => args,$[' '])&mut out, check)?;
+							Ok(out)
+						}
+					}),
+					define("deserialize_extend", quote! {
+						$(signature(extend, vec![quote!($out_name: $this)], quote!(()))) {
+							$(call("deserialize_into", vec![quote!($out_name), quote!($check_ty::Nested)]))
+						}
+					}),
+				],
 				"deserialize_parts",
 				vec![all.clone()],
 			)
 		} else {
 			(
-				quote! {
+				vec![define("deserialize_extend", quote! {
 					$(signature(extend, vec![quote!($out_name: $this)], quote!(()))) {
 						$read
 					}
-				},
+				})],
 				"deserialize_extend",
 				vec![],
 			)
@@ -224,13 +229,13 @@ impl RustEmitter<'_, '_> {
 				Ok(out)
 			},
 		};
-		Ok(quote! {
-			$first
-
+		let mut functions = first;
+		functions.push(define("deserialize", quote! {
 			$de {
 				$body
 			}
-		})
+		}));
+		Ok(layout::paragraphs(functions))
 	}
 
 	/// Numbers of a repeated field which came at once.

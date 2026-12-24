@@ -4,6 +4,7 @@ use genco::lang::rust;
 use genco::prelude::*;
 
 use crate::codec::CodecRuntime;
+use crate::codec::shape::constant_size;
 use crate::generator::common::resolve_alias;
 use crate::hir::TypeId;
 use crate::mir::TypeKind;
@@ -67,6 +68,9 @@ pub fn estimated(ctx: &RustCodecCx, id: TypeId) -> bool {
 		return false;
 	}
 	let id = resolve_alias(ctx.core.types, id);
+	if constant_size(&CodecRuntime::new(ctx.core.elab), id, "bytes").is_some() {
+		return false;
+	}
 	let (inside, varies) = inline(ctx, id);
 	varies && !inside.contains(&id)
 }

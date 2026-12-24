@@ -389,7 +389,7 @@ impl RustEmitter<'_, '_> {
 			match array {
 				Some((_, 0, _)) => quote!([]),
 				Some((_, n, false)) => {
-					if least > 0 {
+					if least > 0 && !self.fixed {
 						out.push(quote!($(&io).expect($(n.saturating_mul(least).to_string()))?;));
 					}
 					let read = self.fallible(body)?;
@@ -401,9 +401,19 @@ impl RustEmitter<'_, '_> {
 					let items = match self.target {
 						Wire::Bytes => {
 							let n = self.emit_usize_len(count, true)?;
-							let reader = self.item_reader(body)?;
-							let args = vec![n, quote!($(least.to_string())), reader];
-							let list = layout::call(quote!($io.list), args);
+							let fixed = crate::codec::shape::only_decodes(body)
+								.and_then(|called| self.fixed_item(&called));
+							let list = match fixed {
+								Some((size, read)) => {
+									let list = quote!($io.fixed_list::<$(size.to_string()), _, _>);
+									layout::call(list, vec![n, read])
+								}
+								None => {
+									let reader = self.item_reader(body)?;
+									let args = vec![n, quote!($(least.to_string())), reader];
+									layout::call(quote!($io.list), args)
+								}
+							};
 							match boxed {
 								None => {
 									self.direct = Some(list.clone());

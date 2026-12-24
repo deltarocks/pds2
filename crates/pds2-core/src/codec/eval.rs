@@ -1649,26 +1649,39 @@ fn matches_runtime_error(err: &anyhow::Error, expected: &str) -> bool {
 	})
 }
 
-pub struct CodecRuntime<'a> {
-	pub elab: &'a Elaborator<'a>,
+/// What was found out about types, shared by everything which uses the same elaborator.
+#[derive(Default)]
+pub struct Known {
 	cache: RefCell<BTreeMap<(TypeId, &'static str), Rc<CodecIr>>>,
-	skipped: RefCell<BTreeMap<String, usize>>,
-	checked: RefCell<BTreeSet<(TypeId, &'static str, Vec<u8>)>>,
 	sizes: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
 	pub(super) constants: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
+	pub(super) fixable: RefCell<BTreeMap<(TypeId, &'static str), bool>>,
 	pub(super) messages: RefCell<BTreeMap<(TypeId, &'static str), bool>>,
+	/// The bytes values take at most.
+	pub(super) most: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
+}
+
+pub struct CodecRuntime<'a> {
+	pub elab: &'a Elaborator<'a>,
+	known: Rc<Known>,
+	skipped: RefCell<BTreeMap<String, usize>>,
+	checked: RefCell<BTreeSet<(TypeId, &'static str, Vec<u8>)>>,
+}
+
+impl std::ops::Deref for CodecRuntime<'_> {
+	type Target = Known;
+	fn deref(&self) -> &Known {
+		&self.known
+	}
 }
 
 impl<'a> CodecRuntime<'a> {
 	pub fn new(elab: &'a Elaborator<'a>) -> Self {
 		Self {
 			elab,
-			cache: RefCell::default(),
+			known: elab.codecs.clone(),
 			skipped: RefCell::default(),
 			checked: RefCell::default(),
-			sizes: RefCell::default(),
-			constants: RefCell::default(),
-			messages: RefCell::default(),
 		}
 	}
 

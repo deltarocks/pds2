@@ -252,9 +252,16 @@ impl Names<JavaScript> for TsMeta<'_> {
 	fn size_of(&self, id: TypeId) -> Tokens {
 		self.codec_fn(id, "size_of", None)
 	}
-	fn sized_in_context(&self, id: TypeId) -> bool {
+	fn from_ir(&self, id: TypeId, codec: &str) -> bool {
+		let id = common::resolve_alias(self.types, id);
+		let TypeKind::Native(native) = &self.types[id].kind else {
+			return false;
+		};
+		(self.reg.functions_as::<TsDefault>(native).iter()).any(|(name, f)| *name == codec && f.from_ir())
+	}
+	fn requires(&self, id: TypeId, direction: Direction) -> bool {
 		let codec = self.codecs.codec_for(id, self.codec.as_deref());
-		self.requirements.has(id, codec, Direction::Size)
+		self.requirements.has(id, codec, direction)
 	}
 	fn codec_fn(&self, id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
 		let name = self.codec_name(id, name, codec.or(self.codec.as_deref()));

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::{Backing, Error, FixedScalar, Input, Output, Result};
 
 pub const VARINT: u8 = 0;
@@ -122,6 +124,11 @@ fn join_sevens(x: u64) -> u64 {
 	(x & 0x0fff_ffff) | ((x & 0x0fff_ffff_0000_0000) >> 4)
 }
 
+fn count_varints(data: &[u8]) -> usize {
+	let ends = |part: &[u8]| part.iter().map(|b| u8::from(*b < 0x80)).sum::<u8>();
+	data.chunks(255).map(|part| usize::from(ends(part))).sum()
+}
+
 /// Reads varints up to the end of an input.
 pub fn unpack_varints<'i, T, B: Backing<'i>>(
 	input: &Input<'i, B>,
@@ -137,80 +144,128 @@ pub fn unpack_varints<'i, T, B: Backing<'i>>(
 			input.varint()?;
 		}
 	}
-	let count = data.iter().filter(|b| **b < 0x80).count();
+	let count = count_varints(data);
 	out.reserve_exact(count);
 	if count == data.len() {
 		out.extend(data.iter().map(|b| from(u64::from(*b))));
-	} else if data.len() <= 2 * count {
-		let mut at = 0;
-		while at < data.len() {
-			let first = u64::from(data[at]);
-			if first < 0x80 {
-				out.push(from(first));
-				at += 1;
-				continue;
-			}
-			let second = u64::from(data[at + 1]);
-			if second < 0x80 {
-				out.push(from((first & 0x7f) | (second << 7)));
-				at += 2;
-				continue;
-			}
-			out.push(from(varint_at(data, &mut at)?));
-		}
-	} else if data.len() < 4 * count {
-		unpack_chunks(data, out, from)?;
-	} else {
-		let mut at = 0;
-		while at < data.len() {
-			out.push(from(varint_at(data, &mut at)?));
-		}
+		return Ok(());
 	}
+	let place = out.spare_capacity_mut().as_mut_ptr().cast::<T>();
+	// SAFETY: the last byte of `data` ends a varint, and there is room for all `count` of them.
+	let written = unsafe {
+		match data.len() < 4 * count {
+			true => unpack_short(data, place, from)?,
+			false => unpack_long(data, place, from)?,
+		}
+	};
+	debug_assert_eq!(written, count);
+	// SAFETY: each varint has one byte below 0x80, so as many values were written as were counted.
+	unsafe { out.set_len(out.len() + count) };
 	Ok(())
 }
 
-/// Reads a varint of a slice whose last byte ends one.
+/// Reads a varint, moving `from` after it.
+///
+/// # Safety
+/// `from` points into bytes the last of which ends a varint.
 #[inline(always)]
-fn varint_at(data: &[u8], at: &mut usize) -> Result<u64> {
-	let bytes = &data[*at..];
-	let mut out = 0;
+unsafe fn varint_at(from: &mut *const u8) -> Result<u64> {
+	let start = *from;
+	let mut out = 0u64;
 	macro_rules! step {
 		($($i:literal)*) => {$(
-			let b = u64::from(bytes[$i]);
-			out |= (b & 0x7f) << (7 * $i);
+			// SAFETY: no byte before this one ended the varint, so there is one more.
+			let b = unsafe { *start.add($i) };
+			out = out.wrapping_add(u64::from(b) << (7 * $i));
 			if b < 0x80 {
-				*at += $i + 1;
+				// SAFETY: at most the end of the bytes.
+				*from = unsafe { start.add($i + 1) };
 				return Ok(out);
 			}
+			out = out.wrapping_sub(0x80 << (7 * $i));
 		)*};
 	}
 	step!(0 1 2 3 4 5 6 7 8 9);
 	Err(Error::VarintTooLong(crate::VarintTooLong {}))
 }
 
-/// Reads varints of all lengths, eight bytes at once.
-fn unpack_chunks<T>(data: &[u8], out: &mut Vec<T>, from: impl Fn(u64) -> T) -> Result<()> {
+/// Reads varints one by one, which is best when their lengths are alike.
+///
+/// # Safety
+/// The last byte of `data` ends a varint, and `out` has room for all of them.
+unsafe fn unpack_long<T>(data: &[u8], out: *mut T, from: impl Fn(u64) -> T) -> Result<usize> {
+	let Range { start: mut at, end } = data.as_ptr_range();
+	let mut written = 0;
+	while at < end {
+		// SAFETY: `at` is inside of `data`, and this is one of the varints there is room for.
+		unsafe { out.add(written).write(from(varint_at(&mut at)?)) };
+		written += 1;
+	}
+	Ok(written)
+}
+
+/// Reads varints eight bytes at once, whatever their lengths are.
+///
+/// # Safety
+/// The last byte of `data` ends a varint, and `out` has room for all of them.
+unsafe fn unpack_short<T>(data: &[u8], out: *mut T, from: impl Fn(u64) -> T) -> Result<usize> {
+	const PAIRS: u64 = u64::from_le_bytes([0, 0x80, 0, 0x80, 0, 0x80, 0, 0x80]);
+	const TRIPLES: u64 = u64::from_le_bytes([0, 0, 0x80, 0, 0, 0x80, 0, 0]);
+	let one = |at: &mut usize| {
+		let mut next = data[*at..].as_ptr();
+		// SAFETY: `next` is inside of `data`, as `at` is.
+		let value = unsafe { varint_at(&mut next) }?;
+		*at = next as usize - data.as_ptr() as usize;
+		Ok::<_, Error>(value)
+	};
 	let mut at = 0;
+	let mut written = 0;
+	let mut put = |value: u64| {
+		// SAFETY: called once for every varint, all of which there is room for.
+		unsafe { out.add(written).write(from(value)) };
+		written += 1;
+	};
 	while let Some(chunk) = data.get(at..).and_then(|rest| rest.first_chunk::<8>()) {
 		let bytes = u64::from_le_bytes(*chunk);
 		let mut ends = !bytes & TOP_BITS;
+		if ends == PAIRS {
+			let pairs = (bytes & 0x007f_007f_007f_007f) | ((bytes & 0x7f00_7f00_7f00_7f00) >> 1);
+			for i in 0..4 {
+				put((pairs >> (16 * i)) & 0xffff);
+			}
+			at += 8;
+			continue;
+		}
+		if ends == TOP_BITS {
+			for b in chunk {
+				put(u64::from(*b));
+			}
+			at += 8;
+			continue;
+		}
 		if ends == 0 {
-			out.push(from(varint_at(data, &mut at)?));
+			put(one(&mut at)?);
+			continue;
+		}
+		if ends & (u64::MAX >> 16) == TRIPLES {
+			put(join_sevens(bytes & 0xff_ffff));
+			put(join_sevens((bytes >> 24) & 0xff_ffff));
+			at += 6;
 			continue;
 		}
 		let mut bit = 0;
 		while ends != 0 {
 			let end = ends.trailing_zeros() + 1;
-			out.push(from(join_sevens((bytes >> bit) & (u64::MAX >> (64 - (end - bit))))));
+			put(join_sevens((bytes >> bit) & (u64::MAX >> (64 - (end - bit)))));
 			bit = end;
 			ends &= ends - 1;
 		}
 		at += bit as usize / 8;
 	}
 	while at < data.len() {
-		out.push(from(varint_at(data, &mut at)?));
+		put(one(&mut at)?);
 	}
-	Ok(())
+	Ok(written)
 }
 
 /// Writes varints after how many bytes they take.
@@ -446,7 +501,7 @@ mod tests {
 			seed ^= seed << 17;
 			(seed >> 11) % below
 		};
-		for round in 0..30_000 {
+		for round in 0..if cfg!(miri) { 600 } else { 30_000 } {
 			let mut data = Vec::new();
 			match round % 3 {
 				0 => data.extend((0..next(40)).map(|_| next(256) as u8)),

@@ -1,5 +1,6 @@
 mod estimate;
 mod expr;
+mod fixed;
 mod list;
 mod message;
 mod op;
@@ -22,6 +23,7 @@ use crate::codec::{
 	BitPattern, Block, CmpOp, CodecError, CodecRuntime, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrType,
 	Op, RangeEnv, VarId, collect_multi_use_vars, const_int_of,
 };
+use crate::generator::layout;
 use crate::generator::common::{is_atomic_expr, is_bin_operand, resolve_alias};
 use crate::generator::naming::escape;
 use crate::generator::rust::ahead;
@@ -220,6 +222,7 @@ pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 		body,
 	};
 
+	let define = |name: &str, function| ctx.core.names.define(&ctx.func(name), function);
 	let nests = nests(&rt, ctx.core.id, ctx.codec());
 	let emitter = |mode: Mode, blk: &Block| {
 		let mut em = RustEmitter::new(ctx, mode, blk);
@@ -253,11 +256,11 @@ pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 			let de = func(de, "input");
 			let in_param = if de.uses_io { "input" } else { "_input" };
 			let de_params = ctx.de_params(quote!($in_param: &mut $(ctx.input())));
-			quote! {
+			define("deserialize", quote! {
 				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
 					$(de.body)
 				}
-			}
+			})
 		}
 	};
 
@@ -270,42 +273,50 @@ pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 			true => quote!(, $context),
 			false => quote!(),
 		};
-		return Ok(quote! {
-			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(value: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-				let mut sizes = $sizes::default();
-				let size = $measure(value, &mut sizes$(given(ctx.sink())));
-				output.reserve(size);
-				$measured(value, output, &mut sizes)
-			}
-
-			pub fn $measured$(ctx.ser_generics())(value: &$this, output: &mut $poutput, sizes: &mut $sizes) -> $presult<()>$(ctx.ser_where()) {
+		return Ok(layout::paragraphs([
+			define("serialize", quote! {
+				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(value: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+					let mut sizes = $sizes::default();
+					let size = $measure(value, &mut sizes$(given(ctx.sink())));
+					output.reserve(size);
+					$measured(value, output, &mut sizes)
+				}
+			}),
+			define("serialize_measured", quote! {
+				pub fn $measured$(ctx.ser_generics())(value: &$this, output: &mut $poutput, sizes: &mut $sizes) -> $presult<()>$(ctx.ser_where()) {
+					$(ser.body)
+				}
+			}),
+			deserialize,
+			define("size_of", quote! {
+				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(value: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					$measure(value, &mut $sizes::unrecorded()$(given(quote!(context))))
+				}
+			}),
+			define("measure", quote! {
+				pub fn $measure$(ctx.size_generics())(value: &$this, sizes: &mut $sizes$(ctx.size_context())) -> usize$(ctx.size_where()) {
+					$size
+				}
+			}),
+		]));
+	}
+	let fixed = RustEmitter::new(ctx, Mode::Encode, &ir.encode).own_fixed(&ir)?;
+	let mut functions = vec![
+		define("serialize", quote! {
+			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())($(param(&ser.body)): &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
 				$(ser.body)
 			}
-
-			$deserialize
-
-			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(value: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
-				$measure(value, &mut $sizes::unrecorded()$(given(quote!(context))))
-			}
-
-			pub fn $measure$(ctx.size_generics())(value: &$this, sizes: &mut $sizes$(ctx.size_context())) -> usize$(ctx.size_where()) {
-				$size
-			}
-		});
-	}
-	Ok(quote! {
-		pub fn $(ctx.func("serialize"))$(ctx.ser_generics())($(param(&ser.body)): &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-			$(ser.body)
-		}
-
-		$deserialize
-
-		$estimate
-
+		}),
+		deserialize,
+	];
+	functions.extend(estimate.map(|estimate| define(ahead::ESTIMATE, estimate)));
+	functions.extend(fixed);
+	functions.push(define("size_of", quote! {
 		pub fn $(ctx.func("size_of"))$(ctx.size_generics())($(param(&size)): &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
 			$size
 		}
-	})
+	}));
+	Ok(layout::paragraphs(functions))
 }
 
 /// Bodies of functions for the content of a frame.
@@ -362,6 +373,8 @@ struct RustEmitter<'c, 'a> {
 	alternatives: BTreeMap<VarId, Vec<rust::Tokens>>,
 	/// Set for a message whose nested ones are measured before it is written.
 	nests: bool,
+	/// If what is written to or read from is a buffer of the right size.
+	fixed: bool,
 	/// Fields in the order they are written in.
 	written: Vec<crate::codec::shape::Written>,
 	/// Set while a pattern is written again, whose variables have their names.
@@ -476,6 +489,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			marked: marked_vars(root),
 			alternatives: BTreeMap::new(),
 			nests: false,
+			fixed: false,
 			written: Vec::new(),
 			rebinding: false,
 			reserving: false,
@@ -860,6 +874,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			return Ok(v.tokens);
 		}
 		if self.is_copy_ir(&v.ty) {
+			let place = rust_recv(v.tokens.clone());
+			if layout::text(&v.tokens).strip_prefix('&') == Some(&layout::text(&place)) {
+				return Ok(place);
+			}
 			let t = rust_atom(v.tokens);
 			Ok(quote!(*$t))
 		} else {

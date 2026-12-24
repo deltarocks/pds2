@@ -47,7 +47,10 @@ impl Names<Lean> for LeanNames<'_> {
 	fn size_of(&self, _id: TypeId) -> Tokens {
 		Tokens::new()
 	}
-	fn sized_in_context(&self, _id: TypeId) -> bool {
+	fn from_ir(&self, _id: TypeId, _codec: &str) -> bool {
+		false
+	}
+	fn requires(&self, _id: TypeId, _direction: crate::specializer::Direction) -> bool {
 		false
 	}
 	fn boxed(&self, _owner: TypeId, _slot: &Ident) -> bool {

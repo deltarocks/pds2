@@ -40,6 +40,9 @@ macro_rules! delegate_rust_codec_ir {
 			{
 				$crate::generator::rust::codec::emit_functions(&ctx.of_codec::<C, R>())
 			}
+			fn from_ir(&self) -> bool {
+				true
+			}
 		}
 	};
 	($ty:ty, $($repr:ty),+ $(,)?) => {
@@ -58,6 +61,9 @@ macro_rules! delegate_rust_codec_ir {
 					$crate::__reexports::genco::lang::rust::Tokens,
 				> {
 					$crate::generator::rust::codec::emit_functions(&ctx.of_codec::<C, $repr>())
+				}
+				fn from_ir(&self) -> bool {
+					true
 				}
 			}
 		)+
@@ -81,6 +87,9 @@ macro_rules! delegate_ts_codec_ir {
 				ctx: &$crate::specializer::TsCx,
 			) -> $crate::__reexports::anyhow::Result<$crate::lang::js::Tokens> {
 				$crate::generator::typescript::codec::emit_functions(&ctx.of_codec::<C>())
+			}
+			fn from_ir(&self) -> bool {
+				true
 			}
 		}
 	};

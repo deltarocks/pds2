@@ -12,6 +12,7 @@ use super::errors::codec_item_name;
 use super::expr::{lower, lower_ref};
 use super::size::{self, Boxed};
 use crate::ast::Ident;
+use crate::generator::demand::{Demand, Function};
 use crate::generator::common::{self, Inlining, scalar_of};
 use crate::generator::layout::Layout as _;
 use crate::generator::naming::{self, Case, Modules, Scope};
@@ -132,6 +133,7 @@ pub(super) struct RustMeta<'a> {
 	pub(super) codec: Option<Rc<str>>,
 	pub(super) within: Option<TypeId>,
 	pub(super) calls: Option<&'a RustCalls<'a>>,
+	pub(super) demand: Rc<Demand>,
 }
 
 pub type RustCalls<'a> = dyn Fn(&mir::Callee, &[Expr], TypeId) -> Result<Tokens> + 'a;
@@ -234,6 +236,7 @@ impl<'a> RustMeta<'a> {
 			codec: None,
 			within: None,
 			calls: None,
+			demand: Rc::default(),
 		};
 		meta.carried(&owned.name())?;
 		Ok(meta)
@@ -461,10 +464,50 @@ impl<'a> RustMeta<'a> {
 			}
 			_ => self.owned_module(type_id),
 		};
-		self.item_path(type_id, module, ty.as_ref())
+		let view = match &self.mode {
+			Mode::View(v) => !v.same(type_id) || v.standalone.contains(&type_id),
+			_ => false,
+		};
+		self.referred(type_id, view, self.item_path(type_id, module, ty.as_ref()), ty.as_ref())
+	}
+	fn referred(&self, id: TypeId, view: bool, path: Tokens, item: &str) -> Tokens {
+		if !self.demand.is_final() {
+			self.demand.refer(Rust::text(&path), self.function(id, view, item));
+		}
+		path
+	}
+	/// A function of the type which `id` stands for.
+	pub(super) fn function(&self, mut id: TypeId, view: bool, name: &str) -> Function {
+		while let Some(target) = self.reexported(id) {
+			id = target;
+		}
+		Function {
+			view,
+			id,
+			name: name.to_owned(),
+		}
+	}
+	/// The type whose module an alias is another name of.
+	pub(super) fn reexported(&self, id: TypeId) -> Option<TypeId> {
+		let ty = &self.types[id];
+		match &ty.kind {
+			TypeKind::Alias(target)
+				if ty.params.is_empty()
+					&& target.args.is_empty()
+					&& !self.guarded.contains(&id)
+					&& !ty.nominal =>
+			{
+				Some(target.target)
+			}
+			_ => None,
+		}
+	}
+	/// If a function of the module being generated is.
+	pub(super) fn wants(&self, id: TypeId, name: &str) -> bool {
+		self.demand.wants(&self.function(id, self.view().is_some(), name))
 	}
 	pub(super) fn owned_path(&self, type_id: TypeId, item: &str) -> Tokens {
-		self.item_path(type_id, self.owned_module(type_id), item)
+		self.referred(type_id, false, self.item_path(type_id, self.owned_module(type_id), item), item)
 	}
 	pub(super) fn nominal_name(&self, type_id: TypeId) -> Option<&str> {
 		let ty = self.modules.path(type_id).last()?.ty.as_deref()?;
@@ -630,9 +673,31 @@ impl Names<Rust> for RustMeta<'_> {
 	fn size_of(&self, id: TypeId) -> Tokens {
 		RustMeta::size_of(self, id)
 	}
-	fn sized_in_context(&self, id: TypeId) -> bool {
+	fn define(&self, name: &str, function: Tokens) -> Tokens {
+		let Some(id) = self.within else {
+			return function;
+		};
+		let key = self.function(id, self.view().is_some(), name);
+		if self.demand.is_final() {
+			return match self.demand.wants(&key) {
+				true => function,
+				false => Tokens::new(),
+			};
+		}
+		self.demand.define(&key, &Rust::text(&function));
+		Tokens::new()
+	}
+	fn from_ir(&self, id: TypeId, codec: &str) -> bool {
+		let id = common::resolve_alias(self.types, id);
+		let TypeKind::Native(native) = &self.types[id].kind else {
+			return false;
+		};
+		(Represented::of(self.reg, native, self.view().is_some(), self.owned))
+			.is_some_and(|codegen| codegen.from_ir(self.reg, native, codec))
+	}
+	fn requires(&self, id: TypeId, direction: Direction) -> bool {
 		let codec = self.codecs.codec_for(id, self.codec.as_deref());
-		self.requirements.has(id, codec, Direction::Size)
+		self.requirements.has(id, codec, direction)
 	}
 	fn codec_fn(&self, id: TypeId, name: &str, codec: Option<&str>) -> Tokens {
 		RustMeta::codec_fn(self, id, name, codec.or(self.codec.as_deref()))
@@ -796,6 +861,16 @@ impl<'r> Represented<'r> {
 	}
 	pub(crate) fn view_moves(&self) -> bool {
 		represented!(self, c => c.view_moves())
+	}
+	fn from_ir(&self, reg: &Registry, native: &mir::NativeType, codec: &str) -> bool {
+		fn of<R: RustRepr>(reg: &Registry, native: &mir::NativeType, codec: &str) -> bool {
+			(reg.functions_as::<R>(native).iter()).any(|(name, f)| *name == codec && f.from_ir())
+		}
+		match self {
+			Self::Default(_) => of::<RustDefault>(reg, native, codec),
+			Self::Shared(_) => of::<RustShared>(reg, native, codec),
+			Self::View(_) => of::<RustView>(reg, native, codec),
+		}
 	}
 	pub(super) fn functions(
 		&self,

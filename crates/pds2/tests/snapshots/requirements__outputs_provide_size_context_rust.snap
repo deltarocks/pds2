@@ -3,7 +3,7 @@ source: crates/pds2/tests/requirements.rs
 expression: "snapshot_files(&out, &[\"framed.rs\", \"plain.rs\"])"
 ---
 === framed.rs ===
-use crate::pds::protobuf::{Check, Sizes, expect, len, len_size, next_key, skip, write_key, write_len};
+use crate::pds::protobuf::{Check, expect, len, len_size, next_key, skip, write_key};
 use crate::pds::{Input, Output, Sizing};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -12,16 +12,10 @@ pub struct Framed {
 }
 
 pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Sizing {
-	let mut sizes = Sizes::default();
-	let size = measure_bytes(value, &mut sizes, output.sink_mut());
-	output.reserve(size);
-	serialize_measured_bytes(value, output, &mut sizes)
-}
-
-pub fn serialize_measured_bytes<S>(value: &Ty, output: &mut Output<S>, sizes: &mut Sizes) -> super::BytesResult<()> where S: Sizing {
 	write_key(output, 1, 2);
-	write_len(output, sizes.take());
+	let start = output.short_len();
 	super::inner::serialize_bytes(&value.inner, output)?;
+	output.end_short_len(start);
 	Ok(())
 }
 
@@ -76,12 +70,8 @@ pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 }
 
 pub fn size_of_bytes<S>(value: &Ty, context: &mut S) -> usize where S: Sizing {
-	measure_bytes(value, &mut Sizes::unrecorded(), context)
-}
-
-pub fn measure_bytes<S>(value: &Ty, sizes: &mut Sizes, context: &mut S) -> usize where S: Sizing {
 	let mut size = 0;
-	size += 1 + len_size(sizes.nested(|_| super::inner::size_of_bytes(&value.inner, context)));
+	size += 1 + len_size(super::inner::size_of_bytes(&value.inner, context));
 	size
 }
 

@@ -12,15 +12,10 @@ export type Ty = {
 };
 
 export function serialize_bytes(value: Ty, output: Output & Sizing): void {
-	const sizes = new protobuf.Sizes();
-	output.reserve(measure_bytes(value, sizes, output));
-	serialize_measured_bytes(value, output, sizes);
-}
-
-export function serialize_measured_bytes(value: Ty, output: Output & Sizing, sizes: protobuf.Sizes): void {
 	protobuf.writeKey(output, 1, 2);
-	protobuf.writeLen(output, sizes.take());
+	const start = output.short_len();
 	pds$Inner.serialize_bytes(value.inner, output);
+	output.end_short_len(start);
 }
 
 export function deserialize_into_bytes(inputs: Input[], out: Ty, check: protobuf.Check): void {
@@ -75,13 +70,8 @@ export function deserialize_bytes(input: Input): Ty {
 }
 
 export function size_of_bytes(value: Ty, context: Sizing): number {
-	return measure_bytes(value, new protobuf.Sizes(false), context);
-}
-
-export function measure_bytes(value: Ty, sizes: protobuf.Sizes, context: Sizing): number {
 	let size = 0;
-	size += 1 +
-		protobuf.lenSize(sizes.nested(value.inner, (v) => pds$Inner.size_of_bytes(v, context)));
+	size += 1 + protobuf.lenSize(pds$Inner.size_of_bytes(value.inner, context));
 	return size;
 }
 

@@ -220,6 +220,7 @@ pub struct Elaborator<'a> {
 	pub local: Option<(&'a str, &'a dyn LocalCalls)>,
 	/// the error the last `throw` read was given
 	pub thrown: RefCell<Option<Expr>>,
+	pub codecs: std::rc::Rc<crate::codec::eval::Known>,
 }
 
 impl<'a> Elaborator<'a> {
@@ -230,6 +231,7 @@ impl<'a> Elaborator<'a> {
 			trace: None,
 			local: None,
 			thrown: RefCell::new(None),
+			codecs: Default::default(),
 		}
 	}
 

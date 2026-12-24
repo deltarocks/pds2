@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use genco::prelude::*;
 
-use crate::codec::shape::{is_message, nests, only_encodes, constant_len, constant_size, filled_to, implicit, map_write, sizes_by, unsigned_varint, writes};
+use crate::codec::shape::{noted, nests, only_encodes, constant_len, constant_size, filled_to, implicit, map_write, sizes_by, unsigned_varint, writes};
 use crate::codec::{
 	Block, IntBinOp, IrExpr, IrPattern, Op, Stmt, block_is_fail, const_int_of, expr_uses_param,
 	match_len_encode_stmt, scalar_byte_width,
@@ -530,7 +530,7 @@ impl TsEmitter<'_, '_> {
 		let Some((called, val)) = only_encodes(body).filter(|_| self.nests) else {
 			return Ok(None);
 		};
-		if !is_message(&self.rt, called.ty, called.codec) {
+		if !noted(&self.rt, called.ty, called.codec) {
 			return Ok(None);
 		}
 		let Some((ty, value)) = self.call_value(called.ty, val)? else {

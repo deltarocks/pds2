@@ -19,6 +19,7 @@ use rust::Tokens;
 use crate::ast::Ident;
 use crate::generator::GeneratorOutput;
 use crate::generator::common;
+use crate::generator::demand::unit;
 use crate::generator::layout::{self, Layout as _, use_as};
 use crate::generator::naming::{self, Case, Scope};
 use crate::generator::requirements;
@@ -112,7 +113,16 @@ pub fn generate(
 			.mods
 			.push((file.name.clone(), file.declaration.clone()));
 	}
-	emit(&meta, input, reg, &ids, "", &mut extras, more, output)?;
+	let elab = &Elaborator::new(input, reg);
+	let view_elab = &Elaborator::new(input, reg);
+	let scratch = &mut GeneratorOutput::default();
+	emit(&meta, elab, input, reg, &ids, "", &mut extras.clone(), BTreeMap::new(), scratch)?;
+	if let Some((view_meta, view_ids, _)) = &plan {
+		let (extras, more) = (&mut extras.clone(), BTreeMap::new());
+		emit(view_meta, view_elab, input, reg, view_ids, "view", extras, more, scratch)?;
+	}
+	meta.demand.resolve();
+	emit(&meta, elab, input, reg, &ids, "", &mut extras, more, output)?;
 	for ((krate, path), file, tokens) in files {
 		let stems: Vec<&str> = path
 			.iter()
@@ -130,6 +140,7 @@ pub fn generate(
 	if let Some((view_meta, view_ids, view_more)) = plan {
 		emit(
 			&view_meta,
+			view_elab,
 			input,
 			reg,
 			&view_ids,
@@ -357,16 +368,31 @@ fn codec_suffixed(name: &str, codec: Option<&str>) -> String {
 	}
 }
 
-fn codec_aliases(set: &[Option<&str>]) -> Option<Tokens> {
+fn codec_aliases(meta: &RustMeta, id: TypeId, set: &[Option<&str>]) -> Option<Tokens> {
 	let [Some(default)] = *set else {
 		return None;
 	};
-	Some(quote! {
-		pub use self::{
-			deserialize_$default as deserialize, serialize_$default as serialize,
-			size_of_$default as size_of,
-		};
-	})
+	if !meta.demand.is_final() {
+		return None;
+	}
+	let all = meta.wants(id, &unit(default));
+	let names: Vec<Tokens> = ["deserialize", "serialize", "size_of"]
+		.into_iter()
+		.map(|name| (name, codec_suffixed(name, Some(default))))
+		.filter(|(_, function)| all || meta.wants(id, function))
+		.map(|(name, function)| quote!($function as $name))
+		.collect();
+	match names.as_slice() {
+		[] => None,
+		[one] => Some(quote!(pub use self::$one;)),
+		[one, two] => Some(quote!(pub use self::{$one, $two};)),
+		_ => Some(quote! {
+			pub use self::{
+				deserialize_$default as deserialize, serialize_$default as serialize,
+				size_of_$default as size_of,
+			};
+		}),
+	}
 }
 
 fn native_functions(
@@ -400,15 +426,15 @@ fn native_functions(
 				}
 			},
 		};
-		parts.push(quote! {
-			pub fn serialize_$codec$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-				Ok(serialize(value, output)?)
-			}
-
-			$deserialize
-
-			pub use self::size_of as size_of_$codec;
-		});
+		parts.extend([
+			meta.define(&format!("serialize_{codec}"), quote! {
+				pub fn serialize_$codec$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+					Ok(serialize(value, output)?)
+				}
+			}),
+			meta.define(&format!("deserialize_{codec}"), deserialize),
+			meta.define(&format!("size_of_{codec}"), quote!(pub use self::size_of as size_of_$codec;)),
+		]);
 	}
 	Ok(layout::paragraphs(parts))
 }
@@ -422,9 +448,37 @@ fn native_view(meta: &RustMeta, id: TypeId, lt: &Tokens, args_param: &Tokens) ->
 	]))
 }
 
+/// Types whose codecs were asked for, with the unnamed ones declared inside of them, whose names
+/// start with those of the types they are in.
+fn exported(
+	input: &mir::TypeMap,
+	reg: &Registry,
+	codecs: &common::Codecs,
+) -> Result<BTreeSet<(TypeId, Ident)>> {
+	let mut out = BTreeSet::new();
+	let mut queue = codecs.roots().to_vec();
+	while let Some((id, codec)) = queue.pop() {
+		if !out.insert((id, codec.clone())) {
+			continue;
+		}
+		let owner = &input[id].name;
+		for child in views::children(input, reg, id)? {
+			let name = &input[child].name;
+			let inside = name.path == owner.path
+				&& (name.item.as_str().strip_prefix(owner.item.as_str()))
+					.is_some_and(|rest| rest.starts_with('_'));
+			if inside && codecs.get(child).contains(&codec) {
+				queue.push((child, codec.clone()));
+			}
+		}
+	}
+	Ok(out)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit(
 	meta: &RustMeta,
+	elab: &Elaborator,
 	input: &mir::TypeMap,
 	reg: &Registry,
 	ids: &[TypeId],
@@ -435,8 +489,14 @@ fn emit(
 ) -> Result<()> {
 	common::check_nominals(input)?;
 	let virtuals_used = common::virtuals_used(input);
-	let elab = Elaborator::new(input, reg);
-	let elaborated = common::elaborate(&elab)?;
+	for (id, codec) in &exported(input, reg, &meta.codecs)? {
+		let view = (meta.view()).is_some_and(|v| !v.same(*id) || v.standalone.contains(id));
+		for name in ["serialize", "deserialize", "deserialize_extend", "size_of"] {
+			let name = codec_suffixed(name, Some(codec.as_str()));
+			meta.demand.root(meta.function(*id, view, &name));
+		}
+	}
+	let elaborated = common::elaborate(elab)?;
 	common::validate_exprs(input, ids.iter().copied(), |e| lower(meta, e, true))?;
 
 	let view = meta.view();
@@ -450,17 +510,13 @@ fn emit(
 
 	for id in ids {
 		let ty = &input[*id];
-		if let TypeKind::Alias(target) = &ty.kind
-			&& ty.params.is_empty()
-			&& target.args.is_empty()
-			&& !meta.guarded.contains(id)
-			&& !ty.nominal
-		{
-			reexports.insert(*id, target.target);
+		if let Some(target) = meta.reexported(*id) {
+			reexports.insert(*id, target);
 			exports.insert(*id, false);
 			continue;
 		}
 		let meta = &meta.within(*id);
+		meta.demand.start_module();
 		let mut declared = false;
 		let has_args = !ty.params.is_empty();
 		let kind = view.map(|v| v.kind(*id));
@@ -529,21 +585,27 @@ fn emit(
 						let meta = &meta.with_codec(*codec);
 						let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
-						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(value: &Ty, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-								$(meta.serialize(target.target))(&value.0, output)
-							}
+						parts.extend([
+							meta.define(&codec_suffixed("serialize", *codec), quote! {
+								pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(value: &Ty, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+									$(meta.serialize(target.target))(&value.0, output)
+								}
+							}),
 
-							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput) -> $presult<Ty>$(&io.de_where) {
-								Ok($name($(meta.deserialize(target.target))(input)?))
-							}
+							meta.define(&codec_suffixed("deserialize", *codec), quote! {
+								pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput) -> $presult<Ty>$(&io.de_where) {
+									Ok($name($(meta.deserialize(target.target))(input)?))
+								}
+							}),
 
-							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(value: &Ty$(&io.size_context)) -> usize$(&io.size_where) {
-								$(meta.sized(target.target, quote!(&value.0)))
-							}
-						});
+							meta.define(&codec_suffixed("size_of", *codec), quote! {
+								pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(value: &Ty$(&io.size_context)) -> usize$(&io.size_where) {
+									$(meta.sized(target.target, quote!(&value.0)))
+								}
+							}),
+						]);
 					}
-					parts.extend(codec_aliases(&set));
+					parts.extend(codec_aliases(meta, *id, &set));
 					layout::paragraphs(parts)
 				}
 				TypeKind::Alias(target) => {
@@ -563,21 +625,27 @@ fn emit(
 						let meta = &meta.with_codec(*codec);
 						let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
-						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-								$(meta.serialize(target.target))(value, output)
-							}
+						parts.extend([
+							meta.define(&codec_suffixed("serialize", *codec), quote! {
+								pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+									$(meta.serialize(target.target))(value, output)
+								}
+							}),
 
-							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
-								$(layout::call(meta.deserialize(target.target), de_args.clone()))
-							}
+							meta.define(&codec_suffixed("deserialize", *codec), quote! {
+								pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
+									$(layout::call(meta.deserialize(target.target), de_args.clone()))
+								}
+							}),
 
-							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(value: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
-								$(meta.sized(target.target, quote!(value)))
-							}
-						});
+							meta.define(&codec_suffixed("size_of", *codec), quote! {
+								pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(value: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
+									$(meta.sized(target.target, quote!(value)))
+								}
+							}),
+						]);
 					}
-					parts.extend(codec_aliases(&set));
+					parts.extend(codec_aliases(meta, *id, &set));
 					parts.push(quote! {
 						$(if view.is_some() =>
 							pub fn view<'i>(value: &'i $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
@@ -639,7 +707,7 @@ fn emit(
 								params: &ty.params,
 								names: meta,
 								types: input,
-								elab: &elab,
+								elab,
 								lower: &lower_expr,
 								match_branch: &match_branch,
 								match_test: &match_test,
@@ -689,10 +757,14 @@ fn emit(
 									);
 								}
 							}
-							codegen
+							let functions = codegen
 								.functions(reg, native, codec, &ctx)
 								.with_context(|| format!("{:?} has no codec {codec}", ty.name))?
-								.with_context(|| format!("{codec} functions of {:?}", ty.name))?
+								.with_context(|| format!("{codec} functions of {:?}", ty.name))?;
+							match meta.from_ir(*id, codec) {
+								true => functions,
+								false => meta.define(&unit(codec), functions),
+							}
 						} else {
 							let module = codegen
 								.declare(&ctx)
@@ -708,7 +780,7 @@ fn emit(
 						};
 						parts.push(part);
 					}
-					parts.extend(codec_aliases(&set));
+					parts.extend(codec_aliases(meta, *id, &set));
 					layout::paragraphs(parts)
 				}
 				mir::NativeType {
@@ -778,17 +850,21 @@ fn emit(
 				} else {
 					quote!(input: &mut $pinput)
 				};
-				parts.push(quote! {
-					pub fn $(codec_suffixed("serialize_guarded", codec))$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-						$check()?;
-						$(codec_suffixed("serialize", codec))(value, output)
-					}
+				parts.extend([
+					meta.define(&codec_suffixed("serialize_guarded", codec), quote! {
+						pub fn $(codec_suffixed("serialize_guarded", codec))$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+							$check()?;
+							$(codec_suffixed("serialize", codec))(value, output)
+						}
+					}),
 
-					pub fn $(codec_suffixed("deserialize_guarded", codec))$(&io.de_generics)($(&de_params)) -> $presult<Ty$lt>$(&io.de_where) {
-						$check()?;
-						$(codec_suffixed("deserialize", codec))(input$(if has_args => , args))
-					}
-				});
+					meta.define(&codec_suffixed("deserialize_guarded", codec), quote! {
+						pub fn $(codec_suffixed("deserialize_guarded", codec))$(&io.de_generics)($(&de_params)) -> $presult<Ty$lt>$(&io.de_where) {
+							$check()?;
+							$(codec_suffixed("deserialize", codec))(input$(if has_args => , args))
+						}
+					}),
+				]);
 			}
 			layout::paragraphs(parts)
 		} else {
@@ -807,6 +883,11 @@ fn emit(
 			]),
 			None => def,
 		};
+		if !meta.demand.is_final() {
+			meta.demand.end_module(&Rust::text(&def));
+			extras.remove(&(meta.located(*id).0, meta.located(*id).1.to_vec()));
+			continue;
+		}
 		let (krate, located) = meta.located(*id);
 		let def = match extras.remove(&(krate, located.to_vec())) {
 			Some(extra) => layout::paragraphs(std::iter::once(def).chain(extra)),
@@ -816,6 +897,9 @@ fn emit(
 			meta.file(*id, dir),
 			crate::generator::render(&def).expect("formatting should succeed"),
 		);
+	}
+	if !meta.demand.is_final() {
+		return Ok(());
 	}
 	mod_files(meta, ids, &exports, &reexports, dir, extras, more, output)
 }

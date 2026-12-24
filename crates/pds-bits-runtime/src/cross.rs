@@ -2,7 +2,7 @@ use pds_bytes_runtime as bytes;
 
 use bytes::CodecError;
 
-use crate::{Error, Input, Output, Result};
+use crate::{Error, FixedInput, FixedOutput, Input, Output, Result};
 
 pub fn bits_serialize<T: ?Sized, S, I, E: From<I>>(
 	v: &T,
@@ -64,6 +64,60 @@ pub fn bits_deserialize_to<'i, B: bytes::Backing<'i>, T, I: CodecError, E: Codec
 	})
 }
 
+/// Writes N bits, filled up with zeros to whole octets.
+#[inline]
+pub fn bits_serialize_fixed<const N: u32, const OCTETS: usize, T: ?Sized, I, E: From<I>>(
+	v: &T,
+	output: &mut bytes::FixedOutput,
+	ser: impl FnOnce(&T, &mut FixedOutput) -> Result<(), I>,
+) -> Result<(), E> {
+	let mut bits = FixedOutput::default();
+	ser(v, &mut bits)?;
+	output.write(&(bits.0 << (64 - N)).to_be_bytes()[..OCTETS]);
+	Ok(())
+}
+
+#[inline]
+pub fn bits_deserialize_fixed<const OCTETS: usize, T, I, E: From<I>>(
+	input: &mut bytes::FixedInput,
+	de: impl FnOnce(&mut FixedInput) -> Result<T, I>,
+) -> Result<T, E>
+where
+	E: From<Error>,
+{
+	let mut octets = [0; 8];
+	octets[..OCTETS].copy_from_slice(&input.exact::<OCTETS>()?);
+	Ok(de(&mut FixedInput(u64::from_be_bytes(octets)))?)
+}
+
+/// Writes N octets as bits.
+#[inline]
+pub fn octets_serialize_fixed<const N: usize, T: ?Sized, I, E: From<I>>(
+	v: &T,
+	output: &mut FixedOutput,
+	ser: impl FnOnce(&T, &mut bytes::FixedOutput) -> Result<(), I>,
+) -> Result<(), E> {
+	let mut octets = [0; N];
+	ser(v, &mut bytes::FixedOutput::over(&mut octets))?;
+	octets.iter().for_each(|b| output.write(u64::from(*b), 8));
+	Ok(())
+}
+
+#[inline]
+pub fn octets_deserialize_fixed<const N: usize, T, I, E: From<I>>(
+	input: &mut FixedInput,
+	de: impl FnOnce(&mut bytes::FixedInput) -> Result<T, I>,
+) -> Result<T, E>
+where
+	E: From<Error>,
+{
+	let mut octets = [0; N];
+	for b in &mut octets {
+		*b = input.read(8)? as u8;
+	}
+	Ok(de(&mut bytes::FixedInput::over(&octets))?)
+}
+
 pub fn octets_serialize<T: ?Sized, I, E: From<I>>(
 	v: &T,
 	output: &mut Output,
@@ -109,6 +163,36 @@ pub fn octets_deserialize<T, I: CodecError, E: CodecError + From<I>>(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn fixed_bits_are_those_written_one_by_one() {
+		type Done = Result<()>;
+		let values = [(5u64, 3u32), (0xbeef, 16), (0, 1), (0x155, 9), (u64::MAX, 7)];
+		let write = |v: &[(u64, u32)], output: &mut FixedOutput| -> Done {
+			v.iter().for_each(|(v, n)| output.write(*v, *n));
+			Ok(())
+		};
+		let mut slow = Output::new();
+		values.iter().for_each(|(v, n)| slow.write(*v, *n));
+		let slow = slow.into_inner();
+		let mut fast = Output::new();
+		fast.try_fixed::<36, Error>(|fixed| write(&values, fixed)).unwrap();
+		assert_eq!(fast.into_inner(), slow);
+
+		let mut out = bytes::Output::new();
+		out.try_fixed::<6, Error>(|fixed| bits_serialize_fixed::<36, 6, _, _, _>(&values[..], fixed, write))
+			.unwrap();
+		let out = out.into_inner();
+		assert_eq!(out[..5], slow);
+		assert_eq!(out[5], 0);
+		let read = |input: &mut FixedInput| -> Result<Vec<u64>> { values.iter().map(|(_, n)| input.read(*n)).collect() };
+		let want: Vec<u64> = values.iter().map(|(v, n)| v & ((1 << n) - 1)).collect();
+		assert_eq!(read(&mut Input::with_len(&slow, 36).fixed::<36>().unwrap()).unwrap(), want);
+		assert!(Input::with_len(&slow, 35).fixed::<36>().is_err());
+		let input = bytes::Input::new(&out);
+		let got: Result<Vec<u64>> = bits_deserialize_fixed::<6, _, _, _>(&mut input.fixed::<6>().unwrap(), read);
+		assert_eq!(got.unwrap(), want);
+	}
 
 	fn u16_be(v: &u16, o: &mut bytes::Output) -> Result<()> {
 		o.write(&v.to_be_bytes());
