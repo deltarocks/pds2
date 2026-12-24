@@ -2,6 +2,17 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.4.5] 2026-12-24
+
+### Added features
+
+- Buffers grow by an estimate of the value being written
+
+### Dependencies
+
+- Updated `pds-bits-runtime` to 0.2.9
+- Updated `pds-bytes-runtime` to 0.3.5
+
 ## [v0.4.4] 2026-12-23
 
 ### Added features

@@ -286,7 +286,6 @@ fn every_prelude_compiles() {
 		"protodef",
 		"csn1",
 		"protobuf",
-		"bifrostlink",
 		"asn1",
 	] {
 		let prelude = reg.prelude(library).expect("the library has a prelude");

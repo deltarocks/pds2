@@ -28,7 +28,7 @@ def(text) => padded_to(multiple: 8) => buffer(Count: u64le);
 
 `throw(Error(...))` is a type without values: reading it fails with the error it
 is given, a type declared with `error(...)`, see
-xref:bifrostlink.adoc#errors[Errors]. As a union arm it adds no variant to the
+xref:errors.adoc[Errors]. As a union arm it adds no variant to the
 union, so an arm or a `default` that throws rejects its tags with an error
 carrying what the schema puts in it:
 

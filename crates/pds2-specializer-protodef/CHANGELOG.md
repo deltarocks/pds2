@@ -2,6 +2,18 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.3.5] 2026-12-24
+
+### Added features
+
+- Arrays of numbers are written at once
+- Buffers grow by an estimate of the value being written
+
+### Dependencies
+
+- Updated `pds2-core` to 0.4.5
+- Updated `pds2-specializer-bytes` to 0.3.5
+
 ## [v0.3.4] 2026-12-23
 
 ### Added features

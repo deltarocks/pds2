@@ -2,6 +2,35 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.5.0] 2026-12-24
+
+### Breaking changes
+
+- Move minecraft-data out
+- Move the bifrostlink specializer out
+
+### Added features
+
+- Buffers grow by an estimate of the value being written
+
+### Other changes
+
+- refactor: Move minecraft-data out
+- refactor: Move the bifrostlink specializer out
+
+### Dependencies
+
+- Updated `pds2-cli` to 0.4.5
+- Updated `pds2-core` to 0.4.5
+- Updated `pds2-specializer-asn1` to 0.2.5
+- Updated `pds2-specializer-bits` to 0.2.5
+- Updated `pds2-specializer-bytes` to 0.3.5
+- Updated `pds2-specializer-csn1` to 0.3.5
+- Updated `pds2-specializer-generic` to 0.3.5
+- Updated `pds2-specializer-protobuf` to 0.3.5
+- Updated `pds2-specializer-protodef` to 0.3.5
+- Updated `protobuf-descriptor` to 0.3.5
+
 ## [v0.4.4] 2026-12-23
 
 ### Added features

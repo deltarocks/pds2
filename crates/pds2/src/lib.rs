@@ -8,7 +8,6 @@ pub fn registry() -> Registry {
 	pds2_specializer_protodef::register(&mut reg);
 	pds2_specializer_protobuf::register(&mut reg);
 	pds2_specializer_csn1::register(&mut reg);
-	pds2_specializer_bifrostlink::register(&mut reg);
 	pds2_specializer_asn1::register(&mut reg);
 	reg
 }

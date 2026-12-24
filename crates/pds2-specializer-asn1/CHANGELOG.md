@@ -2,6 +2,14 @@
 
 <!-- bureaucrate goes here -->
 
+## [v0.2.5] 2026-12-24
+
+### Dependencies
+
+- Updated `pds-bytes-runtime` to 0.3.5
+- Updated `pds2-core` to 0.4.5
+- Updated `pds2-specializer-bytes` to 0.3.5
+
 ## [v0.2.4] 2026-12-23
 
 ### Other changes
