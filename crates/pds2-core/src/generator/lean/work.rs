@@ -429,7 +429,7 @@ impl<'a> Scan<'a, '_> {
 	fn op(&mut self, op: &Op) -> Result<Flow> {
 		let elab = self.elab();
 		Ok(match op {
-			Op::Eval(_) | Op::NoteSkip(_) | Op::Remaining | Op::Utf8Decode(_) => {
+			Op::Eval(_) | Op::NoteSkip(_) | Op::CheckPart { .. } | Op::Remaining | Op::Utf8Decode(_) => {
 				Flow::of(Shape::Skip)
 			}
 			Op::Guard { cond, .. } => {

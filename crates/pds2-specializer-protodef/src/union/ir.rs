@@ -69,9 +69,14 @@ pub(super) fn lower_tag_of(
 			tag,
 		));
 	}
-	Ok(IrExpr::MatchExpr {
-		scrutinee: Box::new(base),
-		arms,
+	Ok(IrExpr::VirtualCall {
+		ty: id,
+		name: Ident::new("tag"),
+		base: Box::new(base.clone()),
+		body: Box::new(IrExpr::MatchExpr {
+			scrutinee: Box::new(base),
+			arms,
+		}),
 	})
 }
 
@@ -177,7 +182,7 @@ impl CodecLowering for Union {
 							let cond = cx.lower_mir(cond_opt.unwrap(), &cond_scope)?;
 							arm_blk.guard(
 								cond,
-								CodecError::message(format!(
+								CodecError::runtime_ctx("TagMismatch", format!(
 									"variant of {} disagrees with its tag, which selects {arm_name:?}",
 									cx.name(cx.id)
 								)),
@@ -194,7 +199,7 @@ impl CodecLowering for Union {
 						cx.encode_use(&mut ok_blk, ty, payload_expr, &arm_scope)
 							.with_context(|| format!("variant {arm_name:?}"))?;
 						let mut err_blk = arm_blk.sub();
-						err_blk.fail(CodecError::message(format!(
+						err_blk.fail(CodecError::runtime_ctx("TagMismatch", format!(
 							"variant of {} disagrees with its tag, which selects {arm_name:?}",
 							cx.name(cx.id)
 						)));
@@ -246,7 +251,7 @@ impl CodecLowering for Union {
 								let cond = cx.lower_mir(c, &cond_scope)?;
 								def_blk.guard(
 									IrExpr::Not(Box::new(cond)),
-									CodecError::message(format!(
+									CodecError::runtime_ctx("TagMismatch", format!(
 										"variant of {} disagrees with its tag, which selects {arm_name:?}",
 										cx.name(cx.id)
 									)),
@@ -256,7 +261,7 @@ impl CodecLowering for Union {
 								let mut bound = Vec::new();
 								let ir_pat = cx.lower_pattern(pat, &mut bound)?;
 								let mut err_blk = def_blk.sub();
-								err_blk.fail(CodecError::message(format!(
+								err_blk.fail(CodecError::runtime_ctx("TagMismatch", format!(
 									"variant of {} disagrees with its tag, which selects {arm_name:?}",
 									cx.name(cx.id)
 								)));

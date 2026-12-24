@@ -1,9 +1,4 @@
 mod ir;
-#[cfg(not(prefer_ir))]
-mod rust;
-#[cfg(not(prefer_ir))]
-mod ts;
-
 use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -222,25 +217,6 @@ pub(super) fn arm_conds<L: Lang>(
 		.collect()
 }
 
-#[cfg(not(prefer_ir))]
-pub(super) fn binds_tag(native: &mir::NativeType) -> bool {
-	let mut used = false;
-	for (_, ty) in &native.fields {
-		for (_, arg) in &ty.args {
-			arg.walk(&mut |e| {
-				if let Expr::Field(f) = e
-					&& let Some(first) = f.0.first()
-					&& first.local.get()
-					&& matches!(&first.segment, FieldRefSegment::Arg(name) if name.as_str() == "tag")
-				{
-					used = true;
-				}
-			});
-		}
-	}
-	used
-}
-
 fn rust_extra(ctx: &RustCx) -> Result<Vec<rust_lang::Tokens>> {
 	let u = view(ctx.core.native).ok_or_else(|| anyhow!("malformed union"))?;
 	let input = ctx.core.types;
@@ -309,7 +285,7 @@ fn rust_extra(ctx: &RustCx) -> Result<Vec<rust_lang::Tokens>> {
 			vtag_arms.push(arm(quote!(Ty::$(&d)(__t)), tag_clone("__t")));
 			assert_arms.push(assert_arm(quote!(Ty::$(&d)(_)), quote!(true)));
 		} else if let Some(tag) = u.default_tag {
-			vtag_arms.push(arm(quote!(Ty::$(&d)(_0)), (ctx.core.lower)(tag, false)?));
+			vtag_arms.push(arm(quote!(Ty::$(&d)(value)), (ctx.core.lower)(tag, false)?));
 		} else {
 			vtag_arms.push(arm(quote!(Ty::$(&d)(__t, _)), tag_clone("__t")));
 			assert_arms.push(assert_arm(quote!(Ty::$(&d)(..)), quote!(true)));
@@ -317,13 +293,13 @@ fn rust_extra(ctx: &RustCx) -> Result<Vec<rust_lang::Tokens>> {
 	}
 	let is_empty = u.arms.iter().all(|(_, _, ty)| never(ty)) && default.is_none();
 	let match_head = &if is_empty {
-		quote!(match *_0)
+		quote!(match *value)
 	} else {
-		quote!(match _0)
+		quote!(match value)
 	};
 	let mut items = Vec::new();
 	items.push(quote! {
-		pub fn name$lt(_0: &$this) -> &'static str {
+		pub fn name$lt(value: &$this) -> &'static str {
 			$match_head $(layout::block(name_arms))
 		}
 	});
@@ -336,21 +312,21 @@ fn rust_extra(ctx: &RustCx) -> Result<Vec<rust_lang::Tokens>> {
 			],
 		);
 		items.push(quote! {
-			pub fn debug_assert_tag$lt(_0: &$this, __tag: &$(names.ty(tag_ty))) {
+			pub fn debug_assert_tag$lt(value: &$this, __tag: &$(names.ty(tag_ty))) {
 				$assert;
 			}
 		});
 	} else if !is_inline && is_empty && !(u.arms.is_empty() && u.default.is_none()) {
 		items.push(quote! {
-			pub fn debug_assert_tag$lt(_0: &$this, _tag: &$(names.ty(tag_ty))) {
-				match *_0 {}
+			pub fn debug_assert_tag$lt(value: &$this, _tag: &$(names.ty(tag_ty))) {
+				match *value {}
 			}
 		});
 	}
 	if expose_tag {
 		items.push(quote! {
-			pub fn virtual_tag$lt(_0: &$this) -> $(names.ty(tag_ty)) {
-				$(if is_empty => match *_0 {})
+			pub fn virtual_tag$lt(value: &$this) -> $(names.ty(tag_ty)) {
+				$(if is_empty => match *value {})
 				$(if !is_empty => $match_head $(layout::block(vtag_arms)))
 			}
 		});
@@ -370,8 +346,8 @@ fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	let tag_ty = u.tag_type;
 	let truthy = input[ctx.core.id].ts_bool.as_ref();
 	let subject: js::Tokens = match truthy {
-		Some(_) => quote!(_0),
-		None => quote!(_0.kind),
+		Some(_) => quote!(value),
+		None => quote!(value.kind),
 	};
 	let expose_tag = is_inline || (ctx.code.virtual_used)("tag") || !ctx.code.cast_to.is_empty();
 	let error = |kind: &str| quote!(new $perror.$kind.Error());
@@ -379,12 +355,12 @@ fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	if is_empty {
 		if !is_inline && !(u.arms.is_empty() && u.default.is_none()) {
 			items.push(quote! {
-				export function assert_tag(_0: Ty, _tag: $(names.ty(tag_ty))): void {}
+				export function assert_tag(value: Ty, _tag: $(names.ty(tag_ty))): void {}
 			});
 		}
 		if expose_tag {
 			items.push(quote! {
-				export function virtual_tag(_0: Ty): $(names.ty(tag_ty)) {
+				export function virtual_tag(value: Ty): $(names.ty(tag_ty)) {
 					throw $(error("EmptyUnion"));
 				}
 			});
@@ -438,14 +414,14 @@ fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	if let Some((dname, _)) = default {
 		let kind: js::Tokens = quote!($(quoted(ctx.core.variant(dname.as_str()))));
 		let tag = match u.default_tag {
-			Some(tag) => quote!(((_0) => $((ctx.core.lower)(tag, false)?))(_0.value)),
-			None => quote!(_0.tag),
+			Some(tag) => quote!(((value) => $((ctx.core.lower)(tag, false)?))(value.value)),
+			None => quote!(value.tag),
 		};
 		vtag.push(case(&kind, vec![quote!(return $tag;)]));
 	}
 	if !is_inline {
 		items.push(quote! {
-			export function assert_tag(_0: Ty, __tag: $(names.ty(tag_ty))): void {
+			export function assert_tag(value: Ty, __tag: $(names.ty(tag_ty))): void {
 				let ok = true;
 				switch ($(&subject)) $(layout::block(asserts))
 				if (!ok) {
@@ -456,7 +432,7 @@ fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	}
 	if expose_tag {
 		items.push(quote! {
-			export function virtual_tag(_0: Ty): $(names.ty(tag_ty)) {
+			export function virtual_tag(value: Ty): $(names.ty(tag_ty)) {
 				switch ($(&subject)) $(layout::block(vtag))
 			}
 		});
@@ -698,7 +674,5 @@ impl ValueModel for Union {
 	}
 }
 
-#[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Union);
-#[cfg(prefer_ir)]
 pds2_core::delegate_ts_codec_ir!(Union);

@@ -4,6 +4,7 @@ pub mod eval;
 pub mod ir;
 pub mod opt;
 pub mod range;
+pub mod shape;
 
 use anyhow::Result;
 

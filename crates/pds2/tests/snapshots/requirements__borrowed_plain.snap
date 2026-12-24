@@ -8,8 +8,8 @@ use crate::pds_native::pds_blob;
 
 pub use pds_blob::*;
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
-	Ok(serialize(_0, output)?)
+pub fn serialize_bytes(value: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	Ok(serialize(value, output)?)
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
@@ -27,24 +27,21 @@ pub struct Holder {
 	pub body: super::Blob,
 }
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
-	super::u8::serialize_bytes(&_0.n, output)?;
-	super::blob::serialize_bytes(&_0.body, output)?;
+pub fn serialize_bytes(value: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&value.n, output)?;
+	super::blob::serialize_bytes(&value.body, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 	input.expect(1)?;
-	let f_n = super::u8::deserialize_bytes(input)?;
-	let f_body = super::blob::deserialize_bytes(input)?;
-	Ok(Ty {
-		n: f_n,
-		body: f_body,
-	})
+	let n = super::u8::deserialize_bytes(input)?;
+	let body = super::blob::deserialize_bytes(input)?;
+	Ok(Ty { n, body })
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::u8::size_of_bytes(&_0.n) + super::blob::size_of_bytes(&_0.body)
+pub fn size_of_bytes(value: &Ty) -> usize {
+	1 + super::blob::size_of_bytes(&value.body)
 }
 
 pub use self::{
@@ -55,35 +52,33 @@ pub use self::{
 pub type Ty = Holder;
 
 === holder_array_inline_u8.rs ===
-use crate::pds::{Error, Input, InvalidLength, Output};
+use crate::pds::{Input, Output};
 
 pub type Ty = Vec<super::Holder>;
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
-	output.reserve(1 + _0.len());
+pub fn serialize_bytes(value: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	output.reserve(1 + value.len());
 	super::u8::serialize_bytes(
-		&_0.len().try_into().map_err(|_| super::LengthOverflow {})?,
+		&super::U8::try_from(value.len()).map_err(|_| super::LengthOverflow {})?,
 		output,
 	)?;
-	for e in _0.iter() {
-		super::holder::serialize_bytes(e, output)?;
+	for item in value.iter() {
+		super::holder::serialize_bytes(item, output)?;
 	}
 	Ok(())
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
-	let count: usize = super::u8::deserialize_bytes(input)?
-		.try_into()
-		.map_err(|_| Error::from(InvalidLength {}))?;
+	let count = super::u8::deserialize_bytes(input)? as usize;
 	input.list(count, 1, super::holder::deserialize_bytes)
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	let mut n = super::u8::size_of_bytes(&_0.len().try_into().unwrap_or_default());
-	for e in _0.iter() {
-		n += super::holder::size_of_bytes(e);
-	}
-	n
+pub fn size_of_bytes(value: &Ty) -> usize {
+	1
+		+ value
+			.iter()
+			.map(|item| super::holder::size_of_bytes(item))
+			.sum::<usize>()
 }
 
 pub use self::{
@@ -99,19 +94,19 @@ pub struct Plain {
 	pub n: super::U8,
 }
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
-	super::u8::serialize_bytes(&_0.n, output)?;
+pub fn serialize_bytes(value: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&value.n, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
-	input.expect(1)?;
-	let f_n = super::u8::deserialize_bytes(input)?;
-	Ok(Ty { n: f_n })
+	Ok(Ty {
+		n: super::u8::deserialize_bytes(input)?,
+	})
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::u8::size_of_bytes(&_0.n)
+pub fn size_of_bytes(_value: &Ty) -> usize {
+	1
 }
 
 pub use self::{
@@ -132,51 +127,44 @@ pub struct Named<'i> {
 	pub row: super::U8ArraySized<'i>,
 }
 
-pub fn view<'i>(_0: &'i super::super::Named) -> Ty<'i> {
+pub fn view<'i>(value: &'i super::super::Named) -> Ty<'i> {
 	Ty {
-		name: super::pstring_u8::view(&_0.name),
-		body: ::core::clone::Clone::clone(&_0.body),
-		n: ::core::clone::Clone::clone(&_0.n),
-		row: super::u8_array_sized::view(&_0.row),
+		name: super::pstring_u8::view(&value.name),
+		body: ::core::clone::Clone::clone(&value.body),
+		n: ::core::clone::Clone::clone(&value.n),
+		row: super::u8_array_sized::view(&value.row),
 	}
 }
 
-pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
-	output.reserve_for(2, || estimate_bytes(_0));
-	super::pstring_u8::serialize_bytes(&_0.name, output)?;
-	super::super::blob::serialize_bytes(&_0.body, output)?;
-	super::super::u8::serialize_bytes(&_0.n, output)?;
-	super::u8_array_sized::check_count(&_0.row, &_0.n)?;
-	super::u8_array_sized::serialize_bytes(&_0.row, output)?;
+pub fn serialize_bytes<'i>(value: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
+	output.reserve_for(2, || estimate_bytes(value));
+	super::pstring_u8::serialize_bytes(&value.name, output)?;
+	super::super::blob::serialize_bytes(&value.body, output)?;
+	super::super::u8::serialize_bytes(&value.n, output)?;
+	super::u8_array_sized::check_count(&value.row, &value.n)?;
+	super::u8_array_sized::serialize_bytes(&value.row, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> super::super::BytesResult<Ty<'i>> {
 	input.expect(2)?;
-	let f_name = super::pstring_u8::deserialize_bytes(input)?;
-	let f_body = super::super::blob::deserialize_bytes(input)?;
-	let f_n = super::super::u8::deserialize_bytes(input)?;
-	let f_row = super::u8_array_sized::deserialize_bytes(
-		input,
-		super::u8_array_sized::Args { count: &f_n },
-	)?;
-	Ok(Ty {
-		name: f_name,
-		body: f_body,
-		n: f_n,
-		row: f_row,
-	})
+	let name = super::pstring_u8::deserialize_bytes(input)?;
+	let body = super::super::blob::deserialize_bytes(input)?;
+	let n = super::super::u8::deserialize_bytes(input)?;
+	let row =
+		super::u8_array_sized::deserialize_bytes(input, super::u8_array_sized::Args { count: &n })?;
+	Ok(Ty { name, body, n, row })
 }
 
-pub fn estimate_bytes<'i>(_0: &Ty<'i>) -> usize {
-	2 + _0.name.len() + _0.row.len()
+pub fn estimate_bytes<'i>(value: &Ty<'i>) -> usize {
+	2 + value.name.len() + value.row.len()
 }
 
-pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
-	super::pstring_u8::size_of_bytes(&_0.name)
-		+ super::super::blob::size_of_bytes(&_0.body)
-		+ super::super::u8::size_of_bytes(&_0.n)
-		+ super::u8_array_sized::size_of_bytes(&_0.row)
+pub fn size_of_bytes<'i>(value: &Ty<'i>) -> usize {
+	1
+		+ super::pstring_u8::size_of_bytes(&value.name)
+		+ super::super::blob::size_of_bytes(&value.body)
+		+ super::u8_array_sized::size_of_bytes(&value.row)
 }
 
 pub use self::{
@@ -187,33 +175,33 @@ pub use self::{
 pub type Ty<'i> = Named<'i>;
 
 === view/pstring_u8.rs ===
-use crate::pds::{Error, Input, InvalidLength, InvalidUtf8, Output};
+use crate::pds::{Error, Input, InvalidUtf8, Output};
 
 pub type Ty<'i> = &'i str;
 
-pub fn view<'i>(_0: &'i super::super::PstringU8) -> Ty<'i> {
-	_0.as_str()
+pub fn view<'i>(value: &'i super::super::PstringU8) -> Ty<'i> {
+	value.as_str()
 }
 
-pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
-	output.reserve(1 + _0.len());
+pub fn serialize_bytes<'i>(value: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
+	output.reserve(1 + value.len());
+	let bytes = value.as_bytes();
 	super::super::u8::serialize_bytes(
-		&_0.len().try_into().map_err(|_| super::super::LengthOverflow {})?,
+		&super::super::U8::try_from(bytes.len()).map_err(|_| super::super::LengthOverflow {})?,
 		output,
 	)?;
-	output.write(_0.as_bytes());
+	output.write(bytes);
 	Ok(())
 }
 
 pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> super::super::BytesResult<Ty<'i>> {
-	let count: usize = super::super::u8::deserialize_bytes(input)?
-		.try_into()
-		.map_err(|_| Error::from(InvalidLength {}))?;
-	std::str::from_utf8(input.u8_slice(count)?).map_err(|_| Error::from(InvalidUtf8 {}).into())
+	let length = super::super::u8::deserialize_bytes(input)? as usize;
+	Ok(std::str::from_utf8(input.u8_slice(length)?).map_err(|_| Error::from(InvalidUtf8 {}))?)
 }
 
-pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
-	super::super::u8::size_of_bytes(&_0.len().try_into().unwrap_or_default()) + _0.len()
+pub fn size_of_bytes<'i>(value: &Ty<'i>) -> usize {
+	let bytes = value.as_bytes();
+	1 + bytes.len()
 }
 
 pub use self::{

@@ -1,22 +1,3 @@
-namespace Codec
-
-inductive Error where
-  | notEnoughData
-  | exceedsFixedSize
-  | invalidLength
-  | invalidUtf8
-  | noArmMatched
-  | integerOverflow
-  | unsortedSet
-  | unknownEnumValue (value : Int)
-  | defaultEncoded
-  | duplicateMapKey
-  | invalidPadding
-  | virtualFieldMismatch (field : String)
-  | thrown (name : String)
-  | other (msg : String)
-  deriving Repr, BEq, DecidableEq
-
 abbrev EncodeBytesM (α : Type) := StateT (List UInt8) (Except Error) α
 abbrev BytesM (α : Type) := StateT (List UInt8) (Except Error) α
 
@@ -218,6 +199,11 @@ def peekAndConsumeBytes {α : Type} (f : List UInt8 → Except Error (α × Int)
     set (rest.drop consumed.toNat)
     pure v
   | .error e => throw e
+
+def checkPart {α : Type} (m : BytesM α) (missing : Error → Bool) (part : List UInt8) : BytesM Unit := do
+  match m part with
+  | .ok _ => pure ()
+  | .error e => if missing e then pure () else throw e
 
 def mapErr {σ α : Type} (expected : Error) (replacement : Error) (m : StateT σ (Except Error) α) : StateT σ (Except Error) α := fun s =>
   match m s with

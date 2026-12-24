@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use pds2_core::ast::{self, Ident, Statement};
 use pds2_core::codec::builder::{int, int_bin, int_cmp};
 use pds2_core::codec::{
-	CodecError, CodecIr, CodecLowering, CmpOp, ConstructKind, IntBinOp, IntRange, IrExpr, IrType,
+	CodecIr, CodecLowering, CmpOp, ConstructKind, IntBinOp, IntRange, IrExpr, IrType,
 	LoweringCx, MirScope, value_range,
 };
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
@@ -190,17 +190,6 @@ impl CodecLowering for Bitflags {
 		let mut dec = cx.block();
 		let raw = cx.decode_use(&mut dec, "raw", value, &dec_scope)?;
 		let n = dec.let_val("n", IrType::INT, IrExpr::AsInt(Box::new(raw)));
-		dec.guard(
-			int_cmp(
-				CmpOp::Eq,
-				int_bin(IntBinOp::Shr, n.clone(), int(flags.len() as i128)),
-				int(0),
-			),
-			CodecError::runtime_ctx(
-				"IntegerOverflow",
-				format!("bitflags set bits beyond its {} flags", flags.len()),
-			),
-		);
 		let fields = flags
 			.iter()
 			.enumerate()
@@ -231,136 +220,6 @@ impl CodecLowering for Bitflags {
 	}
 }
 
-#[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Bitflags);
-#[cfg(prefer_ir)]
 pds2_core::delegate_ts_codec_ir!(Bitflags);
 
-#[cfg(not(prefer_ir))]
-mod manual {
-	use anyhow::Result;
-	use genco::lang::{Rust, rust};
-	use genco::prelude::*;
-	use pds2_core::generator::layout;
-	use pds2_core::lang::{JavaScript, js};
-	use pds2_core::specializer::ts::{Ctx, Tokens, wide};
-	use pds2_core::specializer::{
-		CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, TsCodecCx, TsCx,
-		TsDefault, TsWireCodec, VALUE,
-	};
-
-	use super::Bitflags;
-
-	fn bitflags_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
-		let bit = |i: usize| format!("{:#x}", 1u64 << i);
-		Ok(vec![quote! {
-			fn pack(_0: &Ty) -> u64 {
-				let mut acc: u64 = 0;
-				$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
-					if _0.$(ctx.core.field(name.as_str())) {
-						acc |= $(bit(i));
-					}
-				)
-				acc
-			}
-		}])
-	}
-
-	fn bitflags_ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
-		let bit = |i: usize| format!("{:#x}n", 1u64 << i);
-		Ok(vec![quote! {
-			function pack(_0: Ty): bigint {
-				let acc = 0n;
-				$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
-					if (_0.$(name.as_str())) {
-						acc |= $(bit(i));
-					}
-				)
-				return acc;
-			}
-		}])
-	}
-
-	pds2_core::delegate_rust_struct_ir!(Bitflags, extra: bitflags_rust_extra);
-	pds2_core::delegate_ts_struct_ir!(Bitflags, extra: bitflags_ts_extra);
-
-	impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Bitflags {
-		fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-			self.codec_functions(&ctx.of_codec::<C, R>())
-		}
-	}
-
-	impl Bitflags {
-		fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-			let value = ctx.core.specialization("Value")?;
-			let bit = |i: usize| format!("{:#x}", 1u64 << i);
-			let (pinput, poutput, presult) = ctx.io();
-			let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
-
-			let built = layout::record(
-				quote!(Ty),
-				ctx.core
-					.native
-					.fields
-					.iter()
-					.enumerate()
-					.map(|(i, (name, _))| quote!($(ctx.core.field(name.as_str())): acc & $(bit(i)) != 0))
-					.collect(),
-			);
-			Ok(quote! {
-				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-					$(layout::call(
-						ctx.core.names.serialize(value),
-						vec![quote!(&(pack(_0) as $(ctx.core.names.ty(value)))), quote!(output)],
-					))
-				}
-
-				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
-					let acc = $(ctx.core.names.deserialize(value))(input)? as u64;
-					Ok($built)
-				}
-
-				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
-					$(ctx.core.names.sized(value, quote!(&(pack(_0) as $(ctx.core.names.ty(value))))))
-				}
-			})
-		}
-	}
-
-	impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Bitflags {
-		fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
-			self.ts_codec_functions(&ctx.of_codec::<C>())
-		}
-	}
-
-	impl Bitflags {
-		fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
-			let value = ctx.core.specialization(VALUE)?;
-			let bit = |i: usize| format!("{:#x}n", 1u64 << i);
-			let (pinput, poutput) = (&ctx.input(), &ctx.output());
-			let packed = if wide(ctx.core.names, value) {
-				quote!(pack(_0))
-			} else {
-				quote!(Number(pack(_0)))
-			};
-			Ok(quote! {
-				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
-					$(ctx.core.names.serialize(value))($(&packed), output);
-				}
-
-				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
-					const acc = BigInt($(ctx.core.names.deserialize(value))(input));
-					return {
-						$(for (i, (name, _)) in ctx.core.native.fields.iter().enumerate() join($['\r']) =>
-							$(name.as_str()): (acc & $(bit(i))) !== 0n,
-						)
-					};
-				}
-
-				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
-					return $(ctx.core.names.sized(value, quote!($(&packed))));
-				}
-			})
-		}
-	}
-}

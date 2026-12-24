@@ -1,9 +1,4 @@
 mod ir;
-#[cfg(not(prefer_ir))]
-mod rust;
-#[cfg(not(prefer_ir))]
-mod ts;
-
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use genco::lang::{Rust, rust as grust};
 use genco::prelude::*;
@@ -12,18 +7,13 @@ use pds2_core::lang::{JavaScript, Lean, js};
 use pds2_core::ast::Ident;
 use pds2_core::generator::common::scalar_of;
 use pds2_core::generator::layout::{self, Layout};
-#[cfg(prefer_ir)]
-use pds2_core::generator::{rust as rust_gen, typescript as ts_gen};
 use pds2_core::hir::{self, HirSpecializerCtx, TypeId};
 use pds2_core::mir::{self, Construction, Expr, TypeKind, TypeMap, Value};
 use pds2_core::specializer::expr::{Elaborator, ValueModel};
 use pds2_core::specializer::model;
-#[cfg(prefer_ir)]
-use pds2_core::specializer::{
-	CodecCx, Direction, FunctionCodegen, RustCx, RustRepr, RustWireCodec, TsWireCodec,
-};
 use pds2_core::specializer::{
 	AstHir, BoxCost, LeanModel, LowerCx, NativeCx, Scalar, StructCodegen, TsCx, TsDefault,
+	ViewPolicy,
 };
 use pds2_core::struct_ir::{
 	Field, FieldDefault, StructEnv, StructIr, StructLowering, SumRepr, Type, Variant,
@@ -141,7 +131,6 @@ pub fn zero(elab: &Elaborator, id: TypeId) -> Result<Expr> {
 	elab.build(id, &Expr::Const(value))
 }
 
-#[cfg(not(prefer_ir))]
 fn reaches_required(types: &TypeMap, msg: TypeId, visited: &mut Vec<TypeId>) -> bool {
 	if visited.contains(&msg) {
 		return false;
@@ -157,18 +146,6 @@ fn reaches_required(types: &TypeMap, msg: TypeId, visited: &mut Vec<TypeId>) -> 
 		}
 		Label::Implicit | Label::Repeated => false,
 	})
-}
-
-#[cfg(not(prefer_ir))]
-pub(super) fn whole(types: &TypeMap, fields: &[MessageField]) -> Vec<bool> {
-	fields
-		.iter()
-		.map(|f| match f.label {
-			Label::Required | Label::Optional | Label::Oneof(_) => embedded_message(types, f.ty)
-				.is_some_and(|(m, _)| reaches_required(types, m, &mut vec![])),
-			Label::Implicit | Label::Repeated => false,
-		})
-		.collect()
 }
 
 pub fn wire_of(types: &TypeMap, id: TypeId) -> Result<Wire> {
@@ -345,6 +322,9 @@ impl StructLowering for Message {
 	fn is_nominal(&self) -> bool {
 		true
 	}
+	fn view_policy(&self) -> ViewPolicy {
+		ViewPolicy::Composite
+	}
 	fn lower_struct(&self, env: &StructEnv) -> Result<StructIr> {
 		let fields = view(env.native).ok_or_else(|| anyhow!("malformed message"))?;
 		if let Some(types) = env.types {
@@ -502,95 +482,9 @@ impl ValueModel for Message {
 	}
 }
 
-#[cfg(prefer_ir)]
-impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Message {
-	fn functions(&self, ctx: &RustCx) -> Result<grust::Tokens> {
-		let codec_ctx = ctx.of_codec::<C, R>();
-		let mut out = rust_gen::codec::emit_functions(&codec_ctx)?;
-		if ctx.requirements.input.is_empty()
-			&& ctx.requirements.output.is_empty()
-			&& ctx.requirements.size.is_empty()
-		{
-			let (pinput, _, presult) = codec_ctx.io();
-			let lt = codec_ctx.lt();
-			let this = codec_ctx.this();
-			let has_args = !ctx.core.params.is_empty();
-			let mut ext_params = vec![quote!(input: &mut $pinput)];
-			let ap = (ctx.code.args_param)();
-			if !ap.is_empty() {
-				ext_params.push(ap);
-			}
-			ext_params.push(quote!(out: &mut $this));
-			let de_args = if has_args {
-				quote!(&mut __merged_in, args)
-			} else {
-				quote!(&mut __merged_in)
-			};
-			let ser_fn = codec_ctx.func("serialize");
-			let de_fn = codec_ctx.func("deserialize");
-			let ext_fn = codec_ctx.func("deserialize_extend");
-			out.push();
-			out.push();
-			quote_in!(out =>
-				pub fn $ext_fn$(codec_ctx.de_generics())($(for p in ext_params join(, ) => $p)) -> $presult<()>$(codec_ctx.de_where()) {
-					let mut __buf = crate::pds::Output::new();
-					$ser_fn(out, &mut __buf)?;
-					__buf.write(&input.rest());
-					let __bytes = __buf.into_inner();
-					let mut __merged_in = crate::pds::Input::new(&__bytes);
-					*out = $de_fn($de_args)?;
-					Ok(())
-				}
-			);
-		}
-		Ok(out)
-	}
-}
+pds2_core::delegate_rust_codec_ir!(Message);
 
-#[cfg(prefer_ir)]
-impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Message {
-	fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
-		let codec_ctx = ctx.of_codec::<C>();
-		codec_ctx.own_io(Direction::Input)?;
-		let mut out = ts_gen::codec::emit_functions(&codec_ctx)?;
-		if ctx.requirements.input.is_empty()
-			&& ctx.requirements.output.is_empty()
-			&& ctx.requirements.size.is_empty()
-		{
-			let pinput = codec_ctx.input();
-			let in_ctor = ctx.core.runtime("Input");
-			let out_ctor = ctx.core.runtime("Output");
-			let mut ext_params = vec![quote!(input: $pinput)];
-			let ap = (ctx.code.args_param)();
-			if !ap.is_empty() {
-				ext_params.push(ap);
-			}
-			ext_params.push(quote!(out: Ty));
-			let mut de_args = vec![quote!(new $in_ctor(__buf.into_inner()))];
-			for (n, _) in ctx.core.params {
-				de_args.push(quote!($(ctx.core.arg(n.as_str()))));
-			}
-			let ser_fn = codec_ctx.func("serialize");
-			let de_fn = codec_ctx.func("deserialize");
-			let ext_fn = codec_ctx.func("deserialize_extend");
-			out.push();
-			out.push();
-			quote_in!(out =>
-				export function $ext_fn($(for p in ext_params join(, ) => $p)): void {
-					const __buf = new $out_ctor();
-					$ser_fn(out, __buf);
-					__buf.write(input.read_rest());
-					const __merged = $de_fn($(for a in de_args join(, ) => $a));
-					for (const __k of Object.keys(out)) {
-						delete (out as Record<string, unknown>)[__k];
-					}
-					Object.assign(out, __merged);
-				}
-			);
-		}
-		Ok(out)
-	}
-}
+pds2_core::delegate_ts_codec_ir!(Message);
 
 impl StructCodegen<JavaScript, TsDefault> for Message {
 	fn declare(&self, ctx: &TsCx) -> Result<js::Tokens> {

@@ -56,7 +56,7 @@ pub fn byte_scalar(types: &mir::TypeMap, value: TypeId) -> Option<&'static str> 
 
 pub fn view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 	let body = layout::chain(
-		quote!(_0),
+		quote!(value),
 		vec![
 			quote!(.iter()),
 			quote!(.map(|e| $(ctx.core.names.view_fn(value))(e))),
@@ -65,7 +65,7 @@ pub fn view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 		quote!(),
 	);
 	quote! {
-		pub fn view<'i>(_0: &'i $(ctx.owned_this())) -> Ty<'i> {
+		pub fn view<'i>(value: &'i $(ctx.owned_this())) -> Ty<'i> {
 			$body
 		}
 	}
@@ -73,7 +73,7 @@ pub fn view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 
 pub fn into_view_vec(ctx: &RustCx, value: TypeId) -> rust::Tokens {
 	ctx.into_view_fn(layout::chain(
-		quote!(_0),
+		quote!(value),
 		vec![
 			quote!(.iter_mut()),
 			quote!(.map(|e| $(ctx.core.names.into_view_fn(value))(e))),

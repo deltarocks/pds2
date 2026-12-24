@@ -174,20 +174,9 @@ pub fn reserve(ctx: &RustCodecCx) -> rust::Tokens {
 		(0, _) | (1, false) => quote!(),
 		(n, false) => quote!(output.reserve($(n.to_string()));),
 		(n, true) => {
-			quote!(output.reserve_for($(n.to_string()), || $(ctx.func(ESTIMATE))(_0));)
+			quote!(output.reserve_for($(n.to_string()), || $(ctx.func(ESTIMATE))(value));)
 		}
 	}
-}
-
-pub fn reserve_items(ctx: &RustCodecCx, prefix: Option<TypeId>, item: usize) -> rust::Tokens {
-	if ctx.wire.bit_sized() || item == 0 {
-		return quote!();
-	}
-	let size = Estimate {
-		least: prefix.map_or(0, |id| least(ctx, id)),
-		more: times(quote!(_0.len()), item),
-	};
-	quote!(output.reserve($(size.tokens()));)
 }
 
 pub fn least_of(ctx: &RustCodecCx, id: TypeId) -> usize {

@@ -1,4 +1,5 @@
 mod codec;
+mod errors;
 mod expr;
 mod memory;
 mod proofs;
@@ -12,7 +13,8 @@ use genco::fmt as gfmt;
 use genco::prelude::*;
 use heck::ToUpperCamelCase;
 
-use self::codec::{LEAN_CODEC_PRELUDE, LeanCodecEmitter, collect_for_proofs, collect_reachable};
+use self::codec::{LEAN_CODEC_PRELUDE, LeanCodecEmitter, collect_for_proofs, collect_reachable, fail_in_place};
+use self::errors::LeanErrors;
 use self::expr::LeanEnv;
 use self::proofs::LeanProofEmitter;
 use super::GeneratorOutput;
@@ -73,7 +75,7 @@ fn declare(
 	reg: &Registry,
 	elab: &Elaborator,
 	names: &LeanNames,
-	emit_beq: bool,
+	derived: &str,
 	id: TypeId,
 	nominal_adts: &mut BTreeSet<TypeId>,
 	out: &mut Tokens,
@@ -166,8 +168,8 @@ fn declare(
 	}
 	out.append(decl);
 	out.line();
-	if emit_beq && is_nominal {
-		quote_in!(*out => deriving instance BEq for $name$['\n']);
+	if !derived.is_empty() && is_nominal {
+		quote_in!(*out => deriving instance $derived for $name$['\n']);
 	}
 	Ok(())
 }
@@ -296,6 +298,23 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		(BTreeMap::new(), BTreeSet::new())
 	};
 
+	let codec_irs = (lowered_irs.iter())
+		.map(|(at, ir)| Ok((*at, fail_in_place(&elab, ir)?)))
+		.collect::<Result<BTreeMap<_, _>>>()?;
+	let mut errors = LeanErrors::collect(codec_irs.values())?;
+	let mut shown = Vec::new();
+	for id in errors.carried(types) {
+		order(
+			types,
+			reg,
+			id,
+			true,
+			&mut shown,
+			&mut Vec::new(),
+			&mut BTreeSet::new(),
+		)?;
+	}
+
 	let mut ordered = Vec::new();
 	let mut recursive = BTreeSet::new();
 	let allow_cycles = has_wire_codecs && !has_proof_codecs;
@@ -310,7 +329,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 			&mut recursive,
 		)?;
 	}
-	for extra in extra_types {
+	for extra in extra_types.into_iter().chain(errors.carried(types)) {
 		order(
 			types,
 			reg,
@@ -354,6 +373,8 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		names.insert(*id, lean_name);
 	}
 
+	errors.name_thrown(types, &names);
+
 	let mut named: BTreeMap<TypeId, String> = BTreeMap::new();
 	for id in work_roots.iter().chain(&memory_roots) {
 		named.entry(*id).or_insert_with(|| {
@@ -387,12 +408,17 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 	let mut nominal_adts = BTreeSet::new();
 	for &id in &ordered {
 		let mut block = Tokens::new();
+		let derived = match (has_wire_codecs, shown.contains(&id)) {
+			(false, _) => "",
+			(true, false) => "BEq",
+			(true, true) => "BEq, Repr",
+		};
 		declare(
 			types,
 			reg,
 			&elab,
 			&lean_names,
-			has_wire_codecs,
+			derived,
 			id,
 			&mut nominal_adts,
 			&mut block,
@@ -435,7 +461,10 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 
 	let mut codec_items: Vec<Tokens> = Vec::new();
 	if has_wire_codecs {
-		let emitter = LeanCodecEmitter { env };
+		let emitter = LeanCodecEmitter {
+			env,
+			errors: &errors,
+		};
 		for &id in &ordered {
 			let is_rec = recursive.contains(&id);
 			let resolved = elab.resolve(id);
@@ -446,7 +475,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 					let alias_name = text(names[&id].clone());
 					let target_name = text(names[&resolved].clone());
 					for &(_, codec) in wire_roots.iter().filter(|(r, _)| *r == id) {
-						if let Some(ir) = lowered_irs.get(&(resolved, codec)) {
+						if let Some(ir) = codec_irs.get(&(resolved, codec)) {
 							let (out_ty, dec_m) = match ir.wire {
 								Wire::Bytes => ("List UInt8", "Codec.BytesM"),
 								Wire::Bits => ("List Bool", "Codec.BitsM"),
@@ -463,7 +492,7 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 				}
 				continue;
 			}
-			for (&(ir_id, codec), ir) in &lowered_irs {
+			for (&(ir_id, codec), ir) in &codec_irs {
 				if ir_id != id {
 					continue;
 				}
@@ -480,13 +509,23 @@ pub fn generate(types: &TypeMap, output: &mut GeneratorOutput, reg: &Registry) -
 		}
 	}
 
+	let runtime = match has_wire_codecs {
+		true => quote! {
+			namespace Codec
+			$['\n']
+			$(errors.declare(&env)?)
+			$['\n']
+			$(text(LEAN_CODEC_PRELUDE.trim_end()))
+		},
+		false => quote!(),
+	};
 	let file: Tokens = quote! {
 		set_option linter.unusedVariables false
 		$['\n']
 		namespace Pds
 		$['\n']
-		$(if has_wire_codecs => $(text(LEAN_CODEC_PRELUDE))$['\n'])
 		$body
+		$(if has_wire_codecs => $runtime$['\n'])
 		$(if !work.is_empty() => $work$['\n'])
 		$(if !codec_items.is_empty() => $(for item in codec_items join($['\n']) => $item)$['\n'])
 		$['\n']

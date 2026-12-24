@@ -11,17 +11,16 @@ export type Ty = {
 	a: pds$Fine_a_Value.Ty;
 };
 
-export function serialize_bytes(_0: Ty, output: Output): void {
-	pds$Fine_a.serialize_bytes(_0.a, output);
+export function serialize_bytes(value: Ty, output: Output): void {
+	pds$Fine_a.serialize_bytes(value.a, output);
 }
 
 export function deserialize_bytes(input: Input): Ty {
-	const f_a = pds$Fine_a.deserialize_bytes(input);
-	return { a: f_a };
+	return { a: pds$Fine_a.deserialize_bytes(input) };
 }
 
-export function size_of_bytes(_0: Ty): number {
-	return pds$Fine_a.size_of_bytes(_0.a);
+export function size_of_bytes(value: Ty): number {
+	return pds$Fine_a.size_of_bytes(value.a);
 }
 
 export {
@@ -36,16 +35,16 @@ import { bits, type Input, type Output } from "../pds.ts";
 
 export type Ty = pds$Fine_a_Value.Ty;
 
-export function serialize_bytes(_0: Ty, output: Output): void {
-	bits.cross.bits_serialize(_0, output, (v, o) => pds$Fine_a_Value.serialize_bits(v, o));
+export function serialize_bytes(value: Ty, output: Output): void {
+	bits.cross.bits_serialize(value, output, (v, o) => pds$Fine_a_Value.serialize_bits(v, o));
 }
 
 export function deserialize_bytes(input: Input): Ty {
 	return bits.cross.bits_deserialize(input, (i) => pds$Fine_a_Value.deserialize_bits(i));
 }
 
-export function size_of_bytes(_0: Ty): number {
-	return Math.ceil(pds$Fine_a_Value.size_of_bits(_0) / 8);
+export function size_of_bytes(value: Ty): number {
+	return Math.ceil(pds$Fine_a_Value.size_of_bits(value) / 8);
 }
 
 export {
@@ -62,17 +61,16 @@ export type Ty = {
 	b: pds$Fine_a_Value_b.Ty;
 };
 
-export function serialize_bits(_0: Ty, output: bits.Output): void {
-	pds$Fine_a_Value_b.serialize_bits(_0.b, output);
+export function serialize_bits(value: Ty, output: bits.Output): void {
+	pds$Fine_a_Value_b.serialize_bits(value.b, output);
 }
 
 export function deserialize_bits(input: bits.Input): Ty {
-	const f_b = pds$Fine_a_Value_b.deserialize_bits(input);
-	return { b: f_b };
+	return { b: pds$Fine_a_Value_b.deserialize_bits(input) };
 }
 
-export function size_of_bits(_0: Ty): number {
-	return pds$Fine_a_Value_b.size_of_bits(_0.b);
+export function size_of_bits(value: Ty): number {
+	return pds$Fine_a_Value_b.size_of_bits(value.b);
 }
 
 export {
@@ -87,16 +85,18 @@ import type { bits } from "../pds.ts";
 
 export type Ty = number;
 
-export function serialize_bits(_0: Ty, output: bits.Output): void {
-	if (_0 < 0 || _0 > 7) { throw new pds$ValueOutOfRange.Error(); }
-	output.write(_0, 3);
+export function serialize_bits(value: Ty, output: bits.Output): void {
+	if (value < 0 || value > 7) {
+		throw new pds$ValueOutOfRange.Error();
+	}
+	output.write(value, 3);
 }
 
 export function deserialize_bits(input: bits.Input): Ty {
 	return input.read(3);
 }
 
-export function size_of_bits(_0: Ty): number {
+export function size_of_bits(value: Ty): number {
 	return 3;
 }
 

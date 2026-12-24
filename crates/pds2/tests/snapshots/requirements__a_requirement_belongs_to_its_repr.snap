@@ -10,24 +10,21 @@ pub struct Holder {
 	pub body: super::Blob,
 }
 
-pub fn serialize_bytes(_0: &Ty, output: &mut Output) -> super::BytesResult<()> {
-	super::u8::serialize_bytes(&_0.n, output)?;
-	super::blob::serialize_bytes(&_0.body, output)?;
+pub fn serialize_bytes(value: &Ty, output: &mut Output) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&value.n, output)?;
+	super::blob::serialize_bytes(&value.body, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes(input: &mut Input) -> super::BytesResult<Ty> {
 	input.expect(1)?;
-	let f_n = super::u8::deserialize_bytes(input)?;
-	let f_body = super::blob::deserialize_bytes(input)?;
-	Ok(Ty {
-		n: f_n,
-		body: f_body,
-	})
+	let n = super::u8::deserialize_bytes(input)?;
+	let body = super::blob::deserialize_bytes(input)?;
+	Ok(Ty { n, body })
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::u8::size_of_bytes(&_0.n) + super::blob::size_of_bytes(&_0.body)
+pub fn size_of_bytes(value: &Ty) -> usize {
+	1 + super::blob::size_of_bytes(&value.body)
 }
 
 pub use self::{

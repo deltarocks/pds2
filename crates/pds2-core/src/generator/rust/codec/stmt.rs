@@ -5,132 +5,467 @@ use genco::lang::rust;
 use genco::prelude::*;
 
 use crate::ast::Ident;
-use crate::codec::opt::is_pure_expr;
-use crate::codec::{
-	Block, Endian, FloatTy, IntRange, IrConst, IrExpr, IrType, Op, Stmt, block_is_fail,
-	collect_pattern_vars, expr_uses_param, match_len_encode_stmt, repeat_decode_min_size,
-	scalar_byte_width, var_used_in_size_stmts, var_used_in_stmts_or_expr,
+use crate::codec::shape::{
+	Called, Crossing, ZeroTest, Implicit, decode_crossing, encode_crossing, fixed_scalar, implicit,
+	leading_exprs, map_write, only_encodes, packed_widths, reads_on_path, taken_apart, tail_op,
+	marked, unsigned_varint, until_empty,
 };
-use crate::generator::common::{is_atomic_expr, resolve_alias};
+use crate::codec::{
+	Block, CmpOp, CodecIr, ConstructKind, Endian, FloatTy, IntRange, IrConst, IrExpr, IrPattern, IrType, Op, Stmt, VarId,
+	block_is_fail, collect_pattern_vars, const_int_of, expr_uses_param, match_len_encode_stmt,
+	var_used_in_stmts_or_expr,
+};
+use crate::generator::common::resolve_alias;
+use crate::generator::layout;
+use crate::generator::rust::ahead;
 use crate::hir::TypeId;
 use crate::specializer::{CodecCx, EncodeCheck, Scalar, Wire};
+use crate::struct_ir::{SparseField, SumRepr, Type as StructType};
 
+use super::size::with_lets;
 use super::{
-	Mode, RustEmitter, RustInt, Val, VarInfo, WireTarget, rust_atom, rust_bit_pattern_literal,
-	rust_block,
+	Mode, RustEmitter, RustInt, Val, packed_int, tokens_mention_ident, rust_atom, rust_bit_pattern_literal,
 };
 
-impl<'c, 'a> RustEmitter<'c, 'a> {
+/// Statements where one is expected.
+fn flat(stmts: Vec<rust::Tokens>) -> rust::Tokens {
+	let stmts: Vec<_> = stmts.into_iter().filter(|s| !s.is_empty()).collect();
+	quote!($(for s in stmts join($['\r']) => $s))
+}
+
+impl<'a> RustEmitter<'_, 'a> {
+	pub(super) fn serialize(mut self, ir: &CodecIr) -> Result<rust::Tokens> {
+		self.find_keys(&ir.decode);
+		if let Some((crossing, val)) = encode_crossing(&ir.encode)
+			&& let Some(call) = self.encode_across(&crossing, val)?
+		{
+			return Ok(call);
+		}
+		self.reserving = !self.framed
+			&& !self.ctx.wire.bit_sized()
+			&& matches!(ir.encode.stmts.as_slice(), [Stmt::Do(Op::Match { scrutinee: IrExpr::SelfVal, .. })])
+			&& self.composite();
+		let reserve = match self.reserving {
+			true => quote!(),
+			false => self.reserve(&ir.encode),
+		};
+		let body = self.emit_block_stmts(&ir.encode)?;
+		if self.block_diverges(&ir.encode) {
+			return Ok(body);
+		}
+		Ok(flat(vec![reserve, body, quote!(Ok(()))]))
+	}
+
+	pub(super) fn size_of(mut self, ir: &CodecIr) -> Result<rust::Tokens> {
+		self.find_keys(&ir.decode);
+		if let Some((crossing, val)) = encode_crossing(&ir.encode) {
+			let (Crossing::BitsInBytes { inner, .. } | Crossing::BytesInBits { inner }) = &crossing;
+			if inner.args.is_empty()
+				&& let Some((ty, value)) = self.call_value(inner.ty, val)?
+			{
+				let size = self.ctx.core.names.codec_fn(ty, "size_of", Some(inner.codec));
+				return Ok(match crossing {
+					Crossing::BitsInBytes { octets: Some(n), .. } => quote!($(n.to_string())),
+					Crossing::BitsInBytes { octets: None, .. } => quote!($size($value).div_ceil(8)),
+					Crossing::BytesInBits { .. } => quote!($size($value) * 8),
+				});
+			}
+		}
+		if let Some(size) = self.size_by_parts(&ir.encode)? {
+			return Ok(size);
+		}
+		let (mut lets, value) = self.size_of_block(&ir.encode)?;
+		lets.push(value);
+		Ok(flat(lets))
+	}
+
+	pub(super) fn deserialize(mut self, ir: &CodecIr) -> Result<rust::Tokens> {
+		if let Some(crossing) = decode_crossing(&ir.decode)
+			&& let Some(call) = self.decode_across(&crossing)?
+		{
+			return Ok(call);
+		}
+		let expect = self.expect_all(&ir.decode);
+		if self.block_diverges(&ir.decode) {
+			return self.emit_block_stmts(&ir.decode);
+		}
+		let (stmts, ret) = self.emit_block_parts(&ir.decode)?;
+		if let Some(direct) = self.direct.take() {
+			return Ok(flat(vec![expect, stmts, direct]));
+		}
+		let ret = self.as_owned(ret)?;
+		Ok(flat(vec![expect, stmts, quote!(Ok($ret))]))
+	}
+
+	fn composite(&self) -> bool {
+		matches!(
+			self.struct_ir(self.ctx.core.id).ty,
+			StructType::Product(_)
+				| StructType::Sum {
+					repr: SumRepr::Tagged | SumRepr::UntaggedTs,
+					..
+				}
+		)
+	}
+
+	/// Fails before reading anything when less is left than the value takes at least.
+	fn expect_all(&self, blk: &Block) -> rust::Tokens {
+		if self.framed {
+			return quote!();
+		}
+		let reads = |s: &Stmt| matches!(s, Stmt::Let { op, .. } | Stmt::Do(op) if !matches!(op, Op::Eval(_) | Op::Guard { .. } | Op::DecodeFrom { .. }));
+		if self.ctx.wire.bit_sized()
+			|| !self.composite()
+			|| blk.stmts.iter().filter(|s| reads(s)).count() < 2
+		{
+			return quote!();
+		}
+		match ahead::least_of(self.ctx, self.ctx.core.id) {
+			0 => quote!(),
+			n => quote!(input.expect($(n.to_string()))?;),
+		}
+	}
+
+	fn reserve(&self, blk: &Block) -> rust::Tokens {
+		if self.framed {
+			return quote!();
+		}
+		if self.ctx.wire.bit_sized() {
+			return quote!();
+		}
+		if let [Stmt::Let { op: Op::CaptureEncode { wire: Wire::Bits, .. }, .. }, _] = blk.stmts.as_slice() {
+			return quote!();
+		}
+		if self.composite() {
+			return ahead::reserve(self.ctx);
+		}
+		let id = self.ctx.core.id;
+		let ty = self.struct_ir(id).ty;
+		let counted = ty.as_scalar() == Some(Scalar::String)
+			|| matches!(ty, StructType::Seq { .. } | StructType::Map { .. });
+		let written_at_once = match blk.stmts.as_slice() {
+			[Stmt::Do(Op::ForEach { body, .. })] => self.numbers(body).is_some(),
+			[Stmt::Do(Op::WriteBytes(_))] => true,
+			[Stmt::Do(Op::Guard { .. }), Stmt::Do(Op::ForEach { body, .. })] => {
+				self.numbers(body).is_some()
+			}
+			[Stmt::Do(Op::Guard { .. }), Stmt::Do(Op::WriteBytes(_))] => true,
+			_ => false,
+		};
+		if !counted || written_at_once {
+			return quote!();
+		}
+		let size = ahead::estimate(self.ctx, id, quote!(value), quote!(value));
+		match (size.least, size.more.is_empty()) {
+			(0 | 1, true) => quote!(),
+			_ => quote!(output.reserve($(size.tokens()));),
+		}
+	}
+
+	/// The items `body` writes, when they are numbers of a fixed width.
+	pub(super) fn numbers(&self, body: &Block) -> Option<crate::codec::shape::FixedScalar> {
+		let (called, val) = only_encodes(body)?;
+		let IrExpr::Coerce { val, ty } = val else {
+			return None;
+		};
+		if !matches!(val.as_ref(), IrExpr::Var(_)) || self.ctx.core.types.nominal(*ty).is_some() {
+			return None;
+		}
+		if self.target != Wire::Bytes {
+			return None;
+		}
+		fixed_scalar(&self.rt, called.ty, called.codec)
+	}
+
+	fn encode_across(
+		&mut self,
+		crossing: &Crossing<'_>,
+		val: &IrExpr,
+	) -> Result<Option<rust::Tokens>> {
+		let (Crossing::BitsInBytes { inner, .. } | Crossing::BytesInBits { inner }) = crossing;
+		let name = match crossing {
+			Crossing::BitsInBytes { octets: Some(_), .. } => "bits_serialize_to",
+			Crossing::BitsInBytes { octets: None, .. } => "bits_serialize",
+			Crossing::BytesInBits { .. } => "octets_serialize",
+		};
+		let Some((ty, value)) = self.call_value(inner.ty, val)? else {
+			return Ok(None);
+		};
+		let ser = self.ctx.core.names.codec_fn(ty, self.guarded(ty, "serialize"), Some(inner.codec));
+		let mut args = vec![value, quote!(output)];
+		if let Crossing::BitsInBytes {
+			octets: Some(n), ..
+		} = crossing
+		{
+			args.push(quote!($(n.to_string())));
+		}
+		args.push(quote!(|v, o| $ser(v, o)));
+		let across = rust::import("crate::pds::bits::cross", name);
+		Ok(Some(layout::call_at(quote!($across), args, layout::TAB)))
+	}
+
+	fn decode_across(&mut self, crossing: &Crossing<'_>) -> Result<Option<rust::Tokens>> {
+		let (Crossing::BitsInBytes { inner, .. } | Crossing::BytesInBits { inner }) = crossing;
+		let name = match crossing {
+			Crossing::BitsInBytes { octets: Some(_), .. } => "bits_deserialize_to",
+			Crossing::BitsInBytes { octets: None, .. } => "bits_deserialize",
+			Crossing::BytesInBits { .. } => "octets_deserialize",
+		};
+		let read = self.decode_call(inner, quote!(i))?;
+		let mut args = vec![quote!(input)];
+		if let Crossing::BitsInBytes {
+			octets: Some(n), ..
+		} = crossing
+		{
+			args.push(quote!($(n.to_string())));
+		}
+		args.push(quote!(|i| $read));
+		let across = rust::import("crate::pds::bits::cross", name);
+		Ok(Some(layout::call_at(quote!($across), args, layout::TAB)))
+	}
+
+	pub(super) fn guarded(&self, ty: TypeId, name: &'static str) -> &'static str {
+		match (self.ctx.core.names.guarded(ty), name) {
+			(true, "serialize") => "serialize_guarded",
+			(true, "deserialize") => "deserialize_guarded",
+			(_, name) => name,
+		}
+	}
+
+	/// The call reading a value, without its `?`.
+	pub(super) fn decode_call(&mut self, called: &Called<'_>, io: rust::Tokens) -> Result<rust::Tokens> {
+		let ty = called.nominal.unwrap_or(called.ty);
+		let names = self.ctx.core.names;
+		let callee = if called.codec == self.ctx.codec() {
+			names.deserialize(ty)
+		} else {
+			names.codec_fn(ty, self.guarded(ty, "deserialize"), Some(called.codec))
+		};
+		let mut args = vec![io];
+		if let Some(passed) = self.passed_args(ty, called.args)? {
+			args.push(passed);
+		}
+		Ok(layout::call(callee, args))
+	}
+
+	pub(super) fn passed_args(
+		&mut self,
+		ty: TypeId,
+		args: &[(Ident, IrExpr)],
+	) -> Result<Option<rust::Tokens>> {
+		let params = &self.ctx.core.types[ty].params;
+		if params.is_empty() {
+			return Ok(None);
+		}
+		let head = self.ctx.core.names.item(ty, "Args");
+		let mut fields = Vec::with_capacity(params.len());
+		for (name, param) in params {
+			let (_, e) = (args.iter())
+				.find(|(n, _)| n == name)
+				.ok_or_else(|| anyhow!("missing arg {name:?} for decode call"))?;
+			let value = self.emit_arg(e, *param)?;
+			fields.push(layout::field(&self.ctx.core.names.arg(ty, name.as_str()), value));
+		}
+		Ok(Some(layout::record_within(head, fields, 44)))
+	}
+
+	/// A reference to an argument of type `param`.
+	fn emit_arg(&mut self, e: &IrExpr, param: TypeId) -> Result<rust::Tokens> {
+		if !param.is_valid() {
+			let n = self.emit_usize_len(e, true)?;
+			return Ok(quote!(&$(rust_atom(n))));
+		}
+		if let Some(n) = const_int_of(e)
+			&& self.ctx.core.types.nominal(param).is_none()
+		{
+			return Ok(quote!(&$(n.to_string())));
+		}
+		let v = self.emit_expr(e)?;
+		let v = self.coerce_rust_val(v, param)?;
+		Ok(self.as_ref(v))
+	}
+
+	pub(super) fn emit_bool(&mut self, e: &IrExpr) -> Result<rust::Tokens> {
+		let v = self.emit_expr(e)?;
+		self.as_owned(v)
+	}
+
+	/// The type and the reference a call writing `val` takes.
+	pub(super) fn call_value(
+		&mut self,
+		ty: TypeId,
+		val: &IrExpr,
+	) -> Result<Option<(TypeId, rust::Tokens)>> {
+		let (ty, val) = match val {
+			IrExpr::Coerce { val: inner, ty: to }
+				if to.is_valid() && self.ctx.core.types[*to].nominal =>
+			{
+				(*to, inner.as_ref())
+			}
+			IrExpr::Coerce { val: inner, .. } => (ty, inner.as_ref()),
+			_ => (ty, val),
+		};
+		if self.ctx.core.types.is_void(ty) {
+			return Ok(None);
+		}
+		let number = match val {
+			IrExpr::Number { val, .. } => val.as_ref(),
+			other => other,
+		};
+		if let Some(n) = const_int_of(number)
+			&& self.ctx.core.types.nominal(ty).is_none()
+			&& self.is_number(ty)
+		{
+			return Ok(Some((ty, quote!(&$(n.to_string())))));
+		}
+		let v = self.emit_expr(val)?;
+		let v = self.coerce_rust_val(v, ty)?;
+		Ok(Some((ty, self.as_ref(v))))
+	}
+
+	pub(super) fn is_number(&self, ty: TypeId) -> bool {
+		let ty = self.unwrap_transparent(ty);
+		(self.struct_ir(ty).ty.as_scalar()).is_some_and(|s| s.is_number() && !s.is_float())
+	}
+
+	pub(super) fn not_zero(&mut self, part: &Implicit<'_>) -> Result<rust::Tokens> {
+		let val = match part.val {
+			IrExpr::Coerce { val, .. } => val.as_ref(),
+			val => val,
+		};
+		let (recv, _) = self.emit_recv(val)?;
+		let nominal = self.ctx.core.types.nominal(part.ty).is_some();
+		let scalar = (self.struct_ir(self.unwrap_transparent(part.ty)).ty.as_scalar())
+			.filter(|_| !nominal);
+		let place = match self.emit_expr(val)? {
+			v if v.is_ref && scalar.is_some() => {
+				let t = rust_atom(v.tokens);
+				quote!(*$t)
+			}
+			v => v.tokens,
+		};
+		Ok(match (part.test, scalar) {
+			(ZeroTest::Empty, _) => quote!(!$recv.is_empty()),
+			(_, Some(Scalar::Bool)) => place,
+			(_, Some(Scalar::F32 | Scalar::F64)) => quote!($recv.to_bits() != 0),
+			(_, Some(s)) if s.is_number() => quote!($place != 0),
+			_ => {
+				let ty = self.ctx.core.names.ty(part.ty);
+				quote!($recv != $ty::default())
+			}
+		})
+	}
+
+	/// Of a match on what may be absent, the head it is entered by and what it does then.
+	pub(super) fn present_arm<'i>(
+		&mut self,
+		scrutinee: &IrExpr,
+		arms: &'i [(IrPattern, Block)],
+	) -> Result<Option<(Option<rust::Tokens>, &'i Block)>> {
+		let [(pat, some), (IrPattern::None | IrPattern::Wildcard, none)] = arms else {
+			return Ok(None);
+		};
+		let (var, ty) = match pat {
+			IrPattern::Some(p) => match p.as_ref() {
+				IrPattern::Bind(var, ty) => (*var, ty),
+				_ => return Ok(None),
+			},
+			_ => return Ok(None),
+		};
+		let IrExpr::OptRecordField { base, field } = scrutinee else {
+			return Ok(None);
+		};
+		if !none.stmts.iter().all(|s| matches!(s, Stmt::Do(Op::Fail(_)))) {
+			return Ok(None);
+		}
+		let base = self.emit_expr(base)?;
+		let IrType::Pds(owner) = base.ty else {
+			bail!("absent fields of {:?}", base.ty);
+		};
+		let owner = self.unwrap_transparent(owner);
+		let names = self.ctx.core.names;
+		let sir = self.struct_ir(owner);
+		let shape = (sir.ty.find_sparse_field(field))
+			.ok_or_else(|| anyhow!("{field:?} is no field of {:?}", self.ctx.core.types[owner].name))?;
+		let recv = super::rust_recv(base.tokens);
+		let boxed = names.boxed(owner, field);
+		if let SparseField::Direct { .. } | SparseField::Repeated { .. } = shape {
+			let place = quote!($recv.$(names.field(owner, field.as_str())));
+			self.places.insert(var, (place, ty.clone(), boxed));
+			return Ok(Some((None, some)));
+		}
+		if !none.stmts.is_empty() {
+			return Ok(None);
+		}
+		let ident = self.bind_ref(var, "v", ty);
+		let head = match shape {
+			SparseField::Oneof { group, .. } => {
+				let group_ty = names.member_type(owner, group.as_str());
+				let group_ty = match owner == self.ctx.core.id {
+					true => quote!($group_ty),
+					false => names.item(owner, &group_ty),
+				};
+				let variant = names.variant(owner, field.as_str());
+				let group = names.field(owner, group.as_str());
+				quote!(if let Some($group_ty::$variant($ident)) = &$recv.$group)
+			}
+			_ => quote!(if let Some($ident) = &$recv.$(names.field(owner, field.as_str()))),
+		};
+		Ok(Some((Some(head), some)))
+	}
+
 	pub(super) fn emit_block_stmts(&mut self, blk: &Block) -> Result<rust::Tokens> {
+		self.scoped(|em| em.stmts_of(blk))
+	}
+
+	/// The head of a test for a field without a name nothing reads.
+	pub(super) fn prune_head(
+		&self,
+		head: rust::Tokens,
+		scrutinee: &IrExpr,
+		arms: &[(IrPattern, Block)],
+		body: &rust::Tokens,
+	) -> rust::Tokens {
+		let ident = match arms.first() {
+			Some((IrPattern::Some(p), _)) => match p.as_ref() {
+				IrPattern::Bind(var, _) => self.vars.get(var).map(|v| v.ident.clone()),
+				_ => None,
+			},
+			_ => None,
+		};
+		let IrExpr::OptRecordField { .. } = scrutinee else {
+			return head;
+		};
+		match ident {
+			Some(ident) if !tokens_mention_ident(body, &ident) => {
+				quote!($(layout::text(&head).replace(&format!("({ident})"), "(_)")))
+			}
+			_ => head,
+		}
+	}
+
+	pub(super) fn stmts_of(&mut self, blk: &Block) -> Result<rust::Tokens> {
 		let mut out = Vec::new();
+		let mut declared: Vec<VarId> = Vec::new();
 		let mut i = 0;
 		while i < blk.stmts.len() {
-			// Optimize length-delimited `CaptureEncode(Bytes)` in `Mode::Encode` to compute size
-			// via `size_of` (using `output.sink_mut()`) and write directly into `output` without
-			// allocating a temporary `Output::new()`.
-			if self.mode == Mode::Encode
-				&& self.target == WireTarget::Outer(Wire::Bytes)
-				&& let Stmt::Let {
-					var: b,
-					op: Op::CaptureEncode {
-						wire: Wire::Bytes,
-						body,
-					},
-					..
-				} = &blk.stmts[i]
-			{
-				let matched = if i + 2 < blk.stmts.len()
-					&& let Some((len_ty, len_codec)) =
-						match_len_encode_stmt(&blk.stmts[i + 1], *b)
-					&& matches!(
-						&blk.stmts[i + 2],
-						Stmt::Do(Op::WriteBytes(IrExpr::Var(v))) if *v == *b
-					)
-					&& !var_used_in_stmts_or_expr(*b, &blk.stmts[i + 3..], &blk.ret)
-				{
-					Some((None, len_ty, len_codec, 3usize))
-				} else if i + 3 < blk.stmts.len()
-					&& matches!(&blk.stmts[i + 1], Stmt::Do(Op::CallEncode { .. }))
-					&& !var_used_in_stmts_or_expr(
-						*b,
-						&blk.stmts[i + 1..i + 2],
-						&IrExpr::Const(IrConst::Unit),
-					)
-					&& let Some((len_ty, len_codec)) =
-						match_len_encode_stmt(&blk.stmts[i + 2], *b)
-					&& matches!(
-						&blk.stmts[i + 3],
-						Stmt::Do(Op::WriteBytes(IrExpr::Var(v))) if *v == *b
-					)
-					&& !var_used_in_stmts_or_expr(*b, &blk.stmts[i + 4..], &blk.ret)
-				{
-					Some((Some(&blk.stmts[i + 1]), len_ty, len_codec, 4usize))
-				} else {
-					None
-				};
-				if let Some((prefix_stmt, len_ty, len_codec, step)) = matched {
-					if let Some(ps) = prefix_stmt {
-						let tok = self.emit_stmt(ps)?;
-						if !tok.is_empty() {
-							out.push(tok);
-						}
-					}
-					let sz_ident = self.fresh("len");
-					let sink = if self.io_ident == "output" {
-						self.ctx.sink()
-					} else {
-						let io = &self.io_ident;
-						quote!($io.sink_mut())
-					};
-					let prev_io = std::mem::replace(&mut self.io_ident, sz_ident.clone());
-					let prev_mode = std::mem::replace(&mut self.mode, Mode::Size);
-					let prev_ctx = self.size_ctx.replace(sink);
-					let sz_body = self.emit_block_stmts(body)?;
-					self.size_ctx = prev_ctx;
-					self.mode = prev_mode;
-					self.io_ident = prev_io;
-					let len_rty = self
-						.ctx
-						.core
-						.names
-						.ty(resolve_alias(self.ctx.core.types, len_ty));
-					let len_val = self.wrap_nominal(len_ty, quote!($(&sz_ident) as $len_rty));
-					let len_ser = if len_codec == self.ctx.codec() {
-						self.ctx.core.names.serialize(len_ty)
-					} else {
-						self.ctx
-							.core
-							.names
-							.codec_fn(len_ty, "serialize", Some(len_codec))
-					};
-					let io = &self.io_ident;
-					let sz_ident_ref = &sz_ident;
-					out.push(quote! {
-						let mut $sz_ident_ref: usize = 0;
-						$sz_body
-						$len_ser(&($len_val), $io)?;
-					});
-					let enc_body = self.emit_block_stmts(body)?;
-					if !enc_body.is_empty() {
-						out.push(enc_body);
-					}
-					i += step;
-					continue;
+			let stmt = &blk.stmts[i];
+			let rest = &blk.stmts[i + 1..];
+			for var in &declared {
+				if !var_used_in_stmts_or_expr(*var, rest, &blk.ret) && reads_on_path(*var, stmt) == 1 {
+					self.movable.insert(*var);
 				}
 			}
-			if self.mode == Mode::Size
-				&& let Stmt::Let {
-					var,
-					op: Op::Eval(e),
-					..
-				} = &blk.stmts[i]
-				&& is_pure_expr(e)
-				&& !var_used_in_size_stmts(*var, &blk.stmts[i + 1..], &blk.ret)
-			{
-				i += 1;
+			if let Some(taken) = self.emit_idiom(blk, i, &mut out)? {
+				for stmt in &blk.stmts[i..i + taken] {
+					if let Stmt::Let { var, .. } | Stmt::LetMut { var, .. } = stmt {
+						declared.push(*var);
+					}
+				}
+				i += taken;
 				continue;
 			}
-			if let Stmt::Let { ty, op, .. } = &blk.stmts[i] {
+			if let Stmt::Let { var, ty, op, .. } = stmt {
 				if self.is_never_type(ty) {
 					let val = self.emit_op(op, Some(ty))?;
 					let owned = self.as_owned(val)?;
@@ -138,20 +473,385 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					break;
 				}
 				if self.op_diverges(op) {
-					let tok = self.emit_stmt(&Stmt::Do(op.clone()))?;
-					if !tok.is_empty() {
-						out.push(tok);
-					}
+					out.push(self.emit_stmt(&Stmt::Do(op.clone()))?);
 					break;
 				}
+				declared.push(*var);
+				if self.reads_next(*var, op, rest, &blk.ret) {
+					if matches!(op, Op::Remaining) {
+						let io = self.io_ident.as_str();
+						self.inlined_usizes.insert(*var, quote!($io.remaining()));
+					} else {
+						let val = self.emit_op(op, Some(ty))?;
+						self.inlined.insert(*var, val);
+					}
+					i += 1;
+					continue;
+				}
 			}
-			let tok = self.emit_stmt(&blk.stmts[i])?;
-			if !tok.is_empty() {
-				out.push(tok);
+			if let Stmt::LetMut { var, .. } = stmt {
+				declared.push(*var);
 			}
+			if let Stmt::Let {
+				var,
+				op: Op::Extern { op, .. },
+				..
+			} = stmt
+				&& let Some((on, patterns)) = op.rust_arms(&self.io_ident)
+			{
+				let second = |e: &IrExpr| {
+					matches!(e, IrExpr::TupleGet { tuple, index: 1 }
+						if matches!(tuple.as_ref(), IrExpr::Var(v) if v == var))
+				};
+				let read = rest.iter().any(|s| {
+					crate::codec::shape::stmt_mentions(s, second)
+				});
+				let on = match read {
+					true => {
+						let ident = self.declare("tag");
+						out.push(quote!(let $(&ident) = $on;));
+						quote!($ident)
+					}
+					false => on,
+				};
+				let val = Val {
+					tokens: on,
+					ty: IrType::INT,
+					is_ref: false,
+				};
+				self.tuples.insert(*var, vec![val.clone(), val]);
+				self.alternatives.insert(*var, patterns);
+				i += 1;
+				continue;
+			}
+			out.push(self.emit_stmt(stmt)?);
 			i += 1;
 		}
-		Ok(quote!($(for s in out join($['\r']) => $s)))
+		for var in &declared {
+			let last = Stmt::Do(Op::Eval(blk.ret.clone()));
+			if reads_on_path(*var, &last) == 1 || taken_apart(*var, &[], &blk.ret) {
+				self.movable.insert(*var);
+			}
+		}
+		Ok(flat(out))
+	}
+
+	/// True if all that reads `var` is what is evaluated first after `op`.
+	fn reads_next(&self, var: VarId, op: &Op, rest: &[Stmt], ret: &IrExpr) -> bool {
+		let branches = matches!(op, Op::If { .. } | Op::Match { .. });
+		if !branches
+			&& (!matches!(
+			op,
+			Op::CallDecode { .. }
+				| Op::ReadBytes(_)
+				| Op::ReadRestBytes
+				| Op::ReadBits(_)
+				| Op::ReadFixed { .. }
+				| Op::Utf8Decode(_)
+				| Op::ChooseBitPattern(_)
+				| Op::Remaining
+				| Op::Extern { .. }
+		) || matches!(op, Op::Extern { op, .. } if op.rust_arms(&self.io_ident).is_some()))
+		{
+			return false;
+		}
+		if branches
+			&& matches!(ret, IrExpr::Construct { kind: ConstructKind::SparseRecord(_), .. })
+		{
+			return false;
+		}
+		let once = |e: &IrExpr| reads_on_path(var, &Stmt::Do(Op::Eval(e.clone()))) == 1;
+		match rest {
+			[] => {
+				let one_of_many = matches!(op, Op::CallDecode { .. })
+					&& matches!(ret, IrExpr::Construct {
+						kind: ConstructKind::Record(fields),
+						..
+					} if fields.len() > 1)
+					|| matches!(op, Op::CallDecode { .. })
+						&& matches!(ret, IrExpr::Construct {
+							kind: ConstructKind::SparseRecord(fields),
+							..
+						} if fields.len() > 1);
+				!self.opened && !one_of_many && once(ret)
+			}
+			_ if branches => false,
+			[next, more @ ..] => {
+				let total = reads_on_path(var, next);
+				let reads_too = matches!(
+					next,
+					Stmt::Let { op, .. } | Stmt::Do(op)
+						if matches!(op, Op::ReadBytes(_) | Op::SubInput { .. } | Op::Repeat { .. })
+				);
+				total == 1 && !reads_too
+					&& !var_used_in_stmts_or_expr(var, more, ret)
+					&& leading_exprs(next).into_iter().any(once)
+			}
+		}
+	}
+
+	/// Several statements which have a shorter form together; returns how many.
+	fn emit_idiom(
+		&mut self,
+		blk: &Block,
+		i: usize,
+		out: &mut Vec<rust::Tokens>,
+	) -> Result<Option<usize>> {
+		match self.mode {
+			Mode::Decode => self.decode_idiom(blk, i, out),
+			_ => self.encode_idiom(blk, i, out),
+		}
+	}
+
+	fn encode_idiom(
+		&mut self,
+		blk: &Block,
+		i: usize,
+		out: &mut Vec<rust::Tokens>,
+	) -> Result<Option<usize>> {
+		let stmts = &blk.stmts[i..];
+		if let [capture, branch, ..] = stmts
+			&& let Some(part) = implicit(capture, branch)
+		{
+			let cond = self.not_zero(&part)?;
+			let then = self.emit_block_stmts(&part.then)?;
+			out.push(quote!(if $cond $(layout::block(vec![then]))));
+			return Ok(Some(2));
+		}
+		if let [Stmt::LetMut { .. }, Stmt::Do(Op::ForEach { list, body, .. }), ..] = stmts
+			&& map_write(body).is_some()
+			&& self.is_map_expr(list)?
+		{
+			return Ok(Some(1));
+		}
+		if let Stmt::Let {
+			var,
+			op: Op::CaptureEncode {
+				wire: Wire::Bytes,
+				body,
+			},
+			..
+		} = &stmts[0]
+			&& let Some((called, IrExpr::Coerce { val, .. })) = only_encodes(body)
+			&& let IrExpr::Const(IrConst::Pds(value)) = val.as_ref()
+			&& value.ty.is_some()
+			&& let Ok(bytes) = self.rt.encode_val(called.codec, value)
+		{
+			self.constants.insert(*var, bytes);
+			return Ok(Some(1));
+		}
+		let Stmt::Let {
+			var,
+			name,
+			op: Op::CaptureEncode { wire, body },
+			..
+		} = &stmts[0]
+		else {
+			return Ok(None);
+		};
+		let written_at = stmts.iter().position(|s| {
+			matches!(s, Stmt::Do(Op::WriteBytes(IrExpr::Var(v))) if v == var)
+		});
+		match (wire, written_at) {
+			(Wire::Bits, _) => self.emit_packed(blk, i, *var, body, out),
+			(Wire::Bytes, Some(at)) if self.target == Wire::Bytes => {
+				if var_used_in_stmts_or_expr(*var, &stmts[at + 1..], &blk.ret) {
+					let after = Stmt::Do(Op::Eval(blk.ret.clone()));
+					let only_len = |s: &Stmt| self.only_measures(*var, s);
+					if !stmts[at + 1..].iter().all(only_len) || !only_len(&after) {
+						return Ok(None);
+					}
+				}
+				self.emit_captured(blk, i, at, *var, name, body, out)
+			}
+			_ => Ok(None),
+		}
+	}
+
+	fn only_measures(&self, var: VarId, stmt: &Stmt) -> bool {
+		use crate::codec::{IrVisitor, walk_expr};
+		struct Bare(VarId, bool);
+		impl IrVisitor for Bare {
+			fn visit_expr(&mut self, e: &IrExpr) {
+				match e {
+					IrExpr::Len(inner) if matches!(inner.as_ref(), IrExpr::Var(v) if *v == self.0) => {}
+					IrExpr::Var(v) if *v == self.0 => self.1 = true,
+					_ => walk_expr(self, e),
+				}
+			}
+		}
+		let mut bare = Bare(var, false);
+		bare.visit_stmt(stmt);
+		!bare.1
+	}
+
+	/// Bytes captured to be written at once are written in place.
+	#[allow(clippy::too_many_arguments)]
+	fn emit_captured(
+		&mut self,
+		blk: &Block,
+		i: usize,
+		at: usize,
+		var: VarId,
+		name: &str,
+		body: &Block,
+		out: &mut Vec<rust::Tokens>,
+	) -> Result<Option<usize>> {
+		let stmts = &blk.stmts[i..];
+		let between = &stmts[1..at];
+		let reads: Vec<&Stmt> = between.iter().filter(|s| reads_on_path(var, s) > 0).collect();
+		let writes_before = |s: &Stmt| !matches!(s, Stmt::Do(Op::Guard { .. }));
+		if let [len] = reads.as_slice()
+			&& let Some((ty, codec)) = match_len_encode_stmt(len, var)
+			&& between.last().is_some_and(|s| std::ptr::eq(s, *len))
+		{
+			for stmt in &between[..between.len() - 1] {
+				out.push(self.emit_stmt(stmt)?);
+			}
+			let sink = match self.io_ident.as_str() {
+				"output" => self.ctx.sink(),
+				io => quote!($io.sink_mut()),
+			};
+			let prev = self.size_ctx.replace(sink);
+			let (mut lets, size) = self.size_of_block(body)?;
+			self.size_ctx = prev;
+			let size = self.one_line(size, &mut lets);
+			out.extend(lets);
+			out.push(self.emit_len(ty, codec, size)?);
+			out.push(self.emit_block_stmts(body)?);
+			return Ok(Some(at + 1));
+		}
+		if between.iter().any(writes_before) {
+			return Ok(None);
+		}
+		if reads.is_empty() && !var_used_in_stmts_or_expr(var, &stmts[at + 1..], &blk.ret) {
+			out.push(self.emit_block_stmts(body)?);
+			return Ok(Some(at + 1));
+		}
+		let io = self.io_ident.clone();
+		let start = self.declare("start");
+		out.push(quote!(let $(&start) = $(&io).len();));
+		out.push(self.emit_block_stmts(body)?);
+		self.regions.insert(var, start.clone());
+		let measured = stmts[1..].iter().any(|s| {
+			let mut len = false;
+			for e in leading_exprs(s) {
+				len |= crate::codec::shape::mentions(e, |e| {
+					matches!(e, IrExpr::Len(b) if matches!(b.as_ref(), IrExpr::Var(v) if *v == var))
+				});
+			}
+			len
+		});
+		if measured {
+			let written = self.declare(if name == "buf" { "written" } else { name });
+			out.push(quote!(let $(&written) = $io.len() - $start;));
+			self.sized.insert(var, written);
+		}
+		for stmt in between {
+			out.push(self.emit_stmt(stmt)?);
+		}
+		Ok(Some(at + 1))
+	}
+
+	fn emit_len(&mut self, ty: TypeId, codec: &'static str, size: rust::Tokens) -> Result<rust::Tokens> {
+		let io = self.io_ident.clone();
+		if unsigned_varint(&self.rt, ty, codec) && self.ctx.core.types.nominal(ty).is_none() {
+			let write_len = rust::import("crate::pds::protobuf", "write_len");
+			if layout::text(&size).contains("sink_mut()") {
+				let ident = &self.declare("size");
+				return Ok(quote! {
+					let $ident = $size;
+					$write_len($io, $ident);
+				});
+			}
+			let call = layout::call(quote!($write_len), vec![quote!($io), size]);
+			return Ok(quote!($call;));
+		}
+		let len = self.narrowed(size, ty)?;
+		let len = self.wrap_nominal(ty, len);
+		let ser = self.ctx.core.names.codec_fn(ty, self.guarded(ty, "serialize"), Some(codec));
+		let call = layout::call(ser, vec![quote!(&$(rust_atom(len))), quote!($io)]);
+		Ok(quote!($call?;))
+	}
+
+	/// Bits of fixed widths are put together as a number.
+	fn emit_packed(
+		&mut self,
+		blk: &Block,
+		i: usize,
+		var: VarId,
+		body: &Block,
+		out: &mut Vec<rust::Tokens>,
+	) -> Result<Option<usize>> {
+		let [_, Stmt::Do(Op::WriteBytes(IrExpr::BitsToBytes(bits))), rest @ ..] = &blk.stmts[i..]
+		else {
+			return Ok(None);
+		};
+		if !matches!(bits.as_ref(), IrExpr::Var(v) if *v == var)
+			|| var_used_in_stmts_or_expr(var, rest, &blk.ret)
+		{
+			return Ok(None);
+		}
+		let Some(widths) = packed_widths(body, |op| match op {
+			Op::WriteBits { count, .. } => Some(count),
+			_ => None,
+		}) else {
+			return Ok(None);
+		};
+		let total: u32 = widths.iter().sum();
+		let (int, int_width) = packed_int(total);
+		let mut left = total;
+		let mut parts = Vec::new();
+		let mut widths = widths.into_iter();
+		let mut stmts = Vec::new();
+		self.scoped(|em| {
+			for stmt in &body.stmts {
+				let Stmt::Do(Op::WriteBits { val, .. }) = stmt else {
+					stmts.push(em.emit_stmt(stmt)?);
+					continue;
+				};
+				let width = widths.next().expect("a width for every value");
+				left -= width;
+				let signed = em.expr_range(val).min < 0;
+				let v = em.emit_expr(val)?;
+				let same = Self::val_rust_int(&v).is_some_and(|i| i.name() == int);
+				let value = em.as_owned(v)?;
+				let value = match same {
+					true => value,
+					false => quote!($(rust_atom(value)) as $int),
+				};
+				let value = match signed && width < int_width {
+					true => {
+						let mask = format!("{:#x}", (1u128 << width) - 1);
+						quote!(($(rust_atom(value)) & $mask))
+					}
+					false => rust_atom(value),
+				};
+				parts.push(match left {
+					0 => value,
+					n => quote!($value << $(n.to_string())),
+				});
+			}
+			Ok(())
+		})?;
+		out.extend(stmts);
+		let io = self.io_ident.clone();
+		let bits = self.declare("bits");
+		let value = layout::binary(
+			parts,
+			"|",
+			100 - layout::TAB - "let bits: u64 = ;".len(),
+			quote!(;),
+		);
+		out.push(quote!(let $(&bits): $int = $value));
+		let whole = int_width / 8;
+		let bytes = total / 8;
+		out.push(if whole == bytes {
+			quote!($io.write(&$bits.to_be_bytes());)
+		} else {
+			quote!($io.write(&$bits.to_be_bytes()[$((whole - bytes).to_string())..]);)
+		});
+		Ok(Some(2))
 	}
 
 	pub(super) fn is_never_type(&self, ty: &IrType) -> bool {
@@ -181,16 +881,24 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 	}
 
 	pub(super) fn emit_block_parts(&mut self, blk: &Block) -> Result<(rust::Tokens, Val)> {
-		let stmts = self.emit_block_stmts(blk)?;
-		let ret = self.emit_expr(&blk.ret)?;
-		Ok((stmts, ret))
+		self.scoped(|em| {
+			if let Some(op) = tail_op(blk)
+				&& let Stmt::Let { ty, .. } = &blk.stmts[0]
+			{
+				let val = em.emit_op(op, Some(ty))?;
+				return Ok((quote!(), val));
+			}
+			let stmts = em.stmts_of(blk)?;
+			let ret = em.emit_expr(&blk.ret)?;
+			Ok((stmts, ret))
+		})
 	}
 
 	pub(super) fn emit_block_expr(&mut self, blk: &Block) -> Result<Val> {
 		if self.block_diverges(blk) {
 			let stmts = self.emit_block_stmts(blk)?;
 			return Ok(Val {
-				tokens: rust_block(stmts),
+				tokens: quote!($stmts),
 				ty: IrType::Unit,
 				is_ref: false,
 			});
@@ -199,125 +907,76 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		if stmts.is_empty() {
 			return Ok(ret);
 		}
-		let ty = ret.ty.clone();
-		let is_ref = ret.is_ref;
-		let ret_tok = ret.tokens;
+		let owned = self.as_owned(Val {
+			tokens: ret.tokens,
+			ty: ret.ty.clone(),
+			is_ref: ret.is_ref,
+		})?;
 		Ok(Val {
-			tokens: rust_block(quote! {
-				$stmts
-				$ret_tok
-			}),
-			ty,
-			is_ref,
+			tokens: with_lets(vec![stmts], owned),
+			ty: ret.ty,
+			is_ref: false,
 		})
 	}
 
-	fn emit_stmt(&mut self, stmt: &Stmt) -> Result<rust::Tokens> {
+	pub(super) fn emit_let(
+		&mut self,
+		var: VarId,
+		name: &str,
+		ty: &IrType,
+		op: &Op,
+	) -> Result<rust::Tokens> {
+		let val = self.emit_op(op, Some(ty))?;
+		let actual_ty = if matches!(ty, IrType::Pds(id) if !id.is_valid())
+			|| self.is_map_type(&val.ty) && matches!(ty, IrType::List(_))
+			|| matches!(val.ty, IrType::Int(_) | IrType::Float(_) | IrType::Tuple(_))
+		{
+			val.ty.clone()
+		} else {
+			ty.clone()
+		};
+		let range = match ty {
+			IrType::Int(declared) => {
+				let inferred = self.op_range(op);
+				Some(inferred.intersect(*declared).unwrap_or(inferred))
+			}
+			_ => None,
+		};
+		if let Op::CallDecode {
+			ty, nominal, args, ..
+		} = op
+			&& let Some(EncodeCheck::CheckCount { arg } | EncodeCheck::AssertTag { arg }) =
+				self.struct_ir(nominal.unwrap_or(*ty)).encode_check
+			&& let Some((_, IrExpr::Var(by))) = args.iter().find(|(n, _)| *n == arg)
+		{
+			self.selected_by.insert(var, *by);
+		}
+		let ident = self.declare(name);
+		self.bind(var, ident.clone(), actual_ty, val.is_ref);
+		if let Some(range) = range {
+			self.range_env.set_var(var, range);
+		}
+		let head = match self.marked.contains(&var) {
+			true => quote!(let mut $ident),
+			false => quote!(let $ident),
+		};
+		Ok(layout::assign(head, val.tokens, 1, quote!(;)))
+	}
+
+	pub(super) fn emit_stmt(&mut self, stmt: &Stmt) -> Result<rust::Tokens> {
 		match stmt {
 			Stmt::Let { var, name, ty, op } => {
-				// In Encode/Size mode (no `args`), if `op` is a pure eval referencing params,
-				// mark `var` as param-derived and skip emitting it.
-				if matches!(self.mode, Mode::Encode | Mode::Size)
+				if self.mode != Mode::Decode
 					&& let Op::Eval(e) = op
 					&& expr_uses_param(e, &self.param_vars)
 				{
 					self.param_vars.insert(*var);
 					return Ok(quote!());
 				}
-				let ident = Self::var_ident(*var, name);
-				// In `Mode::Size`, if this `CaptureEncode(Bytes)` variable's byte contents are
-				// inspected (e.g. protobuf implicit scalar zero-checks including `-0.0`), capture
-				// real bytes into a local `Output::new()` so the check is exact.
-				if self.mode == Mode::Size
-					&& self.byte_inspected_vars.contains(var)
-					&& let Op::CaptureEncode {
-						wire: Wire::Bytes,
-						body,
-					} = op
-				{
-					let cap_buf = self.fresh("cap_buf");
-					let cap_ident = self.fresh("cap");
-					let prev_io = std::mem::replace(&mut self.io_ident, cap_ident.clone());
-					let prev_mode = std::mem::replace(&mut self.mode, Mode::Encode);
-					let prev_target =
-						std::mem::replace(&mut self.target, WireTarget::Outer(Wire::Bytes));
-					let body_tok = self.emit_block_stmts(body)?;
-					self.io_ident = prev_io;
-					self.mode = prev_mode;
-					self.target = prev_target;
-					let presult = self.ctx.core.names.result();
-					let cap_buf = &cap_buf;
-					let cap_ident = &cap_ident;
-					let val_tok = rust_block(quote! {
-						let mut $cap_buf = crate::pds::Output::new();
-						let _ = (|| -> $presult<()> {
-							let $cap_ident = &mut $cap_buf;
-							$body_tok
-							Ok(())
-						})();
-						$cap_buf.into_inner()
-					});
-					self.real_bytes_vars.insert(*var);
-					self.vars.insert(
-						*var,
-						VarInfo {
-							ident: ident.clone(),
-							ty: IrType::Bytes,
-							is_ref: false,
-						},
-					);
-					return Ok(quote!(let $ident = $val_tok;));
+				if let Some(stmts) = self.emit_flat_let(*var, name, op)? {
+					return Ok(stmts);
 				}
-				let val = self.emit_op(op, Some(ty))?;
-				// Preserve `is_ref` for borrowed views (e.g. `AsList(SelfVal)` / `AsBytes(SelfVal)` / `RecordField`),
-				// so we avoid cloning entire collections or structs during `serialize` / `size_of`.
-				// For `Int` / `Float` / `Tuple`, keep `val.ty` so `VarInfo` reflects the actual emitted Rust type.
-				let actual_ty = if matches!(ty, IrType::Pds(id) if !id.is_valid()) {
-					val.ty.clone()
-				} else if self.is_map_type(&val.ty) && matches!(ty, IrType::List(_)) {
-					val.ty.clone()
-				} else if matches!(
-					val.ty,
-					IrType::Int(_) | IrType::Float(_) | IrType::Tuple(_)
-				) {
-					val.ty.clone()
-				} else {
-					ty.clone()
-				};
-				if let IrType::Int(decl_r) = ty {
-					let inferred = self.op_range(op);
-					let range = inferred.intersect(*decl_r).unwrap_or(inferred);
-					self.range_env.set_var(*var, range);
-				} else if let IrType::Pds(id) = &actual_ty {
-					self.range_env.set_pds_var(*var, *id);
-				}
-				let is_ref = val.is_ref;
-				let val_tok = val.tokens;
-				if matches!(op, Op::Eval(_)) && (is_ref || self.is_copy_ir(&actual_ty)) {
-					let val_str = val_tok.to_string().unwrap_or_default();
-					let trimmed = val_str.trim();
-					if self.immut_idents.contains(trimmed) {
-						self.vars.insert(
-							*var,
-							VarInfo {
-								ident: trimmed.to_owned(),
-								ty: actual_ty,
-								is_ref,
-							},
-						);
-						return Ok(quote!());
-					}
-				}
-				self.immut_idents.insert(ident.clone());
-				self.vars.insert(
-					*var,
-					VarInfo {
-						ident: ident.clone(),
-						ty: actual_ty,
-						is_ref,
-					},
-				);
-				Ok(quote!(let $ident = $val_tok;))
+				self.emit_let(*var, name, ty, op)
 			}
 			Stmt::LetMut {
 				var,
@@ -325,46 +984,65 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				ty,
 				init,
 			} => {
-				let ident = Self::var_ident(*var, name);
-				let (owned, stored_ty) = match ty {
+				let (owned, ty) = match ty {
 					IrType::Int(r) => {
 						let target = RustInt::from_range(*r);
-						let init_tok = self.emit_int_as(init, target, true)?;
-						(init_tok, IrType::Int(target.range()))
+						(
+							self.emit_int_as(init, target, true)?,
+							IrType::Int(target.range()),
+						)
 					}
-					IrType::Float(ft) => {
-						let init_tok = self.emit_float_as(init, *ft)?;
-						(init_tok, IrType::Float(*ft))
-					}
+					IrType::Float(ft) => (self.emit_float_as(init, *ft)?, IrType::Float(*ft)),
 					_ => {
 						let val = self.emit_expr(init)?;
 						(self.as_owned(val)?, ty.clone())
 					}
 				};
-				let rty = self.rust_ty(&stored_ty);
-				self.vars.insert(
-					*var,
-					VarInfo {
-						ident: ident.clone(),
-						ty: stored_ty,
-						is_ref: false,
-					},
-				);
-				Ok(quote!(let mut $ident: $rty = $owned;))
+				let ident = self.declare(name);
+				let inferred =
+					matches!(init, IrExpr::Const(IrConst::EmptyList(_) | IrConst::None(_)));
+				let borrowed = self.framed
+					&& matches!(&ty, IrType::Option(t) if **t == IrType::Bytes);
+				let typed = match inferred {
+					true if borrowed => quote!(: Option<&[u8]>),
+					true => quote!(),
+					false => quote!(: $(self.rust_ty(&ty))),
+				};
+				let owned = match init {
+					IrExpr::Const(IrConst::EmptyList(_)) => quote!(Vec::new()),
+					_ => owned,
+				};
+				self.bind(*var, ident.clone(), ty, false);
+				Ok(quote!(let mut $ident$typed = $owned;))
 			}
 			Stmt::Assign { var, val } => {
-				let info = self
-					.vars
-					.get(var)
-					.cloned()
+				let info = (self.vars.get(var).cloned())
 					.ok_or_else(|| anyhow!("unbound mutable IR variable {var:?}"))?;
-				// Optimize `x = ListPush { list: Var(x), item }` to `x.push(item);`
+				let ident = &info.ident;
 				if let IrExpr::ListPush { list, item } = val
-					&& matches!(list.as_ref(), IrExpr::Var(v) if *v == *var)
+					&& matches!(list.as_ref(), IrExpr::Var(v) if v == var)
 				{
-					let item_v = self.emit_expr(item)?;
-					let item_owned = self.as_owned(item_v)?;
-					return Ok(quote!($(info.ident).push($item_owned);));
+					let item = self.emit_expr(item)?;
+					let item = self.as_owned(item)?;
+					return Ok(quote!($ident.push($item);));
+				}
+				if let IrExpr::IntBin { op, lhs, rhs } = val
+					&& matches!(lhs.as_ref(), IrExpr::Var(v) if v == var)
+					&& let IrType::Int(r) = info.ty
+					&& let Some(sym) = super::expr::assign_sym(*op)
+				{
+					let rhs = match sym {
+						"<<=" | ">>=" => self.emit_int_as(rhs, RustInt::U32, true)?,
+						_ => self.emit_int_as(rhs, RustInt::from_range(r), true)?,
+					};
+					return Ok(quote!($ident $sym $rhs;));
+				}
+				if self.framed
+					&& let IrExpr::Some(e) = val
+					&& matches!(&info.ty, IrType::Option(t) if **t == IrType::Bytes)
+				{
+					let v = self.emit_expr(e)?;
+					return Ok(quote!($ident = Some($(v.tokens));));
 				}
 				let owned = match info.ty {
 					IrType::Int(r) => self.emit_int_as(val, RustInt::from_range(r), true)?,
@@ -374,12 +1052,9 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						self.as_owned(v)?
 					}
 				};
-				Ok(quote!($(info.ident) = $owned;))
+				Ok(quote!($ident = $owned;))
 			}
-			Stmt::Do(op) => {
-				let tok = self.emit_op_stmt(op)?;
-				Ok(tok)
-			}
+			Stmt::Do(op) => self.emit_op_stmt(op),
 			Stmt::Break(expr) => {
 				let v = self.emit_expr(expr)?;
 				if matches!(v.ty, IrType::Unit) {
@@ -393,40 +1068,90 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		}
 	}
 
+	pub(super) fn with_param_pattern(
+		&mut self,
+		pat: &IrPattern,
+		f: impl FnOnce(&mut Self) -> Result<()>,
+	) -> Result<()> {
+		let mut added = BTreeSet::new();
+		collect_pattern_vars(pat, &mut added);
+		let prev = self.param_vars.clone();
+		self.param_vars.extend(added);
+		f(self)?;
+		self.param_vars = prev;
+		Ok(())
+	}
+
+	/// True if reading the value made the guard hold.
+	fn holds_by_reading(&self, cond: &IrExpr) -> bool {
+		let IrExpr::Eq(got, expected) = cond else {
+			return false;
+		};
+		let IrExpr::Var(got) = got.as_ref() else {
+			return false;
+		};
+		let mut val = expected.as_ref();
+		while let IrExpr::Coerce { val: inner, .. } | IrExpr::AsInt(inner) = val {
+			val = inner;
+		}
+		let (IrExpr::Len(value) | IrExpr::VirtualCall { base: value, .. }) = val else {
+			return false;
+		};
+		matches!(value.as_ref(), IrExpr::Var(v) if self.selected_by.get(v).is_some_and(|by| by == got))
+	}
+
+	/// True if values of the type can't break the guard.
+	fn holds_by_type(&self, cond: &IrExpr) -> bool {
+		let IrExpr::IntCmp {
+			op: CmpOp::Eq,
+			lhs,
+			rhs,
+		} = cond
+		else {
+			return false;
+		};
+		let IrExpr::Len(list) = lhs.as_ref() else {
+			return false;
+		};
+		let own = resolve_alias(self.ctx.core.types, self.ctx.core.id);
+		matches!(list.as_ref(), IrExpr::AsList(e) if matches!(e.as_ref(), IrExpr::SelfVal))
+			&& (self.struct_ir(own).ty.as_fixed_array())
+				.is_some_and(|(_, n, _)| const_int_of(rhs) == i128::try_from(n).ok())
+	}
+
+	/// True if nothing is written for the statement in Rust.
+	pub(super) fn is_silent(&self, stmt: &Stmt) -> bool {
+		matches!(stmt, Stmt::Do(Op::Guard { cond, .. })
+			if self.mode == Mode::Encode && expr_uses_param(cond, &self.param_vars))
+	}
+
 	pub(super) fn emit_op_stmt(&mut self, op: &Op) -> Result<rust::Tokens> {
+		let io = self.io_ident.clone();
+		let io = &io;
 		match op {
 			Op::Eval(IrExpr::Const(IrConst::Unit)) | Op::NoteSkip(_) => Ok(quote!()),
 			Op::Guard { cond, err } => {
-				if self.mode == Mode::Size {
-					return Ok(quote!());
-				}
-				if self.mode == Mode::Encode && expr_uses_param(cond, &self.param_vars) {
-					return Ok(quote!());
-				}
-				if self
-					.range_env
-					.eval_bool(cond, self.ctx.core.types, self.ctx.core.elab.reg)
-					== Some(true)
+				if self.mode == Mode::Encode && expr_uses_param(cond, &self.param_vars)
+					|| self.holds_by_reading(cond)
+					|| self.holds_by_type(cond)
 				{
-					self.range_env
-						.narrow(cond, self.ctx.core.types, self.ctx.core.elab.reg);
+					return Ok(quote!());
+				}
+				let (types, reg) = (self.ctx.core.types, self.ctx.core.elab.reg);
+				if self.range_env.eval_bool(cond, types, reg) == Some(true) {
+					self.range_env.narrow(cond, types, reg);
 					return Ok(quote!());
 				}
 				let e = self.emit_error(err)?;
 				let neg_cond = self.emit_negated_bool(cond)?;
-				let guard_stmt = quote! {
+				self.range_env.narrow(cond, types, reg);
+				Ok(quote! {
 					if $neg_cond {
 						return Err($e);
 					}
-				};
-				self.range_env
-					.narrow(cond, self.ctx.core.types, self.ctx.core.elab.reg);
-				Ok(guard_stmt)
+				})
 			}
 			Op::Fail(err) => {
-				if self.mode == Mode::Size {
-					return Ok(quote!(unreachable!();));
-				}
 				let e = self.emit_error(err)?;
 				Ok(quote!(return Err($e);))
 			}
@@ -435,11 +1160,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				then_blk,
 				else_blk,
 			} => {
-				if matches!(self.mode, Mode::Encode | Mode::Size)
-					&& expr_uses_param(cond, &self.param_vars)
-				{
-					// Param-dependent validation branch in Encode/Size mode:
-					// if one side is Fail, emit the other; if both fail, skip.
+				if self.mode != Mode::Decode && expr_uses_param(cond, &self.param_vars) {
 					if block_is_fail(else_blk) {
 						return self.emit_block_stmts(then_blk);
 					}
@@ -451,53 +1172,46 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				if matches!(cond, IrExpr::Const(IrConst::Bool(true))) {
 					return self.emit_block_stmts(then_blk);
 				}
-				let c = self.emit_expr(cond)?;
-				let cb = self.as_owned(c)?;
+				let cb = self.emit_bool(cond)?;
 				let saved_env = self.range_env.clone();
-				self.range_env
-					.narrow(cond, self.ctx.core.types, self.ctx.core.elab.reg);
+				let (types, reg) = (self.ctx.core.types, self.ctx.core.elab.reg);
+				self.range_env.narrow(cond, types, reg);
 				let tb = self.emit_block_stmts(then_blk)?;
 				self.range_env = saved_env.clone();
-				self.range_env
-					.narrow_not(cond, self.ctx.core.types, self.ctx.core.elab.reg);
+				self.range_env.narrow_not(cond, types, reg);
 				let eb = self.emit_block_stmts(else_blk)?;
 				self.range_env = saved_env;
-				if eb.is_empty() {
-					Ok(quote! {
-						if $cb {
-							$tb
-						}
-					})
+				let tb = layout::block(vec![tb]);
+				Ok(if eb.is_empty() {
+					quote!(if $cb $tb)
 				} else {
-					Ok(quote! {
-						if $cb {
-							$tb
-						} else {
-							$eb
-						}
-					})
-				}
+					quote!(if $cb $tb else $(layout::block(vec![eb])))
+				})
 			}
 			Op::Match { scrutinee, arms } => {
-				// In Encode/Size mode, if scrutinee references a Param (e.g. Union::external tag pattern match),
-				// enter the single non-failing arm directly with its pattern vars marked param-derived.
-				if matches!(self.mode, Mode::Encode | Mode::Size)
-					&& expr_uses_param(scrutinee, &self.param_vars)
-				{
-					let non_fail: Vec<_> = arms
-						.iter()
-						.filter(|(_, blk)| !block_is_fail(blk))
-						.collect();
-					if let [(pat, blk)] = non_fail.as_slice() {
-						let mut added = BTreeSet::new();
-						collect_pattern_vars(pat, &mut added);
-						let prev = self.param_vars.clone();
-						self.param_vars.extend(added);
-						let out = self.emit_block_stmts(blk)?;
-						self.param_vars = prev;
-						return Ok(out);
+				if self.mode != Mode::Decode && expr_uses_param(scrutinee, &self.param_vars) {
+					let live: Vec<_> = arms.iter().filter(|(_, blk)| !block_is_fail(blk)).collect();
+					let mut out = quote!();
+					if let [(pat, blk)] = live.as_slice() {
+						self.with_param_pattern(pat, |em| {
+							out = em.emit_block_stmts(blk)?;
+							Ok(())
+						})?;
 					}
-					return Ok(quote!());
+					return Ok(out);
+				}
+				if matches!(scrutinee, IrExpr::OptRecordField { .. }) {
+					return self.scoped(|em| {
+						let Some((head, some)) = em.present_arm(scrutinee, arms)? else {
+							bail!("a field is matched by {arms:?}");
+						};
+						let body = em.emit_block_stmts(some)?;
+						let head = head.map(|head| em.prune_head(head, scrutinee, arms, &body));
+						Ok(match head {
+							Some(head) => quote!($head $(layout::block(vec![body]))),
+							None => body,
+						})
+					});
 				}
 				self.emit_match_stmt(scrutinee, arms)
 			}
@@ -509,174 +1223,120 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				index,
 				body,
 			} => {
-				let (list_recv, lv_ty) = self.emit_recv(list)?;
-				let is_map = self.is_map_type(&lv_ty);
-				let idx_ident = Self::var_ident(*index, "idx");
-				let item_ident = Self::var_ident(*item, item_name);
-				let len_r = self.expr_range(&IrExpr::Len(Box::new(list.clone())));
-				let idx_r = IntRange::new(0, len_r.max.saturating_sub(1).max(0));
-				let idx_ri = RustInt::from_range(idx_r);
-				let idx_rty = idx_ri.name();
-				let idx_used = var_used_in_stmts_or_expr(*index, &body.stmts, &body.ret);
-				let prev_vars = self.vars.clone();
+				let indexed = var_used_in_stmts_or_expr(*index, &body.stmts, &body.ret);
+				let mapped = self.is_map_expr(list)?;
+				let fixed_array = self.fixed_array(list);
+				let view = self.ctx.view;
+				let (recv, _) = self.emit_recv(list)?;
+				if let Some(number) = self.numbers(body).filter(|_| !mapped) {
+					let slice = match (fixed_array, view && number.bytes == 1) {
+						(_, true) => quote!(*$recv),
+						(Some(true), _) => quote!($recv.as_slice()),
+						_ if is_name(&recv) => recv,
+						_ => quote!(&$recv),
+					};
+					let write = match (number.scalar, number.endian) {
+						(Scalar::U8, _) => "write",
+						(_, Endian::Be) => "write_be_slice",
+						(_, Endian::Le) => "write_le_slice",
+					};
+					return Ok(quote!($io.$write($slice);));
+				}
 				self.range_env.widen_muts();
 				let saved_env = self.range_env.clone();
-				self.range_env.set_var(*index, idx_r);
-				if let IrType::Pds(id) = item_ty {
-					self.range_env.set_pds_var(*item, *id);
-				}
-				if idx_used {
-					self.immut_idents.insert(idx_ident.clone());
-					self.vars.insert(
-						*index,
-						VarInfo {
-							ident: idx_ident.clone(),
-							ty: IrType::Int(idx_ri.range()),
-							is_ref: false,
-						},
-					);
-				}
-				let (loop_pat, item_binding) = if is_map {
-					self.vars.insert(
-						*item,
-						VarInfo {
-							ident: item_ident.clone(),
-							ty: item_ty.clone(),
-							is_ref: false,
-						},
-					);
-					self.tuple_of_refs.insert(*item);
-					(quote!((__k, __v)), quote!(let $item_ident = (__k, __v);))
-				} else {
-					self.immut_idents.insert(item_ident.clone());
-					self.vars.insert(
-						*item,
-						VarInfo {
-							ident: item_ident.clone(),
-							ty: item_ty.clone(),
-							is_ref: true,
-						},
-					);
-					(quote!($item_ident), quote!())
-				};
-				let body_tok = self.emit_block_stmts(body)?;
-				self.vars = prev_vars;
+				let (head, stmts) = self.scoped(|em| {
+					if mapped {
+						let head = em.bind_entry(*item, item_ty);
+						let stmts = match map_write(body) {
+							Some((key, value)) => {
+								let key = em.emit_block_stmts(key)?;
+								let value = Block {
+									stmts: value.to_vec(),
+									ret: body.ret.clone(),
+								};
+								flat(vec![key, em.emit_block_stmts(&value)?])
+							}
+							None => em.emit_block_stmts(body)?,
+						};
+						return Ok((head, stmts));
+					}
+					let i = indexed.then(|| {
+						let i = em.declare("i");
+						em.bind(*index, i.clone(), IrType::Int(IntRange::U63), false);
+						em.usizes.insert(*index, i.clone());
+						i
+					});
+					let ident = em.bind_ref(*item, item_name, item_ty);
+					let head = match i {
+						Some(i) => quote!(($i, $ident)),
+						None => quote!($ident),
+					};
+					Ok((head, em.emit_block_stmts(body)?))
+				})?;
 				self.range_env = saved_env;
-				if idx_used {
-					Ok(quote! {
-						for (__idx_raw, $loop_pat) in $list_recv.iter().enumerate() {
-							let $idx_ident: $idx_rty = __idx_raw as $idx_rty;
-							$item_binding
-							$body_tok
-						}
-					})
-				} else {
-					Ok(quote! {
-						for $loop_pat in $list_recv.iter() {
-							$item_binding
-							$body_tok
-						}
-					})
-				}
+				let items = match indexed && !mapped {
+					true => quote!($recv.iter().enumerate()),
+					false => quote!($recv.iter()),
+				};
+				Ok(quote!(for $head in $items $(layout::block(vec![stmts]))))
 			}
 			Op::Repeat { count, index, body } => {
 				let count_r = self.expr_range(count);
-				let lim_val = self.emit_usize_len(count, self.mode != Mode::Size)?;
-				let idx_used = var_used_in_stmts_or_expr(*index, &body.stmts, &body.ret);
-				let needs_expect = self.mode == Mode::Decode
-					&& self.target == WireTarget::Outer(Wire::Bytes)
-					&& repeat_decode_min_size(self.ctx.core.elab, self.ctx.codec(), body) > 0;
-				let lim_str = lim_val.to_string().unwrap_or_default();
-				let inline_lim = !needs_expect && is_atomic_expr(&lim_str, true);
-				let lim_binding;
-				let lim_ref;
-				let expect;
-				if inline_lim {
-					lim_binding = quote!();
-					lim_ref = lim_val;
-					expect = quote!();
-				} else {
-					let lim = self.fresh("lim");
-					let per = if needs_expect {
-						repeat_decode_min_size(self.ctx.core.elab, self.ctx.codec(), body)
-					} else {
-						0
-					};
-					expect = if per > 0 {
-						let io = &self.io_ident;
-						quote!($io.expect($(&lim).saturating_mul($(per.to_string())))?;)
-					} else {
-						quote!()
-					};
-					lim_binding = quote!(let $(&lim): usize = $lim_val;);
-					lim_ref = quote!($lim);
-				}
-				let idx_ident = Self::var_ident(*index, "i");
-				let idx_r = IntRange::new(0, count_r.max.saturating_sub(1).max(0));
-				let idx_ri = RustInt::from_range(idx_r);
-				let idx_rty = idx_ri.name();
-				let prev_vars = self.vars.clone();
+				let count = self.emit_usize_len(count, true)?;
+				let used = var_used_in_stmts_or_expr(*index, &body.stmts, &body.ret);
 				self.range_env.widen_muts();
 				let saved_env = self.range_env.clone();
-				self.range_env.set_var(*index, idx_r);
-				if idx_used {
-					self.immut_idents.insert(idx_ident.clone());
-					self.vars.insert(
-						*index,
-						VarInfo {
-							ident: idx_ident.clone(),
-							ty: IrType::Int(idx_ri.range()),
-							is_ref: false,
-						},
-					);
-				}
-				let body_tok = self.emit_block_stmts(body)?;
-				self.vars = prev_vars;
+				let (head, stmts) = self.scoped(|em| {
+					let head = match used {
+						true => {
+							let ident = em.declare("i");
+							let range = IntRange::new(0, count_r.max.saturating_sub(1).max(0));
+							em.bind(*index, ident.clone(), IrType::Int(IntRange::U63), false);
+							em.usizes.insert(*index, ident.clone());
+							em.range_env.set_var(*index, range);
+							quote!($ident)
+						}
+						false => quote!(_),
+					};
+					Ok((head, em.emit_block_stmts(body)?))
+				})?;
 				self.range_env = saved_env;
-				if idx_used {
-					Ok(quote! {
-						$lim_binding
-						$expect
-						for __i_raw in 0usize..$lim_ref {
-							let $idx_ident: $idx_rty = __i_raw as $idx_rty;
-							$body_tok
-						}
-					})
-				} else {
-					Ok(quote! {
-						$lim_binding
-						$expect
-						for _ in 0usize..$lim_ref {
-							$body_tok
-						}
-					})
-				}
+				Ok(quote!(for $head in 0..$(rust_atom(count)) $(layout::block(vec![stmts]))))
 			}
 			Op::While { cond, body } => {
 				self.range_env.widen_muts();
 				let saved_env = self.range_env.clone();
-				let c = self.emit_expr(cond)?;
-				let cb = self.as_owned(c)?;
-				self.range_env
-					.narrow(cond, self.ctx.core.types, self.ctx.core.elab.reg);
-				let body_tok = self.emit_block_stmts(body)?;
+				let cb = self.emit_bool(cond)?;
+				(self.range_env).narrow(cond, self.ctx.core.types, self.ctx.core.elab.reg);
+				let body = self.emit_block_stmts(body)?;
 				self.range_env = saved_env;
-				Ok(quote! {
-					while $cb {
-						$body_tok
-					}
-				})
+				Ok(quote!(while $cb $(layout::block(vec![body]))))
 			}
 			Op::Loop { body } => {
 				self.range_env.widen_muts();
 				let saved_env = self.range_env.clone();
-				let body_tok = self.emit_block_stmts(body)?;
-				self.range_env = saved_env;
-				Ok(quote! {
-					loop {
-						$body_tok
+				let out = match until_empty(body) {
+					Some(rest) => {
+						let packed = self.emit_packed_field(rest);
+						match packed {
+							Some((read, true)) => read,
+							packed => {
+								let stmts = self.emit_stream(rest, &body.ret)?;
+								let head = packed.map(|(reserve, _)| reserve);
+								flat(vec![
+									head.unwrap_or_default(),
+									quote!(while $io.remaining() > 0 $(layout::block(vec![stmts]))),
+								])
+							}
+						}
 					}
-				})
+					None => {
+						let stmts = self.emit_block_stmts(body)?;
+						quote!(loop $(layout::block(vec![stmts])))
+					}
+				};
+				self.range_env = saved_env;
+				Ok(out)
 			}
 			Op::WithContext { body, .. } => self.emit_block_stmts(body),
 			Op::CallEncode {
@@ -684,32 +1344,50 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				codec,
 				val,
 				args,
-			} => self.emit_call_encode(*ty, codec, val, args),
-			Op::WriteBytes(e) => {
-				let is_real = self.is_real_bytes(e);
-				if self.mode == Mode::Size && is_real {
-					let (recv, _) = self.emit_recv(e)?;
-					return Ok(quote!($(&self.io_ident) += $recv.len();));
-				}
-				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size {
-					let len = self.bytes_len_in_size(v)?;
-					return Ok(quote!($(&self.io_ident) += $len;));
-				}
-				let r = self.as_ref(v);
-				Ok(quote!($(&self.io_ident).write($r);))
+			} => {
+				let (mut out, call) = self.emit_call_encode(*ty, codec, val, args)?;
+				out.extend(call.map(|call| quote!($call;)));
+				Ok(flat(out))
 			}
-			Op::WriteFixed { scalar, endian, val } => {
-				let size = scalar_byte_width(*scalar)?;
-				if self.mode == Mode::Size {
-					return Ok(quote!($(&self.io_ident) += $(size.to_string());));
-				}
+			Op::WriteBytes(IrExpr::ZeroBytes(n)) => {
+				let n = self.emit_usize_len(n, false)?;
+				Ok(quote!(for _ in 0..$(rust_atom(n)) $(layout::block(vec![quote!($io.write(&[0]);)]))))
+			}
+			Op::WriteBytes(IrExpr::Const(IrConst::Bytes(bytes))) => {
+				let bytes = bytes.iter().map(|b| quote!($(format!("{b:#04x}")))).collect();
+				Ok(quote!($io.write($(layout::array("&[", bytes)));))
+			}
+			Op::WriteBytes(e)
+				if let Some(marked) = marked(e)
+					&& self.marked.contains(&marked.bytes) =>
+			{
+				let cond = self.emit_bool(marked.cond)?;
+				let bytes = &(self.vars.get(&marked.bytes))
+					.ok_or_else(|| anyhow!("unbound IR variable {:?}", marked.bytes))?
+					.ident;
+				let bits = format!("{:#x}", marked.bits);
+				Ok(quote! {
+					if $cond {
+						$bytes[0] |= $bits;
+					}
+					$io.write(&$bytes);
+				})
+			}
+			Op::WriteBytes(e) => {
+				let v = self.emit_expr(e)?;
+				let r = self.as_ref(v);
+				Ok(quote!($io.write($r);))
+			}
+			Op::WriteFixed {
+				scalar,
+				endian,
+				val,
+			} => {
 				let cast_val = match scalar {
 					Scalar::F32 => self.emit_float_as(val, FloatTy::F32)?,
 					Scalar::F64 => self.emit_float_as(val, FloatTy::F64)?,
 					Scalar::Bool => {
-						let v = self.emit_expr(val)?;
-						let owned = rust_atom(self.as_owned(v)?);
+						let owned = rust_atom(self.emit_bool(val)?);
 						quote!($owned as u8)
 					}
 					s => {
@@ -722,200 +1400,166 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					Endian::Be => "to_be_bytes",
 					Endian::Le => "to_le_bytes",
 				};
-				Ok(quote!($(&self.io_ident).write(&$(rust_atom(cast_val)).$method());))
+				Ok(quote!($io.write(&$(rust_atom(cast_val)).$method());))
 			}
 			Op::WriteBits { val, count } => {
-				if self.mode == Mode::Size {
-					let c_usize = self.emit_usize_len(count, false)?;
-					return Ok(quote!($(&self.io_ident) += $c_usize;));
-				}
 				let c_u32 = self.emit_int_as(count, RustInt::U32, true)?;
 				let v_u64 = self.emit_int_as(val, RustInt::U64, false)?;
-				match self.target {
-					WireTarget::Outer(Wire::Bits) => {
-						Ok(quote!($(&self.io_ident).write($v_u64, $c_u32);))
-					}
-					WireTarget::InlineBits => {
-						let buf = &format!("{}_buf", self.io_ident);
-						let len = &format!("{}_len", self.io_ident);
-						Ok(quote! {
-							{
-								let __v: u64 = $v_u64;
-								let mut __left: u32 = $c_u32;
-								while __left > 0 {
-									let __used = ($len % 8) as u32;
-									if __used == 0 {
-										$buf.push(0);
-									}
-									let __free = 8 - __used;
-									let __take = __free.min(__left);
-									let __bits = ((__v >> (__left - __take)) & ((1u64 << __take) - 1)) as u8;
-									*$buf.last_mut().unwrap() |= __bits << (__free - __take);
-									$len += __take as usize;
-									__left -= __take;
-								}
-							}
-						})
-					}
-					WireTarget::Outer(Wire::Bytes) => {
-						bail!("WriteBits on Bytes wire outside CaptureEncode(Bits)")
-					}
-				}
+				Ok(quote!($io.write($v_u64, $c_u32);))
 			}
 			Op::WriteZeroBits(count) => {
-				let c_usize = self.emit_usize_len(count, self.mode != Mode::Size)?;
-				if self.mode == Mode::Size {
-					return Ok(quote!($(&self.io_ident) += $c_usize;));
-				}
+				let n = self.emit_usize_len(count, true)?;
 				let wz = rust::import("crate::pds::bits::csn1", "write_zeros");
-				Ok(quote!($wz($(&self.io_ident), $c_usize);))
+				Ok(quote!($wz($io, $n);))
 			}
 			Op::SkipBits(count) => {
-				let c_usize = self.emit_usize_len(count, self.mode != Mode::Size)?;
-				Ok(quote!($(&self.io_ident).skip($c_usize)?;))
+				let n = self.emit_usize_len(count, true)?;
+				Ok(quote!($io.skip($n)?;))
+			}
+			Op::ReadRestBits => {
+				let skip = rust::import("crate::pds::bits::csn1", "skip_padding");
+				Ok(quote!($skip($io);))
+			}
+			Op::ReadBytes(n) => {
+				let n = self.emit_usize_len(n, true)?;
+				Ok(quote!($io.u8_slice($n)?;))
+			}
+			Op::MapErr {
+				body,
+				match_runtime: "NoArmMatched",
+				new_err,
+			} if matches!(tail_op(body), Some(Op::ChooseBitPattern(p)) if p.len() == 1) => {
+				let Some(Op::ChooseBitPattern(patterns)) = tail_op(body) else {
+					unreachable!("the guard matched it");
+				};
+				let pat = &patterns[0];
+				let accept = rust::import(
+					"crate::pds::bits::csn1",
+					if pat.lh { "accept_lh" } else { "accept" },
+				);
+				let err = self.emit_error(new_err)?;
+				let lit = rust_bit_pattern_literal(pat);
+				Ok(quote! {
+					if !$accept($io, $lit)? {
+						return Err($err);
+					}
+				})
 			}
 			Op::WriteBitPattern(pat) => {
-				if self.mode == Mode::Size {
-					return Ok(quote!($(&self.io_ident) += $(pat.len().to_string());));
-				}
 				let writer = rust::import(
 					"crate::pds::bits::csn1",
 					if pat.lh { "write_lh" } else { "write_bits" },
 				);
 				let lit = rust_bit_pattern_literal(pat);
-				Ok(quote!($writer($(&self.io_ident), $lit);))
+				Ok(quote!($writer($io, $lit);))
 			}
-			Op::WriteCsn1Padding { extra_bits } => {
-				if self.mode == Mode::Size {
-					return match extra_bits {
-						None => {
-							Ok(quote!($(&self.io_ident) = $(&self.io_ident).next_multiple_of(8);))
-						}
-						Some(extra) => {
-							let e_usize = self.emit_usize_len(extra, false)?;
-							Ok(quote!($(&self.io_ident) += $e_usize;))
-						}
-					};
+			Op::WriteCsn1Padding { extra_bits } => match extra_bits {
+				None => {
+					let wp = rust::import("crate::pds::bits::csn1", "write_padding");
+					Ok(quote!($wp($io);))
 				}
-				match extra_bits {
-					None => {
-						let wp = rust::import("crate::pds::bits::csn1", "write_padding");
-						Ok(quote!($wp($(&self.io_ident));))
-					}
-					Some(extra) => {
-						let e_usize = self.emit_usize_len(extra, true)?;
-						let wpt = rust::import("crate::pds::bits::csn1", "write_padding_to");
-						Ok(quote!($wpt($(&self.io_ident), $(&self.io_ident).len() + $e_usize);))
-					}
+				Some(extra) => {
+					let n = self.emit_usize_len(extra, true)?;
+					let wpt = rust::import("crate::pds::bits::csn1", "write_padding_to");
+					Ok(quote!($wpt($io, $io.len() + $n);))
 				}
+			},
+			Op::SubInput { len, body } => {
+				let n = self.emit_usize_len(len, true)?;
+				let sub = self.declare("sub");
+				let prev = std::mem::replace(&mut self.io_ident, sub.clone());
+				let stmts = self.emit_block_stmts(body)?;
+				self.io_ident = prev;
+				Ok(flat(vec![quote!(let $sub = &mut $io.take($n)?;), stmts]))
+			}
+			Op::CallDecode { .. }
+			| Op::ReadFixed { .. }
+			| Op::ReadBits(_)
+			| Op::Extern { .. } => {
+				let v = self.emit_op(op, None)?;
+				Ok(quote!($(v.tokens);))
 			}
 			_ => {
 				let v = self.emit_op(op, None)?;
-				let t = v.tokens;
-				Ok(quote!(let _ = $t;))
+				Ok(quote!(let _ = $(v.tokens);))
 			}
 		}
 	}
 
-	fn emit_call_encode(
+	pub(super) fn fixed_len(&self, list: &IrExpr) -> Option<usize> {
+		self.fixed_array(list)?;
+		let own = resolve_alias(self.ctx.core.types, self.ctx.core.id);
+		self.struct_ir(own).ty.as_fixed_array().map(|(_, n, _)| n)
+	}
+
+	pub(super) fn fixed_array(&self, list: &IrExpr) -> Option<bool> {
+		match list {
+			IrExpr::AsList(e) => self.fixed_array(e),
+			IrExpr::SelfVal => {
+				let id = resolve_alias(self.ctx.core.types, self.ctx.core.id);
+				self.struct_ir(id).ty.as_fixed_array().map(|(_, _, boxed)| boxed)
+			}
+			_ => None,
+		}
+	}
+
+	/// The checks before a call writing a value and the call.
+	pub(super) fn emit_call_encode(
 		&mut self,
 		ty: TypeId,
 		codec: &'static str,
 		val: &IrExpr,
 		args: &[(Ident, IrExpr)],
-	) -> Result<rust::Tokens> {
-		// Unwrap Coerce if it points to a nominal alias so we call the nominal wrapper's codec directly.
-		let (call_ty, actual_val) = match val {
-			IrExpr::Coerce { val: inner, ty: cty }
-				if cty.is_valid() && self.ctx.core.types[*cty].nominal =>
-			{
-				(*cty, inner.as_ref())
-			}
-			IrExpr::Coerce { val: inner, .. } => (ty, inner.as_ref()),
-			_ => (ty, val),
+	) -> Result<(Vec<rust::Tokens>, Option<rust::Tokens>)> {
+		let io = self.io_ident.clone();
+		if self.keys == Some(ty)
+			&& let IrExpr::Coerce { val: number, .. } = val
+			&& let IrExpr::Number { val: key, .. } = number.as_ref()
+			&& let Some(key) = const_int_of(key)
+		{
+			let write_key = rust::import("crate::pds::protobuf", "write_key");
+			let (number, wire) = ((key >> 3).to_string(), (key & 7).to_string());
+			return Ok((vec![], Some(quote!($write_key($io, $number, $wire)))));
+		}
+		let Some((ty, value)) = self.call_value(ty, val)? else {
+			return Ok((vec![], None));
 		};
-		if self.ctx.core.types.is_void(call_ty) {
-			return Ok(quote!());
-		}
-
-		let v = self.emit_expr(actual_val)?;
-		// If `v` is a nominal alias type whose target is `call_ty`, unwrap `.0` as needed.
-		let v = self.coerce_rust_val(v, call_ty)?;
-		let v_ref = self.as_ref(v);
-
-		if self.mode == Mode::Size {
-			let sz = if codec == self.ctx.codec() {
-				match &self.size_ctx {
-					Some(ctx_tok) => self
-						.ctx
-						.core
-						.names
-						.sized_from(call_ty, v_ref, ctx_tok.clone()),
-					None => self.ctx.core.names.sized(call_ty, v_ref),
-				}
-			} else {
-				let f = self.ctx.core.names.codec_fn(call_ty, "size_of", Some(codec));
-				quote!($f($v_ref))
-			};
-			return Ok(quote!($(&self.io_ident) += $sz;));
-		}
-
-		// Emit caller-side encode check (`check_count` / `debug_assert_tag`) when args are available
-		// and don't depend on unavailable `Param`s.
-		let mut prefix = Vec::new();
-		let encode_check = self.struct_ir(call_ty).encode_check;
-		if let Some(check) = encode_check {
-			let arg_name = match &check {
-				EncodeCheck::CheckCount { arg } | EncodeCheck::AssertTag { arg } => arg,
-			};
-			if let Some((_, arg_expr)) = args.iter().find(|(n, _)| n == arg_name)
-				&& !expr_uses_param(arg_expr, &self.param_vars)
+		let mut out = Vec::new();
+		if let Some(check) = self.struct_ir(ty).encode_check {
+			let (EncodeCheck::CheckCount { arg } | EncodeCheck::AssertTag { arg }) = &check;
+			if let Some((_, e)) = args.iter().find(|(n, _)| n == arg)
+				&& !expr_uses_param(e, &self.param_vars)
+				&& !crate::codec::shape::measures(e, val)
 			{
-				let av = self.emit_expr(arg_expr)?;
-				let expected_ty = self.ctx.core.types[call_ty]
-					.params
-					.iter()
-					.find(|(n, _)| n == arg_name)
+				let expected = (self.ctx.core.types[ty].params.iter())
+					.find(|(n, _)| n == arg)
 					.map(|(_, t)| *t)
 					.unwrap_or_default();
-				let av = if expected_ty.is_valid() {
-					self.coerce_rust_val(av, expected_ty)?
-				} else {
-					let owned = self.emit_usize_len(arg_expr, true)?;
-					Val {
-						tokens: owned,
-						ty: IrType::Int(IntRange::U63),
-						is_ref: false,
-					}
-				};
-				let av_ref = self.as_ref(av);
-				match check {
-					EncodeCheck::CheckCount { .. } => {
-						let f = self.ctx.core.names.item(call_ty, "check_count");
-						prefix.push(quote!($f($(&v_ref), $av_ref)?;));
-					}
-					EncodeCheck::AssertTag { .. } => {
-						let f = self.ctx.core.names.item(call_ty, "debug_assert_tag");
-						prefix.push(quote!($f($(&v_ref), $av_ref);));
-					}
-				}
+				let arg = self.emit_arg(e, expected)?;
+				let call = |f| layout::call(self.ctx.core.names.item(ty, f), vec![value.clone(), arg]);
+				out.push(match check {
+					EncodeCheck::CheckCount { .. } => quote!($(call("check_count"))?;),
+					EncodeCheck::AssertTag { .. } => quote!($(call("debug_assert_tag"));),
+				});
 			}
 		}
-
-		let ser_fn = if codec == self.ctx.codec() {
-			self.ctx.core.names.serialize(call_ty)
+		let ser = if codec == self.ctx.codec() {
+			self.ctx.core.names.serialize(ty)
 		} else {
-			let name = if self.ctx.core.names.guarded(call_ty) {
-				"serialize_guarded"
-			} else {
-				"serialize"
-			};
-			self.ctx.core.names.codec_fn(call_ty, name, Some(codec))
+			self.ctx.core.names.codec_fn(ty, self.guarded(ty, "serialize"), Some(codec))
 		};
-		let io = &self.io_ident;
-		Ok(quote! {
-			$(for p in prefix join($['\r']) => $p)
-			$ser_fn($v_ref, $io)?;
-		})
+		let call = layout::call(ser, vec![value, quote!($io)]);
+		Ok((out, Some(quote!($call?))))
 	}
+
+	pub(super) fn is_map_expr(&mut self, list: &IrExpr) -> Result<bool> {
+		let (_, ty) = self.emit_recv(list)?;
+		Ok(self.is_map_type(&ty))
+	}
+
 }
+
+fn is_name(t: &rust::Tokens) -> bool {
+	layout::text(t).chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+

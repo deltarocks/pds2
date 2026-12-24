@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use genco::lang::rust;
+use genco::prelude::*;
 use pds_bytes_runtime::asn1::{self, Tag};
 use pds_bytes_runtime::{Input as Rt, Output};
 use pds2_core::codec::{BytesInput, ExternCodecOp, IrExpr, IrVal, Op, WireIo};
@@ -10,6 +12,8 @@ use pds2_core::specializer::eval::{int_of, wrap};
 use pds2_core::specializer::expr::{Elaborator, describe};
 use pds2_core::specializer::reflect::{bytes_of, string_of};
 
+use crate::Rules;
+use crate::code::{asn1, rules, tag_list, tag_pattern};
 use crate::primitive::{Shape, arc_list, arcs_of, parsed};
 use crate::tags::{Own, Tags, show};
 
@@ -91,6 +95,13 @@ pub enum Asn1Op {
 	},
 }
 
+fn rules_of(der: bool) -> Rules {
+	match der {
+		true => Rules::Der,
+		false => Rules::Ber,
+	}
+}
+
 pub fn extern_op(op: Asn1Op, args: Vec<IrExpr>) -> Op {
 	Op::Extern {
 		op: Arc::new(op),
@@ -139,6 +150,35 @@ impl ExternCodecOp for Asn1Op {
 			Self::DecodePrim { .. } => "asn1.decode_prim",
 			Self::CheckDone { .. } => "asn1.check_done",
 		}
+	}
+
+	fn emit_rust(&self, io: &str, args: &[rust::Tokens]) -> Result<rust::Tokens> {
+		let a = &asn1();
+		Ok(match self {
+			Self::StartsWith { tags: Tags::Any } => quote!($io.remaining() > 0),
+			Self::StartsWith { tags: Tags::Of(of) } => quote!($a::peek_in($io, $(tag_list(of)))?),
+			Self::WriteSet { der, set_of } => {
+				let write = match set_of {
+					true => "write_set_of",
+					false => "write_set",
+				};
+				quote!($(rules(rules_of(*der)))::$write($io, $(&args[0])))
+			}
+			op => bail!("{} is not a part of the content of an element", op.name()),
+		})
+	}
+
+	fn rust_arms(&self, io: &str) -> Option<(rust::Tokens, Vec<rust::Tokens>)> {
+		let Self::PeekArm { arms, .. } = self else {
+			return None;
+		};
+		let patterns = (arms.iter())
+			.map(|tags| match tags {
+				Tags::Any => quote!(_),
+				Tags::Of(of) => tag_pattern(of),
+			})
+			.collect();
+		Some((quote!($(asn1())::tag($io)?), patterns))
 	}
 
 	fn eval(&self, elab: &Elaborator, io: &mut WireIo<'_, '_>, args: &[IrVal]) -> Result<IrVal> {

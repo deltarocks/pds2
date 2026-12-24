@@ -13,19 +13,19 @@ export type Ty = {
 	body: pds$blob.Ty;
 };
 
-export function serialize_bytes(_0: Ty, output: Output & RpcOutput): void {
-	pds$u8.serialize_bytes(_0.n, output);
-	pds$blob.serialize_bytes(_0.body, output);
+export function serialize_bytes(value: Ty, output: Output & RpcOutput): void {
+	pds$u8.serialize_bytes(value.n, output);
+	pds$blob.serialize_bytes(value.body, output);
 }
 
 export function deserialize_bytes(input: Input & RpcInput): Ty {
-	const f_n = pds$u8.deserialize_bytes(input);
-	const f_body = pds$blob.deserialize_bytes(input);
-	return { n: f_n, body: f_body };
+	const n = pds$u8.deserialize_bytes(input);
+	const body = pds$blob.deserialize_bytes(input);
+	return { n, body };
 }
 
-export function size_of_bytes(_0: Ty): number {
-	return pds$u8.size_of_bytes(_0.n) + pds$blob.size_of_bytes(_0.body);
+export function size_of_bytes(value: Ty): number {
+	return 1 + pds$blob.size_of_bytes(value.body);
 }
 
 export {
@@ -42,16 +42,16 @@ import type { RpcInput, RpcOutput } from "../pds_native.ts";
 
 export type Ty = Array<pds$Holder.Ty>;
 
-export function serialize_bytes(_0: Ty, output: Output & RpcOutput): void {
-	pds$Holder_array_inline_u8.serialize_bytes(_0, output);
+export function serialize_bytes(value: Ty, output: Output & RpcOutput): void {
+	pds$Holder_array_inline_u8.serialize_bytes(value, output);
 }
 
 export function deserialize_bytes(input: Input & RpcInput): Ty {
 	return pds$Holder_array_inline_u8.deserialize_bytes(input);
 }
 
-export function size_of_bytes(_0: Ty): number {
-	return pds$Holder_array_inline_u8.size_of_bytes(_0);
+export function size_of_bytes(value: Ty): number {
+	return pds$Holder_array_inline_u8.size_of_bytes(value);
 }
 
 export {
@@ -68,17 +68,16 @@ export type Ty = {
 	n: pds$u8.Ty;
 };
 
-export function serialize_bytes(_0: Ty, output: Output): void {
-	pds$u8.serialize_bytes(_0.n, output);
+export function serialize_bytes(value: Ty, output: Output): void {
+	pds$u8.serialize_bytes(value.n, output);
 }
 
 export function deserialize_bytes(input: Input): Ty {
-	const f_n = pds$u8.deserialize_bytes(input);
-	return { n: f_n };
+	return { n: pds$u8.deserialize_bytes(input) };
 }
 
-export function size_of_bytes(_0: Ty): number {
-	return pds$u8.size_of_bytes(_0.n);
+export function size_of_bytes(value: Ty): number {
+	return 1;
 }
 
 export {

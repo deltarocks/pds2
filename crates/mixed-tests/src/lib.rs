@@ -8,8 +8,11 @@ pub mod pds {
 	pub use pds_bytes_runtime::*;
 }
 pub mod pds_native {
-	pub use pds_bytes_runtime::natives::{pds_bool, pds_u8, pds_u16be, pds_void};
-	pub use pds_bytes_runtime::protobuf::natives::pds_bytes;
+	pub use pds_bytes_runtime::natives::*;
+	pub use pds_bytes_runtime::protobuf::natives::{pds_bytes, pds_int32, pds_string};
+	pub mod view {
+		pub use pds_bytes_runtime::protobuf::natives::view::{pds_bytes, pds_string};
+	}
 }
 
 #[cfg(test)]
@@ -118,5 +121,25 @@ mod tests {
 		let bytes = out.into_inner();
 		assert_eq!(bytes.len(), 100 * 6);
 		assert_eq!(g::tree::deserialize(&mut Input::new(&bytes)).unwrap(), *tree);
+	}
+
+	#[test]
+	fn views_of_messages_borrow_what_owned_ones_copy() {
+		use crate::generated::view::viewed as view;
+		use crate::generated::viewed as owned;
+		let data = b"\x0a\x02hi\x12\x01a\x12\x01b\x2a\x03\x0a\x01n\x1a\x01t\x2a\x02\x10\x05\x30\x07";
+		let value = owned::deserialize(&mut Input::new(data)).unwrap();
+		let viewed = view::deserialize(&mut Input::new(data)).unwrap();
+		assert_eq!(viewed, view::view(&value));
+		assert_eq!(viewed.value, Some(view::Value::Text("t")));
+		assert_eq!(viewed.inner.as_ref().map(|i| (i.note, i.x)), Some(("n", 5)));
+		assert!(data.as_ptr_range().contains(&viewed.name.as_ptr()));
+		let (mut a, mut b) = (Output::new(), Output::new());
+		owned::serialize(&value, &mut a).unwrap();
+		view::serialize(&viewed, &mut b).unwrap();
+		assert_eq!(view::size_of(&viewed), b.len());
+		assert_eq!(a.into_inner(), b.into_inner());
+		let missing = view::deserialize(&mut Input::new(&data[..data.len() - 2]));
+		assert!(missing.is_err());
 	}
 }

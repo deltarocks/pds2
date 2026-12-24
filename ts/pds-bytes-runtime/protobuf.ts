@@ -1,4 +1,4 @@
-import { errors, Input, type Native, Output } from "./mod.ts";
+import { errors, Input, type Native, Output, utf8_decode, utf8_len } from "./mod.ts";
 
 export const VARINT = 0;
 export const I64 = 1;
@@ -109,6 +109,9 @@ export function varintSize(value: bigint): number {
 
 export function readKey(input: Input): [number, number] {
 	const key = readVarint32(input);
+	if (key >>> 3 === 0) {
+		throw new errors.InvalidFieldNumber.Error();
+	}
 	return [key >>> 3, key & 7];
 }
 
@@ -128,6 +131,16 @@ export function expect(wire: number, expected: number): void {
 
 export function len<I extends Input>(input: I): I {
 	return input.take(readVarint32(input));
+}
+
+/** Which required fields a message which was read must have. */
+export type Check = "all" | "nested" | "none";
+
+export function within(check: Check, merged: boolean): Check {
+	if (check === "none") {
+		return check;
+	}
+	return merged ? "nested" : "all";
 }
 
 export function writeLen(output: Output, n: number): void {
@@ -241,7 +254,7 @@ const scratchSlices: Record<number, Uint8Array<ArrayBuffer>> = {
 
 function fixed<T>(
 	size: number,
-	get: (view: DataView) => T,
+	get: (view: DataView, at: number) => T,
 	set: (view: DataView, v: T) => void,
 ): Native<T> {
 	const slice = scratchSlices[size];
@@ -251,11 +264,7 @@ function fixed<T>(
 			output.write(slice);
 		},
 		deserialize(input: Input): T {
-			input.expect(size);
-			for (let i = 0; i < size; i++) {
-				scratch[i] = input.read();
-			}
-			return get(scratchView);
+			return input.fixed(size, get);
 		},
 		size_of(_v: T): number {
 			return size;
@@ -263,37 +272,30 @@ function fixed<T>(
 	};
 }
 
-export const pds_fixed32 = fixed<number>(4, (d) => d.getUint32(0, true), (d, v) => d.setUint32(0, v, true));
+export const pds_fixed32 = fixed<number>(4, (d, at) => d.getUint32(at, true), (d, v) => d.setUint32(0, v, true));
 export const pds_fixed64 = fixed<bigint>(
 	8,
-	(d) => d.getBigUint64(0, true),
+	(d, at) => d.getBigUint64(at, true),
 	(d, v) => d.setBigUint64(0, v, true),
 );
-export const pds_sfixed32 = fixed<number>(4, (d) => d.getInt32(0, true), (d, v) => d.setInt32(0, v, true));
+export const pds_sfixed32 = fixed<number>(4, (d, at) => d.getInt32(at, true), (d, v) => d.setInt32(0, v, true));
 export const pds_sfixed64 = fixed<bigint>(
 	8,
-	(d) => d.getBigInt64(0, true),
+	(d, at) => d.getBigInt64(at, true),
 	(d, v) => d.setBigInt64(0, v, true),
 );
-export const pds_float = fixed<number>(4, (d) => d.getFloat32(0, true), (d, v) => d.setFloat32(0, v, true));
-export const pds_double = fixed<number>(8, (d) => d.getFloat64(0, true), (d, v) => d.setFloat64(0, v, true));
-
-const utf8 = new TextDecoder("utf-8", { fatal: true });
-const encoder = new TextEncoder();
+export const pds_float = fixed<number>(4, (d, at) => d.getFloat32(at, true), (d, v) => d.setFloat32(0, v, true));
+export const pds_double = fixed<number>(8, (d, at) => d.getFloat64(at, true), (d, v) => d.setFloat64(0, v, true));
 
 export const pds_string: Native<string> = {
 	serialize(v: string, output: Output): void {
-		output.write(encoder.encode(v));
+		output.write_string(v);
 	},
 	deserialize(input: Input): string {
-		try {
-			return utf8.decode(input.read_rest());
-		} catch {
-			throw new errors.InvalidUtf8.Error();
-		}
+		return utf8_decode(input.read_rest());
 	},
 	size_of(v: string): number {
-		return encoder.encode(v).length;
+		return utf8_len(v);
 	},
 };
 

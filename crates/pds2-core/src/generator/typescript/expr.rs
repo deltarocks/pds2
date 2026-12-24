@@ -45,7 +45,7 @@ impl Ex {
 }
 
 fn read_reference(meta: &TsMeta, from_locals: bool, input: &Field) -> Tokens {
-	let mut expr: Tokens = quote!(_0);
+	let mut expr: Tokens = quote!(value);
 	for (i, item) in input.0.iter().enumerate() {
 		let from = item.from.get();
 		expr = match &item.segment {

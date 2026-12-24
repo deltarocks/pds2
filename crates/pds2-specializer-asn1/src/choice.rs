@@ -1,18 +1,11 @@
 use anyhow::{Context as _, Result, anyhow, ensure};
-use genco::lang::{Rust, rust};
-use genco::prelude::*;
 use pds2_core::ast::Ident;
 use pds2_core::codec::{CodecIr, CodecLowering, LoweringCx};
 use pds2_core::hir::HirSpecializerCtx;
 use pds2_core::mir;
-use pds2_core::specializer::{
-	AstHir, BoxCost, CodecCx, FunctionCodegen, Projection, RustCodecCx, RustCx, RustRepr,
-	RustWireCodec,
-};
+use pds2_core::specializer::{AstHir, BoxCost, Projection};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, SumRepr, Type, Variant};
 
-use crate::Asn1Codec;
-use crate::code::{asn1, check, error, tag_pattern};
 use crate::tags::{Tags, distinct};
 
 #[derive(Clone, Copy)]
@@ -75,51 +68,7 @@ impl StructLowering for Choice {
 	}
 }
 
-impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Choice {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, R>())
-	}
-}
-
-impl Choice {
-	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-		check(ctx)?;
-		let arms = arms(ctx.core.types, ctx.core.native)?;
-		let names = ctx.core.names;
-		let a = &asn1();
-		let (pinput, poutput, presult) = ctx.io();
-		let v = |arm: &Arm| ctx.core.variant(arm.name.as_str());
-		let de = arms.iter().map(|arm| {
-			let pattern = match &arm.tags {
-				Tags::Any => quote!(_),
-				Tags::Of(t) => tag_pattern(t),
-			};
-			let read = ctx.core.slot_new(arm.name, quote!($(ctx.deserialize_call(arm.ty))?));
-			quote!($pattern => Ty::$(v(arm))($read),)
-		});
-		let exhaustive = arms.iter().any(|arm| arm.tags == Tags::Any);
-		Ok(quote! {
-			pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
-				match _0 {
-					$(for arm in &arms join($['\r']) => Ty::$(v(arm))(v) => $(names.serialize(arm.ty.target))(v, output),)
-				}
-			}
-
-			pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $(&presult)<Ty> {
-				Ok(match $a::tag(input)? {
-					$(for d in de join($['\r']) => $d)
-					$(if !exhaustive => _ => return Err($(error("NoArmMatched")).into()),)
-				})
-			}
-
-			pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
-				match _0 {
-					$(for arm in &arms join($['\r']) => Ty::$(v(arm))(v) => $(names.size_of(arm.ty.target))(v),)
-				}
-			}
-		})
-	}
-}
+pds2_core::delegate_rust_codec_ir!(Choice);
 
 impl CodecLowering for Choice {
 	fn lower(&self, cx: &LoweringCx) -> Result<CodecIr> {
@@ -184,9 +133,11 @@ impl CodecLowering for Choice {
 				}),
 			));
 		}
-		let mut err_blk = dec.sub();
-		err_blk.fail(CodecError::runtime("NoArmMatched"));
-		dec_arms.push((IrPattern::Wildcard, err_blk.finish_unit()));
+		if !arms.iter().any(|arm| arm.tags == Tags::Any) {
+			let mut err_blk = dec.sub();
+			err_blk.fail(CodecError::runtime("NoArmMatched"));
+			dec_arms.push((IrPattern::Wildcard, err_blk.finish_unit()));
+		}
 		let ret = dec.let_(
 			"choice",
 			IrType::Pds(cx.id),

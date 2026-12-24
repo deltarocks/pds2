@@ -1,26 +1,15 @@
 use std::collections::BTreeSet;
 
-use anyhow::{Context as _, Result, anyhow};
-use genco::lang::{Rust, rust};
-use genco::prelude::*;
+use anyhow::{Result, anyhow};
 use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op,
 };
-use pds2_core::generator::layout;
-use pds2_core::generator::rust::ahead;
-#[cfg(not(prefer_ir))]
-use pds2_core::specializer::RustRepr;
-#[cfg(prefer_ir)]
-use pds2_core::specializer::{RustDefault, RustShared, RustView};
-use pds2_core::specializer::{
-	CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustWireCodec, Scalar, specialization_use,
-};
+use pds2_core::specializer::{Scalar, specialization_use};
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
 
-use super::{count_size, read_count, write_count};
 
 #[derive(Clone, Copy)]
 pub struct PString;
@@ -36,72 +25,7 @@ impl StructLowering for PString {
 	}
 }
 
-#[cfg(prefer_ir)]
-pds2_core::delegate_rust_codec_ir!(PString, RustDefault, RustShared);
-
-#[cfg(prefer_ir)]
-impl<C: RustWireCodec<RustView>> FunctionCodegen<Rust, C, RustView> for PString {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, RustView>())
-	}
-}
-
-#[cfg(not(prefer_ir))]
-impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for PString {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, R>())
-	}
-}
-
-impl PString {
-	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-		let count = ctx.core.specialization("Count").context("pstring count type")?;
-		let _ = ctx.core.helper("Byte", Scalar::U8)?;
-		let (pinput, poutput, presult) = ctx.io();
-		let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
-		if ctx.view {
-			let utf8 = layout::chain(
-				quote!(std::str::from_utf8(input.u8_slice(count)?)),
-				vec![quote!(.map_err(|_| $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "InvalidUtf8")) {}).into()))],
-				quote!(),
-			);
-			return Ok(quote! {
-				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty<'i>, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-					$(ahead::reserve_items(ctx, Some(count), 1))
-					$(write_count(ctx, count)?)
-					output.write(_0.as_bytes());
-					Ok(())
-				}
-
-				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $(ctx.input())))) -> $presult<Ty<'i>>$(ctx.de_where()) {
-					$(read_count(ctx, count))
-					$utf8
-				}
-
-				pub fn $(ctx.func("size_of"))<'i>(_0: &Ty<'i>) -> usize {
-					$(count_size(ctx, count)) + _0.len()
-				}
-			});
-		}
-		Ok(quote! {
-			pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-				$(ahead::reserve_items(ctx, Some(count), 1))
-				$(write_count(ctx, count)?)
-				output.write(_0.as_bytes());
-				Ok(())
-			}
-
-			pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
-				$(read_count(ctx, count))
-				String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| $(rust::import("crate::pds", "Error"))::from($(rust::import("crate::pds", "InvalidUtf8")) {}).into())
-			}
-
-			pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
-				$(count_size(ctx, count)) + _0.len()
-			}
-		})
-	}
-}
+pds2_core::delegate_rust_codec_ir!(PString);
 
 impl Upgrade for PString {
 	fn name(&self) -> String {
@@ -160,51 +84,5 @@ impl CodecLowering for PString {
 	}
 }
 
-#[cfg(prefer_ir)]
 pds2_core::delegate_ts_codec_ir!(PString);
 
-#[cfg(not(prefer_ir))]
-mod ts {
-	use anyhow::{Context as _, Result};
-	use genco::prelude::*;
-	use pds2_core::generator::layout;
-	use pds2_core::lang::JavaScript;
-	use pds2_core::specializer::ts::{Ctx, Tokens, int_as, pds, read_count};
-	use pds2_core::specializer::{CodecCx, FunctionCodegen, TsCodecCx, TsDefault, TsWireCodec};
-
-	use super::PString;
-
-	impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for PString {
-		fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
-			self.ts_codec_functions(&ctx.of_codec::<C>())
-		}
-	}
-
-	impl PString {
-		fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
-			let count = ctx.core.specialization("Count").context("pstring count type")?;
-			let (pinput, poutput) = (&ctx.input(), &ctx.output());
-			let (encode, decode) = (
-				&pds(ctx.core.names, "utf8_encode"),
-				&pds(ctx.core.names, "utf8_decode"),
-			);
-			Ok(quote! {
-				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
-					const bytes = $encode(_0);
-					$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(bytes.length)), quote!(output)]));
-					output.write(bytes);
-				}
-
-				export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
-					$(read_count(ctx, quote!($(ctx.core.names.deserialize(count))(input))))
-					return $decode(input.read_bytes(count));
-				}
-
-				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
-					const len = $encode(_0).length;
-					return $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(len)))))) + len;
-				}
-			})
-		}
-	}
-}

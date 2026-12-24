@@ -8,6 +8,7 @@ export * as errors from './errors/mod.ts';
 import * as errors from './errors/mod.ts';
 
 export class Input {
+	#view: DataView | undefined;
 	#data: Uint8Array;
 	#offset = 0;
 	#maskAt = -1;
@@ -92,6 +93,18 @@ export class Input {
 		return this.read_bytes(this.remaining());
 	}
 
+	/** Reads a number of `n` bytes. */
+	fixed<T>(n: number, get: (view: DataView, at: number) => T): T {
+		this.expect(n);
+		const start = this.#offset;
+		if (this.#maskAt >= start && this.#maskAt < start + n) {
+			return get(new DataView(this.read_bytes(n).buffer), 0);
+		}
+		this.#view ??= new DataView(this.#data.buffer, this.#data.byteOffset, this.#data.byteLength);
+		this.#offset = start + n;
+		return get(this.#view, start);
+	}
+
 	take(n: number): this {
 		return this.sub(this.read_bytes(n));
 	}
@@ -134,6 +147,46 @@ export class Output {
 		this.reserve(bytes.length);
 		this.#buf.set(bytes, this.#len);
 		this.#len += bytes.length;
+	}
+
+	write_string(s: string): void {
+		if (s.length > SHORT_STRING) {
+			this.reserve(utf8_len(s));
+			this.#len += encoder.encodeInto(s, this.#buf.subarray(this.#len)).written;
+			return;
+		}
+		this.reserve(s.length * 3);
+		const buf = this.#buf;
+		let at = this.#len;
+		for (let i = 0; i < s.length; i++) {
+			let c = s.charCodeAt(i);
+			if (c < 0x80) {
+				buf[at++] = c;
+				continue;
+			}
+			if (c < 0x800) {
+				buf[at++] = c >> 6 | 0xc0;
+				buf[at++] = c & 0x3f | 0x80;
+				continue;
+			}
+			if (c >= 0xd800 && c < 0xe000) {
+				const low = c < 0xdc00 ? s.charCodeAt(i + 1) : NaN;
+				if (low >= 0xdc00 && low < 0xe000) {
+					c = 0x10000 + ((c & 0x3ff) << 10 | low & 0x3ff);
+					i++;
+					buf[at++] = c >> 18 | 0xf0;
+					buf[at++] = c >> 12 & 0x3f | 0x80;
+					buf[at++] = c >> 6 & 0x3f | 0x80;
+					buf[at++] = c & 0x3f | 0x80;
+					continue;
+				}
+				c = 0xfffd;
+			}
+			buf[at++] = c >> 12 | 0xe0;
+			buf[at++] = c >> 6 & 0x3f | 0x80;
+			buf[at++] = c & 0x3f | 0x80;
+		}
+		this.#len = at;
 	}
 
 	write_byte(byte: number): void {
@@ -199,11 +252,43 @@ export function equal(a: unknown, b: unknown): boolean {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+/** Up to this length calling the text codecs of the platform costs more than what they save. */
+const SHORT_STRING = 48;
+
+/** Bytes which `utf8_encode` gives. */
+export function utf8_len(s: string): number {
+	let n = s.length;
+	for (let i = 0; i < s.length; i++) {
+		const c = s.charCodeAt(i);
+		if (c < 0x80) {
+			continue;
+		}
+		n += c < 0x800 ? 1 : 2;
+		if (c >= 0xd800 && c < 0xdc00) {
+			const low = s.charCodeAt(i + 1);
+			if (low >= 0xdc00 && low < 0xe000) {
+				i++;
+			}
+		}
+	}
+	return n;
+}
+
 export function utf8_encode(s: string): Uint8Array {
 	return encoder.encode(s);
 }
 
 export function utf8_decode(bytes: Uint8Array): string {
+	if (bytes.length <= SHORT_STRING) {
+		let out = "";
+		let i = 0;
+		while (i < bytes.length && bytes[i] < 0x80) {
+			out += String.fromCharCode(bytes[i++]);
+		}
+		if (i === bytes.length) {
+			return out;
+		}
+	}
 	try {
 		return decoder.decode(bytes);
 	} catch {

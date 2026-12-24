@@ -32,12 +32,13 @@ pub fn bits_serialize_to<T: ?Sized, S, I, E: CodecError + From<I>>(
 	Ok(())
 }
 
-pub fn bits_deserialize<'i, T, I: CodecError, E: CodecError + From<I>>(
-	input: &mut bytes::Input<'i>,
-	de: impl FnOnce(&mut Input<'i>) -> Result<T, I>,
+pub fn bits_deserialize<'i, B: bytes::Backing<'i>, T, I: CodecError, E: CodecError + From<I>>(
+	input: &mut bytes::Input<'i, B>,
+	de: impl FnOnce(&mut Input<'_>) -> Result<T, I>,
 ) -> Result<T, E> {
 	let start = input.offset();
-	let mut bits = Input::new(input.rest());
+	let rest = input.rest();
+	let mut bits = Input::new(&rest);
 	let read = de(&mut bits);
 	input.rewind(start);
 	match read {
@@ -50,12 +51,13 @@ pub fn bits_deserialize<'i, T, I: CodecError, E: CodecError + From<I>>(
 	}
 }
 
-pub fn bits_deserialize_to<'i, T, I: CodecError, E: CodecError + From<I>>(
-	input: &mut bytes::Input<'i>,
+pub fn bits_deserialize_to<'i, B: bytes::Backing<'i>, T, I: CodecError, E: CodecError + From<I>>(
+	input: &mut bytes::Input<'i, B>,
 	octets: usize,
-	de: impl FnOnce(&mut Input<'i>) -> Result<T, I>,
+	de: impl FnOnce(&mut Input<'_>) -> Result<T, I>,
 ) -> Result<T, E> {
-	let mut bits = Input::new(input.u8_slice(octets)?);
+	let octets = input.u8_slice(octets)?;
+	let mut bits = Input::new(&octets);
 	de(&mut bits).map_err(|e| match e.is_not_enough_data() {
 		true => Error::ExceedsFixedSize(pds_bytes_runtime::ExceedsFixedSize {}).into(),
 		false => e.into(),

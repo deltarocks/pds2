@@ -1,5 +1,5 @@
-import("specializer:bytes", u8, u16be, bool, void, serialized, deserialized);
-import("specializer:protobuf", bytes);
+import("specializer:bytes", u8, u16be, bool, void, serialized, deserialized, InvalidFieldNumber);
+import("specializer:protobuf", bytes, message, int32, string);
 import("specializer:protodef", array, container, option, pstring, union);
 import("specializer:csn1", container as bits_container, uint8, flag, choice, spare, optional, padded_to, bits, bits_to, octets);
 
@@ -9,6 +9,9 @@ output() {
 			def(Both);
 			def(Message);
 			def(Tree);
+			def(LooseParts);
+			def(StrictParts);
+			def(Viewed);
 		};
 	};
 	repr(ts::default) {
@@ -145,4 +148,55 @@ def(Message) => container {
 def(Tree) => container {
 	field(name) => Name;
 	field(next) => option => Tree;
+};
+
+def(LoosePart) => message {
+	implicit(x, number: 1) => int32;
+	implicit(y, number: 2) => int32;
+};
+def(StrictPart) => message {
+	field(x, number: 1) => int32;
+	implicit(y, number: 2) => int32;
+};
+def(LooseParts) => message {
+	oneof(part, number: 1, group: "choice") => LoosePart;
+	oneof(number, number: 2, group: "choice") => int32;
+	optional(plain, number: 3) => LoosePart;
+};
+def(StrictParts) => message {
+	oneof(part, number: 1, group: "choice") => StrictPart;
+	oneof(number, number: 2, group: "choice") => int32;
+	optional(plain, number: 3) => StrictPart;
+};
+
+def(Viewed) => message {
+	implicit(name, number: 1) => string;
+	repeated(tags, number: 2) => string;
+	oneof(text, number: 3, group: "value") => string;
+	oneof(raw, number: 4, group: "value") => bytes;
+	optional(inner, number: 5) => ViewedInner;
+	field(count, number: 6) => int32;
+};
+def(ViewedInner) => message {
+	implicit(note, number: 1) => string;
+	implicit(x, number: 2) => int32;
+};
+
+output(view) {
+	repr(rust::view) {
+		codec(bytes) {
+			def(Viewed);
+		};
+	};
+};
+
+test(parts_of_messages) {
+	equals(loose_merged, LooseParts(deserialized(b"\x1a\x02\x08\x07\x1a\x02\x10\x03")), LooseParts(plain: (x: 7, y: 3)));
+	equals(strict_merged, StrictParts(deserialized(b"\x1a\x02\x10\x03\x1a\x02\x08\x07")), StrictParts(plain: (x: 7, y: 3)));
+	rejects(loose_field_cut_in_two, LooseParts(deserialized(b"\x1a\x01\x08\x1a\x01\x07")));
+	rejects(strict_field_cut_in_two, StrictParts(deserialized(b"\x1a\x01\x08\x1a\x01\x07")));
+	equals(strict_replaced_incomplete, StrictParts(deserialized(b"\x0a\x02\x10\x03\x10\x05")), StrictParts(number: 5));
+	rejects(loose_replaced_malformed, LooseParts(deserialized(b"\x0a\x01\x08\x10\x05")));
+	rejects(strict_replaced_malformed, StrictParts(deserialized(b"\x0a\x01\x08\x10\x05")));
+	rejects(field_number_zero, LooseParts(deserialized(b"\x00\x01")), InvalidFieldNumber);
 };

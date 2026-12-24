@@ -96,8 +96,8 @@ fn rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
 			}
 		},
 		quote! {
-			pub fn number(_0: &Ty) -> $(&tag_ty) {
-				match _0 {
+			pub fn number(value: &Ty) -> $(&tag_ty) {
+				match value {
 					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) => Ty::$(v(n)) => $lit,)
 					Ty::$(&unknown)(n) => *n,
 				}
@@ -121,14 +121,14 @@ fn ts_extra(ctx: &TsCx) -> Result<Vec<js::Tokens>> {
 	let v = |v: &Ident| ctx.core.variant(v.as_str());
 	Ok(vec![
 		quote! {
-			export function number(_0: Ty): $(&tag_ty) {
-				switch (_0) {
+			export function number(value: Ty): $(&tag_ty) {
+				switch (value) {
 					$(for ((n, _), lit) in e.values.iter().zip(&lits) join($['\r']) =>
 						case $(quoted(v(n))):
 							return $lit;
 					)
 					default:
-						return _0;
+						return value;
 				}
 			}
 		},
@@ -332,79 +332,6 @@ fn literals<L: Lang>(core: &NativeCx<L>, e: &EnumView) -> Result<Vec<Tokens<L>>>
 		.collect()
 }
 
-#[cfg(prefer_ir)]
 pds2_core::delegate_rust_codec_ir!(Enum);
-#[cfg(prefer_ir)]
 pds2_core::delegate_ts_codec_ir!(Enum);
 
-#[cfg(not(prefer_ir))]
-mod manual {
-	use anyhow::Result;
-	use genco::lang::{Rust, rust};
-	use genco::prelude::*;
-	use pds2_core::lang::{JavaScript, js};
-	use pds2_core::specializer::{
-		CodecCx, FunctionCodegen, RustCodecCx, RustCx, RustRepr, RustWireCodec, TsCodecCx, TsCx,
-		TsDefault, TsWireCodec,
-	};
-
-	use super::{Enum, view_of};
-
-	impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Enum {
-		fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-			self.codec_functions(&ctx.of_codec::<C, R>())
-		}
-	}
-
-	impl Enum {
-		fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-			let e = view_of(ctx.core.native)?;
-			let tag = e.tag.target;
-			let names = ctx.core.names;
-			let (pinput, poutput, presult) = ctx.io();
-			let (pinput, poutput, presult) = (&pinput, &poutput, &presult);
-			Ok(quote! {
-				pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &Ty, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-					$(names.serialize(tag))(&number(_0), output)
-				}
-
-				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$(ctx.de_params(quote!(input: &mut $pinput))) -> $presult<Ty>$(ctx.de_where()) {
-					Ok(from_number($(ctx.deserialize_call(e.tag))?))
-				}
-
-				pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &Ty$(ctx.size_context())) -> usize$(ctx.size_where()) {
-					$(names.sized(tag, quote!(&number(_0))))
-				}
-			})
-		}
-	}
-
-	impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Enum {
-		fn functions(&self, ctx: &TsCx) -> Result<js::Tokens> {
-			self.ts_codec_functions(&ctx.of_codec::<C>())
-		}
-	}
-
-	impl Enum {
-		fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<js::Tokens> {
-			let e = view_of(ctx.core.native)?;
-			let tag = e.tag.target;
-			let names = ctx.core.names;
-			let pinput = &ctx.input();
-			let poutput = &ctx.output();
-			Ok(quote! {
-				export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
-					$(names.serialize(tag))(number(_0), output);
-				}
-
-				export function $(ctx.func("deserialize"))(input: $pinput): Ty {
-					return from_number($(ctx.deserialize_call(e.tag)));
-				}
-
-				export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
-					return $(names.sized(tag, quote!(number(_0))));
-				}
-			})
-		}
-	}
-}

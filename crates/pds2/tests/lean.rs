@@ -81,9 +81,14 @@ fn check_lean(code: &str) {
 	);
 }
 
-fn without_prelude(code: &str) -> &str {
-	code.split_once("\nend Codec\n")
-		.map_or(code, |(_, rest)| rest.trim_start_matches('\n'))
+fn without_prelude(code: &str) -> String {
+	let (Some((head, _)), Some((_, rest))) = (
+		code.split_once("abbrev EncodeBytesM "),
+		code.split_once("\nend Codec\n"),
+	) else {
+		return code.to_owned();
+	};
+	format!("{head}end Codec\n{rest}")
 }
 
 #[test]
@@ -278,6 +283,28 @@ fn wire_codecs_cover_protodef_generic_and_protobuf_types() {
 			optional(id, number: 1) => int32;
 			implicit(kind, number: 2) => Kind;
 			repeated(tags, number: 3) => pb_string;
+		};"#,
+	)
+	.unwrap();
+	check_lean(&lean);
+	insta::assert_snapshot!(without_prelude(&lean));
+}
+
+#[test]
+fn errors_of_the_schema_are_constructors() {
+	let lean = model(
+		r#"import("specializer:bytes", u8, InvalidLength);
+		import("specializer:protodef", container, pstring, union);
+		import("specializer:generic", throw);
+		output(model) { repr(lean::model) { codec(bytes) { def(Status); }; }; };
+		def(Place) => container { field(line) => u8; field(file) => pstring(Count: u8); };
+		error(UnknownStatus) { field(status) => u8; field(at) => Place; };
+		error(Retired) {};
+		def(Status) => union(Tag: u8) {
+			variant(ok, match: 0) => u8;
+			variant(old, match: 1) => throw(Retired());
+			variant(long, match: 2) => throw(InvalidLength());
+			default => throw(UnknownStatus(status: ../$tag, at: Place(line: 1, file: "a")));
 		};"#,
 	)
 	.unwrap();

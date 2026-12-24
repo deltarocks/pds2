@@ -85,7 +85,7 @@ impl Access {
 }
 
 fn read(meta: &RustMeta, from_locals: bool, input: &Field) -> Access {
-	let mut acc = Access::Ref(quote!(_0));
+	let mut acc = Access::Ref(quote!(value));
 	for (i, field) in input.0.iter().enumerate() {
 		let from = field.from.get();
 		acc = match &field.segment {

@@ -65,8 +65,8 @@ fn rust_number_fn(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
 		.map(|(name, num)| quote!(Ty::$(ctx.core.variant(name.as_str())) => $(num.to_string()),))
 		.collect();
 	Ok(vec![quote! {
-		pub fn number(_0: &Ty) -> i128 {
-			match _0 $(layout::block(arms))
+		pub fn number(value: &Ty) -> i128 {
+			match value $(layout::block(arms))
 		}
 	}])
 }
@@ -103,7 +103,7 @@ impl Enumerated {
 		let a = &asn1();
 		let v = |n: &Ident| ctx.core.variant(n.as_str());
 		let body = Body {
-			ser: quote!($a::write_integer(output, number(_0)); Ok(())),
+			ser: quote!($a::write_integer(output, number(value)); Ok(())),
 			de: quote! {
 				Ok(match $a::integer(input, constructed)? {
 					$(for (n, num) in &values join($['\r']) => $(num.to_string()) => Ty::$(v(n)),)
@@ -112,7 +112,7 @@ impl Enumerated {
 					}).into()),
 				})
 			},
-			size: quote!($a::integer_size(number(_0))),
+			size: quote!($a::integer_size(number(value))),
 		};
 		Ok(tlv_functions(ctx, rules_of, own, body))
 	}

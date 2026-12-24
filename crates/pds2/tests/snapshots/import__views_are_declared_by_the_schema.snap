@@ -10,30 +10,30 @@ pub struct Named<'i> {
 	pub name: super::PstringU8<'i>,
 }
 
-pub fn view<'i>(_0: &'i super::super::Named) -> Ty<'i> {
+pub fn view<'i>(value: &'i super::super::Named) -> Ty<'i> {
 	Ty {
-		name: super::pstring_u8::view(&_0.name),
+		name: super::pstring_u8::view(&value.name),
 	}
 }
 
-pub fn serialize_bytes<'i>(_0: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
-	output.reserve_for(1, || estimate_bytes(_0));
-	super::pstring_u8::serialize_bytes(&_0.name, output)?;
+pub fn serialize_bytes<'i>(value: &Ty<'i>, output: &mut Output) -> super::super::BytesResult<()> {
+	output.reserve_for(1, || estimate_bytes(value));
+	super::pstring_u8::serialize_bytes(&value.name, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes<'i>(input: &mut Input<'i>) -> super::super::BytesResult<Ty<'i>> {
-	input.expect(1)?;
-	let f_name = super::pstring_u8::deserialize_bytes(input)?;
-	Ok(Ty { name: f_name })
+	Ok(Ty {
+		name: super::pstring_u8::deserialize_bytes(input)?,
+	})
 }
 
-pub fn estimate_bytes<'i>(_0: &Ty<'i>) -> usize {
-	1 + _0.name.len()
+pub fn estimate_bytes<'i>(value: &Ty<'i>) -> usize {
+	1 + value.name.len()
 }
 
-pub fn size_of_bytes<'i>(_0: &Ty<'i>) -> usize {
-	super::pstring_u8::size_of_bytes(&_0.name)
+pub fn size_of_bytes<'i>(value: &Ty<'i>) -> usize {
+	super::pstring_u8::size_of_bytes(&value.name)
 }
 
 pub use self::{

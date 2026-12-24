@@ -94,16 +94,16 @@ fn types(input: &mir::TypeMap, reg: &Registry) -> Result<TypescriptFiles> {
 					let pinput = &ts_narrowed(meta.io_type("Input"), &bounds.input);
 					let poutput = &ts_narrowed(meta.io_type("Output"), &bounds.output);
 					quote! {
-						export function serialize$suffix(_0: Ty, output: $poutput): void {
-							$(Names::serialize(meta, target.target))(_0, output);
+						export function serialize$suffix(value: Ty, output: $poutput): void {
+							$(Names::serialize(meta, target.target))(value, output);
 						}
 
 						export function deserialize$suffix(input: $pinput$(if !extra.is_empty() => , $(&extra))): Ty {
 							return $(layout::call(Names::deserialize(meta, target.target), de_args.clone()))$(if ty.nominal => $[' ']as Ty);
 						}
 
-						export function size_of$suffix(_0: Ty$(ts_size_context(&bounds.size))): number {
-							return $(Names::sized(meta, target.target, quote!(_0)));
+						export function size_of$suffix(value: Ty$(ts_size_context(&bounds.size))): number {
+							return $(Names::sized(meta, target.target, quote!(value)));
 						}
 					}
 				};

@@ -155,6 +155,9 @@ pub trait Names<L: Lang> {
 	fn variant(&self, _owner: TypeId, name: &str) -> String {
 		name.to_owned()
 	}
+	fn owned_item(&self, id: TypeId, name: &str) -> Tokens<L> {
+		self.item(id, name)
+	}
 	fn member_type(&self, _owner: TypeId, name: &str) -> String {
 		name.to_owned()
 	}

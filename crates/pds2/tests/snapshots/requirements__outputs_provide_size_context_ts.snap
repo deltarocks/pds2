@@ -5,56 +5,73 @@ expression: "snapshot_files(&out, &[\"Framed.ts\", \"Plain.ts\"])"
 === Framed.ts ===
 import * as pds$Inner from "./Inner.ts";
 import * as pds$MissingRequiredField from "./MissingRequiredField.ts";
-import { Input, Output, protobuf, type Sizing } from "../pds.ts";
+import { Input, type Output, protobuf, type Sizing } from "../pds.ts";
 
 export type Ty = {
 	inner: pds$Inner.Ty;
 };
 
-export function serialize_bytes(_0: Ty, output: Output & Sizing): void {
+export function serialize_bytes(value: Ty, output: Output & Sizing): void {
 	protobuf.writeKey(output, 1, 2);
-	protobuf.writeLen(output, pds$Inner.size_of_bytes(_0.inner, output));
-	pds$Inner.serialize_bytes(_0.inner, output);
+	protobuf.writeLen(output, pds$Inner.size_of_bytes(value.inner, output));
+	pds$Inner.serialize_bytes(value.inner, output);
+}
+
+export function deserialize_into_bytes(inputs: Input[], out: Ty, check: protobuf.Check): void {
+	const pending_inner: Input[] = [];
+	for (const input of inputs) {
+		while (input.remaining() > 0) {
+			const [number, wire] = protobuf.readKey(input);
+			switch (number) {
+				case 1: {
+					protobuf.expect(wire, 2);
+					pending_inner.push(protobuf.len(input));
+					break;
+				}
+				default:
+					protobuf.skip(input, wire);
+			}
+		}
+	}
+	if (pending_inner.length > 0) {
+		if (out.inner === undefined) {
+			out.inner = pds$Inner.deserialize_parts_bytes(
+				pending_inner,
+				protobuf.within(check, false),
+			);
+		} else {
+			pds$Inner.deserialize_into_bytes(
+				pending_inner,
+				out.inner,
+				protobuf.within(check, true),
+			);
+		}
+	}
+	if (check === "all") {
+		if (out.inner === undefined) {
+			throw new pds$MissingRequiredField.Error({ field: "inner" });
+		}
+	}
 }
 
 export function deserialize_extend_bytes(input: Input, out: Ty): void {
-	let pending_0: Output & Sizing | undefined = undefined;
-	while (input.remaining() > 0) {
-		const [number, wire] = protobuf.readKey(input);
-		switch (number) {
-			case 1: {
-				protobuf.expect(wire, 2);
-				(pending_0 ??= new Output()).write(protobuf.len(input).read_rest());
-				break;
-			}
-			default:
-				protobuf.skip(input, wire);
-		}
-	}
-	if (pending_0 !== undefined) {
-		const sub = new Input(pending_0.into_inner());
-		if (out.inner === undefined) {
-			out.inner = pds$Inner.deserialize_bytes(sub);
-		} else {
-			pds$Inner.deserialize_extend_bytes(sub, out.inner);
-		}
-	}
+	deserialize_into_bytes([input], out, "nested");
 }
 
-export function deserialize_bytes(input: Input): Ty {
+export function deserialize_parts_bytes(inputs: Input[], check: protobuf.Check): Ty {
 	const out = {} as Ty;
-	deserialize_extend_bytes(input, out);
-	if (out.inner === undefined) {
-		throw new pds$MissingRequiredField.Error({ field: "inner" });
-	}
+	deserialize_into_bytes(inputs, out, check);
 	return out;
 }
 
-export function size_of_bytes(_0: Ty, context: Sizing): number {
-	let n = 0;
-	n += protobuf.keySize(1) +
-		protobuf.lenSize(pds$Inner.size_of_bytes(_0.inner, context));
-	return n;
+export function deserialize_bytes(input: Input): Ty {
+	return deserialize_parts_bytes([input], "all");
+}
+
+export function size_of_bytes(value: Ty, context: Sizing): number {
+	let size = 0;
+	size += 1 + protobuf.lenSize(pds$Inner.size_of_bytes(value.inner, context));
+	return size;
 }
 
 export {
@@ -71,17 +88,16 @@ export type Ty = {
 	n: pds$u8.Ty;
 };
 
-export function serialize_bytes(_0: Ty, output: Output): void {
-	pds$u8.serialize_bytes(_0.n, output);
+export function serialize_bytes(value: Ty, output: Output): void {
+	pds$u8.serialize_bytes(value.n, output);
 }
 
 export function deserialize_bytes(input: Input): Ty {
-	const f_n = pds$u8.deserialize_bytes(input);
-	return { n: f_n };
+	return { n: pds$u8.deserialize_bytes(input) };
 }
 
-export function size_of_bytes(_0: Ty): number {
-	return pds$u8.size_of_bytes(_0.n);
+export function size_of_bytes(value: Ty): number {
+	return 1;
 }
 
 export {

@@ -25,19 +25,19 @@ pub struct Foo {
 	pub b: super::U8,
 }
 
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
-	super::u8::serialize_bytes(&_0.b, output)?;
+pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&value.b, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
-	input.expect(1)?;
-	let f_b = super::u8::deserialize_bytes(input)?;
-	Ok(Ty { b: f_b })
+	Ok(Ty {
+		b: super::u8::deserialize_bytes(input)?,
+	})
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::u8::size_of_bytes(&_0.b)
+pub fn size_of_bytes(_value: &Ty) -> usize {
+	1
 }
 
 pub use self::{

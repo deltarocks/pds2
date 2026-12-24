@@ -2,6 +2,10 @@
 source: crates/pds2/tests/lean.rs
 expression: without_prelude(&lean)
 ---
+set_option linter.unusedVariables false
+
+namespace Pds
+
 abbrev FlagsValueRequestTarget := Fin 4
 
 abbrev FlagsValueRequestHasRid := Bool
@@ -157,10 +161,26 @@ theorem Header.virtual_fields_determined (flags : Flags) (v : Header) : HeaderBo
   | mk f0 =>
     cases f0 <;> cases flags <;> simp_all <;> (rename_i x; cases x; simp_all)
 
+namespace Codec
+
+inductive Error where
+  | exceedsFixedSize
+  | integerOverflow
+  | invalidUtf8
+  | noArmMatched
+  | notEnoughData
+  | tagMismatch
+  | valueOutOfRange
+  | virtualFieldMismatch (field : String)
+  | other (msg : String)
+  deriving Repr, BEq
+
+end Codec
+
 def FlagsValueRequestTarget.encode_bits_m (self : FlagsValueRequestTarget) : Codec.EncodeBitsM Unit := do
   let v0 := (Codec.ToInt.toIntVal (self))
   if !((((decide (v0 ≥ (0 : Int)))) && ((decide (v0 ≤ (3 : Int)))))) then
-    throw (Codec.Error.thrown "ValueOutOfRange")
+    throw Codec.Error.valueOutOfRange
   Codec.writeBits (v0) ((2 : Int)).toNat
   pure ()
 
@@ -174,7 +194,7 @@ def FlagsValueRequestTarget.decode_bits : Codec.BitsM FlagsValueRequestTarget :=
 def FlagsValueRequestHasRid.encode_bits_m (self : FlagsValueRequestHasRid) : Codec.EncodeBitsM Unit := do
   let v0 := (Codec.ToInt.toIntVal (self))
   if !((((decide (v0 ≥ (0 : Int)))) && ((decide (v0 ≤ (1 : Int)))))) then
-    throw (Codec.Error.thrown "ValueOutOfRange")
+    throw Codec.Error.valueOutOfRange
   Codec.writeBits (v0) ((1 : Int)).toNat
   pure ()
 
@@ -311,12 +331,12 @@ def HeaderBodyRequestTarget.encode_bytes_m (f_target : FlagsValueRequestTarget) 
   match (self) with
   | .service v1 =>
     if !(((v0) == (0))) then
-      throw (Codec.Error.other "variant of Header_body_request_target disagrees with its tag, which selects service")
+      throw Codec.Error.tagMismatch
     U32be.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v1)) : U32be))
     pure ()
   | .cap v2 =>
     if !(((v0) == (1))) then
-      throw (Codec.Error.other "variant of Header_body_request_target disagrees with its tag, which selects cap")
+      throw Codec.Error.tagMismatch
     U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v2)) : U8))
     pure ()
   pure ()
@@ -345,11 +365,11 @@ def HeaderBodyRequestRid.encode_bytes_m (f_has_rid : FlagsValueRequestHasRid) (s
   match (self) with
   | .none =>
     if !(((v0) == (false))) then
-      throw (Codec.Error.other "variant of Header_body_request_rid disagrees with its tag, which selects none")
+      throw Codec.Error.tagMismatch
     pure ()
   | .some v1 =>
     if !(((v0) == (true))) then
-      throw (Codec.Error.other "variant of Header_body_request_rid disagrees with its tag, which selects some")
+      throw Codec.Error.tagMismatch
     U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v1)) : U8))
     pure ()
   pure ()
@@ -405,7 +425,7 @@ def HeaderBody.encode_bytes_m (flags : Flags) (self : HeaderBody) : Codec.Encode
       HeaderBodyRequest.encode_bytes_m ((v2).target) ((v2).has_rid) (v1)
       pure ()
     | _ =>
-      throw (Codec.Error.other "variant of Header_body disagrees with its tag, which selects request")
+      throw Codec.Error.tagMismatch
     pure ()
   | .response v3 =>
     match (v0) with
@@ -413,7 +433,7 @@ def HeaderBody.encode_bytes_m (flags : Flags) (self : HeaderBody) : Codec.Encode
       HeaderBodyResponse.encode_bytes_m (v3)
       pure ()
     | _ =>
-      throw (Codec.Error.other "variant of Header_body disagrees with its tag, which selects response")
+      throw Codec.Error.tagMismatch
     pure ()
   pure ()
 

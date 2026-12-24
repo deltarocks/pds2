@@ -401,8 +401,8 @@ fn native_functions(
 			},
 		};
 		parts.push(quote! {
-			pub fn serialize_$codec$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-				Ok(serialize(_0, output)?)
+			pub fn serialize_$codec$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+				Ok(serialize(value, output)?)
 			}
 
 			$deserialize
@@ -530,16 +530,16 @@ fn emit(
 						let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(_0: &Ty, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-								$(meta.serialize(target.target))(&_0.0, output)
+							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(value: &Ty, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+								$(meta.serialize(target.target))(&value.0, output)
 							}
 
 							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput) -> $presult<Ty>$(&io.de_where) {
 								Ok($name($(meta.deserialize(target.target))(input)?))
 							}
 
-							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(_0: &Ty$(&io.size_context)) -> usize$(&io.size_where) {
-								$(meta.sized(target.target, quote!(&_0.0)))
+							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(value: &Ty$(&io.size_context)) -> usize$(&io.size_where) {
+								$(meta.sized(target.target, quote!(&value.0)))
 							}
 						});
 					}
@@ -564,30 +564,30 @@ fn emit(
 						let io = &meta.io(*id, !Rust::text(lt).is_empty())?;
 						let (pinput, poutput, presult) = (&io.input, &io.output, &io.result);
 						parts.push(quote! {
-							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
-								$(meta.serialize(target.target))(_0, output)
+							pub fn $(codec_suffixed("serialize", *codec))$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+								$(meta.serialize(target.target))(value, output)
 							}
 
 							pub fn $(codec_suffixed("deserialize", *codec))$(&io.de_generics)(input: &mut $pinput$(if has_args => , $args_param)) -> $presult<Ty$lt>$(&io.de_where) {
 								$(layout::call(meta.deserialize(target.target), de_args.clone()))
 							}
 
-							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(_0: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
-								$(meta.sized(target.target, quote!(_0)))
+							pub fn $(codec_suffixed("size_of", *codec))$(&io.size_generics)(value: &Ty$lt$(&io.size_context)) -> usize$(&io.size_where) {
+								$(meta.sized(target.target, quote!(value)))
 							}
 						});
 					}
 					parts.extend(codec_aliases(&set));
 					parts.push(quote! {
 						$(if view.is_some() =>
-							pub fn view<'i>(_0: &'i $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
-								$(meta.imported(target.target, "view"))(_0)
+							pub fn view<'i>(value: &'i $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
+								$(meta.imported(target.target, "view"))(value)
 							}
 						)
 
 						$(if view.is_some_and(|v| v.moves(*id)) =>
-							pub fn into_view<'i>(_0: &'i mut $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
-								$(meta.into_view_fn(target.target))(_0)
+							pub fn into_view<'i>(value: &'i mut $(meta.owned_path(*id, "Ty"))) -> Ty<'i> {
+								$(meta.into_view_fn(target.target))(value)
 							}
 						)
 					});
@@ -779,9 +779,9 @@ fn emit(
 					quote!(input: &mut $pinput)
 				};
 				parts.push(quote! {
-					pub fn $(codec_suffixed("serialize_guarded", codec))$(&io.ser_generics)(_0: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
+					pub fn $(codec_suffixed("serialize_guarded", codec))$(&io.ser_generics)(value: &Ty$lt, output: &mut $poutput) -> $presult<()>$(&io.ser_where) {
 						$check()?;
-						$(codec_suffixed("serialize", codec))(_0, output)
+						$(codec_suffixed("serialize", codec))(value, output)
 					}
 
 					pub fn $(codec_suffixed("deserialize_guarded", codec))$(&io.de_generics)($(&de_params)) -> $presult<Ty$lt>$(&io.de_where) {

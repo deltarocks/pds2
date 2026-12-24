@@ -314,38 +314,38 @@ impl Primitive {
 		if let Shape::Any = shape {
 			let (pinput, poutput, presult) = ctx.io();
 			return Ok(quote! {
-				pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $(&presult)<()> {
-					Ok($r::write_any(output, _0)?)
+				pub fn $(ctx.func("serialize"))(value: &Ty, output: &mut $poutput) -> $(&presult)<()> {
+					Ok($r::write_any(output, value)?)
 				}
 
 				pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $(&presult)<Ty> {
 					Ok($r::any(input)?)
 				}
 
-				pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
-					_0.len()
+				pub fn $(ctx.func("size_of"))(value: &Ty) -> usize {
+					value.len()
 				}
 			});
 		}
 		let own = own(ctx.core.types, ctx.core.id)?.context("a primitive has a tag")?;
 		let body = match shape {
 			Shape::Boolean => Body {
-				ser: quote!($a::write_boolean(output, *_0); Ok(())),
+				ser: quote!($a::write_boolean(output, *value); Ok(())),
 				de: quote!(Ok($r::boolean(input, constructed)?)),
 				size: quote!(1),
 			},
 			Shape::Integer(s) => {
 				let ty = s.rust_type();
 				Body {
-					ser: quote!($a::write_integer(output, i128::from(*_0)); Ok(())),
+					ser: quote!($a::write_integer(output, i128::from(*value)); Ok(())),
 					de: quote!(Ok($ty::try_from($a::integer(input, constructed)?).map_err(|_| $(error("IntegerOverflow")))?)),
-					size: quote!($a::integer_size(i128::from(*_0))),
+					size: quote!($a::integer_size(i128::from(*value))),
 				}
 			}
 			Shape::BigInteger => Body {
-				ser: quote!(Ok($a::write_big_integer(output, _0)?)),
+				ser: quote!(Ok($a::write_big_integer(output, value)?)),
 				de: quote!(Ok($a::big_integer(input, constructed)?)),
-				size: quote!(_0.len()),
+				size: quote!(value.len()),
 			},
 			Shape::Null => Body {
 				ser: quote!(Ok(())),
@@ -353,41 +353,41 @@ impl Primitive {
 				size: quote!(0),
 			},
 			Shape::BitString => Body {
-				ser: quote!($a::write_bit_string(output, _0); Ok(())),
+				ser: quote!($a::write_bit_string(output, value); Ok(())),
 				de: quote!(Ok($r::bit_string(input, constructed)?)),
-				size: quote!($a::bit_string_size(_0)),
+				size: quote!($a::bit_string_size(value)),
 			},
 			Shape::Octets => Body {
-				ser: quote!(output.write(_0); Ok(())),
+				ser: quote!(output.write(value); Ok(())),
 				de: quote!(Ok($r::octets(input, constructed)?)),
-				size: quote!(_0.len()),
+				size: quote!(value.len()),
 			},
 			Shape::Oid => Body {
-				ser: quote!($a::write_oid(output, _0); Ok(())),
+				ser: quote!($a::write_oid(output, value); Ok(())),
 				de: quote!(Ok($a::oid(input, constructed)?)),
-				size: quote!($a::oid_size(_0)),
+				size: quote!($a::oid_size(value)),
 			},
 			Shape::RelativeOid => Body {
-				ser: quote!($a::write_relative_oid(output, _0); Ok(())),
+				ser: quote!($a::write_relative_oid(output, value); Ok(())),
 				de: quote!(Ok($a::relative_oid(input, constructed)?)),
-				size: quote!($a::relative_oid_size(_0)),
+				size: quote!($a::relative_oid_size(value)),
 			},
 			Shape::UtcTime => Body {
-				ser: quote!(Ok($r::write_utc_time(output, _0)?)),
+				ser: quote!(Ok($r::write_utc_time(output, value)?)),
 				de: quote!(Ok($r::utc_time(input, constructed)?)),
-				size: quote!($a::utc_time_size(_0)),
+				size: quote!($a::utc_time_size(value)),
 			},
 			Shape::GeneralizedTime => Body {
-				ser: quote!(Ok($r::write_generalized_time(output, _0)?)),
+				ser: quote!(Ok($r::write_generalized_time(output, value)?)),
 				de: quote!(Ok($r::generalized_time(input, constructed)?)),
-				size: quote!($a::generalized_time_size(_0)),
+				size: quote!($a::generalized_time_size(value)),
 			},
 			Shape::Text(k) => {
 				let kind = &quote!($a::Kind::$(kind_name(k)));
 				Body {
-					ser: quote!(Ok($a::write_string(output, _0, $kind)?)),
+					ser: quote!(Ok($a::write_string(output, value, $kind)?)),
 					de: quote!(Ok($r::string(input, constructed, $kind)?)),
-					size: quote!($a::string_size(_0, $kind)),
+					size: quote!($a::string_size(value, $kind)),
 				}
 			}
 			Shape::Any => unreachable!("handled above"),

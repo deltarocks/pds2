@@ -125,7 +125,7 @@ pub trait CodecCx<'a, L: LanguageTokens> {
 
 pub struct RustCodecCx<'c, 'a> {
 	cx: &'c RustCx<'a>,
-	io: RustIo,
+	pub(crate) io: RustIo,
 	pub wire: Wire,
 	codec: &'static str,
 }
@@ -408,13 +408,13 @@ impl RustCx<'_> {
 		let owned = self.owned_this();
 		if self.take {
 			quote! {
-				pub fn into_view(_0: &mut $(&owned)) -> $(&owned) {
+				pub fn into_view(value: &mut $(&owned)) -> $(&owned) {
 					$body
 				}
 			}
 		} else {
 			quote! {
-				pub fn into_view<'i>(_0: &'i mut $(&owned)) -> Ty<'i> {
+				pub fn into_view<'i>(value: &'i mut $(&owned)) -> Ty<'i> {
 					$body
 				}
 			}

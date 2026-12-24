@@ -95,16 +95,6 @@ pub fn collect(ctx: &Ctx, value: TypeId, count: Tokens, read: Tokens) -> Tokens 
 	}
 }
 
-pub fn read_count(ctx: &Ctx, expr: Tokens) -> Tokens {
-	let perror = &pds(ctx.core.names, "errors");
-	quote! {
-		const count = Number($expr);
-		if (!Number.isSafeInteger(count) || count < 0) {
-			throw new $perror.InvalidLength.Error();
-		}
-	}
-}
-
 pub fn from_list(ctx: &Ctx, value: TypeId) -> Tokens {
 	match typed_array(ctx.core.names, value) {
 		Some(a) => quote!($a.from(out)),

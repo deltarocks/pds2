@@ -58,11 +58,6 @@ fn register_facets(reg: &mut Facets) {
 
 	reg.register_asthir("bitflags", Bitflags);
 	reg.register_struct_lowering("bitflags", Bitflags);
-	#[cfg(not(prefer_ir))]
-	{
-		reg.register_rust_codegen("bitflags", Bitflags);
-		reg.register_codegen::<TsDefault>("bitflags", Bitflags);
-	}
 	reg.register_rust_functions::<Bytes>("bitflags", Bitflags);
 	reg.register_functions::<Bytes, TsDefault>("bitflags", Bitflags);
 	reg.register_value("bitflags", Bitflags);

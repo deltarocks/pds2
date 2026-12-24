@@ -10,6 +10,7 @@ use pds2_specializer_bytes::register_codec;
 
 mod choice;
 mod code;
+mod content;
 mod enumerated;
 mod primitive;
 mod structured;

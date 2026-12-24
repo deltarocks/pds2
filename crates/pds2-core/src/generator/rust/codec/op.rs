@@ -1,16 +1,26 @@
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use genco::lang::rust;
 use genco::prelude::*;
 
+use crate::codec::shape::{Called, only_decodes};
 use crate::codec::{
 	Endian, FloatTy, IntRange, IrConst, IrExpr, IrType, Op, block_calls_bits_codec, block_diverges,
 };
-use crate::specializer::{CodecCx, Direction, Scalar, Wire};
+use crate::generator::layout::{self, text};
+use crate::specializer::{Direction, Scalar, Wire};
 
 use super::{
-	Mode, RustEmitter, RustInt, Val, VarInfo, WireTarget, rust_bit_pattern_literal, rust_block,
+	RustEmitter, RustInt, Val, rust_bit_pattern_literal, rust_block,
 	rust_scalar_ty,
 };
+
+/// `value` as a block, which it may be already.
+pub(super) fn braced(value: rust::Tokens) -> rust::Tokens {
+	match text(&value).starts_with('{') {
+		true => value,
+		false => rust_block(value),
+	}
+}
 
 impl<'c, 'a> RustEmitter<'c, 'a> {
 	pub(super) fn emit_op(&mut self, op: &Op, expected_ty: Option<&IrType>) -> Result<Val> {
@@ -56,14 +66,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						(ty, self.as_owned(tb)?, self.as_owned(eb)?)
 					}
 				};
+				let other = match text(&e_owned).starts_with("if ") {
+					true => e_owned,
+					false => braced(e_owned),
+				};
 				Ok(Val {
-					tokens: quote! {
-						if $cb {
-							$t_owned
-						} else {
-							$e_owned
-						}
-					},
+					tokens: quote!(if $cb $(braced(t_owned)) else $other),
 					ty,
 					is_ref: false,
 				})
@@ -75,28 +83,29 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				match_runtime,
 				new_err,
 			} => {
-				let (stmts, ret) = self.emit_block_parts(body)?;
-				let ret_ty = if block_diverges(body) {
-					expected_ty.cloned().unwrap_or(IrType::Unit)
-				} else {
-					ret.ty.clone()
-				};
-				let ret_owned = self.as_owned(ret)?;
-				let presult = self.ctx.core.names.result();
+				ensure!(
+					*match_runtime == "NotEnoughData",
+					"{match_runtime} is not told from other errors in Rust"
+				);
 				let mapped = self.emit_error(new_err)?;
-				let check = if *match_runtime == "NotEnoughData" {
-					let ce = rust::import("crate::pds", "CodecError");
-					quote!($ce::is_not_enough_data(&__e))
-				} else {
-					quote!(matches!(&__e, __e if format!("{__e:?}").contains($(quoted(*match_runtime)))))
+				let ce = rust::import("crate::pds", "CodecError");
+				let ret_ty = expected_ty.cloned().unwrap_or(IrType::Unit);
+				let read = match only_decodes(body) {
+					Some(called) => {
+						let io = self.io_ident.clone();
+						self.decode_call(&called, quote!($io))?
+					}
+					None => {
+						let (stmts, ret) = self.emit_block_parts(body)?;
+						let ret = self.as_owned(ret)?;
+						let presult = self.ctx.core.names.result();
+						let block = layout::block(vec![stmts, quote!(Ok($ret))]);
+						quote!((|| -> $presult<$(self.rust_ty(&ret_ty))> $block)())
+					}
 				};
+				let arms = vec![quote!(true => $mapped,), quote!(false => e,)];
 				Ok(Val {
-					tokens: quote! {
-						(|| -> $presult<$(self.rust_ty(&ret_ty))> {
-							$stmts
-							Ok($ret_owned)
-						})().map_err(|__e| if $check { $mapped } else { __e })?
-					},
+					tokens: quote!($read.map_err(|e| match $ce::is_not_enough_data(&e) $(layout::block(arms)))?),
 					ty: ret_ty,
 					is_ref: false,
 				})
@@ -115,47 +124,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						is_ref: false,
 					});
 				}
-				let de_fn = if *codec == self.ctx.codec() {
-					self.ctx.core.names.deserialize(call_ty)
-				} else {
-					let name = if self.ctx.core.names.guarded(call_ty) {
-						"deserialize_guarded"
-					} else {
-						"deserialize"
-					};
-					self.ctx.core.names.codec_fn(call_ty, name, Some(codec))
+				let called = Called {
+					ty: *ty,
+					nominal: *nominal,
+					codec,
+					args,
 				};
 				let io = self.io_ident.clone();
-				let def_params = &self.ctx.core.types[call_ty].params;
-				let call = if def_params.is_empty() {
-					quote!($de_fn($io)?)
-				} else {
-					let args_ty = self.ctx.core.names.item(call_ty, "Args");
-					let mut fields = Vec::with_capacity(def_params.len());
-					for (pname, pty) in def_params {
-						let (_, arg_expr) = args
-							.iter()
-							.find(|(n, _)| n == pname)
-							.ok_or_else(|| anyhow!("missing arg {pname:?} for decode call"))?;
-						let av = self.emit_expr(arg_expr)?;
-						let av = if pty.is_valid() {
-							self.coerce_rust_val(av, *pty)?
-						} else {
-							let owned = self.emit_usize_len(arg_expr, true)?;
-							Val {
-								tokens: owned,
-								ty: IrType::Int(IntRange::U63),
-								is_ref: false,
-							}
-						};
-						let av_ref = self.as_ref(av);
-						let fname = self.ctx.core.names.arg(call_ty, pname.as_str());
-						fields.push(quote!($fname: $av_ref));
-					}
-					quote!($de_fn($io, $args_ty { $(for f in fields join(, ) => $f) })?)
-				};
+				let call = self.decode_call(&called, quote!($io))?;
 				Ok(Val {
-					tokens: call,
+					tokens: quote!($call?),
 					ty: IrType::Pds(call_ty),
 					is_ref: false,
 				})
@@ -170,20 +148,15 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 			Op::SubInput { len, body } => {
 				let l_usize = self.emit_usize_len(len, true)?;
-				let sub_buf = self.fresh("sub_buf");
-				let sub_ident = self.fresh("sub");
-				let prev_io = std::mem::replace(&mut self.io_ident, sub_ident.clone());
+				let sub = self.declare("sub");
+				let outer = std::mem::replace(&mut self.io_ident, sub.clone());
 				let (stmts, ret) = self.emit_block_parts(body)?;
-				self.io_ident = prev_io;
+				self.io_ident = outer.clone();
 				let ret_ty = expected_ty.cloned().unwrap_or_else(|| ret.ty.clone());
 				let ret_owned = self.as_owned(ret)?;
-				let outer = &self.io_ident;
-				let sub_buf = &sub_buf;
-				let sub_ident = &sub_ident;
 				Ok(Val {
 					tokens: rust_block(quote! {
-						let mut $sub_buf = $outer.take($l_usize)?;
-						let $sub_ident = &mut $sub_buf;
+						let $sub = &mut $outer.take($l_usize)?;
 						$stmts
 						$ret_owned
 					}),
@@ -196,24 +169,6 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					Wire::Bytes => IrType::Bytes,
 					Wire::Bits => IrType::Bits,
 				};
-				if self.mode == Mode::Size {
-					let sz_ident = self.fresh("cap_sz");
-					let prev_io = std::mem::replace(&mut self.io_ident, sz_ident.clone());
-					let prev_target = std::mem::replace(&mut self.target, WireTarget::Outer(*wire));
-					let body_tok = self.emit_block_stmts(body)?;
-					self.io_ident = prev_io;
-					self.target = prev_target;
-					let sz_ident = &sz_ident;
-					return Ok(Val {
-						tokens: rust_block(quote! {
-							let mut $sz_ident: usize = 0;
-							$body_tok
-							$sz_ident
-						}),
-						ty,
-						is_ref: false,
-					});
-				}
 				match wire {
 					Wire::Bytes => {
 						if self.ctx.wire == Wire::Bytes {
@@ -223,11 +178,11 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 								self.ctx.core.id,
 							)?;
 						}
-						let cap_buf = self.fresh("cap_buf");
-						let cap_ident = self.fresh("cap");
+						let cap_buf = self.declare("captured");
+						let cap_ident = self.declare("out");
 						let prev_io = std::mem::replace(&mut self.io_ident, cap_ident.clone());
 						let prev_target =
-							std::mem::replace(&mut self.target, WireTarget::Outer(Wire::Bytes));
+							std::mem::replace(&mut self.target, Wire::Bytes);
 						let body_tok = self.emit_block_stmts(body)?;
 						self.io_ident = prev_io;
 						self.target = prev_target;
@@ -245,58 +200,35 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						})
 					}
 					Wire::Bits => {
-						let needs_bits_crate =
-							self.ctx.wire == Wire::Bits || block_calls_bits_codec(body);
-						if needs_bits_crate {
-							let cap_buf = self.fresh("cap_buf");
-							let cap_ident = self.fresh("cap");
-							let prev_io = std::mem::replace(&mut self.io_ident, cap_ident.clone());
-							let prev_target =
-								std::mem::replace(&mut self.target, WireTarget::Outer(Wire::Bits));
-							let body_tok = self.emit_block_stmts(body)?;
-							self.io_ident = prev_io;
-							self.target = prev_target;
-							let cap_buf = &cap_buf;
-							let cap_ident = &cap_ident;
-							Ok(Val {
-								tokens: rust_block(quote! {
-									let mut $cap_buf = crate::pds::bits::Output::new();
-									let $cap_ident = &mut $cap_buf;
-									$body_tok
-									let __cap_len = $cap_buf.len();
-									($cap_buf.into_inner(), __cap_len)
-								}),
-								ty,
-								is_ref: false,
-							})
-						} else {
-							let cap_ident = self.fresh("bits");
-							let buf = &format!("{cap_ident}_buf");
-							let len = &format!("{cap_ident}_len");
-							let prev_io = std::mem::replace(&mut self.io_ident, cap_ident);
-							let prev_target =
-								std::mem::replace(&mut self.target, WireTarget::InlineBits);
-							let body_tok = self.emit_block_stmts(body)?;
-							self.io_ident = prev_io;
-							self.target = prev_target;
-							Ok(Val {
-								tokens: rust_block(quote! {
-									let mut $buf: Vec<u8> = Vec::new();
-									let mut $len: usize = 0;
-									$body_tok
-									($buf, $len)
-								}),
-								ty,
-								is_ref: false,
-							})
-						}
+						ensure!(
+							self.ctx.wire == Wire::Bits || block_calls_bits_codec(body),
+							"more than 128 bits are not put together in Rust"
+						);
+						let cap = self.declare("bits");
+						let prev_io = std::mem::replace(&mut self.io_ident, format!("(&mut {cap})"));
+						let prev_target =
+							std::mem::replace(&mut self.target, Wire::Bits);
+						let body_tok = self.emit_block_stmts(body)?;
+						self.io_ident = prev_io;
+						self.target = prev_target;
+						let cap = &cap;
+						Ok(Val {
+							tokens: rust_block(quote! {
+								let mut $cap = crate::pds::bits::Output::new();
+								$body_tok
+								let len = $cap.len();
+								($cap.into_inner(), len)
+							}),
+							ty,
+							is_ref: false,
+						})
 					}
 				}
 			}
 			Op::DecodeFrom { wire, buf, body } => {
 				let bv = self.emit_expr(buf)?;
 				let b_owned = self.as_owned(bv)?;
-				let outer_wire = self.target.wire();
+				let outer_wire = self.target;
 				let outer_io = &self.io_ident.clone();
 				let inner_ret_ty = match expected_ty {
 					Some(IrType::Tuple(ts)) if !ts.is_empty() => ts[0].clone(),
@@ -305,12 +237,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let ret_ty = IrType::Tuple(vec![inner_ret_ty.clone(), IrType::Int(IntRange::U63)]);
 				match wire {
 					Wire::Bytes => {
-						let sub_buf = self.fresh("dec_in_buf");
-						let sub_ident = self.fresh("dec_in");
-						let buf_ident = self.fresh("dec_buf");
+						let sub_buf = self.declare("framed");
+						let sub_ident = self.declare("sub");
+						let buf_ident = self.declare("bytes");
 						let prev_io = std::mem::replace(&mut self.io_ident, sub_ident.clone());
 						let prev_target =
-							std::mem::replace(&mut self.target, WireTarget::Outer(Wire::Bytes));
+							std::mem::replace(&mut self.target, Wire::Bytes);
 						let (stmts, ret) = self.emit_block_parts(body)?;
 						let ret_owned = self.as_owned(ret)?;
 						self.io_ident = prev_io;
@@ -321,7 +253,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						let buf_ident = &buf_ident;
 						let err_map = if outer_wire == Wire::Bits {
 							let ce = rust::import("crate::pds", "CodecError");
-							quote!(.map_err(|__e| if $ce::is_not_enough_data(&__e) { $outer_io.short($sub_buf.needed() * 8).into() } else { __e }))
+							quote!(.map_err(|e| if $ce::is_not_enough_data(&e) { $outer_io.short($sub_buf.needed() * 8).into() } else { e }))
 						} else {
 							quote!()
 						};
@@ -329,100 +261,64 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							tokens: rust_block(quote! {
 								let $buf_ident = $b_owned;
 								let mut $sub_buf = crate::pds::Input::new(&$buf_ident);
-								let __val = {
+								let value = {
 									let $sub_ident = &mut $sub_buf;
 									(|| -> $presult<$(self.rust_ty(&inner_ret_ty))> {
 										$stmts
 										Ok($ret_owned)
 									})()
 								}$err_map?;
-								(__val, $sub_buf.offset() as u64)
+								(value, $sub_buf.offset() as u64)
 							}),
 							ty: ret_ty,
 							is_ref: false,
 						})
 					}
 					Wire::Bits => {
-						let needs_bits_crate =
-							self.ctx.wire == Wire::Bits || block_calls_bits_codec(body);
-						if needs_bits_crate {
-							let sub_buf = self.fresh("dec_in_buf");
-							let sub_ident = self.fresh("dec_in");
-							let buf_ident = self.fresh("dec_buf");
-							let prev_io = std::mem::replace(&mut self.io_ident, sub_ident.clone());
-							let prev_target =
-								std::mem::replace(&mut self.target, WireTarget::Outer(Wire::Bits));
-							let (stmts, ret) = self.emit_block_parts(body)?;
-							let ret_owned = self.as_owned(ret)?;
-							self.io_ident = prev_io;
-							self.target = prev_target;
-							let presult = self.ctx.core.names.result();
-							let sub_buf = &sub_buf;
-							let sub_ident = &sub_ident;
-							let buf_ident = &buf_ident;
-							let err_map = if outer_wire == Wire::Bytes {
-								let ce = rust::import("crate::pds", "CodecError");
-								quote!(.map_err(|__e| if $ce::is_not_enough_data(&__e) { $outer_io.short($sub_buf.needed().div_ceil(8)).into() } else { __e }))
-							} else {
-								quote!()
-							};
-							Ok(Val {
-								tokens: rust_block(quote! {
-									let $buf_ident = $b_owned;
-									let mut $sub_buf = crate::pds::bits::Input::with_len(&$buf_ident.0, $buf_ident.1);
-									let __val = {
-										let $sub_ident = &mut $sub_buf;
-										(|| -> $presult<$(self.rust_ty(&inner_ret_ty))> {
-											$stmts
-											Ok($ret_owned)
-										})()
-									}$err_map?;
-									(__val, $sub_buf.offset() as u64)
-								}),
-								ty: ret_ty,
-								is_ref: false,
-							})
+						ensure!(
+							self.ctx.wire == Wire::Bits || block_calls_bits_codec(body),
+							"more than 128 bits are not taken apart in Rust"
+						);
+						let sub_buf = &self.declare("framed");
+						let sub_ident = &self.declare("sub");
+						let buf_ident = &self.declare("bits");
+						let prev_io = std::mem::replace(&mut self.io_ident, sub_ident.clone());
+						let prev_target =
+							std::mem::replace(&mut self.target, Wire::Bits);
+						let (stmts, ret) = self.emit_block_parts(body)?;
+						let ret_owned = self.as_owned(ret)?;
+						self.io_ident = prev_io;
+						self.target = prev_target;
+						let presult = self.ctx.core.names.result();
+						let err_map = if outer_wire == Wire::Bytes {
+							let ce = rust::import("crate::pds", "CodecError");
+							quote!(.map_err(|e| if $ce::is_not_enough_data(&e) { $outer_io.short($sub_buf.needed().div_ceil(8)).into() } else { e }))
 						} else {
-							let dec_ident = self.fresh("bits");
-							let data = &format!("{dec_ident}_data");
-							let end = &format!("{dec_ident}_end");
-							let pos = &format!("{dec_ident}_pos");
-							let prev_io = std::mem::replace(&mut self.io_ident, dec_ident);
-							let prev_target =
-								std::mem::replace(&mut self.target, WireTarget::InlineBits);
-							let (stmts, ret) = self.emit_block_parts(body)?;
-							let ret_owned = self.as_owned(ret)?;
-							self.io_ident = prev_io;
-							self.target = prev_target;
-							Ok(Val {
-								tokens: rust_block(quote! {
-									let ($data, $end) = $b_owned;
-									let mut $pos: usize = 0;
-									$stmts
-									($ret_owned, $pos as u64)
-								}),
-								ty: ret_ty,
-								is_ref: false,
-							})
-						}
+							quote!()
+						};
+						Ok(Val {
+							tokens: rust_block(quote! {
+								let $buf_ident = $b_owned;
+								let mut $sub_buf = crate::pds::bits::Input::with_len(&$buf_ident.0, $buf_ident.1);
+								let value = {
+									let $sub_ident = &mut $sub_buf;
+									(|| -> $presult<$(self.rust_ty(&inner_ret_ty))> {
+										$stmts
+										Ok($ret_owned)
+									})()
+								}$err_map?;
+								(value, $sub_buf.offset() as u64)
+							}),
+							ty: ret_ty,
+							is_ref: false,
+						})
 					}
 				}
 			}
 			Op::MeasureWriteLen { body } => {
-				let start = &self.fresh("start");
+				let start = &self.declare("start");
 				let io = &self.io_ident.clone();
 				let body_tok = self.emit_block_stmts(body)?;
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: rust_block(quote! {
-							let $start = $io;
-							$body_tok
-							($io - $start) as u64
-						}),
-						ty: IrType::Int(IntRange::U63),
-						is_ref: false,
-					});
-				}
 				Ok(Val {
 					tokens: rust_block(quote! {
 						let $start = $io.len();
@@ -434,21 +330,19 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			Op::MeasureRead { body } => {
-				let start = &self.fresh("start");
-				let end = &self.fresh("end");
+				let start = &self.declare("start");
+				let end = &self.declare("end");
+				let consumed = &self.declare("consumed");
+				let value = &self.declare("value");
 				let io = &self.io_ident.clone();
 				let (stmts, ret) = self.emit_block_parts(body)?;
 				let ret_owned = self.as_owned(ret)?;
 				let ret_ty = expected_ty
 					.cloned()
 					.unwrap_or_else(|| IrType::Tuple(vec![IrType::Unit, IrType::Bytes]));
-				let ret_str = ret_owned.to_string().unwrap_or_default();
-				let (val_bind, val_ref) = if self.immut_idents.contains(ret_str.trim()) {
-					(quote!(), ret_owned)
-				} else {
-					(quote!(let __val = $ret_owned;), quote!(__val))
-				};
-				match self.target.wire() {
+				let val_bind = quote!(let $value = $ret_owned;);
+				let val_ref = quote!($value);
+				match self.target {
 					Wire::Bytes => Ok(Val {
 						tokens: rust_block(quote! {
 							let $start = $io.offset();
@@ -456,8 +350,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							$val_bind
 							let $end = $io.offset();
 							$io.rewind($start);
-							let __consumed = $io.u8_slice($end - $start)?.to_vec();
-							($val_ref, __consumed)
+							let $consumed = $io.u8_slice($end - $start)?.to_vec();
+							($val_ref, $consumed)
 						}),
 						ty: ret_ty,
 						is_ref: false,
@@ -469,14 +363,14 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							$val_bind
 							let $end = $io.offset();
 							$io.rewind($start);
-							let mut __consumed_out = crate::pds::bits::Output::new();
-							let mut __left = $end - $start;
-							while __left > 0 {
-								let __take = __left.min(64) as u32;
-								__consumed_out.write($io.read(__take)?, __take);
-								__left -= __take as usize;
+							let mut $consumed = crate::pds::bits::Output::new();
+							let mut left = $end - $start;
+							while left > 0 {
+								let n = left.min(64) as u32;
+								$consumed.write($io.read(n)?, n);
+								left -= n as usize;
 							}
-							($val_ref, (__consumed_out.into_inner(), $end - $start))
+							($val_ref, ($consumed.into_inner(), $end - $start))
 						}),
 						ty: ret_ty,
 						is_ref: false,
@@ -484,7 +378,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				}
 			}
 			Op::TryCommit { body } => {
-				let start = &self.fresh("at");
+				let start = &self.declare("at");
+				let tried = &self.declare("tried");
 				let io = &self.io_ident.clone();
 				let (stmts, ret) = self.emit_block_parts(body)?;
 				let ret_ty = expected_ty.cloned().unwrap_or_else(|| ret.ty.clone());
@@ -493,34 +388,27 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					tokens: rust_block(quote! {
 						let $start = $io.offset();
 						$stmts
-						let __res = $ret_owned;
-						if !__res.0 {
+						let $tried = $ret_owned;
+						if !$tried.0 {
 							$io.rewind($start);
 						}
-						__res
+						$tried
 					}),
 					ty: ret_ty,
 					is_ref: false,
 				})
 			}
 			Op::PeekAndConsume { rest_var, body } => {
-				let at = &self.fresh("at");
+				let at = &self.declare("at");
 				let io = &self.io_ident.clone();
-				let rest_ident = Self::var_ident(*rest_var, "rest");
-				let wire = self.target.wire();
+				let rest_ident = self.declare("rest");
+				let wire = self.target;
 				let rest_ty = match wire {
 					Wire::Bytes => IrType::Bytes,
 					Wire::Bits => IrType::Bits,
 				};
 				let prev_vars = self.vars.clone();
-				self.vars.insert(
-					*rest_var,
-					VarInfo {
-						ident: rest_ident.clone(),
-						ty: rest_ty,
-						is_ref: false,
-					},
-				);
+				self.bind(*rest_var, rest_ident.clone(), rest_ty, false);
 				let (stmts, ret) = self.emit_block_parts(body)?;
 				let ret_owned = self.as_owned(ret)?;
 				self.vars = prev_vars;
@@ -533,9 +421,9 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							let $rest_ident: Vec<u8> = $io.rest().to_vec();
 							$io.rewind($at);
 							$stmts
-							let (__val, __consume) = $ret_owned;
-							$io.u8_slice(__consume as usize)?;
-							__val
+							let (value, consumed) = $ret_owned;
+							$io.u8_slice(consumed as usize)?;
+							value
 						}),
 						ty: ret_ty,
 						is_ref: false,
@@ -543,20 +431,20 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					Wire::Bits => Ok(Val {
 						tokens: rust_block(quote! {
 							let $at = $io.offset();
-							let __rem = $io.remaining();
-							let mut __peek_out = crate::pds::bits::Output::new();
-							let mut __left = __rem;
-							while __left > 0 {
-								let __take = __left.min(64) as u32;
-								__peek_out.write($io.read(__take)?, __take);
-								__left -= __take as usize;
+							let len = $io.remaining();
+							let mut bits = crate::pds::bits::Output::new();
+							let mut left = len;
+							while left > 0 {
+								let n = left.min(64) as u32;
+								bits.write($io.read(n)?, n);
+								left -= n as usize;
 							}
 							$io.rewind($at);
-							let $rest_ident: (Vec<u8>, usize) = (__peek_out.into_inner(), __rem);
+							let $rest_ident: (Vec<u8>, usize) = (bits.into_inner(), len);
 							$stmts
-							let (__val, __consume) = $ret_owned;
-							$io.skip(__consume as usize)?;
-							__val
+							let (value, consumed) = $ret_owned;
+							$io.skip(consumed as usize)?;
+							value
 						}),
 						ty: ret_ty,
 						is_ref: false,
@@ -567,17 +455,17 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let l_usize = self.emit_usize_len(len, true)?;
 				let io = &self.io_ident;
 				Ok(Val {
-					tokens: quote!($io.u8_slice($l_usize)?.to_vec()),
+					tokens: quote!($io.u8_slice($l_usize)?),
 					ty: IrType::Bytes,
-					is_ref: false,
+					is_ref: true,
 				})
 			}
 			Op::ReadRestBytes => {
 				let io = &self.io_ident;
 				Ok(Val {
-					tokens: quote!($io.rest().to_vec()),
+					tokens: quote!($io.rest()),
 					ty: IrType::Bytes,
-					is_ref: false,
+					is_ref: true,
 				})
 			}
 			Op::ReadFixed { scalar, endian } => {
@@ -617,13 +505,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 			Op::Utf8Decode(e) => {
 				let v = self.emit_expr(e)?;
-				let owned = self.as_owned(v)?;
 				let err = rust::import("crate::pds", "Error");
 				let kind = rust::import("crate::pds", "InvalidUtf8");
+				let read = match self.ctx.view {
+					true => quote!(std::str::from_utf8($(v.tokens))),
+					false => quote!(String::from_utf8($(self.as_owned(v)?))),
+				};
 				Ok(Val {
-					tokens: quote!(String::from_utf8($owned).map_err(|_| $err::from($kind {}))?),
+					tokens: quote!($read.map_err(|_| $err::from($kind {}))?),
 					ty: IrType::String,
-					is_ref: false,
+					is_ref: self.ctx.view,
 				})
 			}
 			Op::ReadBits(count) => {
@@ -632,7 +523,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let res_ri = RustInt::from_range(res_r);
 				let res_name = res_ri.name();
 				match self.target {
-					WireTarget::Outer(Wire::Bits) => {
+					Wire::Bits => {
 						let io = &self.io_ident;
 						let tok = if res_ri == RustInt::U64 {
 							quote!($io.read($c_u32)?)
@@ -645,40 +536,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							is_ref: false,
 						})
 					}
-					WireTarget::InlineBits => {
-						let data = &format!("{}_data", self.io_ident);
-						let end = &format!("{}_end", self.io_ident);
-						let pos = &format!("{}_pos", self.io_ident);
-						let short = self.pds_error("NotEnoughData");
-						let out_expr = if res_ri == RustInt::U64 {
-							quote!(__out)
-						} else {
-							quote!(__out as $res_name)
-						};
-						Ok(Val {
-							tokens: rust_block(quote! {
-								let __n: u32 = $c_u32;
-								if (__n as usize) > $end.saturating_sub($pos) {
-									return Err($short);
-								}
-								let mut __left = __n;
-								let mut __out = 0u64;
-								while __left > 0 {
-									let __used = ($pos % 8) as u32;
-									let __take = (8 - __used).min(__left);
-									let __byte = u32::from($data[$pos / 8]);
-									let __bits = (__byte >> (8 - __used - __take)) & ((1u32 << __take) - 1);
-									__out = (__out << __take) | u64::from(__bits);
-									$pos += __take as usize;
-									__left -= __take;
-								}
-								$out_expr
-							}),
-							ty: IrType::Int(res_ri.range()),
-							is_ref: false,
-						})
-					}
-					WireTarget::Outer(Wire::Bytes) => {
+					Wire::Bytes => {
 						bail!("ReadBits on Bytes wire outside DecodeFrom(Bits)")
 					}
 				}
@@ -687,15 +545,15 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let io = &self.io_ident;
 				Ok(Val {
 					tokens: rust_block(quote! {
-						let __rem = $io.remaining();
-						let mut __out = crate::pds::bits::Output::new();
-						let mut __left = __rem;
-						while __left > 0 {
-							let __take = __left.min(64) as u32;
-							__out.write($io.read(__take)?, __take);
-							__left -= __take as usize;
+						let len = $io.remaining();
+						let mut bits = crate::pds::bits::Output::new();
+						let mut left = len;
+						while left > 0 {
+							let n = left.min(64) as u32;
+							bits.write($io.read(n)?, n);
+							left -= n as usize;
 						}
-						(__out.into_inner(), __rem)
+						(bits.into_inner(), len)
 					}),
 					ty: IrType::Bits,
 					is_ref: false,
@@ -723,8 +581,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					let lits: Vec<rust::Tokens> =
 						patterns.iter().map(rust_bit_pattern_literal).collect();
 					Ok(Val {
-						tokens: quote!($chooser($io, &[$(for l in lits join(, ) => $l)])? as $res_name),
-						ty: IrType::Int(res_ri.range()),
+						tokens: quote!($chooser($io, &[$(for l in lits join(, ) => $l)])?),
+						ty: IrType::Int(IntRange::U63),
 						is_ref: false,
 					})
 				} else {
@@ -754,11 +612,18 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					})
 				}
 			}
-			Op::Extern { op, .. } => {
-				bail!(
-					"extern codec op `{}` is not supported by rust_codec emitter",
-					op.name()
-				)
+			Op::Extern { op, args } => {
+				let args = (args.iter())
+					.map(|e| {
+						let v = self.emit_expr(e)?;
+						self.as_owned(v)
+					})
+					.collect::<Result<Vec<_>>>()?;
+				Ok(Val {
+					tokens: op.emit_rust(&self.io_ident, &args)?,
+					ty: expected_ty.cloned().unwrap_or(IrType::Unit),
+					is_ref: false,
+				})
 			}
 			other => {
 				let stmt = self.emit_op_stmt(other)?;

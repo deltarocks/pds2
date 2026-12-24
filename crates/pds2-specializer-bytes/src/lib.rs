@@ -6,8 +6,6 @@ use pds2_core::codec::{
 	IrConst, IrExpr, IrType, LoweringCx, Op,
 };
 use pds2_core::generator::common::scalar_of;
-use pds2_core::hir::TypeId;
-use pds2_core::mir;
 use pds2_core::specializer::eval::width;
 use pds2_core::specializer::{
 	Codec, Facets, LeanModel, Parser, Registry, RustBacking, RustDefault, RustIo, RustShared,
@@ -91,41 +89,6 @@ pub struct FixedNumeric {
 	pub scalar: Scalar,
 	pub bytes: usize,
 	pub endian: Endian,
-}
-
-/// If `id` resolves to a fixed-width big- or little-endian numeric scalar in `bytes`
-/// (`u8`..`u64`, `i8`..`i64`, `f32`, `f64`), returns its scalar, byte width, and endianness.
-pub fn fixed_numeric(types: &mir::TypeMap, mut id: TypeId) -> Option<FixedNumeric> {
-	if types.nominal(id).is_some() {
-		return None;
-	}
-	while let mir::TypeKind::Alias(t) = &types[id].kind {
-		id = t.target;
-	}
-	if !types[id].params.is_empty() {
-		return None;
-	}
-	let mir::TypeKind::Native(n) = &types[id].kind else {
-		return None;
-	};
-	if n.specializer.is_some() || n.library.as_ref().map(|l| l.as_str()) != Some("bytes") {
-		return None;
-	}
-	let endian = match n.attr("encoding")?.first()?.as_str() {
-		"be" => Endian::Be,
-		"le" => Endian::Le,
-		_ => return None,
-	};
-	let scalar = scalar_of(types, id)?;
-	if !scalar.is_number() {
-		return None;
-	}
-	let bytes = (width(scalar)? / 8) as usize;
-	Some(FixedNumeric {
-		scalar,
-		bytes,
-		endian,
-	})
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

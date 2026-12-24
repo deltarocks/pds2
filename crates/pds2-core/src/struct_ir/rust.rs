@@ -43,6 +43,10 @@ fn ref_rust_ty(
 }
 
 /// Emit a Rust type expression for `ty`.
+fn mentions_lifetime(t: &rust::Tokens) -> bool {
+	layout::text(t).contains("'i")
+}
+
 pub fn emit_rust_ty(
 	names: &dyn Names<Rust>,
 	id: TypeId,
@@ -92,8 +96,20 @@ pub fn emit_rust_ty(
 		},
 		Type::Sum { variants, .. } if variants.is_empty() => quote!(::core::convert::Infallible),
 		Type::Sum {
-			name: Some(group), ..
-		} => quote!($(names.member_type(id, group.as_str()))),
+			name: Some(group),
+			variants,
+			..
+		} => {
+			let borrows = view
+				&& (variants.iter()).any(|v| {
+					mentions_lifetime(&emit_rust_ty(names, id, types, &v.payload, view, borrows_bytes))
+				});
+			let group = names.member_type(id, group.as_str());
+			match borrows {
+				true => quote!($group<'i>),
+				false => quote!($group),
+			}
+		}
 		Type::Sum { .. } => quote!(::core::convert::Infallible),
 		Type::Seq { elem, len } => {
 			if ty.is_bytes() {
@@ -221,9 +237,9 @@ pub fn into_view_with(
 		return Ok(None);
 	}
 	match &ir.ty {
-		Type::Prim(Prim::String) => return Ok(Some(ctx.into_view_fn(quote!(_0.as_str())))),
+		Type::Prim(Prim::String) => return Ok(Some(ctx.into_view_fn(quote!(value.as_str())))),
 		Type::Seq { .. } if ir.ty.is_bytes() => {
-			return Ok(Some(ctx.into_view_fn(quote!(_0.as_slice()))));
+			return Ok(Some(ctx.into_view_fn(quote!(value.as_slice()))));
 		}
 		_ => {}
 	}
@@ -251,7 +267,7 @@ pub fn into_view_with(
 				*embed,
 				quote!($(names.into_view_fn(*value))(v)),
 			);
-			Ok(Some(ctx.into_view_fn(quote!(_0.as_mut().map(|v| $inner)))))
+			Ok(Some(ctx.into_view_fn(quote!(value.as_mut().map(|v| $inner)))))
 		}
 		Type::Seq { elem, len } => {
 			let Type::Ref { id: elem, .. } = elem.as_ref() else {
@@ -264,7 +280,7 @@ pub fn into_view_with(
 			match len {
 				SeqLen::Dynamic => {
 					if bytes.is_some() {
-						Ok(Some(ctx.into_view_fn(quote!(_0.as_slice()))))
+						Ok(Some(ctx.into_view_fn(quote!(value.as_slice()))))
 					} else {
 						Ok(Some(into_view_vec(ctx, *elem)))
 					}
@@ -272,18 +288,18 @@ pub fn into_view_with(
 				SeqLen::Fixed(n) => {
 					let boxed = *n > MAX_STACK_ARRAY;
 					let body = match (bytes, *n, boxed) {
-						(Some(_), _, true) => quote!(_0.as_ref()),
-						(Some(_), _, false) => quote!(&*_0),
+						(Some(_), _, true) => quote!(value.as_ref()),
+						(Some(_), _, false) => quote!(&*value),
 						(None, 0, _) => quote!([]),
 						(None, n, true) => quote! {
 							let mut out = Vec::with_capacity($(n.to_string()));
-							for e in _0.iter_mut() {
+							for e in value.iter_mut() {
 								out.push($(names.into_view_fn(*elem))(e));
 							}
 							out.into_boxed_slice().try_into().ok().expect("exact length")
 						},
 						(None, _, false) => quote! {
-							_0.each_mut().map(|e| $(names.into_view_fn(*elem))(e))
+							value.each_mut().map(|e| $(names.into_view_fn(*elem))(e))
 						},
 					};
 					Ok(Some(ctx.into_view_fn(body)))
@@ -310,7 +326,7 @@ pub fn into_view_with(
 					ctx.core.id,
 					slot.as_ref(),
 					*embed,
-					quote!($(names.into_view_fn(*fty))(&mut _0.$(&name))),
+					quote!($(names.into_view_fn(*fty))(&mut value.$(&name))),
 				);
 				parts.push(layout::field(&name, v));
 			}
@@ -393,9 +409,9 @@ pub fn into_view_with(
 				}
 			}
 			let head = if arms.is_empty() {
-				quote!(match *_0)
+				quote!(match *value)
 			} else {
-				quote!(match _0)
+				quote!(match value)
 			};
 			Ok(Some(ctx.into_view_fn(quote!($head $(layout::block(arms))))))
 		}
@@ -693,7 +709,7 @@ pub fn declare_with_extra(
 				}
 				let def = &ctx.core.types[ctx.core.id];
 				let is_error = def.error && !ctx.view;
-				let derive = ctx.derive_with(ir.derive_default && !ctx.view, is_error);
+				let derive = ctx.derive_with(ir.derive_default, is_error);
 				let error_attr = if is_error {
 					let field_names: Vec<(String, String)> = fields
 						.iter()
@@ -727,9 +743,13 @@ pub fn declare_with_extra(
 							emit_variant_decl(names, ctx, &vname, &v.payload, borrows_bytes)
 						})
 						.collect::<Result<Vec<_>>>()?;
+					let lifetime = match vdecls.iter().any(mentions_lifetime) {
+						true => quote!(<'i>),
+						false => quote!(),
+					};
 					items.push(quote! {
 						#[derive(Debug, Clone, PartialEq)]
-						pub enum $(ctx.core.member_type(group.as_str())) $(layout::block(vdecls))
+						pub enum $(ctx.core.member_type(group.as_str()))$lifetime $(layout::block(vdecls))
 					});
 				}
 			}
@@ -931,13 +951,13 @@ fn emit_view_fn(
 	let names = ctx.core.names;
 	match &ir.ty {
 		Type::Prim(Prim::String) => Ok(Some(quote! {
-			pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-				_0.as_str()
+			pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+				value.as_str()
 			}
 		})),
 		Type::Seq { .. } if ir.ty.is_bytes() => Ok(Some(quote! {
-			pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-				_0.as_slice()
+			pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+				value.as_slice()
 			}
 		})),
 		Type::Sum {
@@ -960,8 +980,8 @@ fn emit_view_fn(
 				quote!($(names.view_fn(*value))(v)),
 			);
 			Ok(Some(quote! {
-				pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-					_0.as_ref().map(|v| $view_value)
+				pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+					value.as_ref().map(|v| $view_value)
 				}
 			}))
 		}
@@ -976,8 +996,8 @@ fn emit_view_fn(
 				SeqLen::Dynamic => {
 					if bytes.is_some() {
 						Ok(Some(quote! {
-							pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-								_0.as_slice()
+							pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+								value.as_slice()
 							}
 						}))
 					} else {
@@ -988,32 +1008,32 @@ fn emit_view_fn(
 					let boxed = *n > MAX_STACK_ARRAY;
 					let adapter = match (bytes, *n, boxed) {
 						(Some(_), _, true) => quote! {
-							pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-								_0.as_ref()
+							pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+								value.as_ref()
 							}
 						},
 						(Some(_), _, false) => quote! {
-							pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-								_0
+							pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+								value
 							}
 						},
 						(None, 0, _) => quote! {
-							pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
+							pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
 								[]
 							}
 						},
 						(None, n, true) => quote! {
-							pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
+							pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
 								let mut out = Vec::with_capacity($(n.to_string()));
-								for e in _0.iter() {
+								for e in value.iter() {
 									out.push($(names.view_fn(*elem))(e));
 								}
 								out.into_boxed_slice().try_into().ok().expect("exact length")
 							}
 						},
 						(None, _, false) => quote! {
-							pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
-								::core::array::from_fn(|i| $(names.view_fn(*elem))(&_0[i]))
+							pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
+								::core::array::from_fn(|i| $(names.view_fn(*elem))(&value[i]))
 							}
 						},
 					};
@@ -1027,26 +1047,62 @@ fn emit_view_fn(
 				let Some(fname) = &f.name else {
 					return Ok(None);
 				};
-				let Type::Ref {
-					id: fty,
-					slot,
-					embed,
-				} = &f.ty
-				else {
+				let name = ctx.core.field(fname.as_str());
+				let viewed = |ty: &Type, from: rust::Tokens| match ty {
+					Type::Ref {
+						id: fty,
+						slot,
+						embed,
+					} => {
+						let boxed = slot.as_ref().is_some_and(|slot| names.boxed(ctx.core.id, slot));
+						let from = match boxed && layout::text(&from) == "v" {
+							true => quote!(&**v),
+							false => from,
+						};
+						let v = quote!($(names.view_fn(*fty))($from));
+						Some(wrap_slot(names, ctx.core.id, slot.as_ref(), *embed, v))
+					}
+					_ => None,
+				};
+				let place = quote!(value.$(&name));
+				let v = match &f.ty {
+					ty @ Type::Ref { .. } => viewed(ty, quote!(&$place)),
+					Type::Seq {
+						elem,
+						len: SeqLen::Dynamic,
+					} => viewed(elem, quote!(v))
+						.map(|v| quote!($place.iter().map(|v| $v).collect())),
+					ty => match ty.as_option() {
+						Some(Type::Sum {
+							name: Some(group),
+							variants,
+							..
+						}) => {
+							let group = &ctx.core.member_type(group.as_str());
+							let owned = &names.owned_item(ctx.core.id, group);
+							(variants.iter())
+								.map(|v| {
+									let variant = ctx.core.variant(v.name.as_str());
+									let value = viewed(&v.payload, quote!(v))?;
+									Some(quote!($owned::$(&variant)(v) => $group::$variant($value),))
+								})
+								.collect::<Option<Vec<_>>>()
+								.map(|arms| {
+									quote!($place.as_ref().map(|v| match v $(layout::block(arms))))
+								})
+						}
+						Some(inner) => viewed(inner, quote!(v))
+							.map(|v| quote!($place.as_ref().map(|v| $v))),
+						None => None,
+					},
+				};
+				let Some(v) = v else {
 					return Ok(None);
 				};
-				let name = ctx.core.field(fname.as_str());
-				let v = wrap_slot(
-					names,
-					ctx.core.id,
-					slot.as_ref(),
-					*embed,
-					quote!($(names.view_fn(*fty))(&_0.$(&name))),
-				);
 				view_fields.push(layout::field(&name, v));
 			}
 			Ok(Some(quote! {
-				pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
+				pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
 					$(layout::record(quote!(Ty), view_fields))
 				}
 			}))
@@ -1119,12 +1175,12 @@ fn emit_view_fn(
 				}
 			}
 			let match_head = if view_arms.is_empty() {
-				quote!(match *_0)
+				quote!(match *value)
 			} else {
-				quote!(match _0)
+				quote!(match value)
 			};
 			Ok(Some(quote! {
-				pub fn view<'i>(_0: &'i $owned) -> Ty<'i> {
+				pub fn view<'i>(value: &'i $owned) -> Ty<'i> {
 					$match_head $(layout::block(view_arms))
 				}
 			}))

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -1128,6 +1128,36 @@ impl<'a> Env<'a> {
 			Op::WithContext { label, body } => {
 				return self.eval_block(body, io).with_context(|| label.clone());
 			}
+			Op::CheckPart {
+				ty,
+				codec,
+				args,
+				part,
+				missing,
+			} => {
+				let part = self.eval_expr(part)?.as_bytes()?;
+				if !self.rt.checked.borrow().contains(&(*ty, *codec, part.clone())) {
+					let mut input = BytesInput::new(&part);
+					let read = Op::CallDecode {
+						ty: *ty,
+						nominal: None,
+						codec,
+						args: args.clone(),
+					};
+					if let Err(e) = self.eval_op(&read, &mut WireIo::BytesDecode(&mut input)) {
+						let thrown = match self.rt.elab.thrown.borrow().as_ref() {
+							Some(Expr::Construct(ty, _)) => Some(*ty),
+							_ => None,
+						};
+						if missing.is_none() || thrown != *missing {
+							return Err(e);
+						}
+						*self.rt.elab.thrown.borrow_mut() = None;
+					}
+					self.rt.checked.borrow_mut().insert((*ty, codec, part));
+				}
+				IrVal::Unit
+			}
 			Op::NoteSkip(what) => {
 				self.rt.note_skip(what.clone());
 				IrVal::Unit
@@ -1623,7 +1653,9 @@ pub struct CodecRuntime<'a> {
 	pub elab: &'a Elaborator<'a>,
 	cache: RefCell<BTreeMap<(TypeId, &'static str), Rc<CodecIr>>>,
 	skipped: RefCell<BTreeMap<String, usize>>,
+	checked: RefCell<BTreeSet<(TypeId, &'static str, Vec<u8>)>>,
 	sizes: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
+	pub(super) constants: RefCell<BTreeMap<(TypeId, &'static str), Option<usize>>>,
 }
 
 impl<'a> CodecRuntime<'a> {
@@ -1632,7 +1664,9 @@ impl<'a> CodecRuntime<'a> {
 			elab,
 			cache: RefCell::default(),
 			skipped: RefCell::default(),
+			checked: RefCell::default(),
 			sizes: RefCell::default(),
+			constants: RefCell::default(),
 		}
 	}
 

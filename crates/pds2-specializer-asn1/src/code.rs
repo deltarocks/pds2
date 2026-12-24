@@ -2,7 +2,6 @@ use anyhow::{Result, ensure};
 use genco::lang::rust;
 use genco::prelude::*;
 use pds_bytes_runtime::asn1::{Class, Tag, identifier};
-use pds2_core::ast::Ident;
 use pds2_core::specializer::{CodecCx, RustCodecCx, RustCx};
 
 use crate::Rules;
@@ -49,14 +48,6 @@ pub fn check(ctx: &RustCx) -> Result<()> {
 	Ok(())
 }
 
-pub fn deref_slot(ctx: &RustCx, slot: &Ident, value: rust::Tokens) -> rust::Tokens {
-	if ctx.core.boxed(slot) {
-		quote!((*$value))
-	} else {
-		value
-	}
-}
-
 pub struct Body {
 	pub ser: rust::Tokens,
 	pub de: rust::Tokens,
@@ -81,9 +72,9 @@ pub fn tlv_functions(ctx: &RustCodecCx, rules_of: Rules, own: Own, body: Body) -
 		"_output"
 	};
 	quote! {
-		pub fn $(ctx.func("serialize"))(_0: &Ty, output: &mut $poutput) -> $presult<()> {
-			$a::write_header(output, $(bytes(&id)), $content_size(_0));
-			$serialize_content(_0, output)
+		pub fn $(ctx.func("serialize"))(value: &Ty, output: &mut $poutput) -> $presult<()> {
+			$a::write_header(output, $(bytes(&id)), $content_size(value));
+			$serialize_content(value, output)
 		}
 
 		pub fn $(ctx.func("deserialize"))(input: &mut $pinput) -> $presult<Ty> {
@@ -93,11 +84,11 @@ pub fn tlv_functions(ctx: &RustCodecCx, rules_of: Rules, own: Own, body: Body) -
 			Ok(v)
 		}
 
-		pub fn $(ctx.func("size_of"))(_0: &Ty) -> usize {
-			$a::tlv_size($(id.len().to_string()), $content_size(_0))
+		pub fn $(ctx.func("size_of"))(value: &Ty) -> usize {
+			$a::tlv_size($(id.len().to_string()), $content_size(value))
 		}
 
-		pub fn $serialize_content(_0: &Ty, $ser_out: &mut $poutput) -> $presult<()> {
+		pub fn $serialize_content(value: &Ty, $ser_out: &mut $poutput) -> $presult<()> {
 			$(body.ser)
 		}
 
@@ -105,7 +96,7 @@ pub fn tlv_functions(ctx: &RustCodecCx, rules_of: Rules, own: Own, body: Body) -
 			$(body.de)
 		}
 
-		pub fn $content_size(_0: &Ty) -> usize {
+		pub fn $content_size(value: &Ty) -> usize {
 			$(body.size)
 		}
 	}

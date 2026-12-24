@@ -1,0 +1,88 @@
+---
+source: crates/pds2/tests/lean.rs
+expression: without_prelude(&lean)
+---
+set_option linter.unusedVariables false
+
+namespace Pds
+
+abbrev U8 := UInt8
+
+inductive Status where
+  | ok (value : U8)
+
+deriving instance BEq for Status
+
+abbrev PstringU8 := String
+
+structure Place where
+  line : U8
+  file : PstringU8
+
+deriving instance BEq, Repr for Place
+
+structure UnknownStatus where
+  status : U8
+  «at» : Place
+
+deriving instance BEq, Repr for UnknownStatus
+
+namespace Codec
+
+inductive Error where
+  | integerOverflow
+  | invalidUtf8
+  | noArmMatched
+  | notEnoughData
+  | invalidLength
+  | retired
+  | unknownStatus (error : UnknownStatus)
+  | virtualFieldMismatch (field : String)
+  | other (msg : String)
+  deriving Repr, BEq
+
+end Codec
+
+def U8.encode_bytes_m (self : U8) : Codec.EncodeBytesM Unit := do
+  Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 1 true
+  pure ()
+
+def U8.encode_bytes (self : U8) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (U8.encode_bytes_m self)
+
+def U8.decode_bytes : Codec.BytesM U8 := do
+  let v0 ← Codec.readFixedInt 1 false true
+  pure ((Codec.FromInt.fromIntVal (v0) : U8))
+
+def Status.encode_bytes_m (self : Status) : Codec.EncodeBytesM Unit := do
+  let v0 := (match (self) with | .ok _ => (0))
+  U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v0)) : U8))
+  match (self) with
+  | .ok v1 =>
+    U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal (v1)) : U8))
+    pure ()
+  pure ()
+
+def Status.encode_bytes (self : Status) : Except Codec.Error (List UInt8) :=
+  Codec.runEncodeBytes (Status.encode_bytes_m self)
+
+def Status.decode_bytes : Codec.BytesM Status := do
+  let v2 ← U8.decode_bytes
+  let v10 ← (do
+    let v9 ← (if (((v2) == (0))) then (do
+      let v8 ← U8.decode_bytes
+      pure ((Status.ok (v8))))
+    else (do
+      let v7 ← (if (((v2) == (1))) then (do
+        throw Codec.Error.retired)
+      else (do
+        let v5 ← (if (((v2) == (2))) then (do
+          throw Codec.Error.invalidLength)
+        else (do
+          throw (Codec.Error.unknownStatus (({ status := v2, «at» := ({ line := 1, file := "a" } : Place) } : UnknownStatus)))))
+        pure (v5)))
+      pure (v7)))
+    pure (v9))
+  pure (v10)
+
+end Pds

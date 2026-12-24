@@ -1,34 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context as _, Result, anyhow, bail};
-use genco::lang::{Rust, rust};
-use genco::prelude::*;
+use anyhow::{Result, anyhow, bail};
+use genco::lang::rust;
 use pds2_core::ast::Ident;
 use pds2_core::codec::builder::{int, int_cmp};
 use pds2_core::codec::{
 	CodecError, CodecIr, CodecLowering, CmpOp, IrExpr, IrType, LoweringCx, MirScope, Op,
 };
-use pds2_core::generator::rust::ahead;
 use pds2_core::hir::TypeId;
 use pds2_core::lang::js;
 use pds2_core::mir;
 use pds2_core::specializer::reflect;
-#[cfg(not(prefer_ir))]
-use pds2_core::specializer::RustRepr;
-#[cfg(prefer_ir)]
-use pds2_core::specializer::{RustDefault, RustShared, RustView};
 use pds2_core::specializer::{
-	CodecCx, EncodeCheck, FunctionCodegen, RustCodecCx, RustCx, RustWireCodec, Scalar, TsCx,
-	specialization_use,
+	EncodeCheck, RustCx, Scalar, TsCx, specialization_use,
 };
 use pds2_core::struct_ir::{StructEnv, StructIr, StructLowering, Type};
 
 use crate::upgrade::{NativeSig, NativeSigVariant, Upgrade};
 
-use super::{
-	arg_count, check_count_rust, check_count_ts, check_size, count_size, lower_count_arg,
-	lower_virtual_size, read_count, virtual_size, virtual_size_ts, write_count,
-};
+use super::{check_count_rust, check_count_ts, lower_count_arg, lower_virtual_size, virtual_size, virtual_size_ts};
 
 fn buffer_rust_extra(ctx: &RustCx) -> Result<Vec<rust::Tokens>> {
 	let mut items = Vec::new();
@@ -92,82 +82,7 @@ impl StructLowering for Buffer {
 pds2_core::delegate_rust_struct_ir!(Buffer, extra: buffer_rust_extra);
 pds2_core::delegate_ts_struct_ir!(Buffer, extra: buffer_ts_extra);
 
-#[cfg(prefer_ir)]
-pds2_core::delegate_rust_codec_ir!(Buffer, RustDefault, RustShared);
-
-#[cfg(prefer_ir)]
-impl<C: RustWireCodec<RustView>> FunctionCodegen<Rust, C, RustView> for Buffer {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, RustView>())
-	}
-}
-
-#[cfg(not(prefer_ir))]
-impl<R: RustRepr, C: RustWireCodec<R>> FunctionCodegen<Rust, C, R> for Buffer {
-	fn functions(&self, ctx: &RustCx) -> Result<rust::Tokens> {
-		self.codec_functions(&ctx.of_codec::<C, R>())
-	}
-}
-
-impl Buffer {
-	fn codec_functions(&self, ctx: &RustCodecCx) -> Result<rust::Tokens> {
-		let this = &ctx.this();
-		let _ = ctx.core.helper("Byte", Scalar::U8)?;
-		let (_, poutput, presult) = ctx.io();
-		let (poutput, presult) = (&poutput, &presult);
-		let check_size = check_size(ctx)?;
-		let de_params = &ctx.de_params(quote!(input: &mut $(ctx.input())));
-		let read_bytes = if ctx.view {
-			quote!(Ok(input.u8_slice(count)?))
-		} else {
-			quote!(Ok(input.u8_slice(count)?.to_vec()))
-		};
-		let write_bytes = quote! {
-			$check_size
-			output.write(_0);
-		};
-		Ok(match ctx.core.variant.as_str() {
-			"inline" => {
-				let count = ctx.core.specialization("Count").context("buffer count type")?;
-				quote! {
-					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-						$(ahead::reserve_items(ctx, Some(count), 1))
-						$(write_count(ctx, count)?)
-						$write_bytes
-						Ok(())
-					}
-
-					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
-						$(read_count(ctx, count))
-						$read_bytes
-					}
-
-					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
-						$(count_size(ctx, count)) + _0.len()
-					}
-				}
-			}
-			"sized" => {
-				quote! {
-					pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, output: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-						$write_bytes
-						Ok(())
-					}
-
-					pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
-						$(arg_count())
-						$read_bytes
-					}
-
-					pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
-						_0.len()
-					}
-				}
-			}
-			v => bail!("unknown buffer overload: {v:?}"),
-		})
-	}
-}
+pds2_core::delegate_rust_codec_ir!(Buffer);
 
 impl Upgrade for Buffer {
 	fn name(&self) -> String {
@@ -266,64 +181,5 @@ impl CodecLowering for Buffer {
 	}
 }
 
-#[cfg(prefer_ir)]
 pds2_core::delegate_ts_codec_ir!(Buffer);
 
-#[cfg(not(prefer_ir))]
-mod ts {
-	use anyhow::{Context as _, Result, bail};
-	use genco::prelude::*;
-	use pds2_core::generator::layout;
-	use pds2_core::lang::JavaScript;
-	use pds2_core::specializer::ts::{Ctx, Tokens, int_as, read_count};
-	use pds2_core::specializer::{CodecCx, FunctionCodegen, TsCodecCx, TsDefault, TsWireCodec};
-
-	use super::Buffer;
-
-	impl<C: TsWireCodec> FunctionCodegen<JavaScript, C, TsDefault> for Buffer {
-		fn functions(&self, ctx: &Ctx) -> Result<Tokens> {
-			self.ts_codec_functions(&ctx.of_codec::<C>())
-		}
-	}
-
-	impl Buffer {
-		fn ts_codec_functions(&self, ctx: &TsCodecCx) -> Result<Tokens> {
-			let (pinput, poutput) = (&ctx.input(), &ctx.output());
-			Ok(match ctx.core.variant.as_str() {
-				"inline" => {
-					let count = ctx.core.specialization("Count").context("buffer count type")?;
-					quote! {
-						export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
-							$(layout::call(ctx.core.names.serialize(count), vec![int_as(ctx.core.names, count, quote!(_0.length)), quote!(output)]));
-							output.write(_0);
-						}
-
-						export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
-							$(read_count(ctx, quote!($(ctx.core.names.deserialize(count))(input))))
-							return input.read_bytes(count);
-						}
-
-						export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
-							return $(ctx.core.names.sized(count, quote!($(int_as(ctx.core.names, count, quote!(_0.length)))))) + _0.length;
-						}
-					}
-				}
-				"sized" => quote! {
-					export function $(ctx.func("serialize"))(_0: Ty, output: $poutput): void {
-						output.write(_0);
-					}
-
-					export function $(ctx.func("deserialize"))$(ctx.de_params(quote!(input: $pinput))): Ty {
-						$(read_count(ctx, quote!($(ctx.core.arg("count")))))
-						return input.read_bytes(count);
-					}
-
-					export function $(ctx.func("size_of"))(_0: Ty$(ctx.size_context())): number {
-						return _0.length;
-					}
-				},
-				v => bail!("unknown buffer overload: {v:?}"),
-			})
-		}
-	}
-}

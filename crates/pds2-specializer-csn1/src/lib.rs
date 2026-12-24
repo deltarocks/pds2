@@ -7,8 +7,6 @@ use pds2_specializer_protodef::container::Container;
 mod choice;
 mod cross;
 mod natives;
-#[cfg(not(prefer_ir))]
-mod packed;
 mod pattern;
 
 pub use choice::Choice;

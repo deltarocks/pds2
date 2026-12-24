@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Result, bail};
 
 use crate::hir::TypeId;
-use crate::specializer::expr::Elaborator;
-use crate::specializer::{Scalar, Wire};
+use crate::specializer::Scalar;
 
 use super::eval::CodecRuntime;
 use super::ir::{
@@ -213,46 +212,6 @@ fn op_min_decode(
 	}
 }
 
-pub fn repeat_decode_min_size(elab: &Elaborator, codec: &'static str, body: &Block) -> usize {
-	block_min_decode_size(&CodecRuntime::new(elab), codec, body)
-}
-
-/// Collect variables whose byte contents (not just length) are inspected in `root`,
-/// so `Mode::Size` captures real bytes for those `CaptureEncode(Bytes)` bindings
-/// (e.g. protobuf implicit scalar zero-checks including `-0.0`).
-pub fn collect_byte_inspected_vars(root: &Block) -> BTreeSet<VarId> {
-	struct Finder(BTreeSet<VarId>);
-	impl Finder {
-		fn mark(&mut self, e: &IrExpr) {
-			match e {
-				IrExpr::Var(v) => {
-					self.0.insert(*v);
-				}
-				IrExpr::AsBytes(inner) => self.mark(inner),
-				_ => {}
-			}
-		}
-	}
-	impl IrVisitor for Finder {
-		fn visit_expr(&mut self, expr: &IrExpr) {
-			match expr {
-				IrExpr::AnyNonZero(b)
-				| IrExpr::AnyMaskedNonZero { bytes: b, .. }
-				| IrExpr::StartsWith { bytes: b, .. } => self.mark(b),
-				IrExpr::BytesCmp { lhs, rhs, .. } => {
-					self.mark(lhs);
-					self.mark(rhs);
-				}
-				_ => {}
-			}
-			walk_expr(self, expr);
-		}
-	}
-	let mut f = Finder(BTreeSet::new());
-	root.accept(&mut f);
-	f.0
-}
-
 pub fn var_used_in_expr(var: VarId, expr: &IrExpr) -> bool {
 	struct Finder {
 		target: VarId,
@@ -298,65 +257,6 @@ pub fn var_used_in_stmts_or_expr(var: VarId, stmts: &[Stmt], ret: &IrExpr) -> bo
 	let mut f = Finder {
 		target: var,
 		found: false,
-	};
-	for s in stmts {
-		f.visit_stmt(s);
-		if f.found {
-			return true;
-		}
-	}
-	ret.accept(&mut f);
-	f.found
-}
-
-/// Like `var_used_in_stmts_or_expr`, but ignores operands that `Mode::Size` does not emit
-/// (`Op::Guard`, `Op::Fail`, `Op::WriteFixed.val`, `Op::WriteBits.val`, `Op::CallEncode.args`).
-pub fn var_used_in_size_stmts(var: VarId, stmts: &[Stmt], ret: &IrExpr) -> bool {
-	struct Finder {
-		target: VarId,
-		found: bool,
-		in_real_encode: bool,
-	}
-	impl IrVisitor for Finder {
-		fn visit_op(&mut self, op: &Op) {
-			if self.found {
-				return;
-			}
-			if self.in_real_encode {
-				walk_op(self, op);
-				return;
-			}
-			match op {
-				Op::Guard { .. } | Op::Fail(_) | Op::WriteFixed { .. } => {}
-				Op::WriteBits { count, .. } => self.visit_expr(count),
-				Op::CallEncode { val, .. } => self.visit_expr(val),
-				Op::CaptureEncode {
-					wire: Wire::Bytes,
-					body,
-				} => {
-					let prev = self.in_real_encode;
-					self.in_real_encode = true;
-					self.visit_block(body);
-					self.in_real_encode = prev;
-				}
-				_ => walk_op(self, op),
-			}
-		}
-		fn visit_expr(&mut self, expr: &IrExpr) {
-			if self.found {
-				return;
-			}
-			if matches!(expr, IrExpr::Var(v) if *v == self.target) {
-				self.found = true;
-				return;
-			}
-			walk_expr(self, expr);
-		}
-	}
-	let mut f = Finder {
-		target: var,
-		found: false,
-		in_real_encode: false,
 	};
 	for s in stmts {
 		f.visit_stmt(s);

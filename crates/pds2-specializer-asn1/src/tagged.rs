@@ -40,6 +40,9 @@ impl<R: RustRepr, C: Asn1Codec + RustWireCodec<R>> FunctionCodegen<Rust, C, R> f
 
 impl Tagged {
 	fn codec_functions(&self, ctx: &RustCodecCx, rules_of: Rules) -> Result<rust::Tokens> {
+		if self.explicit {
+			return crate::content::functions(ctx, rules_of);
+		}
 		check(ctx)?;
 		let own = own(ctx.core.types, ctx.core.id)?.context("a tagged type has a tag")?;
 		let inner = value(ctx.core.native)?;
@@ -47,12 +50,12 @@ impl Tagged {
 		let names = ctx.core.names;
 		let body = match self.explicit {
 			true => Body {
-				ser: quote!($(names.serialize(t))(_0, output)),
+				ser: quote!($(names.serialize(t))(value, output)),
 				de: quote! {
 					$(asn1())::constructed(constructed)?;
 					$(ctx.deserialize_call(inner))
 				},
-				size: quote!($(names.size_of(t))(_0)),
+				size: quote!($(names.size_of(t))(value)),
 			},
 			false => {
 				let guard = match names.guarded(t) {
@@ -62,13 +65,13 @@ impl Tagged {
 				Body {
 					ser: quote! {
 						$(&guard)
-						$(names.codec_fn(t, "serialize_content", None))(_0, output)
+						$(names.codec_fn(t, "serialize_content", None))(value, output)
 					},
 					de: quote! {
 						$(&guard)
 						$(names.codec_fn(t, "deserialize_content", None))(input, constructed)
 					},
-					size: quote!($(names.codec_fn(t, "content_size", None))(_0)),
+					size: quote!($(names.codec_fn(t, "content_size", None))(value)),
 				}
 			}
 		};

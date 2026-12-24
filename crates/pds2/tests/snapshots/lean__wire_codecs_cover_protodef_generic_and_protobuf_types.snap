@@ -2,6 +2,10 @@
 source: crates/pds2/tests/lean.rs
 expression: without_prelude(&lean)
 ---
+set_option linter.unusedVariables false
+
+namespace Pds
+
 abbrev I16le := Int16
 
 abbrev Varint := Int32
@@ -76,6 +80,27 @@ structure ProtoMsg where
 
 deriving instance BEq for ProtoMsg
 
+namespace Codec
+
+inductive Error where
+  | exceedsFixedSize
+  | integerOverflow
+  | invalidFieldNumber
+  | invalidLength
+  | invalidUtf8
+  | invalidWireType
+  | noArmMatched
+  | notEnoughData
+  | varintTooLong
+  | wireTypeMismatch
+  | duplicateMapKey
+  | invalidPadding
+  | virtualFieldMismatch (field : String)
+  | other (msg : String)
+  deriving Repr, BEq
+
+end Codec
+
 def I16le.encode_bytes_m (self : I16le) : Codec.EncodeBytesM Unit := do
   Codec.writeFixedInt ((Codec.ToInt.toIntVal (self))) 2 false
   pure ()
@@ -109,7 +134,7 @@ partial def Varint.decode_bytes : Codec.BytesM Varint := do
   let mut v3 : Int := (0 : Int)
   repeat do
     if !((decide (v3 < (64 : Int)))) then
-      throw (Codec.Error.other "VarintTooLong")
+      throw Codec.Error.varintTooLong
     let v4 ← Codec.readFixedInt 1 false false
     v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
     if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
@@ -235,7 +260,7 @@ def PstringU8MapU8U8.encode_bytes_m (self : PstringU8MapU8U8) : Codec.EncodeByte
       U8.encode_bytes_m ((Codec.FromInt.fromIntVal (Codec.ToInt.toIntVal ((v3).1)) : U8))
       pure ()))
     if !((!(((v2).contains (v5))))) then
-      throw (Codec.Error.thrown "DuplicateMapKey")
+      throw Codec.Error.duplicateMapKey
     v2 := ((v2) ++ [v5])
     Codec.writeBytes (v5)
     PstringU8.encode_bytes_m ((v3).2)
@@ -257,7 +282,7 @@ def PstringU8MapU8U8.decode_bytes : Codec.BytesM PstringU8MapU8U8 := do
     let v10 : Int := Int.ofNat v10_n
     let v11 ← U8.decode_bytes
     if !((!(((v8).contains (v11))))) then
-      throw (Codec.Error.thrown "DuplicateMapKey")
+      throw Codec.Error.duplicateMapKey
     v8 := ((v8) ++ [v11])
     let v12 ← PstringU8.decode_bytes
     v9 := ((v9) ++ [(v11, v12)])
@@ -299,8 +324,6 @@ def Flags.encode_bytes (self : Flags) : Except Codec.Error (List UInt8) :=
 def Flags.decode_bytes : Codec.BytesM Flags := do
   let v1 ← U8.decode_bytes
   let v2 := (Codec.ToInt.toIntVal (v1))
-  if !(((Codec.intShr v2 (2 : Int)) == (0 : Int))) then
-    throw Codec.Error.integerOverflow
   pure (({ a := ((((Codec.intBitAnd v2 (1 : Int)) == (1 : Int))) : PdsBool), b := ((((Codec.intBitAnd (Codec.intShr v2 (1 : Int)) (1 : Int)) == (1 : Int))) : PdsBool) } : Flags))
 
 def Packed.encode_bytes_m (self : Packed) : Codec.EncodeBytesM Unit := do
@@ -350,7 +373,7 @@ def PacketPad.decode_bytes : Codec.BytesM PacketPad := do
     let v4 ← Codec.readRestBytes
     pure ((v3, v4)))
   if !((!((Codec.anyNonZero ((v5).2))))) then
-    throw (Codec.Error.thrown "InvalidPadding")
+    throw Codec.Error.invalidPadding
   pure ((v5).1)
 
 def PacketTerm.encode_bytes_m (self : PacketTerm) : Codec.EncodeBytesM Unit := do
@@ -437,7 +460,7 @@ partial def PdsInt32.decode_bytes : Codec.BytesM PdsInt32 := do
   let mut v3 : Int := (0 : Int)
   repeat do
     if !((decide (v3 < (64 : Int)))) then
-      throw (Codec.Error.other "VarintTooLong")
+      throw Codec.Error.varintTooLong
     let v4 ← Codec.readFixedInt 1 false false
     v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
     if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
@@ -500,7 +523,7 @@ partial def Varu32.decode_bytes : Codec.BytesM Varu32 := do
   let mut v3 : Int := (0 : Int)
   repeat do
     if !((decide (v3 < (64 : Int)))) then
-      throw (Codec.Error.other "VarintTooLong")
+      throw Codec.Error.varintTooLong
     let v4 ← Codec.readFixedInt 1 false false
     v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
     if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
@@ -534,7 +557,7 @@ partial def Varu64.decode_bytes : Codec.BytesM Varu64 := do
   let mut v3 : Int := (0 : Int)
   repeat do
     if !((decide (v3 < (64 : Int)))) then
-      throw (Codec.Error.other "VarintTooLong")
+      throw Codec.Error.varintTooLong
     let v4 ← Codec.readFixedInt 1 false false
     v2 := (Codec.intBitOr v2 (Codec.maskBits ((Codec.intShl (Codec.intBitAnd v4 (127 : Int)) v3)) 64))
     if (((Codec.intBitAnd v4 (128 : Int)) == (0 : Int))) then
@@ -600,7 +623,7 @@ partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
     match (v19) with
     | 1 =>
       if !((v20 == (0 : Int))) then
-        throw (Codec.Error.other "WireTypeMismatch")
+        throw Codec.Error.wireTypeMismatch
       let v22 ← Codec.measureReadBytes (do
         let v21 ← PdsInt32.decode_bytes
         pure (v21))
@@ -608,7 +631,7 @@ partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
       pure ()
     | 2 =>
       if !((v20 == (0 : Int))) then
-        throw (Codec.Error.other "WireTypeMismatch")
+        throw Codec.Error.wireTypeMismatch
       let v24 ← Codec.measureReadBytes (do
         let v23 ← Kind.decode_bytes
         pure (v23))
@@ -621,7 +644,7 @@ partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
       pure ()
     | 3 =>
       if !((v20 == (2 : Int))) then
-        throw (Codec.Error.other "WireTypeMismatch")
+        throw Codec.Error.wireTypeMismatch
       let v25 ← Varu32.decode_bytes
       let v26 := (Codec.ToInt.toIntVal (v25))
       let v30 ← Codec.subBytes (v26).toNat (do
@@ -633,6 +656,8 @@ partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
         pure ((v28, v27)))
       v15 := ((v15) ++ [(v30).1])
       pure ()
+    | 0 =>
+      throw Codec.Error.invalidFieldNumber
     | _ =>
       match (v20) with
       | 0 =>
@@ -650,7 +675,7 @@ partial def ProtoMsg.decode_bytes : Codec.BytesM ProtoMsg := do
         let _ ← Codec.readBytes ((4 : Int)).toNat
         pure ()
       | _ =>
-        throw (Codec.Error.other "InvalidWireType")
+        throw Codec.Error.invalidWireType
       pure ()
     pure ()
   pure (({ id := v8, kind := v11, tags := ((if ((decide ((Int.ofNat (v15).length) > (0 : Int)))) then ((Option.some (v15))) else ((Option.none : Option (List (PdsString)))))).getD [] } : ProtoMsg))

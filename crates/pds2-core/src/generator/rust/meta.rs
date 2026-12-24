@@ -664,6 +664,9 @@ impl Names<Rust> for RustMeta<'_> {
 	fn owned(&self, id: TypeId) -> Tokens {
 		self.owned_path(id, "Ty")
 	}
+	fn owned_item(&self, id: TypeId, name: &str) -> Tokens {
+		self.owned_path(id, name)
+	}
 	fn view_fn(&self, id: TypeId) -> Tokens {
 		if self.view().is_some_and(|v| v.same(id)) {
 			quote!(::core::clone::Clone::clone)

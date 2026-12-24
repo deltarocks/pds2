@@ -1,6 +1,10 @@
+mod estimate;
 mod expr;
+mod list;
+mod message;
 mod op;
 mod pat;
+mod size;
 mod stmt;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,11 +13,18 @@ use anyhow::{Result, bail};
 use genco::lang::rust;
 use genco::prelude::*;
 
+use heck::ToSnakeCase;
+
+use crate::ast::Ident;
+use crate::codec::shape::{field_vars, gathered, marked_vars, only_sizes, shaped, sized};
 use crate::codec::{
-	BitPattern, Block, CmpOp, CodecError, CodecRuntime, FloatTy, IntRange, IrConst, IrExpr, IrType,
-	Op, RangeEnv, VarId, collect_byte_inspected_vars, collect_multi_use_vars, const_int_of,
+	CodecIr, Stmt,
+	BitPattern, Block, CmpOp, CodecError, CodecRuntime, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrType,
+	Op, RangeEnv, VarId, collect_multi_use_vars, const_int_of,
 };
 use crate::generator::common::{is_atomic_expr, is_bin_operand, resolve_alias};
+use crate::generator::naming::escape;
+use crate::generator::rust::ahead;
 use crate::hir::TypeId;
 use crate::specializer::{CodecCx, RustCodecCx, Scalar, Wire};
 use crate::struct_ir::{StructIr, resolve_struct_ir};
@@ -23,23 +34,6 @@ enum Mode {
 	Encode,
 	Decode,
 	Size,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WireTarget {
-	/// Using the current `output` (`&mut Output`) or `input` (`&mut Input`) directly.
-	Outer(Wire),
-	/// Inside an inline bit-buffer (no `pds::bits` crate dependency, e.g. `protodef::Bitfield`).
-	InlineBits,
-}
-
-impl WireTarget {
-	fn wire(self) -> Wire {
-		match self {
-			Self::Outer(w) => w,
-			Self::InlineBits => Wire::Bits,
-		}
-	}
 }
 
 /// Fixed-width Rust integer type selected from cross-platform `IntRange`.
@@ -94,13 +88,6 @@ impl RustInt {
 			Self::U64 | Self::I64 => 64,
 			Self::I128 => 128,
 		}
-	}
-
-	const fn is_signed(self) -> bool {
-		matches!(
-			self,
-			Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::I128
-		)
 	}
 
 	const fn from_scalar(s: Scalar) -> Option<Self> {
@@ -180,6 +167,17 @@ impl RustInt {
 	}
 }
 
+/// The unsigned integer `bits` are put together in, and its width.
+fn packed_int(bits: u32) -> (&'static str, u32) {
+	match bits {
+		..=8 => ("u8", 8),
+		..=16 => ("u16", 16),
+		..=32 => ("u32", 32),
+		..=64 => ("u64", 64),
+		_ => ("u128", 128),
+	}
+}
+
 #[derive(Clone)]
 struct Val {
 	tokens: rust::Tokens,
@@ -194,124 +192,225 @@ struct VarInfo {
 	is_ref: bool,
 }
 
+struct Function {
+	body: rust::Tokens,
+	uses_io: bool,
+}
+
+/// The parameter of a function for a value, which it may not read.
+fn param(body: &rust::Tokens) -> &'static str {
+	match tokens_mention_ident(body, "value") {
+		true => "value",
+		false => "_value",
+	}
+}
+
 pub fn emit_functions(ctx: &RustCodecCx) -> Result<rust::Tokens> {
 	let rt = CodecRuntime::new(ctx.core.elab);
-	let ir = rt.lower(ctx.core.id, ctx.codec())?;
+	let raw = rt.lower(ctx.core.id, ctx.codec())?;
 	let sir = resolve_struct_ir(ctx.core.types, ctx.core.elab.reg, ctx.core.id);
-	let is_never = sir.is_never();
+	let ir = shaped(&raw, &sir);
+	let sized = sized(&ir);
 
 	let (_, poutput, presult) = ctx.io();
 	let (poutput, presult) = (&poutput, &presult);
 	let this = &ctx.this();
+	let func = |body: rust::Tokens, io: &str| Function {
+		uses_io: tokens_mention_ident(&body, io),
+		body,
+	};
 
-	let ser_body = if is_never {
-		quote!(match *_0 {})
+	let ser = if sir.is_never() {
+		quote!(match *value {})
 	} else {
-		let mut em = RustEmitter::new(ctx, Mode::Encode, &ir.encode);
-		let body = em.emit_block_stmts(&ir.encode)?;
-		if em.block_diverges(&ir.encode) {
-			body
-		} else {
+		RustEmitter::new(ctx, Mode::Encode, &ir.encode).serialize(&ir)?
+	};
+	let ser = func(ser, "output");
+	let size = if sir.is_never() {
+		quote!(match *value {})
+	} else {
+		RustEmitter::new(ctx, Mode::Size, &sized.encode).size_of(&sized)?
+	};
+	let estimate = ahead::estimated(ctx, ctx.core.id)
+		.then(|| RustEmitter::new(ctx, Mode::Size, &sized.encode).estimate(&sized))
+		.transpose()?;
+	let out_param = if ser.uses_io { "output" } else { "_output" };
+
+	let deserialize = match field_vars(&ir.decode) {
+		Some(fields) => {
+			let mut em = RustEmitter::new(ctx, Mode::Decode, &ir.decode);
+			em.gathered = gathered(&raw.decode);
+			em.extending(&ir, fields)?
+		}
+		None => {
+			let de = RustEmitter::new(ctx, Mode::Decode, &ir.decode).deserialize(&ir)?;
+			let de = func(de, "input");
+			let in_param = if de.uses_io { "input" } else { "_input" };
+			let de_params = ctx.de_params(quote!($in_param: &mut $(ctx.input())));
 			quote! {
-				$body
-				Ok(())
+				pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
+					$(de.body)
+				}
 			}
 		}
 	};
-
-	let de_body = {
-		let mut em = RustEmitter::new(ctx, Mode::Decode, &ir.decode);
-		if em.block_diverges(&ir.decode) {
-			em.emit_block_stmts(&ir.decode)?
-		} else {
-			let (stmts, ret) = em.emit_block_parts(&ir.decode)?;
-			let ret_owned = em.as_owned(ret)?;
-			quote! {
-				$stmts
-				Ok($ret_owned)
-			}
-		}
-	};
-
-	let size_body = if is_never {
-		quote!(match *_0 {})
-	} else {
-		let mut em = RustEmitter::new(ctx, Mode::Size, &ir.encode);
-		if let Some(expr) = em.try_emit_simple_size(&ir.encode)? {
-			expr
-		} else {
-			let body = em.emit_block_stmts(&ir.encode)?;
-			quote! {
-				let mut __size: usize = 0;
-				$body
-				__size
-			}
-		}
-	};
-
-	let out_param = if tokens_mention_ident(&ser_body, "output") {
-		"output"
-	} else {
-		"_output"
-	};
-	let in_param = if tokens_mention_ident(&de_body, "input") {
-		quote!(input: &mut $(ctx.input()))
-	} else {
-		quote!(_input: &mut $(ctx.input()))
-	};
-	let de_params = ctx.de_params(in_param);
 
 	Ok(quote! {
-		pub fn $(ctx.func("serialize"))$(ctx.ser_generics())(_0: &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
-			$ser_body
+		pub fn $(ctx.func("serialize"))$(ctx.ser_generics())($(param(&ser.body)): &$this, $out_param: &mut $poutput) -> $presult<()>$(ctx.ser_where()) {
+			$(ser.body)
 		}
 
-		pub fn $(ctx.func("deserialize"))$(ctx.de_generics())$de_params -> $presult<$this>$(ctx.de_where()) {
-			$de_body
-		}
+		$deserialize
 
-		pub fn $(ctx.func("size_of"))$(ctx.size_generics())(_0: &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
-			$size_body
+		$estimate
+
+		pub fn $(ctx.func("size_of"))$(ctx.size_generics())($(param(&size)): &$this$(ctx.size_context())) -> usize$(ctx.size_where()) {
+			$size
 		}
+	})
+}
+
+/// Bodies of functions for the content of a frame.
+pub struct Content {
+	pub serialize: rust::Tokens,
+	pub deserialize: rust::Tokens,
+	pub size_of: rust::Tokens,
+}
+
+pub fn emit_content(
+	ctx: &RustCodecCx,
+	encode: &Block,
+	sized: &Block,
+	decode: &Block,
+) -> Result<Content> {
+	let sir = resolve_struct_ir(ctx.core.types, ctx.core.elab.reg, ctx.core.id);
+	let ir = |encode: &Block| {
+		let ir = CodecIr {
+			wire: ctx.wire,
+			params: ctx.core.params.to_vec(),
+			encode: encode.clone(),
+			decode: decode.clone(),
+		};
+		shaped(&ir, &sir)
+	};
+	let (written, sized) = (ir(encode), ir(sized));
+	let emitter = |mode: Mode, blk: &Block| {
+		let mut em = RustEmitter::new(ctx, mode, blk);
+		em.framed = true;
+		em
+	};
+	Ok(Content {
+		serialize: emitter(Mode::Encode, &written.encode).serialize(&written)?,
+		deserialize: emitter(Mode::Decode, &written.decode).deserialize(&written)?,
+		size_of: emitter(Mode::Size, &sized.encode).size_of(&sized)?,
 	})
 }
 
 struct RustEmitter<'c, 'a> {
 	ctx: &'c RustCodecCx<'c, 'a>,
+	rt: CodecRuntime<'a>,
 	mode: Mode,
-	target: WireTarget,
+	target: Wire,
 	vars: BTreeMap<VarId, VarInfo>,
 	/// Variables read multiple times (or across loop iterations), so non-Copy values borrow instead of moving.
 	multi_use_vars: BTreeSet<VarId>,
-	/// Variables bound to `(&K, &V)` tuples (from `BTreeMap::iter()`), whose fields are already references.
-	tuple_of_refs: BTreeSet<VarId>,
+	/// Variables at their last read, whose values move.
+	movable: BTreeSet<VarId>,
+	/// The items of variables bound to tuples which are never built.
+	tuples: BTreeMap<VarId, Vec<Val>>,
+	/// Bytes changed in place before they are written.
+	marked: BTreeSet<VarId>,
+	/// Patterns of the alternatives which variables number.
+	alternatives: BTreeMap<VarId, Vec<rust::Tokens>>,
+	/// Set while a pattern is written again, whose variables have their names.
+	rebinding: bool,
+	/// Set until the arms of a union are written, which reserve what they take.
+	reserving: bool,
+	/// Set for the content of a frame, whose size is known to whoever reads or writes the frame.
+	framed: bool,
+	/// Values written where their variable is read.
+	inlined: BTreeMap<VarId, Val>,
+	/// Captured bytes or bits of which only the size is known.
+	sized: BTreeMap<VarId, String>,
+	/// Captured bytes written to the output already, from an offset on.
+	regions: BTreeMap<VarId, String>,
+	/// Places which variables stand for, and if their value is boxed there.
+	places: BTreeMap<VarId, (rust::Tokens, IrType, bool)>,
+	/// The count or tag which values were read by.
+	selected_by: BTreeMap<VarId, VarId>,
+	/// Captured bytes or bits of a constant size.
+	const_sizes: BTreeMap<VarId, usize>,
+	/// Captured bytes known when generating.
+	constants: BTreeMap<VarId, Vec<u8>>,
+	/// The value to return, without its `?`.
+	direct: Option<rust::Tokens>,
+	/// Captured bytes whose size is added up already.
+	counted: BTreeSet<VarId>,
+	/// Set while a block becomes part of the one around it, which reads its values later.
+	opened: bool,
+	/// `usize` values written where their variable is read.
+	inlined_usizes: BTreeMap<VarId, rust::Tokens>,
+	/// Variables bound to a read value and its bytes, of which only the size matters.
+	sizes_only: BTreeSet<VarId>,
+	/// Integers held as `usize`.
+	usizes: BTreeMap<VarId, String>,
+	/// Fields of the value being read which variables stand for.
+	fields: BTreeMap<VarId, Ident>,
+	/// Required fields and the flags telling that they were read.
+	required: BTreeMap<VarId, String>,
+	/// Variables gathering the parts of a message, and if those are read only after the last one.
+	gathered: BTreeMap<VarId, bool>,
+	/// What is done with the parts gathered.
+	merged: BTreeMap<VarId, Stmt>,
+	/// The type of the `number << 3 | wire` keys of a message.
+	keys: Option<TypeId>,
 	/// Variables whose values derive from `IrExpr::Param` in Encode/Size mode (where no `args` exist).
 	param_vars: BTreeSet<VarId>,
-	/// Variables whose byte contents (not just length) are inspected in `root`.
-	byte_inspected_vars: BTreeSet<VarId>,
-	/// Variables in `Mode::Size` that actually hold a `Vec<u8>` (not a `usize` byte count).
-	real_bytes_vars: BTreeSet<VarId>,
-	/// Immutable local identifiers (excluding `LetMut`, `tuple_of_refs`, `real_bytes_vars`) safe to alias directly.
-	immut_idents: BTreeSet<String>,
-	/// Override size context passed to `sized_from` in `Mode::Size` (used when computing lengths inside `Mode::Encode`).
+	/// Override size context passed to `size_of` (used when computing lengths inside `Mode::Encode`).
 	size_ctx: Option<rust::Tokens>,
-	/// Stack of active `output` / `input` variable names.
+	/// Name of the active `output` / `input`.
 	io_ident: String,
-	/// Counter for fresh temporaries.
-	tmp: usize,
+	used: BTreeSet<String>,
 	/// Flow-sensitive integer range environment for fixed-width int selection and guard elision.
 	range_env: RangeEnv,
 }
 
+const RESERVED: &[&str] = &["input", "output", "args", "context", "stack", "try_array"];
+
+const BITS_FUNCTIONS: &[&str] = &[
+	"accept",
+	"accept_lh",
+	"choose",
+	"choose_lh",
+	"skip_padding",
+	"write_bits",
+	"write_lh",
+	"write_padding",
+	"write_padding_to",
+	"write_zeros",
+];
+
+const MESSAGE_FUNCTIONS: &[&str] = &[
+	"packed",
+	"reserve_varints",
+	"append",
+	"check",
+	"expect",
+	"len",
+	"len_size",
+	"out",
+	"read_key",
+	"skip",
+	"write_key",
+	"write_len",
+];
+
 impl<'c, 'a> RustEmitter<'c, 'a> {
 	fn new(ctx: &'c RustCodecCx<'c, 'a>, mode: Mode, root: &Block) -> Self {
 		let io_ident = match mode {
-			Mode::Encode => "output".to_owned(),
-			Mode::Decode => "input".to_owned(),
-			Mode::Size => "__size".to_owned(),
+			Mode::Encode | Mode::Size => "output",
+			Mode::Decode => "input",
 		};
-		let multi_use_vars = collect_multi_use_vars(root);
-		let byte_inspected_vars = collect_byte_inspected_vars(root);
 		let range_env = RangeEnv::new(
 			root,
 			Some(ctx.core.id),
@@ -319,24 +418,105 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			ctx.core.types,
 			ctx.core.elab.reg,
 		);
-		let mut immut_idents = BTreeSet::new();
-		immut_idents.insert("_0".to_owned());
+		let bits = BITS_FUNCTIONS.iter().filter(|_| ctx.wire.bit_sized());
 		Self {
 			ctx,
+			rt: CodecRuntime::new(ctx.core.elab),
 			mode,
-			target: WireTarget::Outer(ctx.wire),
+			target: ctx.wire,
 			vars: BTreeMap::new(),
-			multi_use_vars,
-			tuple_of_refs: BTreeSet::new(),
+			multi_use_vars: collect_multi_use_vars(root),
+			movable: BTreeSet::new(),
+			tuples: BTreeMap::new(),
+			marked: marked_vars(root),
+			alternatives: BTreeMap::new(),
+			rebinding: false,
+			reserving: false,
+			framed: false,
+			inlined: BTreeMap::new(),
+			sized: BTreeMap::new(),
+			regions: BTreeMap::new(),
+			places: BTreeMap::new(),
+			selected_by: BTreeMap::new(),
+			const_sizes: BTreeMap::new(),
+			constants: BTreeMap::new(),
+			direct: None,
+			counted: BTreeSet::new(),
+			opened: false,
+			inlined_usizes: BTreeMap::new(),
+			sizes_only: only_sizes(root),
+			usizes: BTreeMap::new(),
+			fields: BTreeMap::new(),
+			required: BTreeMap::new(),
+			gathered: BTreeMap::new(),
+			merged: BTreeMap::new(),
+			keys: None,
 			param_vars: BTreeSet::new(),
-			byte_inspected_vars,
-			real_bytes_vars: BTreeSet::new(),
-			immut_idents,
 			size_ctx: None,
-			io_ident,
-			tmp: 0,
+			io_ident: io_ident.to_owned(),
+			used: (RESERVED.iter().chain(bits))
+				.chain(&["value"][..usize::from(mode != Mode::Decode)])
+				.map(|s| (*s).to_owned())
+				.collect(),
 			range_env,
 		}
+	}
+
+	/// Names declared by `f` may be used again after it.
+	fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+		let used = self.used.clone();
+		let out = f(self);
+		self.used = used;
+		out
+	}
+
+	/// A name no other local has.
+	fn declare(&mut self, hint: &str) -> String {
+		let mut clean = hint.to_snake_case();
+		clean.retain(|c| c.is_ascii_alphanumeric() || c == '_');
+		if clean.is_empty() || clean.starts_with(|c: char| c.is_ascii_digit()) {
+			clean.insert_str(0, "v");
+		}
+		let mut name = escape(&clean);
+		let mut n = 2;
+		while !self.used.insert(name.clone()) {
+			name = format!("{clean}_{n}");
+			n += 1;
+		}
+		name
+	}
+
+	fn bind(&mut self, var: VarId, ident: String, ty: IrType, is_ref: bool) {
+		if let IrType::Pds(id) = ty {
+			self.range_env.set_pds_var(var, id);
+		}
+		self.vars.insert(var, VarInfo { ident, ty, is_ref });
+	}
+
+	fn bind_ref(&mut self, var: VarId, hint: &str, ty: &IrType) -> String {
+		let ident = self.declare(hint);
+		self.bind(var, ident.clone(), ty.clone(), true);
+		ident
+	}
+
+	/// Binds an entry of a map to a pattern of its key and value.
+	fn bind_entry(&mut self, var: VarId, ty: &IrType) -> rust::Tokens {
+		let (key, value) = (self.declare("k"), self.declare("v"));
+		let items = match ty {
+			IrType::Tuple(items) => items.clone(),
+			_ => vec![IrType::Unit, IrType::Unit],
+		};
+		let vals = [&key, &value]
+			.into_iter()
+			.zip(items)
+			.map(|(ident, ty)| Val {
+				tokens: quote!($ident),
+				ty,
+				is_ref: true,
+			})
+			.collect();
+		self.tuples.insert(var, vals);
+		quote!(($key, $value))
 	}
 
 	fn expr_range(&self, expr: &IrExpr) -> IntRange {
@@ -398,25 +578,127 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		self.cast_val_to_int(v, target)
 	}
 
+	/// `expr` as a `usize`, when it is made of lengths and constants.
+	fn usize_expr(&mut self, expr: &IrExpr) -> Result<Option<rust::Tokens>> {
+		if let Some(n) = const_int_of(expr) {
+			return Ok((0..=i128::from(u32::MAX)).contains(&n).then(|| quote!($(n.to_string()))));
+		}
+		Ok(match expr {
+			IrExpr::Len(e) => Some(self.byte_count(e)?),
+			IrExpr::Var(v) => match self.inlined_usizes.remove(v) {
+				Some(n) => Some(n),
+				None => self.usizes.get(v).map(|ident| quote!($(ident.as_str()))),
+			},
+			IrExpr::AsInt(e) => match e.as_ref() {
+				e @ (IrExpr::Len(_) | IrExpr::Var(_)) => self.usize_expr(e)?,
+				_ => None,
+			},
+			IrExpr::TupleGet { tuple, index } => match tuple.as_ref() {
+				IrExpr::Var(v) => (self.tuples.get(v).and_then(|items| items.get(*index)))
+					.filter(|v| v.ty == IrType::Int(IntRange::U63))
+					.map(|v| v.tokens.clone()),
+				_ => None,
+			},
+			IrExpr::IntBin { op, lhs, rhs } => {
+				let sym = match op {
+					IntBinOp::Add => "+",
+					IntBinOp::Sub => "-",
+					IntBinOp::Mul => "*",
+					IntBinOp::Div => "/",
+					IntBinOp::NextMultipleOf => "next_multiple_of",
+					IntBinOp::DivCeil => "div_ceil",
+					_ => return Ok(None),
+				};
+				let (Some(a), Some(b)) = (self.usize_expr(lhs)?, self.usize_expr(rhs)?) else {
+					return Ok(None);
+				};
+				Some(match op {
+					IntBinOp::NextMultipleOf | IntBinOp::DivCeil => quote!($(rust_atom(a)).$sym($b)),
+					_ => quote!($(rust_atom(a)) $sym $(rust_atom(b))),
+				})
+			}
+			_ => None,
+		})
+	}
+
+	/// How many bytes, bits or items `expr` has.
+	fn byte_count(&mut self, expr: &IrExpr) -> Result<rust::Tokens> {
+		match expr {
+			IrExpr::Var(v) if let Some(ident) = self.sized.get(v) => Ok(quote!($(ident.as_str()))),
+			e if let Some(n) = self.fixed_bytes(e) => Ok(quote!($(n.to_string()))),
+			IrExpr::TupleGet { tuple, index: 1 }
+				if let IrExpr::Var(v) = tuple.as_ref()
+					&& let Some(ident) = self.sized.get(v) =>
+			{
+				Ok(quote!($(ident.as_str())))
+			}
+			IrExpr::Const(IrConst::Bytes(b)) => Ok(quote!($(b.len().to_string()))),
+			IrExpr::Const(IrConst::Bits(b)) => Ok(quote!($(b.len().to_string()))),
+			IrExpr::BitsToBytes(e) => {
+				let n = rust_atom(self.byte_count(e)?);
+				Ok(quote!($n.div_ceil(8)))
+			}
+			IrExpr::BytesToBits(e) => {
+				let n = rust_atom(self.byte_count(e)?);
+				Ok(quote!($n * 8))
+			}
+			IrExpr::Utf8Encode(e) | IrExpr::AsBytes(e) => self.byte_count(e),
+			IrExpr::ZeroBytes(n) => self.emit_usize_len(n, false),
+			e => {
+				let (recv, ty) = self.emit_recv(e)?;
+				Ok(match ty {
+					IrType::Bits => quote!($recv.1),
+					_ => quote!($recv.len()),
+				})
+			}
+		}
+	}
+
+	fn fixed_bytes(&self, expr: &IrExpr) -> Option<usize> {
+		match expr {
+			IrExpr::Const(IrConst::Bytes(b)) => Some(b.len()),
+			IrExpr::Var(v) => (self.const_sizes.get(v).copied())
+				.or_else(|| self.constants.get(v).map(Vec::len)),
+			IrExpr::BitsToBytes(e) => self.fixed_bytes(e).map(|n| n.div_ceil(8)),
+			_ => None,
+		}
+	}
+
 	fn emit_usize_len(&mut self, expr: &IrExpr, fallible: bool) -> Result<rust::Tokens> {
-		if let Some(n) = const_int_of(expr)
-			&& n >= 0
-			&& n <= u32::MAX as i128
-		{
-			return Ok(quote!($(n.to_string())usize));
+		if let Some(n) = self.usize_expr(expr)? {
+			return Ok(n);
 		}
 		let r = self.expr_range(expr);
 		let v = self.emit_expr(expr)?;
 		let owned = self.as_owned(v)?;
-		if r.min >= 0 && r.max <= u32::MAX as i128 {
+		if r.min >= 0 && r.max <= u32::MAX as i128 || !fallible {
 			Ok(quote!($(rust_atom(owned)) as usize))
-		} else if fallible {
+		} else {
 			let err = rust::import("crate::pds", "Error");
 			let kind = rust::import("crate::pds", "InvalidLength");
 			Ok(quote!(usize::try_from($owned).map_err(|_| $err::from($kind {}))?))
-		} else {
-			Ok(quote!($(rust_atom(owned)) as usize))
 		}
+	}
+
+	/// A `usize` as a number of type `ty` it may not fit.
+	fn narrowed(&self, n: rust::Tokens, ty: TypeId) -> Result<rust::Tokens> {
+		let ty = self.unwrap_transparent(ty);
+		let target = self.ctx.core.names.ty(ty);
+		let tried = quote!($target::try_from($n));
+		Ok(match self.mode {
+			Mode::Size => quote!($tried.unwrap_or_default()),
+			_ => {
+				let overflow = match self.ctx.core.thrown("LengthOverflow") {
+					Ok(err) => quote!($err {}),
+					Err(_) => {
+						let err = rust::import("crate::pds", "Error");
+						let kind = rust::import("crate::pds", "IntegerOverflow");
+						quote!($err::from($kind {}))
+					}
+				};
+				quote!($tried.map_err(|_| $overflow)?)
+			}
+		})
 	}
 
 	fn emit_float_as(&mut self, expr: &IrExpr, target: FloatTy) -> Result<rust::Tokens> {
@@ -444,38 +726,6 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		}
 	}
 
-	fn is_real_bytes(&self, expr: &IrExpr) -> bool {
-		match expr {
-			IrExpr::Var(v) => self.real_bytes_vars.contains(v),
-			IrExpr::AsBytes(inner) => self.is_real_bytes(inner),
-			_ => false,
-		}
-	}
-
-	fn fresh(&mut self, prefix: &str) -> String {
-		let n = self.tmp;
-		self.tmp += 1;
-		format!("__{prefix}_{n}")
-	}
-
-	fn var_ident(var: VarId, hint: &str) -> String {
-		let clean: String = hint
-			.chars()
-			.map(|c| {
-				if c.is_ascii_alphanumeric() || c == '_' {
-					c
-				} else {
-					'_'
-				}
-			})
-			.collect();
-		if clean.is_empty() {
-			format!("__v{}", var.0)
-		} else {
-			format!("__v{}_{clean}", var.0)
-		}
-	}
-
 	fn struct_ir(&self, id: TypeId) -> StructIr {
 		resolve_struct_ir(self.ctx.core.types, self.ctx.core.elab.reg, id)
 	}
@@ -495,8 +745,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 	fn is_copy_ir(&self, ty: &IrType) -> bool {
 		match ty {
 			IrType::Int(_) | IrType::Float(_) | IrType::Bool | IrType::Unit => true,
-			IrType::Bytes | IrType::Bits => self.mode == Mode::Size,
-			IrType::String | IrType::List(_) => false,
+			IrType::Bytes | IrType::Bits | IrType::String | IrType::List(_) => false,
 			IrType::Option(inner) => self.is_copy_ir(inner),
 			IrType::Tuple(ts) => ts.iter().all(|t| self.is_copy_ir(t)),
 			IrType::Pds(id) => {
@@ -527,18 +776,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			IrType::Float(FloatTy::F64) => quote!(f64),
 			IrType::Bool => quote!(bool),
 			IrType::Bytes => {
-				if self.mode == Mode::Size {
-					quote!(usize)
-				} else {
-					quote!(Vec<u8>)
-				}
+				quote!(Vec<u8>)
 			}
 			IrType::Bits => {
-				if self.mode == Mode::Size {
-					quote!(usize)
-				} else {
-					quote!((Vec<u8>, usize))
-				}
+				quote!((Vec<u8>, usize))
 			}
 			IrType::String => quote!(String),
 			IrType::List(inner) => quote!(Vec<$(self.rust_ty(inner))>),
@@ -575,17 +816,24 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			let t = rust_atom(v.tokens);
 			Ok(quote!(*$t))
 		} else {
+			let slice = matches!(v.ty, IrType::Bytes);
 			let t = rust_recv(v.tokens);
-			Ok(quote!($t.clone()))
+			Ok(match slice {
+				true => quote!($t.to_vec()),
+				false => quote!($t.clone()),
+			})
 		}
 	}
 
 	/// Receiver tokens for a method call (`.len()`, `.iter()`, etc.) without superfluous `&` or parens.
 	fn emit_recv(&mut self, expr: &IrExpr) -> Result<(rust::Tokens, IrType)> {
-		if let IrExpr::Var(v) = expr
-			&& let Some(info) = self.vars.get(v)
-		{
-			return Ok((quote!($(info.ident.as_str())), info.ty.clone()));
+		if let IrExpr::Var(v) = expr {
+			if let Some((place, ty, _)) = self.places.get(v) {
+				return Ok((place.clone(), ty.clone()));
+			}
+			if let Some(info) = self.vars.get(v) {
+				return Ok((quote!($(info.ident.as_str())), info.ty.clone()));
+			}
 		}
 		let v = self.emit_expr(expr)?;
 		let ty = v.ty.clone();
@@ -630,7 +878,10 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				if let Some(val_expr) = value {
 					let v = self.emit_expr(val_expr)?;
 					let owned = self.as_owned(v)?;
-					quote!($(rust_atom(owned)).into())
+					match self.struct_ir(*ty).ty.record_fields().is_some() {
+						true => quote!($owned.into()),
+						false => quote!($(rust_atom(owned)).into()),
+					}
 				} else {
 					let err_ty = self.ctx.core.names.ty(*ty);
 					quote!($err_ty {}.into())
@@ -644,41 +895,6 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 		})
 	}
-	fn try_emit_simple_size(&mut self, blk: &Block) -> Result<Option<rust::Tokens>> {
-		use crate::codec::Stmt;
-		match blk.stmts.as_slice() {
-			[] => Ok(Some(quote!(0))),
-			[Stmt::Do(Op::WriteZeroBits(count))] | [Stmt::Do(Op::WriteBits { count, .. })] => {
-				Ok(Some(self.emit_usize_len(count, false)?))
-			}
-			[Stmt::Do(Op::WriteBitPattern(pat))] => Ok(Some(quote!($(pat.len().to_string())))),
-			[Stmt::Do(Op::CallEncode { ty, codec, val, .. })] => {
-				let (call_ty, actual_val) = match val {
-					IrExpr::Coerce { val: inner, ty: cty }
-						if cty.is_valid() && self.ctx.core.types[*cty].nominal =>
-					{
-						(*cty, inner.as_ref())
-					}
-					IrExpr::Coerce { val: inner, .. } => (*ty, inner.as_ref()),
-					_ => (*ty, val),
-				};
-				if self.ctx.core.types.is_void(call_ty) {
-					return Ok(Some(quote!(0)));
-				}
-				let v = self.emit_expr(actual_val)?;
-				let v = self.coerce_rust_val(v, call_ty)?;
-				let v_ref = self.as_ref(v);
-				let sz = if *codec == self.ctx.codec() {
-					self.ctx.core.names.sized(call_ty, v_ref)
-				} else {
-					let f = self.ctx.core.names.codec_fn(call_ty, "size_of", Some(codec));
-					quote!($f($v_ref))
-				};
-				Ok(Some(sz))
-			}
-			_ => Ok(None),
-		}
-	}
 }
 
 fn tokens_mention_ident(tokens: &rust::Tokens, ident: &str) -> bool {
@@ -688,7 +904,7 @@ fn tokens_mention_ident(tokens: &rust::Tokens, ident: &str) -> bool {
 }
 
 fn rust_atom(t: rust::Tokens) -> rust::Tokens {
-	let s = t.to_string().unwrap_or_default();
+	let s = t.to_string().unwrap_or_default().replace("r#", "");
 	if is_atomic_expr(&s, true) {
 		t
 	} else {
@@ -702,16 +918,12 @@ fn rust_recv(t: rust::Tokens) -> rust::Tokens {
 	let s = t.to_string().unwrap_or_default();
 	let trimmed = s.trim();
 	if let Some(rest) = trimmed.strip_prefix('&')
-		&& !rest.is_empty()
-		&& !rest.starts_with(|c: char| c.is_ascii_uppercase())
-		&& rest
-			.bytes()
-			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
-		&& !rest.contains("..")
+		&& !rest.contains(|c: char| c.is_ascii_uppercase() || matches!(c, '&' | '*' | ' ' | ':'))
+		&& (is_atomic_expr(rest, true) || rest.ends_with("..]"))
 	{
 		return quote!($rest);
 	}
-	if is_atomic_expr(trimmed, true) {
+	if is_atomic_expr(&trimmed.replace("r#", ""), true) {
 		t
 	} else {
 		quote!(($t))
@@ -720,7 +932,9 @@ fn rust_recv(t: rust::Tokens) -> rust::Tokens {
 
 fn rust_bin(t: rust::Tokens) -> rust::Tokens {
 	let s = t.to_string().unwrap_or_default();
-	if is_bin_operand(&s, true) {
+	let negative = (s.strip_prefix('-'))
+		.is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+	if negative || is_bin_operand(&s, true) {
 		t
 	} else {
 		quote!(($t))
@@ -729,6 +943,10 @@ fn rust_bin(t: rust::Tokens) -> rust::Tokens {
 
 fn rust_block(body: rust::Tokens) -> rust::Tokens {
 	crate::generator::layout::block(vec![body])
+}
+
+fn inline_arm(value: rust::Tokens) -> rust::Tokens {
+	quote!($value,)
 }
 
 fn rust_bit_pattern_literal(pat: &BitPattern) -> rust::Tokens {

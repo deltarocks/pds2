@@ -2,6 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use anyhow::Result;
+use genco::lang::rust;
 use pds_bits_runtime::BitVec;
 
 use crate::ast::{BinOp, Ident};
@@ -520,6 +521,15 @@ pub trait ExternCodecOp: fmt::Debug + Send + Sync {
 		io: &mut super::eval::WireIo<'_, '_>,
 		args: &[super::eval::IrVal],
 	) -> Result<super::eval::IrVal>;
+	/// The Rust expression of this operation on the input or output `io`.
+	fn emit_rust(&self, _io: &str, _args: &[rust::Tokens]) -> Result<rust::Tokens> {
+		anyhow::bail!("extern codec op `{}` has no Rust form", self.name())
+	}
+	/// If the first item of the value numbers one of many alternatives: what is matched instead,
+	/// the second item, and the Rust pattern of every alternative.
+	fn rust_arms(&self, _io: &str) -> Option<(rust::Tokens, Vec<rust::Tokens>)> {
+		None
+	}
 	fn emit_lean(&self, _args: &[genco::Tokens<Lean>]) -> Result<genco::Tokens<Lean>> {
 		anyhow::bail!("extern codec op `{}` is not modelled in Lean", self.name())
 	}
@@ -580,6 +590,15 @@ pub enum Op {
 	},
 	/// Record a skipped unknown field in interpreter telemetry (no-op in Lean).
 	NoteSkip(String),
+	/// Fails unless `part` alone is read as a `ty`, which may lack required fields: another part
+	/// may have them, or the value may be dropped. `missing` is the error thrown for those.
+	CheckPart {
+		ty: TypeId,
+		codec: &'static str,
+		args: Vec<(Ident, IrExpr)>,
+		part: IrExpr,
+		missing: Option<TypeId>,
+	},
 
 	// Modular cross-type calls
 	CallEncode {
@@ -695,6 +714,9 @@ pub trait IrVisitor {
 	}
 	fn visit_op(&mut self, op: &Op) {
 		walk_op(self, op);
+	}
+	fn visit_error(&mut self, err: &CodecError) {
+		walk_error(self, err);
 	}
 }
 
@@ -943,14 +965,14 @@ pub fn walk_op<V: IrVisitor + ?Sized>(v: &mut V, op: &Op) {
 			v.visit_expr(buf);
 			v.visit_block(body);
 		}
-		Op::Fail(err) => walk_error(v, err),
+		Op::Fail(err) => v.visit_error(err),
 		Op::Guard { cond, err } => {
 			v.visit_expr(cond);
-			walk_error(v, err);
+			v.visit_error(err);
 		}
 		Op::MapErr { body, new_err, .. } => {
 			v.visit_block(body);
-			walk_error(v, new_err);
+			v.visit_error(new_err);
 		}
 		Op::CallEncode { val, args, .. } => {
 			v.visit_expr(val);
@@ -962,6 +984,12 @@ pub fn walk_op<V: IrVisitor + ?Sized>(v: &mut V, op: &Op) {
 			for (_, e) in args {
 				v.visit_expr(e);
 			}
+		}
+		Op::CheckPart { args, part, .. } => {
+			for (_, e) in args {
+				v.visit_expr(e);
+			}
+			v.visit_expr(part);
 		}
 		Op::Extern { args, .. } => {
 			for e in args {

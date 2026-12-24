@@ -8,16 +8,16 @@ use crate::pds::{Backing, Input, Output};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tagged(pub super::Blob);
 
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {
-	super::blob::serialize_bytes(&_0.0, output)
+pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {
+	super::blob::serialize_bytes(&value.0, output)
 }
 
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
 	Ok(Tagged(super::blob::deserialize_bytes(input)?))
 }
 
-pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: crate::pds_native::Sizing {
-	super::blob::size_of_bytes(&_0.0, context)
+pub fn size_of_bytes<S>(value: &Ty, context: &mut S) -> usize where S: crate::pds_native::Sizing {
+	super::blob::size_of_bytes(&value.0, context)
 }
 
 pub use self::{
@@ -37,25 +37,22 @@ pub struct Node {
 	pub next: Option<Box<super::Node>>,
 }
 
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {
-	super::tagged::serialize_bytes(&_0.body, output)?;
-	super::node_option::serialize_bytes(&_0.next, output)?;
+pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {
+	super::tagged::serialize_bytes(&value.body, output)?;
+	super::node_option::serialize_bytes(&value.next, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
 	input.expect(1)?;
-	let f_body = super::tagged::deserialize_bytes(input)?;
-	let f_next = super::node_option::deserialize_bytes(input)?;
-	Ok(Ty {
-		body: f_body,
-		next: f_next,
-	})
+	let body = super::tagged::deserialize_bytes(input)?;
+	let next = super::node_option::deserialize_bytes(input)?;
+	Ok(Ty { body, next })
 }
 
-pub fn size_of_bytes<S>(_0: &Ty, context: &mut S) -> usize where S: crate::pds_native::Sizing {
-	super::tagged::size_of_bytes(&_0.body, context)
-		+ super::node_option::size_of_bytes(&_0.next, context)
+pub fn size_of_bytes<S>(value: &Ty, context: &mut S) -> usize where S: crate::pds_native::Sizing {
+	super::tagged::size_of_bytes(&value.body, context)
+		+ super::node_option::size_of_bytes(&value.next, context)
 }
 
 pub use self::{
@@ -65,9 +62,9 @@ pub use self::{
 
 pub type Ty = Node;
 
-pub fn serialize_guarded_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {
+pub fn serialize_guarded_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: crate::pds_native::Sizing {
 	stack::check()?;
-	serialize_bytes(_0, output)
+	serialize_bytes(value, output)
 }
 
 pub fn deserialize_guarded_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {

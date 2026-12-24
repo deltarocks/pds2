@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use super::analysis::{negate_cmp, var_used_in_stmts_or_expr};
+use super::analysis::{
+	collect_multi_use_vars, negate_cmp, var_used_in_expr, var_used_in_stmts_or_expr,
+};
 use super::ir::{
 	Block, CodecError, CodecIr, ConstructKind, IntBinOp, IrConst, IrExpr, IrPattern, IrVisitor, Op,
 	Stmt, VarId, walk_stmt,
@@ -10,6 +13,26 @@ use super::ir::{
 struct OptEnv {
 	consts: BTreeMap<VarId, IrConst>,
 	aliases: BTreeMap<VarId, VarId>,
+	exprs: BTreeMap<VarId, IrExpr>,
+	reused: Option<Rc<BTreeSet<VarId>>>,
+}
+
+impl OptEnv {
+	fn inlines(&self, var: VarId, e: &IrExpr, mut_vars: &BTreeSet<VarId>) -> bool {
+		(self.reused.as_ref()).is_some_and(|reused| {
+			(is_free_expr(e) || is_pure_expr(e) && !reused.contains(&var))
+				&& !mut_vars.iter().any(|v| var_used_in_expr(*v, e))
+		})
+	}
+}
+
+pub fn inline_pure(blk: &mut Block) {
+	let env = OptEnv {
+		reused: Some(Rc::new(collect_multi_use_vars(blk))),
+		..OptEnv::default()
+	};
+	let muts = collect_mut_vars(blk);
+	opt_block(blk, &env, &muts);
 }
 
 /// Run algebraic, constant-folding, copy-propagation, and dead-code simplifications on `CodecIr`.
@@ -44,6 +67,23 @@ fn opt_block(blk: &mut Block, outer: &OptEnv, mut_vars: &BTreeSet<VarId>) {
 		match &mut stmt {
 			Stmt::Let { var, op, .. } => {
 				opt_op(op, &env, mut_vars);
+				if env.reused.is_some()
+					&& let Op::WithContext { body, .. }
+					| Op::If {
+						cond: IrExpr::Const(IrConst::Bool(true)),
+						then_blk: body,
+						..
+					} = op
+				{
+					out.append(&mut body.stmts);
+					*op = Op::Eval(std::mem::replace(&mut body.ret, IrExpr::Const(IrConst::Unit)));
+				}
+				if let Op::Eval(e) = op
+					&& env.inlines(*var, e, mut_vars)
+				{
+					env.exprs.insert(*var, e.clone());
+					continue;
+				}
 				if let Op::Eval(IrExpr::Const(c @ (IrConst::Int(_) | IrConst::Bool(_)))) = op {
 					env.consts.insert(*var, c.clone());
 					continue;
@@ -237,6 +277,12 @@ fn opt_op(op: &mut Op, env: &OptEnv, mut_vars: &BTreeSet<VarId>) {
 				opt_expr(e, env, mut_vars);
 			}
 		}
+		Op::CheckPart { args, part, .. } => {
+			for (_, e) in args {
+				opt_expr(e, env, mut_vars);
+			}
+			opt_expr(part, env, mut_vars);
+		}
 		Op::Extern { args, .. } => {
 			for e in args {
 				opt_expr(e, env, mut_vars);
@@ -300,6 +346,8 @@ fn opt_expr(expr: &mut IrExpr, env: &OptEnv, mut_vars: &BTreeSet<VarId>) {
 				*expr = IrExpr::Const(c.clone());
 			} else if let Some(src) = env.aliases.get(v) {
 				*expr = IrExpr::Var(*src);
+			} else if let Some(e) = env.exprs.get(v) {
+				*expr = e.clone();
 			}
 			return;
 		}
@@ -597,6 +645,17 @@ fn simplify_expr(expr: IrExpr) -> IrExpr {
 			IrExpr::Const(IrConst::String(s)) => IrExpr::Const(IrConst::Int(s.len() as i128)),
 			_ => IrExpr::Len(inner),
 		},
+		IrExpr::TupleGet { tuple, index } => match *tuple {
+			IrExpr::Tuple(mut items)
+				if index < items.len() && items.iter().all(is_pure_expr) =>
+			{
+				items.swap_remove(index)
+			}
+			other => IrExpr::TupleGet {
+				tuple: Box::new(other),
+				index,
+			},
+		},
 		IrExpr::ZeroBytes(len) => match len.as_ref() {
 			IrExpr::Const(IrConst::Int(0)) => IrExpr::Const(IrConst::Bytes(Vec::new())),
 			_ => IrExpr::ZeroBytes(len),
@@ -677,6 +736,51 @@ pub fn is_pure_expr(e: &IrExpr) -> bool {
 		| IrExpr::And(lhs, rhs)
 		| IrExpr::Or(lhs, rhs)
 		| IrExpr::Eq(lhs, rhs) => is_pure_expr(lhs) && is_pure_expr(rhs),
+		IrExpr::Tuple(items) => items.iter().all(is_pure_expr),
+		IrExpr::StringVal { val: x, .. }
+		| IrExpr::BytesVal { val: x, .. }
+		| IrExpr::PdsList(x)
+		| IrExpr::BitsToBytes(x)
+		| IrExpr::BytesToBits(x)
+		| IrExpr::Utf8Encode(x)
+		| IrExpr::IntToFloat(x) => is_pure_expr(x),
+		IrExpr::VirtualCall { base, body, .. } => is_pure_expr(base) && is_pure_expr(body),
+		IrExpr::Cond {
+			cond,
+			then_val,
+			else_val,
+		} => is_pure_expr(cond) && is_pure_expr(then_val) && is_pure_expr(else_val),
+		IrExpr::MatchExpr { scrutinee, arms } => {
+			is_pure_expr(scrutinee) && arms.iter().all(|(_, e)| is_pure_expr(e))
+		}
+		IrExpr::Construct { kind, .. } => match kind {
+			ConstructKind::Literal(x) | ConstructKind::Wrap(x) | ConstructKind::ListExpr(x) => {
+				is_pure_expr(x)
+			}
+			ConstructKind::Record(fields) | ConstructKind::SparseRecord(fields) => {
+				fields.iter().all(|(_, e)| is_pure_expr(e))
+			}
+			ConstructKind::Variant(_, items) | ConstructKind::List(items) => {
+				items.iter().all(is_pure_expr)
+			}
+		},
+		_ => false,
+	}
+}
+
+fn is_free_expr(e: &IrExpr) -> bool {
+	match e {
+		IrExpr::Var(_) | IrExpr::Param(_) | IrExpr::SelfVal => true,
+		IrExpr::Unwrap(x)
+		| IrExpr::AsInt(x)
+		| IrExpr::AsFloat(x)
+		| IrExpr::AsBool(x)
+		| IrExpr::AsBytes(x)
+		| IrExpr::AsString(x)
+		| IrExpr::AsList(x)
+		| IrExpr::Len(x)
+		| IrExpr::RecordField { base: x, .. }
+		| IrExpr::TupleGet { tuple: x, .. } => is_free_expr(x),
 		_ => false,
 	}
 }

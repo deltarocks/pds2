@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Result, anyhow, bail};
 use genco::prelude::*;
 
+use super::errors::{LeanErrors, is_bare};
 use super::expr::{LeanEnv, PatternMode};
+use crate::ast::Ident;
+use crate::codec::shape::each_block;
 use crate::codec::{
 	BitPattern, Block, CodecError, CodecIr, CodecRuntime, Endian, IrConst, IrExpr, IrVisitor, Op,
 	Stmt, walk_op,
@@ -46,6 +49,9 @@ pub fn collect_reachable(
 		collect_block_calls(&ir.decode, &mut calls);
 		for (callees_ty, callees_codec) in calls {
 			let resolved = elab.resolve(callees_ty);
+			if elab.reg.is_never(elab.types, resolved) {
+				continue;
+			}
 			extra_types.insert(resolved);
 			if !elab.types.is_void(resolved) && !lowered.contains_key(&(resolved, callees_codec)) {
 				queue.push((resolved, callees_codec));
@@ -54,6 +60,63 @@ pub fn collect_reachable(
 		lowered.insert((id, codec), ir);
 	}
 	Ok((lowered, extra_types))
+}
+
+/// Reading a type without values fails in place, with the error its codec fails with.
+pub fn fail_in_place(elab: &Elaborator, ir: &CodecIr) -> Result<CodecIr> {
+	let rt = CodecRuntime::new(elab);
+	let mut ir = ir.clone();
+	let mut failed = Ok(());
+	each_block(&mut ir.decode, &mut |blk| {
+		for (i, stmt) in blk.stmts.iter().enumerate() {
+			let (Stmt::Let { op, .. } | Stmt::Do(op)) = stmt else {
+				continue;
+			};
+			let Op::CallDecode {
+				ty, codec, args, ..
+			} = op
+			else {
+				continue;
+			};
+			let ty = elab.resolve(*ty);
+			if !elab.reg.is_never(elab.types, ty) {
+				continue;
+			}
+			match failure(&rt, ty, codec, args) {
+				Ok(err) => {
+					blk.stmts.truncate(i);
+					blk.stmts.push(Stmt::Do(Op::Fail(err)));
+					blk.ret = IrExpr::Const(IrConst::Unit);
+				}
+				Err(e) => failed = Err(e),
+			}
+			return;
+		}
+	});
+	failed.map(|()| ir)
+}
+
+fn failure(
+	rt: &CodecRuntime,
+	ty: TypeId,
+	codec: &'static str,
+	args: &[(Ident, IrExpr)],
+) -> Result<CodecError> {
+	let ir = rt.lower(ty, codec)?;
+	let [Stmt::Do(Op::Fail(err))] = ir.decode.stmts.as_slice() else {
+		bail!("a type without values which does more than failing is not modelled");
+	};
+	let mut err = err.clone();
+	if let CodecError::Thrown {
+		value: Some(value), ..
+	} = &mut err
+		&& let IrExpr::Param(name) = value.as_ref()
+	{
+		let (_, arg) = (args.iter().find(|(n, _)| n == name))
+			.ok_or_else(|| anyhow!("argument {name:?} of an error is not given"))?;
+		*value = Box::new(arg.clone());
+	}
+	Ok(err)
 }
 
 /// Collect `CodecIr` for all types reachable from proof roots (`selection` / `totality`),
@@ -154,57 +217,30 @@ fn block_needs_partial(blk: &Block) -> bool {
 
 pub struct LeanCodecEmitter<'a> {
 	pub env: LeanEnv<'a>,
+	pub errors: &'a LeanErrors,
 }
 
 impl<'a> LeanCodecEmitter<'a> {
 	fn emit_error(&self, err: &CodecError, cur_ty: TypeId) -> Result<Tokens> {
 		Ok(match err {
-			CodecError::Runtime { name, fields, .. } => match *name {
-				"NotEnoughData" => quote!(Codec.Error.notEnoughData),
-				"ExceedsFixedSize" => quote!(Codec.Error.exceedsFixedSize),
-				"InvalidLength" => quote!(Codec.Error.invalidLength),
-				"InvalidUtf8" => quote!(Codec.Error.invalidUtf8),
-				"NoArmMatched" => quote!(Codec.Error.noArmMatched),
-				"IntegerOverflow" => quote!(Codec.Error.integerOverflow),
-				"UnsortedSet" => quote!(Codec.Error.unsortedSet),
-				"DefaultEncoded" => quote!(Codec.Error.defaultEncoded),
-				"DuplicateMapKey" => quote!(Codec.Error.duplicateMapKey),
-				"InvalidPadding" => quote!(Codec.Error.invalidPadding),
-				"UnknownEnumValue" => {
-					if let Some((_, val)) = fields.first() {
-						let v = self.env.emit_codec_expr(val, cur_ty)?;
-						quote!((Codec.Error.unknownEnumValue ($v)))
-					} else {
-						quote!((Codec.Error.unknownEnumValue 0))
-					}
-				}
-				other => quote!((Codec.Error.other $(format!("{other:?}")))),
-			},
-			CodecError::Thrown { ty, .. } => {
-				let name = self.env.types[*ty].name.readable_name();
-				quote!((Codec.Error.thrown $(format!("{name:?}"))))
+			CodecError::Runtime { name, fields, .. } => {
+				let fields = (fields.iter())
+					.map(|(_, e)| self.env.emit_codec_expr(e, cur_ty))
+					.collect::<Result<Vec<_>>>()?;
+				LeanErrors::runtime(name, fields)
+			}
+			CodecError::Thrown { ty, value, .. } => {
+				let value = (value.as_ref())
+					.filter(|_| !is_bare(self.env.types, *ty))
+					.map(|e| self.env.emit_codec_expr(e, cur_ty))
+					.transpose()?;
+				self.errors.throw(&self.env, *ty, value)?
 			}
 			CodecError::VirtualFieldMismatch { field, .. } => {
 				quote!((Codec.Error.virtualFieldMismatch $(format!("{:?}", field.as_str()))))
 			}
 			CodecError::Message(msg) => quote!((Codec.Error.other $(format!("{msg:?}")))),
 		})
-	}
-
-	fn runtime_err_ctor(name: &str) -> Tokens {
-		match name {
-			"NotEnoughData" => quote!(Codec.Error.notEnoughData),
-			"ExceedsFixedSize" => quote!(Codec.Error.exceedsFixedSize),
-			"InvalidLength" => quote!(Codec.Error.invalidLength),
-			"InvalidUtf8" => quote!(Codec.Error.invalidUtf8),
-			"NoArmMatched" => quote!(Codec.Error.noArmMatched),
-			"IntegerOverflow" => quote!(Codec.Error.integerOverflow),
-			"UnsortedSet" => quote!(Codec.Error.unsortedSet),
-			"DefaultEncoded" => quote!(Codec.Error.defaultEncoded),
-			"DuplicateMapKey" => quote!(Codec.Error.duplicateMapKey),
-			"InvalidPadding" => quote!(Codec.Error.invalidPadding),
-			other => quote!((Codec.Error.other $(format!("{other:?}")))),
-		}
 	}
 
 	fn emit_pattern_lit(pat: &BitPattern) -> Tokens {
@@ -499,13 +535,37 @@ impl<'a> LeanCodecEmitter<'a> {
 				match_runtime,
 				new_err,
 			} => {
-				let expected = Self::runtime_err_ctor(match_runtime);
+				let expected = LeanErrors::runtime(match_runtime, Vec::new());
 				let repl = self.emit_error(new_err, cur_ty)?;
 				let b = self.emit_nested_do(body, cur_ty, wire)?;
 				quote!(Codec.mapErr $expected $repl $b)
 			}
 			Op::WithContext { body, .. } => self.emit_nested_do(body, cur_ty, wire)?,
 			Op::NoteSkip(_) => quote!(pure ()),
+			Op::CheckPart {
+				ty,
+				codec,
+				args,
+				part,
+				missing,
+			} => {
+				let read = self.emit_op_expr(
+					&Op::CallDecode {
+						ty: *ty,
+						nominal: None,
+						codec,
+						args: args.clone(),
+					},
+					cur_ty,
+					wire,
+				)?;
+				let part = self.env.emit_codec_expr(part, cur_ty)?;
+				let missing = match missing {
+					Some(ty) => self.errors.is(&self.env, *ty)?,
+					None => quote!((fun _ => false)),
+				};
+				quote!(Codec.checkPart ($read) $missing ($part))
+			}
 
 			Op::CallEncode {
 				ty,

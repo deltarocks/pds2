@@ -11,9 +11,9 @@ pub struct Der {
 	pub n: super::Integer,
 }
 
-pub fn serialize_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
-	asn1::write_header(output, &[0x30], content_size_der(_0));
-	serialize_content_der(_0, output)
+pub fn serialize_der(value: &Ty, output: &mut Output) -> super::DerResult<()> {
+	asn1::write_header(output, &[0x30], content_size_der(value));
+	serialize_content_der(value, output)
 }
 
 pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
@@ -23,25 +23,26 @@ pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
 	Ok(v)
 }
 
-pub fn size_of_der(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size_der(_0))
+pub fn size_of_der(value: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(value))
 }
 
-pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
-	super::integer::serialize_der(&_0.n, output)?;
+pub fn serialize_content_der(value: &Ty, output: &mut Output) -> super::DerResult<()> {
+	super::integer::serialize_der(&value.n, output)?;
 	Ok(())
 }
 
 pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> super::DerResult<Ty> {
 	asn1::constructed(constructed)?;
-	let f_n = super::integer::deserialize_der(input)?;
-	Ok(Ty { n: f_n })
+	Ok(Ty {
+		n: super::integer::deserialize_der(input)?,
+	})
 }
 
-pub fn content_size_der(_0: &Ty) -> usize {
-	let mut n = 0;
-	n += super::integer::size_of_der(&_0.n);
-	n
+pub fn content_size_der(value: &Ty) -> usize {
+	let mut size = 0;
+	size += super::integer::size_of_der(&value.n);
+	size
 }
 
 pub use self::{
@@ -60,9 +61,9 @@ pub struct Both {
 	pub n: super::Integer,
 }
 
-pub fn serialize_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
-	asn1::write_header(output, &[0x30], content_size_der(_0));
-	serialize_content_der(_0, output)
+pub fn serialize_der(value: &Ty, output: &mut Output) -> super::DerResult<()> {
+	asn1::write_header(output, &[0x30], content_size_der(value));
+	serialize_content_der(value, output)
 }
 
 pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
@@ -72,30 +73,31 @@ pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
 	Ok(v)
 }
 
-pub fn size_of_der(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size_der(_0))
+pub fn size_of_der(value: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(value))
 }
 
-pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
-	super::integer::serialize_der(&_0.n, output)?;
+pub fn serialize_content_der(value: &Ty, output: &mut Output) -> super::DerResult<()> {
+	super::integer::serialize_der(&value.n, output)?;
 	Ok(())
 }
 
 pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> super::DerResult<Ty> {
 	asn1::constructed(constructed)?;
-	let f_n = super::integer::deserialize_der(input)?;
-	Ok(Ty { n: f_n })
+	Ok(Ty {
+		n: super::integer::deserialize_der(input)?,
+	})
 }
 
-pub fn content_size_der(_0: &Ty) -> usize {
-	let mut n = 0;
-	n += super::integer::size_of_der(&_0.n);
-	n
+pub fn content_size_der(value: &Ty) -> usize {
+	let mut size = 0;
+	size += super::integer::size_of_der(&value.n);
+	size
 }
 
-pub fn serialize_ber(_0: &Ty, output: &mut Output) -> super::BerResult<()> {
-	asn1::write_header(output, &[0x30], content_size_ber(_0));
-	serialize_content_ber(_0, output)
+pub fn serialize_ber(value: &Ty, output: &mut Output) -> super::BerResult<()> {
+	asn1::write_header(output, &[0x30], content_size_ber(value));
+	serialize_content_ber(value, output)
 }
 
 pub fn deserialize_ber(input: &mut Input) -> super::BerResult<Ty> {
@@ -105,25 +107,26 @@ pub fn deserialize_ber(input: &mut Input) -> super::BerResult<Ty> {
 	Ok(v)
 }
 
-pub fn size_of_ber(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size_ber(_0))
+pub fn size_of_ber(value: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_ber(value))
 }
 
-pub fn serialize_content_ber(_0: &Ty, output: &mut Output) -> super::BerResult<()> {
-	super::integer::serialize_ber(&_0.n, output)?;
+pub fn serialize_content_ber(value: &Ty, output: &mut Output) -> super::BerResult<()> {
+	super::integer::serialize_ber(&value.n, output)?;
 	Ok(())
 }
 
 pub fn deserialize_content_ber(input: &mut Input, constructed: bool) -> super::BerResult<Ty> {
 	asn1::constructed(constructed)?;
-	let f_n = super::integer::deserialize_ber(input)?;
-	Ok(Ty { n: f_n })
+	Ok(Ty {
+		n: super::integer::deserialize_ber(input)?,
+	})
 }
 
-pub fn content_size_ber(_0: &Ty) -> usize {
-	let mut n = 0;
-	n += super::integer::size_of_ber(&_0.n);
-	n
+pub fn content_size_ber(value: &Ty) -> usize {
+	let mut size = 0;
+	size += super::integer::size_of_ber(&value.n);
+	size
 }
 
 pub type Ty = Both;
@@ -134,9 +137,9 @@ use crate::pds::{Error, Input, IntegerOverflow, Output, asn1};
 
 pub type Ty = i64;
 
-pub fn serialize_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
-	asn1::write_header(output, &[0x02], content_size_der(_0));
-	serialize_content_der(_0, output)
+pub fn serialize_der(value: &Ty, output: &mut Output) -> super::DerResult<()> {
+	asn1::write_header(output, &[0x02], content_size_der(value));
+	serialize_content_der(value, output)
 }
 
 pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
@@ -146,25 +149,25 @@ pub fn deserialize_der(input: &mut Input) -> super::DerResult<Ty> {
 	Ok(v)
 }
 
-pub fn size_of_der(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size_der(_0))
+pub fn size_of_der(value: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_der(value))
 }
 
-pub fn serialize_content_der(_0: &Ty, output: &mut Output) -> super::DerResult<()> {
-	asn1::write_integer(output, i128::from(*_0)); Ok(())
+pub fn serialize_content_der(value: &Ty, output: &mut Output) -> super::DerResult<()> {
+	asn1::write_integer(output, i128::from(*value)); Ok(())
 }
 
 pub fn deserialize_content_der(input: &mut Input, constructed: bool) -> super::DerResult<Ty> {
 	Ok(i64::try_from(asn1::integer(input, constructed)?).map_err(|_| Error::from(IntegerOverflow {}))?)
 }
 
-pub fn content_size_der(_0: &Ty) -> usize {
-	asn1::integer_size(i128::from(*_0))
+pub fn content_size_der(value: &Ty) -> usize {
+	asn1::integer_size(i128::from(*value))
 }
 
-pub fn serialize_ber(_0: &Ty, output: &mut Output) -> super::BerResult<()> {
-	asn1::write_header(output, &[0x02], content_size_ber(_0));
-	serialize_content_ber(_0, output)
+pub fn serialize_ber(value: &Ty, output: &mut Output) -> super::BerResult<()> {
+	asn1::write_header(output, &[0x02], content_size_ber(value));
+	serialize_content_ber(value, output)
 }
 
 pub fn deserialize_ber(input: &mut Input) -> super::BerResult<Ty> {
@@ -174,18 +177,18 @@ pub fn deserialize_ber(input: &mut Input) -> super::BerResult<Ty> {
 	Ok(v)
 }
 
-pub fn size_of_ber(_0: &Ty) -> usize {
-	asn1::tlv_size(1, content_size_ber(_0))
+pub fn size_of_ber(value: &Ty) -> usize {
+	asn1::tlv_size(1, content_size_ber(value))
 }
 
-pub fn serialize_content_ber(_0: &Ty, output: &mut Output) -> super::BerResult<()> {
-	asn1::write_integer(output, i128::from(*_0)); Ok(())
+pub fn serialize_content_ber(value: &Ty, output: &mut Output) -> super::BerResult<()> {
+	asn1::write_integer(output, i128::from(*value)); Ok(())
 }
 
 pub fn deserialize_content_ber(input: &mut Input, constructed: bool) -> super::BerResult<Ty> {
 	Ok(i64::try_from(asn1::integer(input, constructed)?).map_err(|_| Error::from(IntegerOverflow {}))?)
 }
 
-pub fn content_size_ber(_0: &Ty) -> usize {
-	asn1::integer_size(i128::from(*_0))
+pub fn content_size_ber(value: &Ty) -> usize {
+	asn1::integer_size(i128::from(*value))
 }

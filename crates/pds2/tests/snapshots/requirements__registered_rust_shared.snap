@@ -11,29 +11,27 @@ pub struct Named {
 	pub other: String,
 }
 
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Pooled {
-	output.reserve_for(2, || estimate_bytes(_0));
-	super::pstring_u8::serialize_bytes(&_0.name, output)?;
-	super::pstring_u8::serialize_bytes(&_0.other, output)?;
+pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Pooled {
+	output.reserve_for(2, || estimate_bytes(value));
+	super::pstring_u8::serialize_bytes(&value.name, output)?;
+	super::pstring_u8::serialize_bytes(&value.other, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> + Interned {
 	input.expect(2)?;
-	let f_name = super::pstring_u8::deserialize_bytes(input)?;
-	let f_other = super::pstring_u8::deserialize_bytes(input)?;
-	Ok(Ty {
-		name: f_name,
-		other: f_other,
-	})
+	let name = super::pstring_u8::deserialize_bytes(input)?;
+	let other = super::pstring_u8::deserialize_bytes(input)?;
+	Ok(Ty { name, other })
 }
 
-pub fn estimate_bytes(_0: &Ty) -> usize {
-	2 + _0.name.len() + _0.other.len()
+pub fn estimate_bytes(value: &Ty) -> usize {
+	2 + value.name.len() + value.other.len()
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::pstring_u8::size_of_bytes(&_0.name) + super::pstring_u8::size_of_bytes(&_0.other)
+pub fn size_of_bytes(value: &Ty) -> usize {
+	super::pstring_u8::size_of_bytes(&value.name)
+		+ super::pstring_u8::size_of_bytes(&value.other)
 }
 
 pub use self::{
@@ -44,29 +42,29 @@ pub use self::{
 pub type Ty = Named;
 
 === pstring_u8.rs ===
-use crate::pds::{Backing, Error, Input, Interned, InvalidLength, InvalidUtf8, Output, Pooled};
+use crate::pds::{Backing, Error, Input, Interned, InvalidUtf8, Output, Pooled};
 
 pub type Ty = String;
 
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Pooled {
-	output.reserve(1 + _0.len());
+pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> where S: Pooled {
+	output.reserve(1 + value.len());
+	let bytes = value.as_bytes();
 	super::u8::serialize_bytes(
-		&_0.len().try_into().map_err(|_| super::LengthOverflow {})?,
+		&super::U8::try_from(bytes.len()).map_err(|_| super::LengthOverflow {})?,
 		output,
 	)?;
-	output.write(_0.as_bytes());
+	output.write(bytes);
 	Ok(())
 }
 
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> + Interned {
-	let count: usize = super::u8::deserialize_bytes(input)?
-		.try_into()
-		.map_err(|_| Error::from(InvalidLength {}))?;
-	String::from_utf8(input.u8_slice(count)?.to_vec()).map_err(|_| Error::from(InvalidUtf8 {}).into())
+	let length = super::u8::deserialize_bytes(input)? as usize;
+	Ok(String::from_utf8(input.u8_slice(length)?.to_vec()).map_err(|_| Error::from(InvalidUtf8 {}))?)
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::u8::size_of_bytes(&_0.len().try_into().unwrap_or_default()) + _0.len()
+pub fn size_of_bytes(value: &Ty) -> usize {
+	let bytes = value.as_bytes();
+	1 + bytes.len()
 }
 
 pub use self::{
@@ -82,19 +80,19 @@ pub struct Plain {
 	pub n: super::U8,
 }
 
-pub fn serialize_bytes<S>(_0: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
-	super::u8::serialize_bytes(&_0.n, output)?;
+pub fn serialize_bytes<S>(value: &Ty, output: &mut Output<S>) -> super::BytesResult<()> {
+	super::u8::serialize_bytes(&value.n, output)?;
 	Ok(())
 }
 
 pub fn deserialize_bytes<B>(input: &mut Input<'static, B>) -> super::BytesResult<Ty> where B: Backing<'static> {
-	input.expect(1)?;
-	let f_n = super::u8::deserialize_bytes(input)?;
-	Ok(Ty { n: f_n })
+	Ok(Ty {
+		n: super::u8::deserialize_bytes(input)?,
+	})
 }
 
-pub fn size_of_bytes(_0: &Ty) -> usize {
-	super::u8::size_of_bytes(&_0.n)
+pub fn size_of_bytes(_value: &Ty) -> usize {
+	1
 }
 
 pub use self::{

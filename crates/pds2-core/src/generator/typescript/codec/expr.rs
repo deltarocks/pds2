@@ -3,18 +3,20 @@ use genco::prelude::*;
 
 use crate::ast::{BinOp, Ident};
 use crate::codec::{
-	ConstructKind, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrPattern, IrType,
+	Block, CmpOp, ConstructKind, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrPattern, IrType,
 	can_negate_cleanly, const_int_of, is_logic_operand, negate_cmp,
 };
 use crate::generator::common::{resolve_alias, scalar_of};
+use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::lang::js;
 use crate::mir::TypeKind;
 use crate::specializer::Scalar;
 use crate::specializer::ts::typed_array;
-use crate::struct_ir::{FieldDefault, SparseField, StructIr, SumRepr, Type as StructType};
+use crate::struct_ir::{SparseField, StructIr, SumRepr, Type as StructType};
 
-use super::{Mode, TsEmitter, TsInt, Val, VarInfo, js_atom, ts_cmp_sym};
+use super::stmt::Tail;
+use super::{Mode, TsEmitter, TsInt, Val, js_atom, js_side, ts_cmp_sym};
 
 impl<'c, 'a> TsEmitter<'c, 'a> {
 	pub(super) fn emit_const(&self, c: &IrConst) -> Result<Val> {
@@ -36,41 +38,26 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				ty: IrType::Bool,
 			},
 			IrConst::Bytes(bs) => {
-				if self.mode == Mode::Size {
-					Val {
-						tokens: quote!($(bs.len().to_string())),
-						ty: IrType::Bytes,
-					}
-				} else {
-					let elems: Vec<String> = bs.iter().map(|b| b.to_string()).collect();
-					Val {
-						tokens: quote!(new Uint8Array([$(for e in elems join(, ) => $e)])),
-						ty: IrType::Bytes,
-					}
+				let elems = bs.iter().map(|b| quote!($(b.to_string()))).collect();
+				Val {
+					tokens: quote!(new Uint8Array($(layout::array("[", elems)))),
+					ty: IrType::Bytes,
 				}
 			}
 			IrConst::Bits(bits) => {
-				if self.mode == Mode::Size {
-					Val {
-						tokens: quote!($(bits.len().to_string())),
-						ty: IrType::Bits,
-					}
-				} else {
-					let mut bytes = Vec::with_capacity(bits.len().div_ceil(8));
-					for chunk in 0..bits.len().div_ceil(8) {
-						let mut b = 0u8;
-						for bit_i in 0..8 {
-							let idx = chunk * 8 + bit_i;
-							if idx < bits.len() && bits.get(idx).unwrap_or(false) {
-								b |= 1 << (7 - bit_i);
-							}
+				let mut bytes = Vec::with_capacity(bits.len().div_ceil(8));
+				for chunk in 0..bits.len().div_ceil(8) {
+					let mut b = 0u8;
+					for bit_i in 0..8 {
+						if bits.get(chunk * 8 + bit_i).unwrap_or(false) {
+							b |= 1 << (7 - bit_i);
 						}
-						bytes.push(b.to_string());
 					}
-					Val {
-						tokens: quote!({ bytes: new Uint8Array([$(for e in bytes join(, ) => $e)]), len: $(bits.len().to_string()) }),
-						ty: IrType::Bits,
-					}
+					bytes.push(b.to_string());
+				}
+				Val {
+					tokens: quote!({ bytes: new Uint8Array([$(for e in bytes join(, ) => $e)]), len: $(bits.len().to_string()) }),
+					ty: IrType::Bits,
 				}
 			}
 			IrConst::String(s) => Val {
@@ -82,7 +69,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				ty: IrType::String,
 			},
 			IrConst::None(t) => Val {
-				tokens: quote!(null),
+				tokens: quote!(undefined),
 				ty: IrType::Option(Box::new(t.clone())),
 			},
 			IrConst::EmptyList(t) => Val {
@@ -129,10 +116,29 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 	pub(super) fn emit_expr(&mut self, expr: &IrExpr) -> Result<Val> {
 		match expr {
 			IrExpr::Var(v) => {
-				let info = self
-					.vars
-					.get(v)
-					.ok_or_else(|| anyhow!("unbound IR variable {v:?}"))?;
+				if let Some(val) = self.inlined.remove(v) {
+					return Ok(val);
+				}
+				if let Some((place, ty)) = self.places.get(v) {
+					return Ok(Val {
+						tokens: place.clone(),
+						ty: ty.clone(),
+					});
+				}
+				if let Some(bytes) = self.constants.get(v) {
+					let bytes = bytes.iter().map(|b| quote!($(b.to_string()))).collect();
+					return Ok(Val {
+						tokens: layout::array("[", bytes),
+						ty: IrType::Bytes,
+					});
+				}
+				if let Some(start) = self.regions.get(v) {
+					return Ok(Val {
+						tokens: quote!($(self.io_ident.as_str()).as_bytes().subarray($(start.as_str()))),
+						ty: IrType::Bytes,
+					});
+				}
+				let info = (self.vars.get(v)).ok_or_else(|| anyhow!("unbound IR variable {v:?}"))?;
 				Ok(Val {
 					tokens: quote!($(info.ident.as_str())),
 					ty: info.ty.clone(),
@@ -160,7 +166,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::SelfVal => Ok(Val {
-				tokens: quote!(_0),
+				tokens: quote!(value),
 				ty: IrType::Pds(self.ctx.core.id),
 			}),
 			IrExpr::Const(c) => self.emit_const(c),
@@ -178,7 +184,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 							Some(TsInt::BigInt) => quote!(0n),
 							_ => quote!(0),
 						};
-						quote!(($(v.tokens) !== $zero))
+						quote!($(js_atom(v.tokens)) !== $zero)
 					}
 					Some(Scalar::I64) => {
 						let vt = self.emit_int_as(val, TsInt::BigInt)?;
@@ -200,6 +206,8 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						let sr = IntRange::from_scalar(s).unwrap();
 						if vr.fits(sr) {
 							self.emit_js_number(val)?
+						} else if self.mode != Mode::Decode && vr.min >= 0 && vr.fits(IntRange::JS_SAFE) {
+							self.emit_narrowed(val, sr)?
 						} else {
 							let v = self.emit_expr(val)?;
 							match Self::val_ts_int(&v) {
@@ -328,14 +336,14 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					SparseField::Optional { ty: fty } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						Ok(Val {
-							tokens: quote!($bt.$rf ?? null),
+							tokens: quote!($bt.$rf),
 							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 						})
 					}
 					SparseField::Repeated { ty: fty } => {
 						let rf = self.ctx.core.names.field(resolved, field.as_str());
 						Ok(Val {
-							tokens: quote!($bt.$rf ?? null),
+							tokens: quote!($bt.$rf),
 							ty: IrType::Option(Box::new(IrType::List(Box::new(IrType::Pds(
 								fty,
 							))))),
@@ -345,7 +353,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						let gf = self.ctx.core.names.field(resolved, group.as_str());
 						let vname = self.ctx.core.names.variant(resolved, field.as_str());
 						Ok(Val {
-							tokens: quote!($(&bt).$(&gf)?.kind === $(quoted(vname)) ? $bt.$gf.value : null),
+							tokens: quote!($(&bt).$(&gf)?.kind === $(quoted(vname)) ? $bt.$gf.value : undefined),
 							ty: IrType::Option(Box::new(IrType::Pds(fty))),
 						})
 					}
@@ -358,32 +366,30 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				body,
 			} => {
 				let resolved = resolve_alias(self.ctx.core.types, *ty);
-				let has_virt_fn = match &self.ctx.core.types[resolved].kind {
-					TypeKind::Native(n) => n.virtual_fields.iter().any(|(v, _)| v == name),
-					_ => false,
+				let declared = match &self.ctx.core.types[resolved].kind {
+					TypeKind::Native(n) => (n.virtual_fields.iter())
+						.find(|(v, _)| v == name)
+						.map(|(_, t)| t.target),
+					_ => None,
 				};
-				if has_virt_fn {
-					let vty = match &self.ctx.core.types[resolved].kind {
-						TypeKind::Native(n) => n
-							.virtual_fields
-							.iter()
-							.find(|(v, _)| v == name)
-							.map(|(_, t)| t.target)
-							.unwrap_or_default(),
-						_ => TypeId::default(),
-					};
-					let bv = self.emit_expr(base)?;
-					let vfn = self
-						.ctx
-						.core
-						.names
-						.item(resolved, &format!("virtual_{}", name.as_str()));
-					return Ok(Val {
-						tokens: quote!($vfn($(bv.tokens))),
-						ty: IrType::Pds(vty),
-					});
-				}
-				self.emit_expr(body)
+				let computed = || match body.as_ref() {
+					IrExpr::MatchExpr { arms, .. } => arms.iter().find_map(|(_, e)| match e {
+						IrExpr::Const(IrConst::Pds(cv)) => cv.ty,
+						_ => None,
+					}),
+					_ => None,
+				};
+				let ty = declared.or_else(computed).unwrap_or_default();
+				let base = self.emit_expr(base)?.tokens;
+				let helper = format!("virtual_{}", name.as_str());
+				let helper = match resolved == self.ctx.core.id {
+					true => quote!($helper),
+					false => self.ctx.core.names.item(resolved, &helper),
+				};
+				Ok(Val {
+					tokens: quote!($helper($base)),
+					ty: IrType::Pds(ty),
+				})
 			}
 			IrExpr::Unwrap(e) => {
 				let v = self.emit_expr(e)?;
@@ -473,15 +479,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::AsBytes(e) => {
-				let is_real = self.is_real_bytes(e);
 				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size && !is_real {
-					let len = self.bytes_len_in_size(v);
-					return Ok(Val {
-						tokens: len,
-						ty: IrType::Bytes,
-					});
-				}
 				match &v.ty {
 					IrType::Bytes => Ok(v),
 					IrType::String => {
@@ -591,6 +589,20 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				}
 			}
 			IrExpr::Coerce { val, ty } => {
+				let scalar = match ty.is_valid() {
+					true => scalar_of(self.ctx.core.types, self.unwrap_transparent(*ty)),
+					false => None,
+				};
+				if let IrExpr::Len(_) = val.as_ref()
+					&& let Some(range) = scalar.and_then(IntRange::from_scalar)
+					&& range.fits(IntRange::JS_SAFE)
+				{
+					let tokens = self.emit_narrowed(val, range)?;
+					return Ok(Val {
+						tokens: self.brand_nominal(*ty, tokens),
+						ty: IrType::Pds(*ty),
+					});
+				}
 				let v = self.emit_expr(val)?;
 				self.coerce_ts_val(v, *ty)
 			}
@@ -671,7 +683,12 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				};
 				if can_number {
 					let at = js_atom(self.emit_int_as(lhs, TsInt::Number)?);
-					let bt = js_atom(self.emit_int_as(rhs, TsInt::Number)?);
+					let bt = match (op, const_int_of(rhs)) {
+						(IntBinOp::BitAnd | IntBinOp::BitOr | IntBinOp::BitXor, Some(n)) if n > 9 => {
+							quote!($(format!("{n:#x}")))
+						}
+						_ => js_atom(self.emit_int_as(rhs, TsInt::Number)?),
+					};
 					let tok = match op {
 						IntBinOp::Add => quote!($at + $bt),
 						IntBinOp::Sub => quote!($at - $bt),
@@ -679,7 +696,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						IntBinOp::Div => quote!(Math.trunc($at / $bt)),
 						IntBinOp::Rem => quote!($at % $bt),
 						IntBinOp::NextMultipleOf => {
-							quote!(((__a: number, __b: number) => { const __r = __a % __b; return __r === 0 ? __a : __a + (__b - __r); })($at, $bt))
+							quote!(Math.ceil($at / $(&bt)) * $bt)
 						}
 						IntBinOp::DivCeil => {
 							if lr.min >= 0 && rr.min >= 1 {
@@ -842,7 +859,45 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					})
 				}
 			}
+			IrExpr::IntCmp {
+				op: CmpOp::Le,
+				lhs,
+				rhs,
+			} if const_int_of(rhs) == Some(0) && self.expr_range(lhs).min == 0 => {
+				self.emit_expr(&IrExpr::IntCmp {
+					op: CmpOp::Eq,
+					lhs: lhs.clone(),
+					rhs: rhs.clone(),
+				})
+			}
 			IrExpr::IntCmp { op, lhs, rhs } => {
+				if let (CmpOp::Eq, IrExpr::IntBin { op: IntBinOp::BitAnd, lhs: shifted, rhs: one }) =
+					(op, lhs.as_ref())
+					&& const_int_of(one) == Some(1)
+					&& const_int_of(rhs) == Some(1)
+				{
+					let (bits, at) = match shifted.as_ref() {
+						IrExpr::IntBin {
+							op: IntBinOp::Shr,
+							lhs,
+							rhs,
+						} => (lhs.as_ref(), const_int_of(rhs)),
+						bits => (bits, Some(0)),
+					};
+					if let Some(at) = at {
+						let v = self.emit_expr(bits)?;
+						let suffix = match Self::val_ts_int(&v) {
+							Some(TsInt::BigInt) => "n",
+							_ => "",
+						};
+						let bits = js_atom(v.tokens);
+						let mask = format!("{:#x}{suffix}", 1u128 << at);
+						return Ok(Val {
+							tokens: quote!(($bits & $mask) !== 0$suffix),
+							ty: IrType::Bool,
+						});
+					}
+				}
 				let sym = ts_cmp_sym(*op);
 				let (at, bt) = match (const_int_of(lhs), const_int_of(rhs)) {
 					(None, Some(rc)) => {
@@ -885,26 +940,23 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					}
 				};
 				Ok(Val {
-					tokens: quote!($(js_atom(at)) $sym $(js_atom(bt))),
+					tokens: quote!($(compared(lhs, at)) $sym $(compared(rhs, bt))),
 					ty: IrType::Bool,
 				})
 			}
 			IrExpr::Eq(lhs, rhs) => {
-				let a = self.emit_expr(lhs)?;
-				let b = self.emit_expr(rhs)?;
-				let eq = self.ctx.core.runtime("equal");
+				let (a, b, plain) = self.emit_sides(lhs, rhs)?;
+				let equal = self.ctx.core.runtime("equal");
 				Ok(Val {
-					tokens: quote!($eq($(a.tokens), $(b.tokens))),
+					tokens: match plain {
+						true => quote!($(js_side(a)) === $(js_side(b))),
+						false => quote!($equal($a, $b)),
+					},
 					ty: IrType::Bool,
 				})
 			}
 			IrExpr::And(lhs, rhs) => {
-				match (
-					self.range_env
-						.eval_bool(lhs, self.ctx.core.types, self.ctx.core.elab.reg),
-					self.range_env
-						.eval_bool(rhs, self.ctx.core.types, self.ctx.core.elab.reg),
-				) {
+				match (self.holds(lhs), self.holds(rhs)) {
 					(Some(true), _) => return self.emit_expr(rhs),
 					(_, Some(true)) => return self.emit_expr(lhs),
 					_ => {}
@@ -993,105 +1045,23 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::MatchExpr { scrutinee, arms } => {
-				let sv = self.emit_expr(scrutinee)?;
-				let scr_ident = &self.fresh("mscr");
-				let scr_ty = sv.ty.clone();
-				let scr_var = match scrutinee.as_ref() {
-					IrExpr::Var(v) => Some(*v),
-					_ => None,
+				let arms: Vec<(IrPattern, Block)> = (arms.iter())
+					.map(|(p, e)| (p.clone(), Block::ret(e.clone())))
+					.collect();
+				let ty = (arms.iter())
+					.find_map(|(_, blk)| self.static_ty(&blk.ret))
+					.unwrap_or(IrType::Unit);
+				let ident = self.declare("value");
+				let mut before = std::mem::take(&mut self.before);
+				let typed = match &ty {
+					IrType::Unit => quote!(),
+					ty => quote!(: $(self.ts_ty(ty))),
 				};
-				struct PendingArm {
-					conds: Vec<js::Tokens>,
-					binds: Vec<js::Tokens>,
-					val: Val,
-				}
-				let mut pending = Vec::with_capacity(arms.len());
-				let mut common_int: Option<TsInt> = None;
-				let mut any_non_int = false;
-				let mut first_non_int_ty: Option<IrType> = None;
-				for (pat, rhs) in arms {
-					let prev_vars = self.vars.clone();
-					let saved_env = self.range_env.clone();
-					if let (Some(v), IrPattern::Const(IrConst::Int(n))) = (scr_var, pat) {
-						self.range_env.set_var(v, IntRange::exact(*n));
-					}
-					let mut conds = Vec::new();
-					let mut binds = Vec::new();
-					self.emit_pattern(
-						pat,
-						quote!($scr_ident),
-						&scr_ty,
-						&mut conds,
-						&mut binds,
-					)?;
-					let rv = self.emit_expr(rhs)?;
-					if let Some(ti) = Self::val_ts_int(&rv) {
-						common_int = Some(match common_int {
-							Some(prev) => TsInt::common(prev, ti),
-							None => ti,
-						});
-					} else {
-						any_non_int = true;
-						if first_non_int_ty.is_none() {
-							first_non_int_ty = Some(rv.ty.clone());
-						}
-					}
-					self.vars = prev_vars;
-					self.range_env = saved_env;
-					let is_catchall = conds.is_empty();
-					pending.push(PendingArm {
-						conds,
-						binds,
-						val: rv,
-					});
-					if is_catchall {
-						break;
-					}
-				}
-				let unified_int = if !any_non_int { common_int } else { None };
-				let ty = if let Some(ti) = unified_int {
-					IrType::Int(ti.range())
-				} else {
-					first_non_int_ty.unwrap_or(IrType::Unit)
-				};
-				let mut branches = Vec::with_capacity(pending.len());
-				for arm in pending {
-					let rtok = if let Some(ti) = unified_int {
-						self.cast_val_to_int(arm.val, ti)
-					} else {
-						arm.val.tokens
-					};
-					let binds = arm.binds;
-					if arm.conds.is_empty() {
-						branches.push(quote! {
-							{
-								$(for b in binds join($['\r']) => $b)
-								return $rtok;
-							}
-						});
-					} else {
-						let conds = arm.conds;
-						let cond_tok = if conds.len() == 1 {
-							conds.into_iter().next().unwrap()
-						} else {
-							quote!($(for c in conds join( && ) => ($c)))
-						};
-						branches.push(quote! {
-							if ($cond_tok) {
-								$(for b in binds join($['\r']) => $b)
-								return $rtok;
-							}
-						});
-					}
-				}
+				before.push(quote!(let $(&ident)$typed;));
+				before.extend(self.match_stmts(scrutinee, &arms, &Tail::Assign(ident.clone()))?);
+				self.before = before;
 				Ok(Val {
-					tokens: quote! {
-						(() => {
-							const $scr_ident = $(sv.tokens);
-							$(for b in branches join($['\r']) => $b)
-							throw new Error("non-exhaustive match");
-						})()
-					},
+					tokens: quote!($ident),
 					ty,
 				})
 			}
@@ -1103,81 +1073,30 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			} => {
 				let v_r = self.expr_range(val);
 				let v = self.emit_expr(val)?;
-				let ident = Self::var_ident(*var, "l");
+				let ident = self.declare("v");
 				let actual_ty = if matches!(v.ty, IrType::Int(_) | IrType::Float(_)) {
 					v.ty.clone()
 				} else {
 					ty.clone()
 				};
-				let prev = self.vars.clone();
-				let saved_env = self.range_env.clone();
+				self.before.push(quote!(const $(&ident) = $(v.tokens);));
+				self.bind(*var, ident, actual_ty);
 				if let IrType::Int(decl_r) = ty {
 					self.range_env
 						.set_var(*var, v_r.intersect(*decl_r).unwrap_or(v_r));
-				} else if let IrType::Pds(id) = &actual_ty {
-					self.range_env.set_pds_var(*var, *id);
 				}
-				self.vars.insert(
-					*var,
-					VarInfo {
-						ident: ident.clone(),
-						ty: actual_ty,
-					},
-				);
-				let b = self.emit_expr(body)?;
-				self.vars = prev;
-				self.range_env = saved_env;
-				let b_ty = b.ty.clone();
-				Ok(Val {
-					tokens: quote! {
-						(() => {
-							const $ident = $(v.tokens);
-							return $(b.tokens);
-						})()
-					},
-					ty: b_ty,
-				})
+				self.emit_expr(body)
 			}
 			IrExpr::Len(e) => {
-				let is_real = self.is_real_bytes(e);
-				let len_r = self.expr_range(expr);
-				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size
-					&& !is_real
-					&& matches!(v.ty, IrType::Bytes | IrType::Bits)
-				{
-					return Ok(Val {
-						tokens: v.tokens,
-						ty: IrType::Int(len_r),
-					});
-				}
-				let recv = js_atom(v.tokens);
-				if matches!(v.ty, IrType::Bits) {
-					return Ok(Val {
-						tokens: quote!($recv.len),
-						ty: IrType::Int(len_r),
-					});
-				}
-				if self.is_map_type(&v.ty) {
-					return Ok(Val {
-						tokens: quote!($recv.size),
-						ty: IrType::Int(len_r),
-					});
-				}
+				let range = self.expr_range(expr);
 				Ok(Val {
-					tokens: quote!($recv.length),
-					ty: IrType::Int(len_r),
+					tokens: self.byte_count(e)?,
+					ty: IrType::Int(range),
 				})
 			}
 			IrExpr::Index { target, index } => {
 				let tv = self.emit_expr(target)?;
 				let idx_num = self.emit_js_number(index)?;
-				if self.mode == Mode::Size && matches!(tv.ty, IrType::Bytes | IrType::Bits) {
-					return Ok(Val {
-						tokens: quote!(0),
-						ty: IrType::U8,
-					});
-				}
 				let recv = js_atom(tv.tokens);
 				match &tv.ty {
 					IrType::Bytes => Ok(Val {
@@ -1198,12 +1117,6 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				let tv = self.emit_expr(target)?;
 				let s_num = self.emit_js_number(start)?;
 				let e_num = self.emit_js_number(end)?;
-				if self.mode == Mode::Size && matches!(tv.ty, IrType::Bytes | IrType::Bits) {
-					return Ok(Val {
-						tokens: quote!(Math.max(0, $(js_atom(e_num)) - $(js_atom(s_num)))),
-						ty: tv.ty,
-					});
-				}
 				let ty = tv.ty.clone();
 				let recv = js_atom(tv.tokens);
 				Ok(Val {
@@ -1214,88 +1127,57 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			IrExpr::Concat(lhs, rhs) => {
 				let a = self.emit_expr(lhs)?;
 				let b = self.emit_expr(rhs)?;
-				if self.mode == Mode::Size && matches!(a.ty, IrType::Bytes | IrType::Bits) {
-					return Ok(Val {
-						tokens: quote!(($(a.tokens) + $(b.tokens))),
-						ty: IrType::Bytes,
-					});
-				}
 				let ty = a.ty.clone();
 				Ok(Val {
 					tokens: quote! {
-						((__a: Uint8Array, __b: Uint8Array) => {
-							const __c = new Uint8Array(__a.length + __b.length);
-							__c.set(__a, 0);
-							__c.set(__b, __a.length);
-							return __c;
-						})($(a.tokens), $(b.tokens))
+						new Uint8Array([...$(js_atom(a.tokens)), ...$(js_atom(b.tokens))])
 					},
 					ty,
 				})
 			}
 			IrExpr::StartsWith { bytes, prefix } => {
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!(false),
-						ty: IrType::Bool,
-					});
-				}
-				let bv = self.emit_expr(bytes)?;
-				let pv = self.emit_expr(prefix)?;
+				let region = match bytes.as_ref() {
+					IrExpr::Var(v) => self.regions.get(v).cloned(),
+					_ => None,
+				};
+				let io = self.io_ident.clone();
+				let prefix = match (region, self.constant_bytes(prefix)) {
+					(Some(start), Some(constant)) if constant.len() == 1 => {
+						return Ok(Val {
+							tokens: quote!($io.as_bytes()[$start] === $(constant[0].to_string())),
+							ty: IrType::Bool,
+						});
+					}
+					_ => js_atom(self.emit_expr(prefix)?.tokens),
+				};
+				let bytes = js_atom(self.emit_expr(bytes)?.tokens);
 				Ok(Val {
-					tokens: quote! {
-						((__b: Uint8Array, __p: Uint8Array) => {
-							if (__b.length < __p.length) return false;
-							for (let __i = 0; __i < __p.length; __i++) {
-								if (__b[__i] !== __p[__i]) return false;
-							}
-							return true;
-						})($(bv.tokens), $(pv.tokens))
-					},
+					tokens: quote!($prefix.every((b, i) => $bytes[i] === b)),
 					ty: IrType::Bool,
 				})
 			}
 			IrExpr::AnyNonZero(bytes) => {
-				if self.mode == Mode::Size && !self.is_real_bytes(bytes) {
-					return Ok(Val {
-						tokens: quote!(false),
-						ty: IrType::Bool,
-					});
-				}
 				let bv = self.emit_expr(bytes)?;
 				Ok(Val {
-					tokens: quote!($(js_atom(bv.tokens)).some((__b) => __b !== 0)),
+					tokens: quote!($(js_atom(bv.tokens)).some((b) => b !== 0)),
 					ty: IrType::Bool,
 				})
 			}
 			IrExpr::AnyMaskedNonZero { bytes, mask } => {
-				if self.mode == Mode::Size && !self.is_real_bytes(bytes) {
-					return Ok(Val {
-						tokens: quote!(false),
-						ty: IrType::Bool,
-					});
-				}
 				let bv = self.emit_expr(bytes)?;
 				let m = format!("{mask:#x}");
 				Ok(Val {
-					tokens: quote!($(js_atom(bv.tokens)).some((__b) => (__b & $m) !== 0)),
+					tokens: quote!($(js_atom(bv.tokens)).some((b) => (b & $m) !== 0)),
 					ty: IrType::Bool,
 				})
 			}
 			IrExpr::WithByteAt { bytes, index, val } => {
 				let bv = self.emit_expr(bytes)?;
-				if self.mode == Mode::Size {
-					return Ok(bv);
-				}
 				let idx_num = self.emit_js_number(index)?;
 				let val_num = self.emit_js_number(val)?;
 				Ok(Val {
 					tokens: quote! {
-						((__b: Uint8Array, __i: number, __v: number) => {
-							const __c = __b.slice();
-							__c[__i] = __v & 0xff;
-							return __c;
-						})($(bv.tokens), $idx_num, $val_num)
+						$(js_atom(bv.tokens)).with($idx_num, $val_num)
 					},
 					ty: IrType::Bytes,
 				})
@@ -1306,12 +1188,9 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				let sym = ts_cmp_sym(*op);
 				Ok(Val {
 					tokens: quote! {
-						(((__a: Uint8Array, __b: Uint8Array) => {
-							const __n = Math.min(__a.length, __b.length);
-							for (let __i = 0; __i < __n; __i++) {
-								if (__a[__i] !== __b[__i]) return __a[__i] - __b[__i];
-							}
-							return __a.length - __b.length;
+						(((a: Uint8Array, b: Uint8Array) => {
+							const at = a.findIndex((v, i) => v !== b[i]);
+							return at < 0 || at >= b.length ? a.length - b.length : a[at] - b[at];
 						})($(a.tokens), $(b.tokens)) $sym 0)
 					},
 					ty: IrType::Bool,
@@ -1319,12 +1198,6 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			}
 			IrExpr::ZeroBytes(len) => {
 				let l_num = self.emit_js_number(len)?;
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: l_num,
-						ty: IrType::Bytes,
-					});
-				}
 				Ok(Val {
 					tokens: quote!(new Uint8Array($l_num)),
 					ty: IrType::Bytes,
@@ -1354,7 +1227,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				let iv = self.emit_expr(item)?;
 				let eq = self.ctx.core.runtime("equal");
 				Ok(Val {
-					tokens: quote!($(js_atom(lv.tokens)).some((__x) => $eq(__x, $(iv.tokens)))),
+					tokens: quote!($(js_atom(lv.tokens)).some((item) => $eq(item, $(iv.tokens)))),
 					ty: IrType::Bool,
 				})
 			}
@@ -1372,6 +1245,11 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::TupleGet { tuple, index } => {
+				if let IrExpr::Var(v) = tuple.as_ref()
+					&& let Some(item) = self.tuples.get(v).and_then(|items| items.get(*index))
+				{
+					return Ok(item.clone());
+				}
 				let tv = self.emit_expr(tuple)?;
 				let elem_ty = match &tv.ty {
 					IrType::Tuple(ts) => ts.get(*index).cloned().unwrap_or(IrType::Unit),
@@ -1393,7 +1271,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			IrExpr::IsSome(e) => {
 				let v = self.emit_expr(e)?;
 				Ok(Val {
-					tokens: quote!($(js_atom(v.tokens)) !== null),
+					tokens: quote!($(js_atom(v.tokens)) !== undefined),
 					ty: IrType::Bool,
 				})
 			}
@@ -1409,12 +1287,6 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			IrExpr::Utf8Encode(e) => {
 				let v = self.emit_expr(e)?;
 				let enc = self.ctx.core.runtime("utf8_encode");
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!($enc($(v.tokens)).length),
-						ty: IrType::Bytes,
-					});
-				}
 				Ok(Val {
 					tokens: quote!($enc($(v.tokens))),
 					ty: IrType::Bytes,
@@ -1422,27 +1294,15 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			}
 			IrExpr::BitsToBytes(e) => {
 				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!(Math.ceil(($(v.tokens)) / 8)),
-						ty: IrType::Bytes,
-					});
-				}
 				Ok(Val {
-					tokens: quote!(($(v.tokens)).bytes),
+					tokens: quote!($(js_atom(v.tokens)).bytes),
 					ty: IrType::Bytes,
 				})
 			}
 			IrExpr::BytesToBits(e) => {
 				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!(($(v.tokens)) * 8),
-						ty: IrType::Bits,
-					});
-				}
 				Ok(Val {
-					tokens: quote!(((__bs: Uint8Array) => ({ bytes: __bs, len: __bs.length * 8 }))($(v.tokens))),
+					tokens: quote!({ bytes: $(js_atom(v.tokens.clone())), len: $(js_atom(v.tokens)).length * 8 }),
 					ty: IrType::Bits,
 				})
 			}
@@ -1492,77 +1352,14 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 						let v = self.emit_expr(fexpr)?;
 						let val_tok = self.ctx.core.names.slot_new(resolved, fname, v.tokens);
 						let rf = self.ctx.core.names.field(resolved, fname.as_str());
-						parts.push(quote!($rf: $val_tok));
+						parts.push(layout::field(&rf, val_tok));
 					}
-					quote!({ $(for p in parts join(, ) => $p) })
+					layout::record(quote!(), parts)
 				}
 			}
 			ConstructKind::SparseRecord(entries) => {
-				let ty_name = self.ctx.core.names.ty(resolved);
-				let msg = self.fresh("msg");
-				let msg_ref = &msg;
-				let mut stmts = Vec::with_capacity(entries.len() + 2);
-				stmts.push(quote!(const $msg_ref: Partial<$(&ty_name)> = {};));
-				for (fname, fexpr) in entries {
-					let Some(fshape) = sir.ty.find_sparse_field(fname) else {
-						bail!(
-							"sparse field {fname:?} not found on {:?}",
-							self.ctx.core.types[resolved].name
-						);
-					};
-					let v = self.emit_expr(fexpr)?;
-					let vt = v.tokens;
-					match fshape {
-						SparseField::Direct {
-							ty: fty,
-							default: Some(def),
-						} => {
-							let rf = self.ctx.core.names.field(resolved, fname.as_str());
-							let default_variant = match def {
-								FieldDefault::Variant(v) => Some(v),
-								FieldDefault::Zero => None,
-							};
-							let zero = self.ts_zero_default(fty, default_variant);
-							stmts.push(quote! {
-								{
-									const __v = $vt;
-									$msg_ref.$rf = __v !== null ? __v : $zero;
-								}
-							});
-						}
-						SparseField::Direct { default: None, .. }
-						| SparseField::Optional { .. }
-						| SparseField::Repeated { .. } => {
-							let rf = self.ctx.core.names.field(resolved, fname.as_str());
-							stmts.push(quote! {
-								{
-									const __v = $vt;
-									if (__v !== null) {
-										$msg_ref.$rf = __v;
-									}
-								}
-							});
-						}
-						SparseField::Oneof { group, .. } => {
-							let gf = self.ctx.core.names.field(resolved, group.as_str());
-							let vname = self.ctx.core.names.variant(resolved, fname.as_str());
-							stmts.push(quote! {
-								{
-									const __v = $vt;
-									if (__v !== null) {
-										$msg_ref.$gf = { kind: $(quoted(vname)), value: __v };
-									}
-								}
-							});
-						}
-					}
-				}
-				stmts.push(quote!(return $msg_ref as $ty_name;));
-				quote! {
-					(() => {
-						$(for s in stmts join($['\r']) => $s)
-					})()
-				}
+				let _ = entries;
+				bail!("fields of {:?} are read in place", self.ctx.core.types[resolved].name)
 			}
 			ConstructKind::Variant(name, payloads) => match &sir.ty {
 				StructType::Sum {
@@ -1642,9 +1439,9 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 								tok = self.ctx.core.names.slot_new(resolved, slot, tok);
 							}
 							let fname = vinfo.ts_fields.get(i).copied().unwrap_or("value");
-							parts.push(quote!($fname: $tok));
+							parts.push(layout::field(fname, tok));
 						}
-						quote!({ $(for p in parts join(, ) => $p) })
+						layout::record(quote!(), parts)
 					}
 				}
 				other => bail!("ConstructKind::Variant on {other:?}"),
@@ -1658,7 +1455,10 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			}
 			ConstructKind::ListExpr(e) => {
 				let v = self.emit_expr(e)?;
-				self.finish_list_construct(&sir, v.tokens)
+				match v.ty == IrType::Pds(self.ctx.core.id) {
+					true => v.tokens,
+					false => self.finish_list_construct(&sir, v.tokens),
+				}
 			}
 		};
 		let tokens = self.brand_nominal(ty, inner);
@@ -1694,7 +1494,7 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 		}
 	}
 
-	fn ts_zero_default(&self, ty: TypeId, default_variant: Option<&Ident>) -> js::Tokens {
+	pub(super) fn ts_zero_default(&self, ty: TypeId, default_variant: Option<&Ident>) -> js::Tokens {
 		let resolved = resolve_alias(self.ctx.core.types, ty);
 		let raw = if let Some(s) = scalar_of(self.ctx.core.types, resolved) {
 			match s {
@@ -1769,15 +1569,10 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 			}
 			IrExpr::IsSome(inner) => {
 				let v = self.emit_expr(inner)?;
-				Ok(quote!($(js_atom(v.tokens)) === null))
+				Ok(quote!($(js_atom(v.tokens)) === undefined))
 			}
 			IrExpr::And(a, b) => {
-				match (
-					self.range_env
-						.eval_bool(a, self.ctx.core.types, self.ctx.core.elab.reg),
-					self.range_env
-						.eval_bool(b, self.ctx.core.types, self.ctx.core.elab.reg),
-				) {
+				match (self.holds(a), self.holds(b)) {
 					(Some(true), _) => return self.emit_negated_bool(b),
 					(_, Some(true)) => return self.emit_negated_bool(a),
 					_ => {}
@@ -1791,6 +1586,14 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 					Ok(quote!(!$(js_atom(c.tokens))))
 				}
 			}
+			IrExpr::Eq(lhs, rhs) => {
+				let (a, b, plain) = self.emit_sides(lhs, rhs)?;
+				let equal = self.ctx.core.runtime("equal");
+				Ok(match plain {
+					true => quote!($(js_side(a)) !== $(js_side(b))),
+					false => quote!(!$equal($a, $b)),
+				})
+			}
 			_ => {
 				let c = self.emit_expr(expr)?;
 				Ok(quote!(!$(js_atom(c.tokens))))
@@ -1798,10 +1601,83 @@ impl<'c, 'a> TsEmitter<'c, 'a> {
 		}
 	}
 
-	pub(super) fn bytes_len_in_size(&self, v: Val) -> js::Tokens {
-		match &v.ty {
-			IrType::Bytes | IrType::Bits => v.tokens,
-			_ => quote!($(js_atom(v.tokens)).length),
+	/// If a condition is known to hold or not. Values to write are numbers which may not fit
+	/// their type.
+	pub(super) fn holds(&self, cond: &IrExpr) -> Option<bool> {
+		if self.mode == Mode::Encode && self.checks_given(cond) {
+			return None;
 		}
+		(self.range_env).eval_bool(cond, self.ctx.core.types, self.ctx.core.elab.reg)
+	}
+
+	fn checks_given(&self, cond: &IrExpr) -> bool {
+		fn given(e: &IrExpr) -> bool {
+			match e {
+				IrExpr::SelfVal => true,
+				IrExpr::AsInt(e) | IrExpr::RecordField { base: e, .. } => given(e),
+				_ => false,
+			}
+		}
+		match cond {
+			IrExpr::And(a, b) => self.checks_given(a) || self.checks_given(b),
+			IrExpr::IntCmp { lhs, rhs, .. } => {
+				given(lhs) && const_int_of(rhs).is_some() && self.expr_range(lhs).max > 1
+			}
+			_ => false,
+		}
+	}
+
+	/// The type a value is built as.
+	fn static_ty(&self, e: &IrExpr) -> Option<IrType> {
+		match e {
+			IrExpr::Construct { ty, .. }
+			| IrExpr::Number { ty, .. }
+			| IrExpr::BoolVal { ty, .. }
+			| IrExpr::Coerce { ty, .. }
+				if ty.is_valid() =>
+			{
+				Some(IrType::Pds(*ty))
+			}
+			IrExpr::Const(IrConst::Pds(cv)) => cv.ty.map(IrType::Pds),
+			IrExpr::Eq(..) | IrExpr::IntCmp { .. } | IrExpr::And(..) | IrExpr::Or(..) => {
+				Some(IrType::Bool)
+			}
+			_ => None,
+		}
+	}
+
+	/// The sides of a comparison and if `===` tells that they are equal.
+	fn emit_sides(&mut self, lhs: &IrExpr, rhs: &IrExpr) -> Result<(js::Tokens, js::Tokens, bool)> {
+		let (a, b) = (self.emit_expr(lhs)?, self.emit_expr(rhs)?);
+		let scalar = |v: &Val| match v.ty {
+			IrType::Int(_) | IrType::Bool | IrType::String => true,
+			IrType::Pds(id) if id.is_valid() => {
+				scalar_of(self.ctx.core.types, self.unwrap_transparent(id))
+					.is_some_and(|s| !matches!(s, Scalar::Bytes | Scalar::F32 | Scalar::F64))
+			}
+			_ => false,
+		};
+		let wide = |v: &Val| match v.ty {
+			IrType::Int(r) => TsInt::from_range(r) == TsInt::BigInt,
+			IrType::Pds(id) if id.is_valid() => matches!(
+				scalar_of(self.ctx.core.types, self.unwrap_transparent(id)),
+				Some(Scalar::I64 | Scalar::U64)
+			),
+			_ => false,
+		};
+		let plain = (scalar(&a) || scalar(&b)) && wide(&a) == wide(&b);
+		Ok((a.tokens, b.tokens, plain))
+	}
+
+}
+
+/// A side of a comparison, which sums and products bind tighter than.
+fn compared(e: &IrExpr, t: js::Tokens) -> js::Tokens {
+	match e {
+		IrExpr::IntBin {
+			op: IntBinOp::Add | IntBinOp::Sub | IntBinOp::Mul,
+			..
+		} => t,
+		_ => js_side(t),
 	}
 }

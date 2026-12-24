@@ -1,20 +1,13 @@
-use crate::{Backing, Error, Input, Output, Result};
+use crate::{Backing, Error, FixedScalar, Input, Output, Result};
 
 pub const VARINT: u8 = 0;
 pub const I64: u8 = 1;
 pub const LEN: u8 = 2;
 pub const I32: u8 = 5;
 
+#[inline]
 pub fn read_varint<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<u64> {
-	let mut out = 0u64;
-	for i in 0..10 {
-		let b = input.read()?;
-		out |= u64::from(b & 0x7f) << (7 * i);
-		if b & 0x80 == 0 {
-			return Ok(out);
-		}
-	}
-	Err(Error::VarintTooLong(crate::VarintTooLong {}))
+	input.varint()
 }
 
 pub fn write_varint<S>(output: &mut Output<S>, mut v: u64) {
@@ -35,8 +28,10 @@ pub fn varint_size(v: u64) -> usize {
 
 pub fn read_key<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<(u32, u8)> {
 	let key = read_varint(input)?;
-	let number = u32::try_from(key >> 3).map_err(|_| Error::InvalidFieldNumber(crate::InvalidFieldNumber {}))?;
-	Ok((number, (key & 7) as u8))
+	match u32::try_from(key) {
+		Ok(key) if key >> 3 != 0 => Ok((key >> 3, (key & 7) as u8)),
+		_ => Err(Error::InvalidFieldNumber(crate::InvalidFieldNumber {})),
+	}
 }
 
 pub fn write_key<S>(output: &mut Output<S>, number: u32, wire: u8) {
@@ -58,6 +53,40 @@ pub fn expect(wire: u8, expected: u8) -> Result<()> {
 pub fn len<'i, B: Backing<'i>>(input: &Input<'i, B>) -> Result<Input<'i, B>> {
 	let n = usize::try_from(read_varint(input)?).map_err(|_| Error::InvalidLength(crate::InvalidLength {}))?;
 	input.take(n)
+}
+
+/// Which required fields a message which was read must have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+	All,
+	/// Its own fields may be set already, those of messages new in it may not.
+	Nested,
+	None,
+}
+
+impl Check {
+	pub fn within(self, merged: bool) -> Self {
+		match (self, merged) {
+			(Check::None, _) => Check::None,
+			(_, true) => Check::Nested,
+			(_, false) => Check::All,
+		}
+	}
+}
+
+pub fn packed<'i, T: FixedScalar, B: Backing<'i>>(input: &Input<'i, B>, out: &mut Vec<T>) -> Result<()> {
+	let items = input.read_le_vec(input.remaining().div_ceil(size_of::<T>()))?;
+	match out.is_empty() {
+		true => *out = items,
+		false => out.extend_from_slice(&items),
+	}
+	Ok(())
+}
+
+pub fn reserve_varints<'i, T, B: Backing<'i>>(input: &Input<'i, B>, out: &mut Vec<T>) {
+	let at = input.offset();
+	out.reserve_exact(input.rest().iter().filter(|b| **b < 0x80).count());
+	input.rewind(at);
 }
 
 pub fn write_len<S>(output: &mut Output<S>, n: usize) {

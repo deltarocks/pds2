@@ -10,7 +10,7 @@ use pds2_core::hir::TypeId;
 use pds2_core::mir::{self, TypeKind};
 use pds2_core::specializer::Wire as CodecWire;
 
-use super::{Label, Message, Plan, Wire, embedded_message, plan};
+use super::{Label, Message, Plan, Wire, embedded_message, plan, reaches_required};
 
 fn ir_is_zero(wire: Wire, payload: IrExpr) -> IrExpr {
 	match wire {
@@ -256,7 +256,7 @@ impl CodecLowering for Message {
 				IrExpr::Const(IrConst::EmptyList(IrType::Pds(f.ty.target))),
 			);
 			let mv = dec.let_mut(
-				format!("m_{}", f.name.as_str()),
+				format!("pending_{}", f.name.as_str()),
 				IrType::Option(Box::new(IrType::Bytes)),
 				IrExpr::Const(IrConst::None(IrType::Bytes)),
 			);
@@ -349,6 +349,17 @@ impl CodecLowering for Message {
 				let flen_raw = cx.decode_use(&mut arm, "flen_raw", len_use, &dec_scope)?;
 				let flen = arm.let_val("flen", IrType::INT, IrExpr::AsInt(Box::new(flen_raw)));
 				let chunk = arm.let_("chunk", IrType::Bytes, Op::ReadBytes(flen));
+				let (msg, _, args) = cx.resolve_use(f.ty, &dec_scope)?;
+				arm.do_(Op::CheckPart {
+					ty: msg,
+					codec: cx.codec,
+					args,
+					part: chunk.clone(),
+					missing: match reaches_required(cx.types, msg, &mut vec![]) {
+						true => Some(cx.thrown_id("MissingRequiredField")?),
+						false => None,
+					},
+				});
 				let prev = IrExpr::UnwrapOr {
 					opt: Box::new(IrExpr::Var(merged_vars[i])),
 					default: Box::new(IrExpr::Const(IrConst::Bytes(vec![]))),
@@ -448,6 +459,10 @@ impl CodecLowering for Message {
 				arm.finish_unit(),
 			));
 		}
+
+		let mut zero = loop_blk.sub();
+		zero.fail(CodecError::runtime("InvalidFieldNumber"));
+		field_arms.push((IrPattern::Const(IrConst::Int(0)), zero.finish_unit()));
 
 		// Unknown field skip arm
 		let mut skip_blk = loop_blk.sub();

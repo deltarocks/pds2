@@ -202,6 +202,36 @@ impl<'i, B: Backing<'i>> Input<'i, B> {
 			_ => byte,
 		})
 	}
+	pub fn varint(&self) -> Result<u64> {
+		let start = self.offset();
+		let data = self.data.bytes();
+		let end = data.len().saturating_sub(self.reserved);
+		if self.mask.get().is_none_or(|(at, _)| at < start)
+			&& let Some(bytes) = data.get(start..end)
+		{
+			let mut out = 0u64;
+			for (i, b) in bytes.iter().take(10).enumerate() {
+				out |= u64::from(b & 0x7f) << (7 * i);
+				if b & 0x80 == 0 {
+					self.offset.set(start + i + 1);
+					return Ok(out);
+				}
+			}
+		}
+		self.varint_slow()
+	}
+	#[cold]
+	fn varint_slow(&self) -> Result<u64> {
+		let mut out = 0u64;
+		for i in 0..10 {
+			let b = self.read()?;
+			out |= u64::from(b & 0x7f) << (7 * i);
+			if b & 0x80 == 0 {
+				return Ok(out);
+			}
+		}
+		Err(Error::VarintTooLong(VarintTooLong {}))
+	}
 	pub fn read(&self) -> Result<u8> {
 		let value = self.peek()?;
 		self.skip();
@@ -642,6 +672,32 @@ mod tests {
 		));
 		assert_eq!(input.needed(), 4);
 		assert_eq!(input.exact::<1>().unwrap(), [0x03]);
+	}
+
+	#[test]
+	fn varints_read_the_same_masked_reserved_or_plain() {
+		let mut seed = 0x9e37_79b9_u32;
+		let mut next = || {
+			seed ^= seed << 13;
+			seed ^= seed >> 17;
+			seed ^= seed << 5;
+			seed
+		};
+		for _ in 0..20_000 {
+			let len = next() as usize % 13;
+			let data: Vec<u8> = (0..len).map(|_| next() as u8 | (next() as u8 & 0x80)).collect();
+			let (fast, slow) = (Input::new(&data), Input::new(&data));
+			if next() % 4 == 0 {
+				fast.mask_next(0x7f);
+				slow.mask_next(0x7f);
+			}
+			let (a, b) = (fast.varint(), slow.varint_slow());
+			assert_eq!(format!("{a:?}"), format!("{b:?}"), "{data:x?}");
+			assert_eq!(fast.needed(), slow.needed());
+			if a.is_ok() {
+				assert_eq!(fast.offset(), slow.offset());
+			}
+		}
 	}
 
 	#[test]

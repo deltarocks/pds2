@@ -4,16 +4,31 @@ use genco::prelude::*;
 
 use crate::ast::{BinOp, Ident};
 use crate::codec::{
-	Block, ConstructKind, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrPattern, IrType,
+	Block, CmpOp, ConstructKind, FloatTy, IntBinOp, IntRange, IrConst, IrExpr, IrPattern, IrType,
 	can_negate_cleanly, const_int_of, is_logic_operand, negate_cmp,
 };
 use crate::generator::common::{resolve_alias, scalar_of};
+use crate::generator::layout;
 use crate::hir::TypeId;
 use crate::mir::TypeKind;
 use crate::specializer::Scalar;
 use crate::struct_ir::{SparseField, StructIr, SumRepr, Type as StructType};
 
-use super::{Mode, RustEmitter, RustInt, Val, VarInfo, cmp_sym, rust_atom, rust_bin, rust_block, rust_recv};
+use super::{RustEmitter, RustInt, Val, VarInfo, cmp_sym, rust_atom, rust_bin, rust_block, rust_recv};
+
+pub(super) fn assign_sym(op: IntBinOp) -> Option<&'static str> {
+	Some(match op {
+		IntBinOp::Add => "+=",
+		IntBinOp::Sub => "-=",
+		IntBinOp::Mul => "*=",
+		IntBinOp::BitAnd => "&=",
+		IntBinOp::BitOr => "|=",
+		IntBinOp::BitXor => "^=",
+		IntBinOp::Shl => "<<=",
+		IntBinOp::Shr => ">>=",
+		_ => return None,
+	})
+}
 
 impl<'c, 'a> RustEmitter<'c, 'a> {
 	pub(super) fn emit_const(&self, c: &IrConst) -> Result<Val> {
@@ -37,45 +52,28 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				is_ref: false,
 			},
 			IrConst::Bytes(bs) => {
-				if self.mode == Mode::Size {
-					Val {
-						tokens: quote!($(bs.len().to_string())usize),
-						ty: IrType::Bytes,
-						is_ref: false,
-					}
-				} else {
-					let elems: Vec<String> = bs.iter().map(|b| format!("{b}u8")).collect();
-					Val {
-						tokens: quote!(vec![$(for e in elems join(, ) => $e)]),
-						ty: IrType::Bytes,
-						is_ref: false,
-					}
+				let elems = bs.iter().map(|b| quote!($(format!("{b:#04x}")))).collect();
+				Val {
+					tokens: layout::array("vec![", elems),
+					ty: IrType::Bytes,
+					is_ref: false,
 				}
 			}
 			IrConst::Bits(bits) => {
-				if self.mode == Mode::Size {
-					Val {
-						tokens: quote!($(bits.len().to_string())usize),
-						ty: IrType::Bits,
-						is_ref: false,
-					}
-				} else {
-					let mut bytes = Vec::with_capacity(bits.len().div_ceil(8));
-					for chunk in 0..bits.len().div_ceil(8) {
-						let mut b = 0u8;
-						for bit_i in 0..8 {
-							let idx = chunk * 8 + bit_i;
-							if idx < bits.len() && bits.get(idx).unwrap_or(false) {
-								b |= 1 << (7 - bit_i);
-							}
+				let mut bytes = Vec::with_capacity(bits.len().div_ceil(8));
+				for chunk in 0..bits.len().div_ceil(8) {
+					let mut b = 0u8;
+					for bit_i in 0..8 {
+						if bits.get(chunk * 8 + bit_i).unwrap_or(false) {
+							b |= 1 << (7 - bit_i);
 						}
-						bytes.push(format!("{b}u8"));
 					}
-					Val {
-						tokens: quote!((vec![$(for e in bytes join(, ) => $e)], $(bits.len().to_string())usize)),
-						ty: IrType::Bits,
-						is_ref: false,
-					}
+					bytes.push(format!("{b:#04x}"));
+				}
+				Val {
+					tokens: quote!((vec![$(for e in bytes join(, ) => $e)], $(bits.len().to_string()))),
+					ty: IrType::Bits,
+					is_ref: false,
 				}
 			}
 			IrConst::String(s) => Val {
@@ -89,7 +87,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				is_ref: false,
 			},
 			IrConst::None(t) => Val {
-				tokens: quote!(None::<$(self.rust_ty(t))>),
+				tokens: quote!(None),
 				ty: IrType::Option(Box::new(t.clone())),
 				is_ref: false,
 			},
@@ -140,14 +138,48 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 	pub(super) fn emit_expr(&mut self, expr: &IrExpr) -> Result<Val> {
 		match expr {
 			IrExpr::Var(v) => {
-				let info = self
-					.vars
-					.get(v)
-					.ok_or_else(|| anyhow!("unbound IR variable {v:?}"))?;
+				if let Some(val) = self.inlined.remove(v) {
+					return Ok(val);
+				}
+				if let Some((place, ty, boxed)) = self.places.get(v) {
+					let copy = !boxed && self.is_copy_ir(ty);
+					return Ok(Val {
+						tokens: match (copy, boxed) {
+							(true, _) => place.clone(),
+							(_, true) => quote!(&*$(place.clone())),
+							_ => quote!(&$(place.clone())),
+						},
+						ty: ty.clone(),
+						is_ref: !copy,
+					});
+				}
+				if let Some(ident) = self.usizes.get(v) {
+					return Ok(Val {
+						tokens: quote!($(ident.as_str()) as u64),
+						ty: IrType::Int(IntRange::U63),
+						is_ref: false,
+					});
+				}
+				if let Some(bytes) = self.constants.get(v) {
+					let bytes = bytes.iter().map(|b| quote!($(format!("{b:#04x}")))).collect();
+					return Ok(Val {
+						tokens: layout::array("&[", bytes),
+						ty: IrType::Bytes,
+						is_ref: true,
+					});
+				}
+				if let Some(start) = self.regions.get(v) {
+					return Ok(Val {
+						tokens: quote!(&$(self.io_ident.as_str()).as_slice()[$(start.as_str())..]),
+						ty: IrType::Bytes,
+						is_ref: true,
+					});
+				}
+				let info = (self.vars.get(v)).ok_or_else(|| anyhow!("unbound IR variable {v:?}"))?;
 				if !info.is_ref
-					&& !self.tuple_of_refs.contains(v)
 					&& self.multi_use_vars.contains(v)
-					&& (!self.is_copy_ir(&info.ty) || self.real_bytes_vars.contains(v))
+					&& !self.movable.contains(v)
+					&& !self.is_copy_ir(&info.ty)
 				{
 					return Ok(Val {
 						tokens: quote!(&$(info.ident.as_str())),
@@ -190,7 +222,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::SelfVal => Ok(Val {
-				tokens: quote!(_0),
+				tokens: quote!(value),
 				ty: IrType::Pds(self.ctx.core.id),
 				is_ref: true,
 			}),
@@ -214,9 +246,18 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						let owned = rust_bin(self.as_owned(v)?);
 						quote!($owned != 0)
 					}
-					Some(s) if RustInt::from_scalar(s).is_some() => {
-						let target = RustInt::from_scalar(s).unwrap();
-						self.emit_int_as(val, target, false)?
+					Some(s) if let Some(target) = RustInt::from_scalar(s) => {
+						match self.expr_range(val).fits(target.range()) {
+							true => self.emit_int_as(val, target, false)?,
+							false => match self.usize_expr(val)? {
+								Some(n) => self.narrowed(n, *ty)?,
+								None => {
+									let v = self.emit_expr(val)?;
+									let n = self.as_owned(v)?;
+									self.narrowed(n, *ty)?
+								}
+							},
+						}
 					}
 					_ => {
 						let v = self.emit_expr(val)?;
@@ -253,20 +294,26 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 			IrExpr::StringVal { ty, val } => {
 				let v = self.emit_expr(val)?;
-				let owned = self.as_owned(v)?;
-				let tokens = self.wrap_nominal(*ty, owned);
+				let is_ref = self.ctx.view && v.is_ref;
+				let value = match is_ref {
+					true => v.tokens,
+					false => self.as_owned(v)?,
+				};
 				Ok(Val {
-					tokens,
+					tokens: self.wrap_nominal(*ty, value),
 					ty: IrType::Pds(*ty),
 					is_ref: false,
 				})
 			}
 			IrExpr::BytesVal { ty, val } => {
 				let v = self.emit_expr(val)?;
-				let owned = self.as_owned(v)?;
-				let tokens = self.wrap_nominal(*ty, owned);
+				let is_ref = self.ctx.view && v.is_ref;
+				let value = match is_ref {
+					true => v.tokens,
+					false => self.as_owned(v)?,
+				};
 				Ok(Val {
-					tokens,
+					tokens: self.wrap_nominal(*ty, value),
 					ty: IrType::Pds(*ty),
 					is_ref: false,
 				})
@@ -282,7 +329,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::RecordField { base, field } => {
-				let bv = self.emit_expr(base)?;
+				let mut bv = self.emit_expr(base)?;
 				let IrType::Pds(owner) = bv.ty else {
 					bail!("RecordField on non-PDS type {:?}", bv.ty);
 				};
@@ -305,6 +352,9 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				};
 				let fname = self.ctx.core.names.field(resolved, field.as_str());
 				let boxed = self.ctx.core.names.boxed(resolved, field);
+				if bv.is_ref {
+					bv.tokens = rust_recv(bv.tokens);
+				}
 				let bt = rust_atom(bv.tokens);
 				if bv.is_ref {
 					if !boxed && self.is_copy_ir(&IrType::Pds(fty)) {
@@ -413,36 +463,31 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				body,
 			} => {
 				let resolved = resolve_alias(self.ctx.core.types, *ty);
-				// Prefer calling the declared `virtual_<name>(&base)` helper when present (clean & fast),
-				// falling back to lowering `body` directly.
-				let has_virt_fn = match &self.ctx.core.types[resolved].kind {
-					TypeKind::Native(n) => n.virtual_fields.iter().any(|(v, _)| v == name),
-					_ => false,
+				let declared = match &self.ctx.core.types[resolved].kind {
+					TypeKind::Native(n) => (n.virtual_fields.iter())
+						.find(|(v, _)| v == name)
+						.map(|(_, t)| t.target),
+					_ => None,
 				};
-				if has_virt_fn {
-					let vty = match &self.ctx.core.types[resolved].kind {
-						TypeKind::Native(n) => n
-							.virtual_fields
-							.iter()
-							.find(|(v, _)| v == name)
-							.map(|(_, t)| t.target)
-							.unwrap_or_default(),
-						_ => TypeId::default(),
-					};
-					let bv = self.emit_expr(base)?;
-					let b_ref = self.as_ref(bv);
-					let vfn = self
-						.ctx
-						.core
-						.names
-						.item(resolved, &format!("virtual_{}", name.as_str()));
-					return Ok(Val {
-						tokens: quote!($vfn($b_ref)),
-						ty: IrType::Pds(vty),
-						is_ref: false,
-					});
-				}
-				self.emit_expr(body)
+				let computed = || match body.as_ref() {
+					IrExpr::MatchExpr { arms, .. } => arms.iter().find_map(|(_, e)| match e {
+						IrExpr::Const(IrConst::Pds(cv)) => cv.ty,
+						_ => None,
+					}),
+					_ => None,
+				};
+				let ty = declared.or_else(computed).unwrap_or_default();
+				let base = self.emit_expr(base)?;
+				let helper = format!("virtual_{}", name.as_str());
+				let helper = match resolved == self.ctx.core.id {
+					true => quote!($helper),
+					false => self.ctx.core.names.item(resolved, &helper),
+				};
+				Ok(Val {
+					tokens: quote!($helper($(self.as_ref(base)))),
+					ty: IrType::Pds(ty),
+					is_ref: false,
+				})
 			}
 			IrExpr::Unwrap(e) => {
 				let v = self.emit_expr(e)?;
@@ -566,24 +611,15 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::AsBytes(e) => {
-				let is_real = self.is_real_bytes(e);
 				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size && !is_real {
-					let len = self.bytes_len_in_size(v)?;
-					return Ok(Val {
-						tokens: len,
-						ty: IrType::Bytes,
-						is_ref: false,
-					});
-				}
 				match &v.ty {
 					IrType::Bytes => Ok(v),
 					IrType::String => {
-						let r = self.as_ref(v);
+						let r = rust_recv(v.tokens);
 						Ok(Val {
-							tokens: quote!(($r).as_bytes().to_vec()),
+							tokens: quote!($r.as_bytes()),
 							ty: IrType::Bytes,
-							is_ref: false,
+							is_ref: true,
 						})
 					}
 					IrType::Pds(id) if id.is_valid() => {
@@ -595,11 +631,11 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							.as_scalar()
 						{
 							Some(Scalar::String) => {
-								let r = self.as_ref(inner);
+								let r = rust_recv(inner.tokens);
 								Ok(Val {
-									tokens: quote!(($r).as_bytes().to_vec()),
+									tokens: quote!($r.as_bytes()),
 									ty: IrType::Bytes,
-									is_ref: false,
+									is_ref: true,
 								})
 							}
 							_ => Ok(Val {
@@ -664,6 +700,17 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					let lit = Self::emit_int_lit(n, dst_ri, false);
 					return Ok(Val {
 						tokens: self.wrap_nominal(*ty, lit),
+						ty: IrType::Pds(*ty),
+						is_ref: false,
+					});
+				}
+				if ty.is_valid()
+					&& self.is_number(*ty)
+					&& let Some(n) = self.usize_expr(val)?
+				{
+					let n = self.narrowed(n, *ty)?;
+					return Ok(Val {
+						tokens: self.wrap_nominal(*ty, n),
 						ty: IrType::Pds(*ty),
 						is_ref: false,
 					});
@@ -831,7 +878,14 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							(false, true)
 						};
 						let ao = self.emit_int_as(lhs, op_ty, lhs_unsuffixed)?;
-						let bo = self.emit_int_as(rhs, op_ty, rhs_unsuffixed)?;
+						let bo = match (op, const_int_of(rhs)) {
+							(IntBinOp::BitAnd | IntBinOp::BitOr | IntBinOp::BitXor, Some(n))
+								if n > 9 && rhs_unsuffixed =>
+							{
+								quote!($(format!("{n:#x}")))
+							}
+							_ => self.emit_int_as(rhs, op_ty, rhs_unsuffixed)?,
+						};
 						let tok = if use_wrapping {
 							let ao = rust_atom(ao);
 							match op {
@@ -983,7 +1037,84 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::IntCmp { op, lhs, rhs } => {
+				if let (CmpOp::Eq, IrExpr::IntBin { op: IntBinOp::BitAnd, lhs: shifted, rhs: one }) = (op, lhs.as_ref())
+					&& const_int_of(one) == Some(1)
+					&& const_int_of(rhs) == Some(1)
+				{
+					let (bits, at) = match shifted.as_ref() {
+						IrExpr::IntBin {
+							op: IntBinOp::Shr,
+							lhs,
+							rhs,
+						} => (lhs.as_ref(), const_int_of(rhs)),
+						bits => (bits, Some(0)),
+					};
+					if let Some(at) = at {
+						let v = self.emit_expr(bits)?;
+						let bits = rust_atom(self.as_owned(v)?);
+						return Ok(Val {
+							tokens: quote!($bits & $(format!("{:#x}", 1u128 << at)) != 0),
+							ty: IrType::Bool,
+							is_ref: false,
+						});
+					}
+				}
 				let sym = cmp_sym(*op);
+				let is_const = const_int_of(lhs).is_some() || const_int_of(rhs).is_some();
+				for (e, n, op) in [(lhs, rhs, *op), (rhs, lhs, *op)] {
+					let mut e = e.as_ref();
+					while let IrExpr::AsInt(inner) = e {
+						e = inner;
+					}
+					let empty = match op {
+						CmpOp::Eq => true,
+						CmpOp::Ne => false,
+						CmpOp::Gt if std::ptr::eq(n, rhs) => false,
+						CmpOp::Le if std::ptr::eq(n, rhs) => true,
+						_ => continue,
+					};
+					let IrExpr::Len(of) = e else {
+						continue;
+					};
+					let is_place = matches!(of.as_ref(), IrExpr::Var(v) if self.vars.contains_key(v) || self.places.contains_key(v))
+						|| matches!(of.as_ref(), IrExpr::AsList(_) | IrExpr::AsBytes(_) | IrExpr::RecordField { .. } | IrExpr::SelfVal);
+					if const_int_of(n) == Some(0) && is_place {
+						let (recv, ty) = self.emit_recv(of)?;
+						if ty != IrType::Bits {
+							return Ok(Val {
+								tokens: match empty {
+									true => quote!($recv.is_empty()),
+									false => quote!(!$recv.is_empty()),
+								},
+								ty: IrType::Bool,
+								is_ref: false,
+							});
+						}
+					}
+				}
+				let measured = |e: &IrExpr| {
+					let mut e = e;
+					while let IrExpr::AsInt(inner) = e {
+						e = inner;
+					}
+					match e {
+						IrExpr::Const(_) => false,
+						IrExpr::Var(v) => {
+							self.usizes.contains_key(v) || self.inlined_usizes.contains_key(v)
+						}
+						_ => true,
+					}
+				};
+				if (measured(lhs) || measured(rhs) || !is_const)
+					&& let Some(a) = self.usize_expr(lhs)?
+					&& let Some(b) = self.usize_expr(rhs)?
+				{
+					return Ok(Val {
+						tokens: quote!($(rust_side(lhs, a)) $sym $(rust_side(rhs, b))),
+						ty: IrType::Bool,
+						is_ref: false,
+					});
+				}
 				let (ao, bo) = match (const_int_of(lhs), const_int_of(rhs)) {
 					(None, Some(rc)) => {
 						let a = self.emit_expr(lhs)?;
@@ -1026,18 +1157,29 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 					}
 				};
 				Ok(Val {
-					tokens: quote!($(rust_bin(ao)) $sym $(rust_bin(bo))),
+					tokens: quote!($(rust_side(lhs, ao)) $sym $(rust_side(rhs, bo))),
+					ty: IrType::Bool,
+					is_ref: false,
+				})
+			}
+			IrExpr::Eq(lhs, rhs) if let Some(b) = const_bool(rhs) => {
+				let tokens = match b {
+					true => {
+						let v = self.emit_expr(lhs)?;
+						self.as_owned(v)?
+					}
+					false => self.emit_negated_bool(lhs)?,
+				};
+				Ok(Val {
+					tokens,
 					ty: IrType::Bool,
 					is_ref: false,
 				})
 			}
 			IrExpr::Eq(lhs, rhs) => {
-				let a = self.emit_expr(lhs)?;
-				let b = self.emit_expr(rhs)?;
-				let ar = self.as_ref(a);
-				let br = self.as_ref(b);
+				let (a, b) = self.emit_operands(lhs, rhs)?;
 				Ok(Val {
-					tokens: quote!($ar == $br),
+					tokens: quote!($a == $b),
 					ty: IrType::Bool,
 					is_ref: false,
 				})
@@ -1105,10 +1247,8 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::Not(e) => {
-				let v = self.emit_expr(e)?;
-				let owned = rust_atom(self.as_owned(v)?);
 				Ok(Val {
-					tokens: quote!(!$owned),
+					tokens: self.emit_negated_bool(e)?,
 					ty: IrType::Bool,
 					is_ref: false,
 				})
@@ -1161,7 +1301,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			} => {
 				let v_r = self.expr_range(val);
 				let v = self.emit_expr(val)?;
-				let ident = Self::var_ident(*var, "l");
+				let ident = self.declare("v");
 				let is_ref = v.is_ref;
 				let actual_ty = if matches!(v.ty, IrType::Int(_) | IrType::Float(_)) {
 					v.ty.clone()
@@ -1200,44 +1340,16 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::Len(e) => {
-				let is_real = self.is_real_bytes(e);
-				let len_r = self.expr_range(expr);
-				let ri = RustInt::from_range(len_r);
-				let rname = ri.name();
-				let (recv, v_ty) = self.emit_recv(e)?;
-				if self.mode == Mode::Size
-					&& !is_real
-					&& matches!(v_ty, IrType::Bytes | IrType::Bits)
-				{
-					return Ok(Val {
-						tokens: quote!($recv as $rname),
-						ty: IrType::Int(ri.range()),
-						is_ref: false,
-					});
-				}
-				if matches!(v_ty, IrType::Bits) {
-					return Ok(Val {
-						tokens: quote!($recv.1 as $rname),
-						ty: IrType::Int(ri.range()),
-						is_ref: false,
-					});
-				}
+				let n = self.byte_count(e)?;
 				Ok(Val {
-					tokens: quote!($recv.len() as $rname),
-					ty: IrType::Int(ri.range()),
+					tokens: quote!($n as u64),
+					ty: IrType::Int(IntRange::U63),
 					is_ref: false,
 				})
 			}
 			IrExpr::Index { target, index } => {
 				let (recv, tv_ty) = self.emit_recv(target)?;
 				let idx_usize = self.emit_usize_len(index, false)?;
-				if self.mode == Mode::Size && matches!(tv_ty, IrType::Bytes | IrType::Bits) {
-					return Ok(Val {
-						tokens: quote!(0u8),
-						ty: IrType::U8,
-						is_ref: false,
-					});
-				}
 				match &tv_ty {
 					IrType::Bytes => Ok(Val {
 						tokens: quote!($recv[$idx_usize]),
@@ -1261,69 +1373,33 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 			IrExpr::Slice { target, start, end } => {
 				let tv = self.emit_expr(target)?;
-				if self.mode == Mode::Size && matches!(tv.ty, IrType::Bytes | IrType::Bits) {
-					let sv = self.emit_expr(start)?;
-					let ev = self.emit_expr(end)?;
-					let common = RustInt::common(
-						Self::val_rust_int(&sv).unwrap_or(RustInt::U64),
-						Self::val_rust_int(&ev).unwrap_or(RustInt::U64),
-					);
-					let so = self.cast_val_to_int(sv, common)?;
-					let eo = rust_atom(self.cast_val_to_int(ev, common)?);
-					let tok = if common.is_signed() {
-						quote!($eo.saturating_sub($so).max(0) as usize)
-					} else {
-						quote!($eo.saturating_sub($so) as usize)
-					};
-					return Ok(Val {
-						tokens: tok,
-						ty: tv.ty,
-						is_ref: false,
-					});
-				}
 				let s_usize = self.emit_usize_len(start, false)?;
 				let e_usize = self.emit_usize_len(end, false)?;
 				let ty = tv.ty.clone();
 				let r = rust_atom(tv.tokens);
 				Ok(Val {
-					tokens: quote!($r[$s_usize..$e_usize].to_vec()),
+					tokens: quote!(&$(rust_recv(r))[$s_usize..$e_usize]),
 					ty,
-					is_ref: false,
+					is_ref: true,
 				})
 			}
 			IrExpr::Concat(lhs, rhs) => {
 				let a = self.emit_expr(lhs)?;
 				let b = self.emit_expr(rhs)?;
-				if self.mode == Mode::Size && matches!(a.ty, IrType::Bytes | IrType::Bits) {
-					let ao = self.as_owned(a)?;
-					let bo = self.as_owned(b)?;
-					return Ok(Val {
-						tokens: quote!(($ao + $bo)),
-						ty: IrType::Bytes,
-						is_ref: false,
-					});
-				}
 				let ty = a.ty.clone();
 				let ao = self.as_owned(a)?;
 				let br = self.as_ref(b);
 				Ok(Val {
 					tokens: rust_block(quote! {
-						let mut __c = $ao;
-						__c.extend_from_slice($br);
-						__c
+						let mut joined = $ao;
+						joined.extend_from_slice($br);
+						joined
 					}),
 					ty,
 					is_ref: false,
 				})
 			}
 			IrExpr::StartsWith { bytes, prefix } => {
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!(false),
-						ty: IrType::Bool,
-						is_ref: false,
-					});
-				}
 				let (br, _) = self.emit_recv(bytes)?;
 				let pv = self.emit_expr(prefix)?;
 				let pr = self.as_ref(pv);
@@ -1334,49 +1410,32 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::AnyNonZero(bytes) => {
-				if self.mode == Mode::Size && !self.is_real_bytes(bytes) {
-					return Ok(Val {
-						tokens: quote!(false),
-						ty: IrType::Bool,
-						is_ref: false,
-					});
-				}
 				let (br, _) = self.emit_recv(bytes)?;
 				Ok(Val {
-					tokens: quote!($br.iter().any(|&__b| __b != 0)),
+					tokens: quote!($br.iter().any(|&b| b != 0)),
 					ty: IrType::Bool,
 					is_ref: false,
 				})
 			}
 			IrExpr::AnyMaskedNonZero { bytes, mask } => {
-				if self.mode == Mode::Size && !self.is_real_bytes(bytes) {
-					return Ok(Val {
-						tokens: quote!(false),
-						ty: IrType::Bool,
-						is_ref: false,
-					});
-				}
 				let (br, _) = self.emit_recv(bytes)?;
-				let m = format!("{mask:#x}u8");
+				let m = format!("{mask:#x}");
 				Ok(Val {
-					tokens: quote!($br.iter().any(|&__b| (__b & $m) != 0)),
+					tokens: quote!($br.iter().any(|&b| b & $m != 0)),
 					ty: IrType::Bool,
 					is_ref: false,
 				})
 			}
 			IrExpr::WithByteAt { bytes, index, val } => {
 				let bv = self.emit_expr(bytes)?;
-				if self.mode == Mode::Size {
-					return Ok(bv);
-				}
 				let bo = self.as_owned(bv)?;
 				let idx_usize = self.emit_usize_len(index, false)?;
 				let vo = self.emit_int_as(val, RustInt::U8, false)?;
 				Ok(Val {
 					tokens: rust_block(quote! {
-						let mut __b = $bo;
-						__b[$idx_usize] = $vo;
-						__b
+						let mut bytes = $bo;
+						bytes[$idx_usize] = $vo;
+						bytes
 					}),
 					ty: IrType::Bytes,
 					is_ref: false,
@@ -1387,20 +1446,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let (br, _) = self.emit_recv(rhs)?;
 				let sym = cmp_sym(*op);
 				Ok(Val {
-					tokens: quote!($ar.as_slice() $sym $br.as_slice()),
+					tokens: quote!($ar[..] $sym $br[..]),
 					ty: IrType::Bool,
 					is_ref: false,
 				})
 			}
 			IrExpr::ZeroBytes(len) => {
-				if self.mode == Mode::Size {
-					let l_usize = self.emit_usize_len(len, false)?;
-					return Ok(Val {
-						tokens: l_usize,
-						ty: IrType::Bytes,
-						is_ref: false,
-					});
-				}
 				let l_usize = self.emit_usize_len(len, true)?;
 				Ok(Val {
 					tokens: quote!(vec![0u8; $l_usize]),
@@ -1428,9 +1479,9 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let io = self.as_owned(iv)?;
 				Ok(Val {
 					tokens: rust_block(quote! {
-						let mut __l = $lo;
-						__l.push($io);
-						__l
+						let mut items = $lo;
+						items.push($io);
+						items
 					}),
 					ty,
 					is_ref: false,
@@ -1466,8 +1517,11 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				})
 			}
 			IrExpr::TupleGet { tuple, index } => {
-				let is_tor =
-					matches!(tuple.as_ref(), IrExpr::Var(v) if self.tuple_of_refs.contains(v));
+				if let IrExpr::Var(v) = tuple.as_ref()
+					&& let Some(item) = self.tuples.get(v).and_then(|items| items.get(*index))
+				{
+					return Ok(item.clone());
+				}
 				let tv = self.emit_expr(tuple)?;
 				let elem_ty = match &tv.ty {
 					IrType::Tuple(ts) => ts.get(*index).cloned().unwrap_or(IrType::Unit),
@@ -1475,13 +1529,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				};
 				let tt = rust_recv(tv.tokens);
 				let idx = index.to_string();
-				if is_tor {
-					Ok(Val {
-						tokens: quote!($tt.$idx),
-						ty: elem_ty,
-						is_ref: true,
-					})
-				} else if tv.is_ref {
+				if tv.is_ref {
 					if self.is_copy_ir(&elem_ty) {
 						Ok(Val {
 							tokens: quote!($tt.$idx),
@@ -1528,36 +1576,25 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let oo = rust_atom(self.as_owned(ov)?);
 				let do_ = self.as_owned(dv)?;
 				Ok(Val {
-					tokens: quote!($oo.unwrap_or_else(|| $do_)),
+					tokens: match layout::text(&do_).contains(['(', '!', '{']) {
+						true => quote!($oo.unwrap_or_else(|| $do_)),
+						false => quote!($oo.unwrap_or($do_)),
+					},
 					ty,
 					is_ref: false,
 				})
 			}
 			IrExpr::Utf8Encode(e) => {
 				let (r, _) = self.emit_recv(e)?;
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!($r.len()),
-						ty: IrType::Bytes,
-						is_ref: false,
-					});
-				}
 				Ok(Val {
-					tokens: quote!($r.as_bytes().to_vec()),
+					tokens: quote!($r.as_bytes()),
 					ty: IrType::Bytes,
-					is_ref: false,
+					is_ref: true,
 				})
 			}
 			IrExpr::BitsToBytes(e) => {
 				let v = self.emit_expr(e)?;
 				let o = rust_atom(self.as_owned(v)?);
-				if self.mode == Mode::Size {
-					return Ok(Val {
-						tokens: quote!($o.div_ceil(8)),
-						ty: IrType::Bytes,
-						is_ref: false,
-					});
-				}
 				Ok(Val {
 					tokens: quote!($o.0),
 					ty: IrType::Bytes,
@@ -1566,20 +1603,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 			IrExpr::BytesToBits(e) => {
 				let v = self.emit_expr(e)?;
-				if self.mode == Mode::Size {
-					let o = rust_bin(self.as_owned(v)?);
-					return Ok(Val {
-						tokens: quote!($o * 8),
-						ty: IrType::Bits,
-						is_ref: false,
-					});
-				}
 				let o = self.as_owned(v)?;
 				Ok(Val {
 					tokens: rust_block(quote! {
-						let __bs = $o;
-						let __blen = __bs.len() * 8;
-						(__bs, __blen)
+						let bytes = $o;
+						let len = bytes.len() * 8;
+						(bytes, len)
 					}),
 					ty: IrType::Bits,
 					is_ref: false,
@@ -1637,79 +1666,60 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				if sir.is_unit() {
 					quote!(())
 				} else {
-					let ty_path = self.ctx.core.names.item(resolved, "Ty");
+					let ty_path = match ty == self.ctx.core.id || resolved == self.ctx.core.id {
+						true => quote!(Ty),
+						false => self.ctx.core.names.ty(resolved),
+					};
 					let mut parts = Vec::with_capacity(fields.len());
 					for (fname, fexpr) in fields {
 						let v = self.emit_expr(fexpr)?;
 						let owned = self.as_owned(v)?;
 						let val_tok = self.ctx.core.names.slot_new(resolved, fname, owned);
 						let rf = self.ctx.core.names.field(resolved, fname.as_str());
-						parts.push(quote!($rf: $val_tok));
+						parts.push(layout::field(&rf, val_tok));
 					}
-					quote!($ty_path { $(for p in parts join(, ) => $p) })
+					layout::record(ty_path, parts)
 				}
 			}
 			ConstructKind::SparseRecord(entries) => {
-				let ty_path = self.ctx.core.names.item(resolved, "Ty");
-				let msg = self.fresh("msg");
-				let msg_ref = &msg;
-				let mut stmts = Vec::with_capacity(entries.len() + 2);
-				stmts.push(quote!(let mut $msg_ref = $ty_path::default();));
-				for (fname, fexpr) in entries {
-					let Some(fshape) = sir.ty.find_sparse_field(fname) else {
-						bail!(
-							"sparse field {fname:?} not found on {:?}",
+				let ty_path = match resolved == self.ctx.core.id {
+					true => quote!(Ty),
+					false => self.ctx.core.names.ty(resolved),
+				};
+				let mut parts = Vec::with_capacity(entries.len());
+				for (name, e) in entries {
+					let names = self.ctx.core.names;
+					let optional = match sir.ty.find_sparse_field(name) {
+						Some(SparseField::Optional { .. }) => true,
+						Some(SparseField::Direct { .. }) => false,
+						_ => bail!(
+							"field {name:?} of {:?} is read in place",
 							self.ctx.core.types[resolved].name
-						);
+						),
 					};
-					let v = self.emit_expr(fexpr)?;
-					let opt_owned = self.as_owned(v)?;
-					match fshape {
-						SparseField::Direct { .. } => {
-							let rf = self.ctx.core.names.field(resolved, fname.as_str());
-							let val = self.ctx.core.names.slot_new(resolved, fname, quote!(__v));
-							stmts.push(quote! {
-								if let Some(__v) = $opt_owned {
-									$msg_ref.$rf = $val;
-								}
-							});
-						}
-						SparseField::Optional { .. } => {
-							let rf = self.ctx.core.names.field(resolved, fname.as_str());
-							if self.ctx.core.names.boxed(resolved, fname) {
-								let val =
-									self.ctx.core.names.slot_new(resolved, fname, quote!(__v));
-								stmts.push(quote!($msg_ref.$rf = $(rust_atom(opt_owned)).map(|__v| $val);));
-							} else {
-								stmts.push(quote!($msg_ref.$rf = $opt_owned;));
+					let value = match (e, optional) {
+						(IrExpr::Some(e), _) => {
+							let v = self.emit_expr(e)?;
+							let v = names.slot_new(resolved, name, self.as_owned(v)?);
+							match optional {
+								true => quote!(Some($v)),
+								false => v,
 							}
 						}
-						SparseField::Repeated { .. } => {
-							let rf = self.ctx.core.names.field(resolved, fname.as_str());
-							stmts.push(quote! {
-								if let Some(__v) = $opt_owned {
-									$msg_ref.$rf = __v;
-								}
-							});
+						(e, true) => {
+							let v = self.emit_expr(e)?;
+							let v = self.as_owned(v)?;
+							match names.boxed(resolved, name) {
+								true => quote!($v.map(Box::new)),
+								false => v,
+							}
 						}
-						SparseField::Oneof { group, .. } => {
-							let gf = self.ctx.core.names.field(resolved, group.as_str());
-							let gty = self.ctx.core.names.item(
-								resolved,
-								&self.ctx.core.names.member_type(resolved, group.as_str()),
-							);
-							let vname = self.ctx.core.names.variant(resolved, fname.as_str());
-							let val = self.ctx.core.names.slot_new(resolved, fname, quote!(__v));
-							stmts.push(quote! {
-								if let Some(__v) = $opt_owned {
-									$msg_ref.$gf = Some($gty::$vname($val));
-								}
-							});
-						}
-					}
+						(_, false) => bail!("field {name:?} may be absent when it is built"),
+					};
+					let field = names.field(resolved, name.as_str());
+					parts.push(layout::field(&field, value));
 				}
-				stmts.push(quote!($msg_ref));
-				rust_block(quote!($(for s in stmts join($['\r']) => $s)))
+				layout::record(ty_path, parts)
 			}
 			ConstructKind::Variant(name, payloads) => match &sir.ty {
 				StructType::Sum {
@@ -1756,7 +1766,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 						anyhow!("unsupported variant payload in {:?}", variant.name)
 					})?;
 					let vname = self.ctx.core.names.variant(resolved, variant.name.as_str());
-					let ty_path = self.ctx.core.names.item(resolved, "Ty");
+					let ty_path = self.target_ty(resolved);
 					if payloads.is_empty() {
 						quote!($ty_path::$vname)
 					} else {
@@ -1774,7 +1784,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 							};
 							p_toks.push(tok);
 						}
-						quote!($ty_path::$vname($(for p in p_toks join(, ) => $p)))
+						layout::call(quote!($ty_path::$vname), p_toks)
 					}
 				}
 				other => bail!("ConstructKind::Variant on {other:?}"),
@@ -1789,8 +1799,12 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 			}
 			ConstructKind::ListExpr(e) => {
 				let v = self.emit_expr(e)?;
+				let built = v.ty == IrType::Pds(self.ctx.core.id);
 				let owned = self.as_owned(v)?;
-				self.finish_list_construct(&sir, owned)
+				match built {
+					true => owned,
+					false => self.finish_list_construct(&sir, owned),
+				}
 			}
 		};
 		let tokens = self.wrap_nominal(ty, inner);
@@ -1825,7 +1839,7 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		}
 	}
 
-	fn unwrap_nominal_val(&self, v: Val) -> Val {
+	pub(super) fn unwrap_nominal_val(&self, v: Val) -> Val {
 		let IrType::Pds(id) = v.ty else {
 			return v;
 		};
@@ -1935,6 +1949,26 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 				let (r, _) = self.emit_recv(inner)?;
 				Ok(quote!($r.is_none()))
 			}
+			IrExpr::Eq(a, b) if let Some(b) = const_bool(b) => match b {
+				true => self.emit_negated_bool(a),
+				false => {
+					let v = self.emit_expr(a)?;
+					self.as_owned(v)
+				}
+			},
+			IrExpr::BytesCmp { op, lhs, rhs } => {
+				let neg = IrExpr::BytesCmp {
+					op: negate_cmp(*op),
+					lhs: lhs.clone(),
+					rhs: rhs.clone(),
+				};
+				let c = self.emit_expr(&neg)?;
+				self.as_owned(c)
+			}
+			IrExpr::Eq(a, b) => {
+				let (a, b) = self.emit_operands(a, b)?;
+				Ok(quote!($a != $b))
+			}
 			IrExpr::And(a, b) => {
 				match (
 					self.range_env
@@ -1964,13 +1998,62 @@ impl<'c, 'a> RustEmitter<'c, 'a> {
 		}
 	}
 
-	pub(super) fn bytes_len_in_size(&self, v: Val) -> Result<rust::Tokens> {
-		match &v.ty {
-			IrType::Bytes | IrType::Bits => self.as_owned(v),
-			_ => {
-				let r = rust_recv(v.tokens);
-				Ok(quote!($r.len()))
-			}
+	/// Two values as the sides of a comparison of equality.
+	fn emit_operands(&mut self, lhs: &IrExpr, rhs: &IrExpr) -> Result<(rust::Tokens, rust::Tokens)> {
+		let text = |e: &IrExpr| match e {
+			IrExpr::Const(IrConst::Pds(cv)) => match cv.unwrap_transparent().as_value() {
+				Some(crate::mir::Value::String(s)) => Some(s.clone()),
+				_ => None,
+			},
+			_ => None,
+		};
+		for (value, literal, swapped) in [(lhs, rhs, false), (rhs, lhs, true)] {
+			let Some(s) = text(literal) else {
+				continue;
+			};
+			let v = self.emit_expr(value)?;
+			let v = self.unwrap_nominal_val(v);
+			let recv = rust_recv(v.tokens);
+			let sides = (quote!($recv.as_str()), quote!($(quoted(s))));
+			return Ok(if swapped { (sides.1, sides.0) } else { sides });
 		}
+		let (a, b) = (self.emit_expr(lhs)?, self.emit_expr(rhs)?);
+		if self.is_copy_ir(&a.ty) && self.is_copy_ir(&b.ty) {
+			return Ok((rust_bin(self.as_owned(a)?), rust_bin(self.as_owned(b)?)));
+		}
+		if !a.is_ref && !b.is_ref {
+			return Ok((rust_bin(a.tokens), rust_bin(b.tokens)));
+		}
+		let is_place = |v: &Val| layout::text(&v.tokens).starts_with('&');
+		if is_place(&a) && is_place(&b) {
+			return Ok((rust_recv(a.tokens), rust_recv(b.tokens)));
+		}
+		if is_place(&a) && !b.is_ref {
+			return Ok((rust_recv(a.tokens), rust_bin(b.tokens)));
+		}
+		if is_place(&b) && !a.is_ref {
+			return Ok((rust_bin(a.tokens), rust_recv(b.tokens)));
+		}
+		Ok((self.as_ref(a), self.as_ref(b)))
+	}
+
+}
+
+fn const_bool(e: &IrExpr) -> Option<bool> {
+	match e {
+		IrExpr::Const(IrConst::Bool(b)) => Some(*b),
+		IrExpr::Const(IrConst::Pds(cv)) => match cv.unwrap_transparent().as_value() {
+			Some(crate::mir::Value::Bool(b)) => Some(*b),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+/// A side of a comparison, which arithmetic binds tighter than.
+fn rust_side(e: &IrExpr, t: rust::Tokens) -> rust::Tokens {
+	match matches!(e, IrExpr::IntBin { .. }) && !layout::text(&t).contains(" as ") {
+		true => t,
+		false => rust_atom(t),
 	}
 }
